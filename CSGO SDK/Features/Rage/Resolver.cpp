@@ -43,6 +43,17 @@ namespace Engine {
 		record->m_flNetworkedEyeYaw = record->m_angEyeAngles.y;
 		record->m_iResolverStep = -1; // set by the rotating modes below
 
+		// they fired on the newest command they sent: the angles we got are the shot's aim, with no anti-aim
+		// on that tick, so the networked yaw is the real one. A shot on an earlier, choked command doesn't
+		// count: the angles we receive then belong to the anti-aim tick after it
+		if (record->m_bIsShoting && TIME_TO_TICKS(record->m_flShotTime) == TIME_TO_TICKS(record->m_flSimulationTime)) {
+			record->m_iResolverMode = EResolverModes::RESOLVE_SHOT;
+			record->m_resolver_mode = XorStr("shot");
+			record->m_resolver_mode2 = XorStr("SHOT");
+			player->m_angEyeAngles().y = Math::AngleNormalize(record->m_angEyeAngles.y);
+			return;
+		}
+
 		float speed = record->m_vecAnimationVelocity.Length();
 
 		if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking)
@@ -378,6 +389,10 @@ namespace Engine {
 			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 			return;
 		}
+
+		// a shot record already has the real angle
+		if (record->m_iResolverMode == EResolverModes::RESOLVE_SHOT)
+			return;
 
 		// fake-walkers have their own resolver; their flicks aren't reliable
 		if (record->m_bFakeWalking) {

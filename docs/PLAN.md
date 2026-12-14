@@ -49,7 +49,7 @@ extra commands); its recipe still maps well onto ours. Our `RunCommand` already 
 
 ## Phase 2: resolver
 
-Done: 2.1 (cap at 2 flick misses, not 3, given ~190 ms ping), 2.2 + 2.3 (one standing brute rotation: away+180, current LBY, LBY+110/-110/+180, last-move +-35, away; repeats within 35 deg dropped; `ResolverMath.hpp`, self-tested), 2.5 (leg-shot misses don't advance guesses; backtracked shots still count since validity is now exact), 2.6 (air: velocity +180 / -90 / +90, LBY last; misses kept across jumps), 2.4 + 0.9 (learn from hits: a head hit or a hit on the aimed group stores that mode's guess step per player, kept across rounds; hit log shows the winning guess vs LBY / sent yaw / movement), 2.8 (fake-walk mode: direction from origin change, +180 / -90 / +90 / forward per miss; no flick shots on fake-walkers). Also: LBY-breaker detection via layer 3 activity 979; walk alternates LBY and sent yaw on misses. Shot log now carries per-mode session hit totals, pitch, sent yaw vs our guess. Data so far from real players: runner misses with dead-on aim and exact records; standing flick misses on likely LBY breakers.
+Done: 2.1 (cap at 2 flick misses, not 3, given ~190 ms ping), 2.2 + 2.3 (one standing brute rotation: away+180, current LBY, LBY+110/-110/+180, last-move +-35, away; repeats within 35 deg dropped; `ResolverMath.hpp`, self-tested), 2.5 (leg-shot misses don't advance guesses; backtracked shots still count since validity is now exact), 2.6 (air: velocity +180 / -90 / +90, LBY last; misses kept across jumps), 2.4 + 0.9 (learn from hits: a head hit or a hit on the aimed group stores that mode's guess step per player, kept across rounds; hit log shows the winning guess vs LBY / sent yaw / movement), 2.7 (shot records: a shot on the newest command sent means the networked angles are the aim; resolve to them, mark resolved, prefer head), 2.8 (fake-walk mode: direction from origin change, +180 / -90 / +90 / forward per miss; no flick shots on fake-walkers). Also: LBY-breaker detection via layer 3 activity 979; walk alternates LBY and sent yaw on misses. Shot log now carries per-mode session hit totals, pitch, sent yaw vs our guess. Data so far from real players: runner misses with dead-on aim and exact records; standing flick misses on likely LBY breakers.
 
 | # | Idea (source) | What changes in ours | Effort |
 |---|---|---|---|
@@ -124,6 +124,9 @@ already has the full physics (bounce, slide, detonation timing) and the HE damag
 - Accuracy: hit chance check could skip at random (missing return), shoot speed gate 34% (the game's accurate limit), accuracy penalty no longer double-stepped by our read (cone was 2-4x too small), landing eye position posed with the real previous pitch.
 - Grenades: velocity measured from position updates; every HE/molotov in flight drawn, coloured by threat.
 - Menu: Post processing removal, menu scale 100/125/150%.
+- Crashes: event-delay walk used a later build's CClientState layout (engine list overflow); fired shots held dangling snapshot iterators (silent access violations). Both fixed; stable build writes Vintage.map for crash offsets.
+- Anti-aim: Annihilator (held key) placed against our own resolver's guesses; flips side on hit, respawn and a 2.5-5 s timer.
+- ESP: onetap-js style health fade, bold name, LETHAL / hit chance / FAKE flags.
 - Logs: 3-4 line `[shot]` blocks with a verdict, `[doubletap]` OK/FAILED.
 
 ## Suggested order

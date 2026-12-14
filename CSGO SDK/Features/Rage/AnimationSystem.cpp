@@ -652,11 +652,12 @@ namespace Engine
 
 					bool running = current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_WALK && current.Xor()->m_vecVelocity.Length() > 70.f;
 					current.Xor()->m_bResolved = current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_LBY_UPDATE ||
-						running;
+						current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_SHOT || running;
 				}
 				else
 				{
-					current.Xor()->m_bResolved = current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_LBY_UPDATE || current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_WALK;
+					current.Xor()->m_bResolved = current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_LBY_UPDATE || current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_WALK
+						|| current.Xor()->m_iResolverMode == EResolverModes::RESOLVE_SHOT;
 				}
 
 				bool bResolved = current.Xor()->m_bResolved;

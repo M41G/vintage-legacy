@@ -15,6 +15,7 @@ namespace Engine {
 		RESOLVE_AIR,
 		RESOLVE_LBY_UPDATE,
 		RESOLVE_FAKEWALK,
+		RESOLVE_SHOT,      // fired on the tick they sent: the networked angles are their aim, nothing to resolve
 	};
 
 	struct CResolverData {

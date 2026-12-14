@@ -13,8 +13,8 @@ namespace Engine
 	};
 
 	const char* ResolverModeName(int mode) {
-		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update", "fakewalk" };
-		return mode >= 0 && mode < 9 ? NAMES[mode] : "?";
+		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update", "fakewalk", "shot" };
+		return mode >= 0 && mode < 10 ? NAMES[mode] : "?";
 	}
 
 	bool CanHitPlayer(C_LagRecord* pRecord, int iSide, const Vector& vecEyePos, const Vector& vecEnd, int iHitboxIndex) {
@@ -241,14 +241,14 @@ namespace Engine
 					const float speed = record.m_vecVelocity.Length2D();
 
 					// running per-mode tally for this session; spread and wall misses aren't the resolver's fault
-					static int modeHits[9] = { }, modeMisses[9] = { };
-					const size_t mode = std::min<size_t>(shot.ResolverType, 8);
+					static int modeHits[10] = { }, modeMisses[10] = { };
+					const size_t mode = std::min<size_t>(shot.ResolverType, 9);
 					if (outcome.rfind("HIT", 0) == 0)
 						++modeHits[mode];
 					else if (outcome.rfind("MISS, resolver", 0) == 0)
 						++modeMisses[mode];
 					std::string session;
-					for (size_t m = 0; m < 9; ++m) {
+					for (size_t m = 0; m < 10; ++m) {
 						if (!modeHits[m] && !modeMisses[m])
 							continue;
 						session += std::string(session.empty() ? "" : ", ") + ResolverModeName(m)
