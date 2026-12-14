@@ -14,6 +14,7 @@ namespace Engine {
 		RESOLVE_BRUTEFORCE,
 		RESOLVE_AIR,
 		RESOLVE_LBY_UPDATE,
+		RESOLVE_FAKEWALK,
 	};
 
 	struct CResolverData {
@@ -52,6 +53,7 @@ namespace Engine {
 		void ResolveWalk(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveStand(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveAir(C_CSPlayer* player, C_AnimationRecord* record);
+		void ResolveFakewalk(C_CSPlayer* player, C_AnimationRecord* record);
 		bool ShouldUseFreestand(C_CSPlayer* player, C_AnimationRecord* record);
 		void Freestand(C_CSPlayer* player, C_AnimationRecord* record);
 		bool bFacingright;

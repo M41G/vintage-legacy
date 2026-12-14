@@ -13,8 +13,8 @@ namespace Engine
 	};
 
 	const char* ResolverModeName(int mode) {
-		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update" };
-		return mode >= 0 && mode < 8 ? NAMES[mode] : "?";
+		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update", "fakewalk" };
+		return mode >= 0 && mode < 9 ? NAMES[mode] : "?";
 	}
 
 	bool CanHitPlayer(C_LagRecord* pRecord, int iSide, const Vector& vecEyePos, const Vector& vecEnd, int iHitboxIndex) {
@@ -242,14 +242,14 @@ namespace Engine
 					const float speed = record.m_vecVelocity.Length2D();
 
 					// running per-mode tally for this session; spread and wall misses aren't the resolver's fault
-					static int modeHits[8] = { }, modeMisses[8] = { };
-					const size_t mode = std::min<size_t>(shot.ResolverType, 7);
+					static int modeHits[9] = { }, modeMisses[9] = { };
+					const size_t mode = std::min<size_t>(shot.ResolverType, 8);
 					if (outcome.rfind("HIT", 0) == 0)
 						++modeHits[mode];
 					else if (outcome.rfind("MISS, resolver", 0) == 0)
 						++modeMisses[mode];
 					std::string session;
-					for (size_t m = 0; m < 8; ++m) {
+					for (size_t m = 0; m < 9; ++m) {
 						if (!modeHits[m] && !modeMisses[m])
 							continue;
 						session += std::string(session.empty() ? "" : ", ") + ResolverModeName(m)
@@ -266,7 +266,7 @@ namespace Engine
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts) | misses lby %d last-move %d freestand %d brute %d air %d walk %d | double tap %s\n"
+						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
@@ -278,7 +278,7 @@ namespace Engine
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw, record.m_flAbsRotation, shot.updateMove,
 						Engine::g_ResolverData[shot.playerIdx].m_bBreaksLby ? "yes" : "no", Engine::g_ResolverData[shot.playerIdx].m_iBalanceAdjusts,
 						lag_data->m_iMissedShotsLBY, lag_data->m_iMissedShotsLastmove, lag_data->m_iMissedShotsFreestand,
-						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir, lag_data->m_iMissedShotsWalk,
+						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir, lag_data->m_iMissedShotsWalk, lag_data->m_iMissedShotsFakewalk,
 						shot.doubleTap ? "yes" : "no",
 						backtrackNote, shot.latency * 1000.f, g_Vars.globals.m_lerp * 1000.f,
 						session.empty() ? "none yet" : session.c_str());
@@ -335,6 +335,8 @@ namespace Engine
 							++lag_data->m_iMissedShotsAir;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK)
 							++lag_data->m_iMissedShotsWalk;
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_FAKEWALK)
+							++lag_data->m_iMissedShotsFakewalk;
 						else
 							++lag_data->m_iMissedShots;
 
@@ -504,6 +506,7 @@ namespace Engine
 					lagData->m_iMissedShotsBrute = 0;
 					lagData->m_iMissedShotsAir = 0;
 					lagData->m_iMissedShotsWalk = 0;
+					lagData->m_iMissedShotsFakewalk = 0;
 					lagData->m_iMissedShotsDistort = 0;
 					g_Vars.globals.m_iFiredShots = 0;
 				}

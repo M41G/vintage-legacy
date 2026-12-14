@@ -27,6 +27,9 @@ namespace Engine {
 		else if (record->m_iResolverMode == EResolverModes::RESOLVE_AIR && fake)
 			ResolveAir(player, record);
 
+		else if (record->m_iResolverMode == EResolverModes::RESOLVE_FAKEWALK && fake)
+			ResolveFakewalk(player, record);
+
 		else if (!fake) // no fake yaw detected.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_NONE;
@@ -43,6 +46,8 @@ namespace Engine {
 
 		if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking)
 			record->m_iResolverMode = EResolverModes::RESOLVE_WALK;
+		else if ((record->m_fFlags & FL_ONGROUND) && record->m_bFakeWalking)
+			record->m_iResolverMode = EResolverModes::RESOLVE_FAKEWALK;
 		else if ((record->m_fFlags & FL_ONGROUND) && (speed <= 0.1f || record->m_bFakeWalking || record->m_bFakeFlicking))
 			record->m_iResolverMode = EResolverModes::RESOLVE_STAND;
 		else
@@ -371,6 +376,12 @@ namespace Engine {
 			return;
 		}
 
+		// fake-walkers have their own resolver; their flicks aren't reliable
+		if (record->m_bFakeWalking) {
+			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
+			return;
+		}
+
 		// lol
 		if (record->m_bFakeFlicking) {
 			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
@@ -476,6 +487,28 @@ namespace Engine {
 		g_ResolverData[player->EntIndex()].m_sMoveData.m_flLowerBodyYawTarget = record->m_flLowerBodyYawTarget;
 		g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = record->m_flSimulationTime;
 		g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = true;
+	}
+
+	void CResolver::ResolveFakewalk(C_CSPlayer* player, C_AnimationRecord* record)
+	{
+		// a fake-walker creeps while choking, so the server never animates them as moving and their LBY
+		// acts like a standing player's. Their real yaw follows the way they walk: behind it first (the usual
+		// backwards anti-aim), then either side, then forward. Logs: 3 fake-walkers missed via stand / flick.
+		record->m_iResolverMode = EResolverModes::RESOLVE_FAKEWALK;
+		record->m_resolver_mode = XorStr("fakewalk");
+		record->m_resolver_mode2 = XorStr("FAKEWALK");
+
+		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
+		const int misses = lagData.IsValid() ? lagData->m_iMissedShotsFakewalk : 0;
+
+		float yaw = record->m_flMoveYaw;
+		switch (misses % 4) {
+		case 0: yaw += 180.f; break;
+		case 1: yaw -= 90.f; break;
+		case 2: yaw += 90.f; break;
+		default: break;
+		}
+		record->m_angEyeAngles.y = Math::AngleNormalize(yaw);
 	}
 
 	void CResolver::ResolveAir(C_CSPlayer* player, C_AnimationRecord* record)

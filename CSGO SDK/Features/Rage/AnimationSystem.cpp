@@ -506,6 +506,10 @@ namespace Engine
 		// moved, yet the server's movement layer (6) isn't playing
 		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f && record->m_vecVelocity.Length2D() > 0.1f;
 
+		// the velocity fix below zeroes a fake-walker's speed (the server shows them standing), so their
+		// direction comes from how far the origin actually moved between updates
+		record->m_flMoveYaw = vecOriginDelta.Length2D() > 1.f ? RAD2DEG(std::atan2(vecOriginDelta.y, vecOriginDelta.x)) : previous_record->m_flMoveYaw;
+
 		const bool bWalking = *(bool*)(uintptr_t(player) + Engine::Displacement.DT_CSPlayer.m_bIsWalking);
 		const bool bAccurateVelocity = RefineVelocity(record->m_vecVelocity, record->m_iChokeTicks, vecOriginDelta,
 			record->m_serverAnimOverlays, previous_record->m_serverAnimOverlays,
