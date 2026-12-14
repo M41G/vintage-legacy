@@ -97,6 +97,7 @@ namespace Engine
 		int m_iMissedShotsFreestand = 0;
 		int m_iMissedShotsBrute = 0;
 		int m_iMissedShotsAir = 0;
+		int m_iMissedShotsWalk = 0;   // kept while they move; cleared at round start
 		int m_iMissedShotsDistort = 0;
 		bool m_bHitLastMove = false;
 		std::deque< float > m_flLastMoveYaw;

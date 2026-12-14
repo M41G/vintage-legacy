@@ -883,11 +883,10 @@ namespace Interfaces
 			return false;
 		}
 
-		if (m_rage_data->m_pLocal->m_flDuckAmount() > 0.f) {
-			if (g_Vars.globals.m_flPreviousDuckAmount > m_rage_data->m_pLocal->m_flDuckAmount()) {
-				return false;
-			}
-		}
+		// mid-crouch (either way) the server's eye height and ours drift apart by up to ~18 units, which
+		// sends the bullet into cover our trace cleared (logged: eye 58.8, bullet 1.09 deg off, wall hit)
+		if (std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
+			return false;
 
 		auto dist = (m_rage_data->m_pLocal->m_vecOrigin().Distance(point->target->player->m_vecOrigin()));
 		auto meters = dist * 0.0254f;

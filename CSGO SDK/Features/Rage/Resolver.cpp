@@ -448,7 +448,12 @@ namespace Engine {
 		record->m_iResolverMode = EResolverModes::RESOLVE_WALK;
 		record->m_resolver_mode = XorStr("moving");
 		record->m_resolver_mode2 = XorStr("MOVING");
-		record->m_angEyeAngles.y = record->m_flLowerBodyYawTarget;
+
+		// LBY tracks a moving player's yaw, but logs show runners whose sent yaw sits far from it and
+		// still dodge the LBY shot. Alternate the two on misses so a miss teaches us which one holds
+		Encrypted_t<Engine::C_EntityLagData> walkData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
+		const int walkMisses = walkData.IsValid() ? walkData->m_iMissedShotsWalk : 0;
+		record->m_angEyeAngles.y = (walkMisses % 2 == 0) ? record->m_flLowerBodyYawTarget : record->m_flNetworkedEyeYaw;
 		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 		Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
 
@@ -460,7 +465,6 @@ namespace Engine {
 			pLagData->m_iMissedShotsLastmove = 0;
 			pLagData->m_iMissedShotsFreestand = 0;
 			pLagData->m_iMissedShotsBrute = 0;
-			pLagData->m_iMissedShotsAir = 0;
 			pLagData->m_iMissedShotsDistort = 0;
 			pLagData->m_iMissedShots = 0;
 		}
@@ -494,17 +498,17 @@ namespace Engine {
 		record->m_resolver_mode = XorStr("air");
 		record->m_resolver_mode2 = XorStr("AIR");
 
-		// LBY doesn't update in the air, so it's their yaw at takeoff: try it first. After each miss,
-		// supremacy's guesses from their movement direction: behind it, then either side
+		// supremacy's guesses from their movement direction first: behind it, then either side. LBY
+		// (frozen at takeoff) went 0 for 6 in logs, so it comes last
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 		const int misses = lagData.IsValid() ? lagData->m_iMissedShotsAir : 0;
 		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
 
 		float yaw = record->m_flLowerBodyYawTarget;
 		switch (misses % 4) {
-		case 1: yaw = moveYaw + 180.f; break;
-		case 2: yaw = moveYaw - 90.f; break;
-		case 3: yaw = moveYaw + 90.f; break;
+		case 0: yaw = moveYaw + 180.f; break;
+		case 1: yaw = moveYaw - 90.f; break;
+		case 2: yaw = moveYaw + 90.f; break;
 		default: break;
 		}
 		record->m_angEyeAngles.y = Math::AngleNormalize(yaw);

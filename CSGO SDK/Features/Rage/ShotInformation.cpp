@@ -266,7 +266,7 @@ namespace Engine
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts) | misses lby %d last-move %d freestand %d brute %d air %d | double tap %s\n"
+						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts) | misses lby %d last-move %d freestand %d brute %d air %d walk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
@@ -278,7 +278,7 @@ namespace Engine
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw, record.m_flAbsRotation, shot.updateMove,
 						Engine::g_ResolverData[shot.playerIdx].m_bBreaksLby ? "yes" : "no", Engine::g_ResolverData[shot.playerIdx].m_iBalanceAdjusts,
 						lag_data->m_iMissedShotsLBY, lag_data->m_iMissedShotsLastmove, lag_data->m_iMissedShotsFreestand,
-						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir,
+						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir, lag_data->m_iMissedShotsWalk,
 						shot.doubleTap ? "yes" : "no",
 						backtrackNote, shot.latency * 1000.f, g_Vars.globals.m_lerp * 1000.f,
 						session.empty() ? "none yet" : session.c_str());
@@ -333,6 +333,8 @@ namespace Engine
 							++lag_data->m_iMissedShotsBrute;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR)
 							++lag_data->m_iMissedShotsAir;
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK)
+							++lag_data->m_iMissedShotsWalk;
 						else
 							++lag_data->m_iMissedShots;
 
@@ -501,6 +503,7 @@ namespace Engine
 					lagData->m_iMissedShotsFreestand = 0;
 					lagData->m_iMissedShotsBrute = 0;
 					lagData->m_iMissedShotsAir = 0;
+					lagData->m_iMissedShotsWalk = 0;
 					lagData->m_iMissedShotsDistort = 0;
 					g_Vars.globals.m_iFiredShots = 0;
 				}
