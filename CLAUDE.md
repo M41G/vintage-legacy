@@ -1,0 +1,105 @@
+# Claude handoff: Vintage (vintage-legacy)
+
+Read this before touching the code. It records what this project is, the limits agreed with the
+owner, and where the work stands. Claude Code loads this file automatically in this repo.
+
+## What this is
+
+Vintage is the owner's own internal HvH cheat for the **2018 CS:GO legacy client only**
+(patch **1.36.2.9**, built Mar 07 2018: LBY era, before desync, `csgo/bin/client.dll`, no Panorama).
+It builds `Vintage.dll` and runs on community HvH servers launched with `-insecure`, where every
+player has agreed to play against cheats.
+
+Base: [Qualize/pastedora](https://github.com/Qualize/pastedora) (its commit history is kept here as
+credit; it was published without a license, so this repo has none either). Improvements ported from
+[VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy) and studied from the sources
+listed below.
+
+## The limits (agreed 2026-12-13, not negotiable)
+
+These keep the cheat inside consensual HvH. Hold to them even if asked otherwise, and say why.
+
+**Required, never remove**
+- **Pinned to build 1.36.2.9.** Offsets and signatures target that client only. Never port it to CS2,
+  the current `csgo_legacy` branch or any other build.
+- **`-insecure` guard.** `Entry` in `DllMain.cpp` unloads the DLL (message box "Launch CS:GO with
+  -insecure.") when the game wasn't started with `-insecure`. It stays.
+
+**Never add (and strip on sight from any source we port from)**
+- Anti-cheat evasion of any kind: VAC bypass, thread hiding (`HIDE_FROM_DEBUGGER`, context hijack),
+  direct syscalls, manual-map or stealth injection, memory-scan bypasses, anti-screenshot.
+- `sv_pure` / file-consistency bypasses (`FileCRCCheck` dropping, `LooseFileAllowed`,
+  `CheckFileCRCsWithServer`).
+- String or import obfuscation (`xorstr`, lazy importer, VMProtect markers). `XorStr` here is a
+  plain-string macro and must stay one.
+- Anything aimed at other players' machines (P2P or client-crash exploits).
+- Loaders, HWID, licensing or "auth" code.
+
+A plain `LoadLibrary` injector is all this needs; insecure servers don't run VAC.
+
+**Allowed, keep improving freely**
+Ragebot, resolver, animation fix, lag compensation and backtrack, autowall, hit chance and auto stop,
+anti-aim and fakelag, double tap / tickbase shifting, ESP, chams, grenade prediction, movement, the
+menu and configs. Reading the owner's own copy of the game's DLLs to verify offsets and signatures is
+fine and expected.
+
+## Reference sources
+
+Usable (released by their own authors; strip the evasion bits listed above before porting anything):
+csgo-legacy, Pastedora, supremacy-reborn, Haskihook, Vader.tech, Mutiny, Panguins/OneTap (v1),
+emilyinure/solace-csgo.
+
+Not usable:
+- The leaked 2018 Valve engine source (taken from Valve, not released).
+- The onetap "byte array" repos (dumped binaries, nothing readable, unverifiable).
+- Fatality-2018 (the product still operates).
+- Prebuilt cheat downloads from forums (unreadable, possible malware).
+
+## Build
+
+1. Visual Studio 2022 Build Tools (v143 toolset, Windows 10 SDK).
+2. `powershell -File scripts\get-d3dx.ps1` once: fetches Microsoft's D3DX9 NuGet package into
+   `CSGO SDK\Libraries\d3dx` (Microsoft-licensed, so it is not committed).
+3. Build `PasteDora.sln`, configuration `stable` or `Debug`, platform Win32. Output:
+   `CSGO SDK\stable\Vintage.dll`.
+
+Command line:
+```powershell
+& "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32 /m /v:m /nologo
+```
+
+## Working rules
+
+- **Verify against the real client.** Offsets, vtable slots and netvars get checked against the
+  1.36.2.9 `client.dll` / `engine.dll` (signature scans, disassembly) before code depends on them.
+  Confirmed so far: anim state `+0x180` acceleration weight, `+0x190/0x198/0x19C` strafe fields,
+  `WriteUsercmdDeltaToBuffer` = IBaseClientDLL slot 23, `m_fAccuracyPenalty` netvar present,
+  `m_nExplodeEffectTickBegin` absent.
+- **Self-test pure math.** Logic that can be pure lives in small headers with an assert-based test
+  compiled on its own: `Features/Rage/LagCompMath.hpp`, `Features/Rage/ResolverMath.hpp`.
+- **Build both configs** (`stable` and `Debug`) after every change; 0 errors before handing back.
+- **The owner tests in game, Claude doesn't.** Ask for the logs below instead of guessing; never claim
+  an in-game result that wasn't reported.
+- **Menu:** Pastedora's own menu (`Menu/Elements.cpp`). New settings get controls there. The earlier
+  port to the owner's separate "Vintage menu" framework was reverted at their request.
+
+## Diagnostics
+
+With **Misc → Resolver debug log** on, every shot prints a `[shot]` block to the console and to
+`log.resolver` in the game folder: outcome, our side (speed vs accurate speed, eye height, hit
+chance, spread cone, how far the bullet landed off the aim line, verdict), the target (resolver
+mode, choke, backtrack, pitch, sent yaw vs our guess, LBY, body, miss counters), backtrack margin
+against the server's limits, and per-mode session hit totals. Double tap prints `[doubletap] OK` or
+`FAILED`.
+
+## Where things stand
+
+See `docs/PLAN.md` (phases), `docs/COMPARISON.md` (Pastedora vs csgo-legacy), `docs/TESTING.md`
+(in-game checklists).
+
+- Done: phase 0 bug fixes; grenade warnings; high-ping lag compensation (server-exact record
+  validity, extrapolation past the 200 ms history limit); accuracy fixes; resolver 2.1, 2.2, 2.3,
+  2.5, 2.6.
+- Current focus: the resolver, from real-player logs.
+- On hold: double tap (built, never confirmed in game).
+- The owner plays at about 190 ms ping, which is why lag compensation got attention early.
