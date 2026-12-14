@@ -261,6 +261,7 @@
     <ClInclude Include="SDK\Valve\characterset.hpp" />
     <ClInclude Include="SDK\CColor.hpp" />
     <ClInclude Include="Utils\Config.hpp" />
+    <ClInclude Include="Utils\InsecureGuard.hpp" />
     <ClInclude Include="SDK\core.hpp" />
     <ClInclude Include="SDK\Classes\CPlayerResource.hpp" />
     <ClInclude Include="Utils\CrashHandler.hpp" />
@@ -489,4 +490,15 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <!-- VINTAGE_INSECURE_GUARD: refuse to build without both -insecure checks (see CLAUDE.md). -->
+  <Target Name="VintageInsecureGuard" BeforeTargets="ClCompile">
+    <PropertyGroup>
+      <GuardHeader>$([System.IO.File]::ReadAllText('$(ProjectDir)Utils\InsecureGuard.hpp'))</GuardHeader>
+      <GuardEntry>$([System.IO.File]::ReadAllText('$(ProjectDir)DllMain.cpp'))</GuardEntry>
+      <GuardFrame>$([System.IO.File]::ReadAllText('$(ProjectDir)Hooking\Hooks\Present.cpp'))</GuardFrame>
+      <GuardOk>false</GuardOk>
+      <GuardOk Condition="$(GuardHeader.Contains('L&quot;-insecure&quot;')) And $(GuardHeader.Contains('CommandLineToArgvW')) And $(GuardEntry.Contains('!LaunchedInsecure( )')) And $(GuardEntry.Contains('FreeLibraryAndExitThread')) And $(GuardFrame.Contains('LaunchedInsecure()')) And $(GuardFrame.Contains('ExitProcess(EXIT_FAILURE)'))">true</GuardOk>
+    </PropertyGroup>
+    <Error Condition="'$(GuardOk)' != 'true'" Text="The -insecure guard is missing or changed (Utils\InsecureGuard.hpp, DllMain.cpp, Hooking\Hooks\Present.cpp). Vintage only builds with it in place. See CLAUDE.md." />
+  </Target>
 </Project>

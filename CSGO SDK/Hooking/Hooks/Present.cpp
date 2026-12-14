@@ -1,4 +1,5 @@
 #include "../Hooked.hpp"
+#include "../../Utils/InsecureGuard.hpp"
 #include <intrin.h>
 #include "../../Utils/InputSys.hpp"
 #include "../../Features/Visuals/Hitmarker.hpp"
@@ -10,6 +11,14 @@
 HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSourceRect, const RECT* pDestRect, HWND hDestWindowOverride, const RGNDATA* pDirtyRegion) {
 	g_Vars.globals.szLastHookCalled = XorStr("27");
 	g_Vars.globals.m_pD3D9Device = pDevice;
+
+	// VINTAGE_INSECURE_GUARD, second check (see Utils/InsecureGuard.hpp and CLAUDE.md): if the game somehow
+	// runs Vintage without -insecure, close it rather than let it near a secured server
+	static const bool launchedInsecure = LaunchedInsecure();
+	if (!launchedInsecure) {
+		MessageBoxA(nullptr, "Vintage only runs on CS:GO started with -insecure. The game will close.", "Vintage", MB_ICONERROR);
+		ExitProcess(EXIT_FAILURE);
+	}
 
 	if (Render::DirectX::initialized) {
 		// gay idc

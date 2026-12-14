@@ -1,6 +1,7 @@
 #include "source.hpp"
 #include "Utils/InputSys.hpp"
 #include "Utils/defs.hpp"
+#include "Utils/InsecureGuard.hpp"
 
 #pragma disable(warning:4099)
 
@@ -64,8 +65,8 @@ struct DllArguments {
 };
 
 DWORD WINAPI Entry( DllArguments* pArgs ) {
-	// -insecure keeps VAC off and limits play to insecure (HvH) servers
-	if( !strstr( GetCommandLineA( ), "-insecure" ) ) {
+	// VINTAGE_INSECURE_GUARD (see Utils/InsecureGuard.hpp and CLAUDE.md): insecure, HvH servers only
+	if( !LaunchedInsecure( ) ) {
 		MessageBoxA( nullptr, "Launch CS:GO with -insecure.", "Vintage", MB_ICONERROR );
 		FreeLibraryAndExitThread( pArgs->hModule, EXIT_FAILURE );
 	}
