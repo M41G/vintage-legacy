@@ -90,17 +90,10 @@ using FnFireEvents = void( __thiscall* )( void* );
 FnFireEvents oFireEvents;
 void __fastcall hkFireEvents( void* ecx, void* edx ) {
 	g_Vars.globals.szLastHookCalled = XorStr( "42" );
-	auto local = C_CSPlayer::GetLocalPlayer( );
-	if( local && !local->IsDead( ) ) {
-		// get this from CL_FireEvents string "Failed to execute event for classId" in engine.dll
-		for( CEventInfo* it{ Interfaces::m_pClientState->m_pEvents( ) }; it != nullptr; it = it->m_next ) {
-			if( !it->m_class_id )
-				continue;
-
-			// set all delays to instant.
-			it->m_fire_delay = 0.f;
-		}
-	}
+	// The event-delay walk that was here read CClientState+0x4DEC and followed CEventInfo::m_next (+0x38).
+	// On 1.36.2.9 the queue lives at +0x4DE0 as blocks of 60-byte slots, and +0x38 is the engine's free-slot
+	// link, so the walk wrote into memory the engine owns and, over long sessions, ended in
+	// "CUtlLinkedList overflow! (exhausted index range)". Verified against engine.dll; do not reintroduce.
 
 	oFireEvents( ecx );
 }
