@@ -1,3 +1,4 @@
+#include "StrafeMath.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/Player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -206,7 +207,6 @@ namespace Interfaces
 		QAngle m_angRenderViewangles{ };
 		QAngle m_angPreviousAngles{ };
 		QAngle m_angMovementAngle{ };
-		float m_flOldYaw = 0.0f;
 		float m_flJumpFall = 0.0f;
 
 		int nBhops = 0;
@@ -221,8 +221,6 @@ namespace Interfaces
 		bool  m_bStoppedTick = false;
 		bool  m_bFakeducking = false;
 		bool  m_bStopOk = false;
-		bool  jumped_last_tick = false;
-		bool  should_fake_jump = false;
 
 		float m_flLowerBodyUpdateTime = 0.0f;
 
@@ -736,31 +734,10 @@ namespace Interfaces
 		if (m_movement_data->m_pLocal->m_MoveType() == MOVETYPE_LADDER || m_movement_data->m_pLocal->m_MoveType() == MOVETYPE_NOCLIP)
 			return;
 
-		if (g_Vars.rage.enabled) {
-			if (!(m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)) {
-				m_movement_data->m_pCmd->buttons &= ~IN_JUMP;
-			}
-			return;
-		}
-
-		if (!m_movement_data->jumped_last_tick && m_movement_data->should_fake_jump) {
-			m_movement_data->should_fake_jump = false;
-			m_movement_data->m_pCmd->buttons |= IN_JUMP;
-		}
-		else if (m_movement_data->m_pCmd->buttons & IN_JUMP) {
-			if (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND) {
-				m_movement_data->jumped_last_tick = true;
-				m_movement_data->should_fake_jump = true;
-			}
-			else {
-				m_movement_data->m_pCmd->buttons &= ~IN_JUMP;
-				m_movement_data->jumped_last_tick = false;
-			}
-		}
-		else {
-			m_movement_data->jumped_last_tick = false;
-			m_movement_data->should_fake_jump = false;
-		}
+		// the jump goes through on the command that starts on the ground, before friction runs, so holding
+		// jump and releasing it in the air lands every hop with no speed lost
+		if (!(m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND))
+			m_movement_data->m_pCmd->buttons &= ~IN_JUMP;
 	}
 
 	void C_Movement::AutoStrafe() {
@@ -773,14 +750,8 @@ namespace Interfaces
 		if (m_movement_data->m_pLocal->m_MoveType() != MOVETYPE_WALK)
 			return;
 
-		static auto side = 1.0f;
-		side = -side;
-
-		auto velocity = m_movement_data->m_pLocal->m_vecVelocity();
-		velocity.z = 0.0f;
-
-		auto speed = velocity.Length2D();
-		auto ideal_strafe = Math::Clamp(ToDegrees(atan(15.f / speed)), 0.0f, 90.0f);
+		const Vector velocity = m_movement_data->m_pLocal->m_vecVelocity();
+		const float speed = velocity.Length2D();
 
 		if (g_Vars.misc.autostrafer_wasd && (m_movement_data->m_pCmd->forwardmove != 0.0f || m_movement_data->m_pCmd->sidemove != 0.0f)) {
 			// took this idea from exon, thank u !!!!
@@ -847,37 +818,15 @@ namespace Interfaces
 			m_movement_data->m_pCmd->sidemove = 0.f;
 		}
 
-		// cancel out any forwardmove values.
-		m_movement_data->m_pCmd->forwardmove = 0.f;
-
-		auto yaw_delta = std::remainderf(m_movement_data->m_angMovementAngle.yaw - m_movement_data->m_flOldYaw, 360.0f);
-		auto abs_angle_delta = abs(yaw_delta);
-		m_movement_data->m_flOldYaw = m_movement_data->m_angMovementAngle.yaw;
-
-		if (abs_angle_delta <= ideal_strafe || abs_angle_delta >= 30.0f) {
-			auto velocity_direction = velocity.ToEulerAngles();
-			auto velocity_delta = std::remainderf(m_movement_data->m_angMovementAngle.yaw - velocity_direction.yaw, 360.0f);
-			if (velocity_delta <= ideal_strafe || speed <= 15.0f) {
-				if (-(ideal_strafe) <= velocity_delta || speed <= 15.0f) {
-					m_movement_data->m_angMovementAngle.yaw += side * ideal_strafe;
-					m_movement_data->m_pCmd->sidemove = 450 * side;
-				}
-				else {
-					m_movement_data->m_angMovementAngle.yaw = velocity_direction.yaw - ideal_strafe;
-					m_movement_data->m_pCmd->sidemove = 450;
-				}
-			}
-			else {
-				m_movement_data->m_angMovementAngle.yaw = velocity_direction.yaw + ideal_strafe;
-				m_movement_data->m_pCmd->sidemove = -450;
-			}
+		// the movement angle now points where the player wants to go; strafe there along the best air angle.
+		// Too slow to steer by strafing: push straight toward it instead
+		static bool flip = false;
+		if (speed > AIR_WISH_SPEED) {
+			const float velocityYaw = ToDegrees(std::atan2(velocity.y, velocity.x));
+			m_movement_data->m_angMovementAngle.yaw = StrafeWishYaw(velocityYaw, speed, m_movement_data->m_angMovementAngle.yaw, flip);
 		}
-		else if (yaw_delta > 0.0f) {
-			m_movement_data->m_pCmd->sidemove = -450;
-		}
-		else if (yaw_delta < 0.0f) {
-			m_movement_data->m_pCmd->sidemove = 450;
-		}
+		m_movement_data->m_pCmd->forwardmove = 450.f;
+		m_movement_data->m_pCmd->sidemove = 0.f;
 
 		m_movement_data->m_angMovementAngle.Normalize();
 	}
