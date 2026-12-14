@@ -888,6 +888,12 @@ namespace Interfaces
 		if (std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
 			return false;
 
+		// for a few ticks after landing the anim state pulls the eye down toward the head bone, and the
+		// server's copy of that pose differs from ours (logged: eye 51.0 and 47.7, bullet 1.25 deg off)
+		const float eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
+		if (std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > 1.f)
+			return false;
+
 		auto dist = (m_rage_data->m_pLocal->m_vecOrigin().Distance(point->target->player->m_vecOrigin()));
 		auto meters = dist * 0.0254f;
 		float flDistanceInFeet = round_to_multiple(meters * 3.281f, 5);
