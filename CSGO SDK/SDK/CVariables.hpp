@@ -828,6 +828,8 @@ public:
 	config_option(bool, distort_lby_update, false);
 
 	config_option(bool, freestand, false);
+	config_option(bool, annihilator, false);
+	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
 	config_option(bool, freestand_disable_fakewalk, false);

@@ -48,6 +48,12 @@ namespace Interfaces
 		bool   m_freestandValid = false;
 		int    m_freestandPrevious = -1;
 		int    m_freestandNextTick = 0;
+
+		// Annihilator: real and LBY placed in the gaps between our own resolver's guesses
+		int    m_annihilatorSide = 1;
+		float  m_annihilatorNextFlip = 0.f;
+		int    m_annihilatorHealth = 0;
+		float  AnnihilatorYaw(C_CSPlayer* local, float view, bool move);
 	};
 
 	namespace
@@ -219,6 +225,10 @@ namespace Interfaces
 	}
 
 
+	// Annihilator geometry, explained at AnnihilatorYaw
+	static constexpr float ANNIHILATOR_REAL_OFFSET = 50.f;
+	static constexpr float ANNIHILATOR_LBY_DELTA = 55.f;
+
 	void C_AntiAimbot::Main(bool* bSendPacket, bool* bFinalPacket, Encrypted_t<CUserCmd> cmd, bool ragebot) {
 		C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
 
@@ -310,6 +320,12 @@ namespace Interfaces
 		cmd->viewangles.x = GetAntiAimX(settings);
 		float flYaw = GetAntiAimY(settings, cmd);
 
+		// on its key only (held by default); manual anti-aim keys still win over it
+		const bool annihilate = g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1;
+		if (annihilate)
+			flYaw = AnnihilatorYaw(LocalPlayer, m_view, move);
+		const float annihilatorLby = flYaw + m_annihilatorSide * ANNIHILATOR_LBY_DELTA;
+
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		if (!*bSendPacket || !*bFinalPacket) {
 			cmd->viewangles.y = flYaw;
@@ -320,7 +336,12 @@ namespace Interfaces
 			// ranging from -90 to 90 to make shit even fuckier 
 			std::uniform_int_distribution random(-90, 90);
 
-			switch (settings->fake_yaw) {
+			// Annihilator's fake agrees with its broken LBY, so the angle a resolver sees backs the wrong side
+			switch (annihilate ? -1 : settings->fake_yaw) {
+			case -1:
+				cmd->viewangles.y = Math::AngleNormalize(annihilatorLby);
+				break;
+
 			case 1: // 180
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180);
 				break;
@@ -345,7 +366,11 @@ namespace Interfaces
 			&& Interfaces::m_pGlobalVars->curtime >= g_Vars.globals.m_flBodyPred
 			&& (LocalPlayer->m_fFlags() & FL_ONGROUND) && !move) {
 			// lby.
-			switch (settings->yaw) {
+			switch (annihilate ? -1 : settings->yaw) {
+			case -1: // annihilator: a 55 degree break lands the LBY between the LBY and LBY +-110 guesses
+				cmd->viewangles.y = annihilatorLby;
+				break;
+
 			case 1: // twist
 				cmd->viewangles.y += negative ? g_Vars.antiaim.break_lby : -g_Vars.antiaim.break_lby;
 				negative = !negative;
@@ -365,7 +390,8 @@ namespace Interfaces
 				break;
 			}
 		}
-		Distort(cmd);
+		if (!annihilate)
+			Distort(cmd);
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
 		if (*bSendPacket && *bFinalPacket)
@@ -401,6 +427,33 @@ namespace Interfaces
 		default:
 			break;
 		}
+	}
+
+	// Annihilator is built against Vintage's own resolver. Its standing guesses (backwards from the shooter,
+	// LBY, LBY +-110, LBY +180, last-move +-35, the flick) each hit within about 35 degrees, so the real sits
+	// 50 degrees off backwards and the LBY is broken by 55: at least 50 from every guess. Fake-walking and
+	// in the air the guesses hang off movement (behind, sides, forward), so the real goes to movement +-135.
+	// Taking damage, respawning and a 2.5-5 s timer flip the side, so learn-from-hits never settles.
+
+	float C_AntiAimbot::AnnihilatorYaw(C_CSPlayer* local, float view, bool move) {
+		const float now = Interfaces::m_pGlobalVars->curtime;
+		const int health = local->m_iHealth();
+		if (health < m_annihilatorHealth || health > m_annihilatorHealth + 50 || now >= m_annihilatorNextFlip) {
+			m_annihilatorSide = -m_annihilatorSide;
+			m_annihilatorNextFlip = now + RandomFloat(2.5f, 5.f);
+		}
+		m_annihilatorHealth = health;
+
+		const Vector velocity = local->m_vecVelocity();
+		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
+		if ((fakeWalking || !(local->m_fFlags() & FL_ONGROUND)) && velocity.Length2D() > 5.f)
+			return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_annihilatorSide * 135.f;
+
+		float yaw = view + 180.f + m_annihilatorSide * ANNIHILATOR_REAL_OFFSET;
+		// running: LBY follows the real every tick, so keep the real moving between ticks instead
+		if (move)
+			yaw += m_jitter_update ? 35.f : -35.f;
+		return yaw;
 	}
 
 	float C_AntiAimbot::GetAntiAimY(Encrypted_t<CVariables::ANTIAIM_STATE> settings, Encrypted_t<CUserCmd> cmd) {

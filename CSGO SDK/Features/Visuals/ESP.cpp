@@ -470,6 +470,10 @@ void CEsp::Keybinds() {
 		AddBind(XorStr("Double tap"), g_Vars.rage.double_tap_bind);
 	}
 
+	if (g_Vars.antiaim.annihilator) {
+		AddBind(XorStr("Annihilator"), g_Vars.antiaim.annihilator_bind);
+	}
+
 	float gaySize = this->m_KeyBinds.size.y;
 
 	static float alpha = 0.f;
