@@ -55,6 +55,7 @@ namespace Engine
 		QAngle m_angLastFlick;
 		float m_flNetworkedEyeYaw = 0.f; // what they sent, before the resolver replaces it
 		float m_flMoveYaw = 0.f;         // direction their origin moved since the last update (kept when they stand)
+		int m_iResolverStep = -1;        // which guess of the mode's rotation the resolver used
 
 		int m_fFlags;
 		int m_iChokeTicks;

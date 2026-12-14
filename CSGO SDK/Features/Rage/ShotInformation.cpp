@@ -387,11 +387,35 @@ namespace Engine
 							? std::string(XorStr(", wrong group; damage math says ~")) + std::to_string(expectedHere) + XorStr(" there")
 							: ""));
 
-					if (it->snapshot->Hitgroup != best_damage->hitgroup) {
-
+					// learn: a head hit, or a hit on the group we aimed at, says this guess matches where their body
+					// really is. That mode's rotation starts on this guess for this player from now on
+					const auto& shot = *it->snapshot;
+					const auto& rec = shot.resolve_record;
+					const int mode = shot.ResolverType;
+					int* misses = mode == EResolverModes::RESOLVE_BRUTEFORCE ? &lag_data->m_iMissedShotsBrute
+						: mode == EResolverModes::RESOLVE_AIR ? &lag_data->m_iMissedShotsAir
+						: mode == EResolverModes::RESOLVE_WALK ? &lag_data->m_iMissedShotsWalk
+						: mode == EResolverModes::RESOLVE_FAKEWALK ? &lag_data->m_iMissedShotsFakewalk : nullptr;
+					const bool confirms = group == 1 || group == shot.Hitgroup;
+					const int missesBefore = misses ? *misses : 0;
+					const bool learned = confirms && misses && rec.m_iResolverStep >= 0;
+					if (learned) {
+						lag_data->m_iLearnedStep[mode] = rec.m_iResolverStep;
+						*misses = 0;
 					}
-					else {
 
+					// what the hit tells us: where the winning guess sat relative to the angles we can see
+					if (g_Vars.misc.resolver_debug) {
+						auto rel = [](float a, float b) { return Math::AngleNormalize(a - b); };
+						char line[512];
+						snprintf(line, sizeof(line),
+							"   hit: %s step %d after %d miss(es) | guess = LBY %+.0f, sent yaw %+.0f, movement %+.0f | dealt %d of %d predicted (%s)%s",
+							ResolverModeName(mode), rec.m_iResolverStep, missesBefore,
+							rel(rec.m_flEyeYaw, rec.m_flLowerBodyYaw), rel(rec.m_flEyeYaw, rec.m_flNetworkedEyeYaw), rel(rec.m_flEyeYaw, rec.m_flMoveYaw),
+							best_damage->damage, expectedHere, group >= 0 && group < 8 ? HITGROUP_NAMES[group] : "gear",
+							learned ? " | remembered: this player starts on this guess" : (confirms ? "" : " | not learned (wrong group)"));
+						Interfaces::m_pCvar->ConsoleColorPrintf(Color(140, 230, 140), "%s\n", line);
+						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 					}
 				}
 

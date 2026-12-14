@@ -232,6 +232,8 @@ namespace Engine
 		record->m_flDuckAmount = anim_record->m_flDuckAmount;
 		record->m_flEyeYaw = anim_record->m_angEyeAngles.yaw;
 		record->m_flNetworkedEyeYaw = anim_record->m_flNetworkedEyeYaw;
+		record->m_flMoveYaw = anim_record->m_flMoveYaw;
+		record->m_iResolverStep = anim_record->m_iResolverStep;
 		record->m_flEyePitch = anim_record->m_angEyeAngles.pitch;
 		record->m_bIsShoting = anim_record->m_bIsShoting;
 		record->m_bIsValid = !anim_record->m_bIsInvalid;
@@ -251,6 +253,7 @@ namespace Engine
 	void Engine::C_EntityLagData::Clear() {
 		this->m_History.clear();
 		m_iUserID = -1;
+		std::fill(std::begin(m_iLearnedStep), std::end(m_iLearnedStep), 0); // a different player now
 		m_flLastScanTime = 0.0f;
 		m_flLastUpdateTime = 0.0f;
 	}

@@ -41,6 +41,7 @@ namespace Engine {
 	void CResolver::ResolveYaw(C_CSPlayer* player, C_AnimationRecord* record)
 	{
 		record->m_flNetworkedEyeYaw = record->m_angEyeAngles.y;
+		record->m_iResolverStep = -1; // set by the rotating modes below
 
 		float speed = record->m_vecAnimationVelocity.Length();
 
@@ -319,7 +320,9 @@ namespace Engine {
 				record->m_iResolverMode = EResolverModes::RESOLVE_BRUTEFORCE;
 				record->m_resolver_mode = XorStr("bruteforce");
 				record->m_resolver_mode2 = XorStr("BRUTE");
-				record->m_angEyeAngles.y = StandBruteYaw(pLagData->m_iMissedShotsBrute, angAway.y, record->m_flLowerBodyYawTarget,
+				const int step = pLagData->m_iLearnedStep[RESOLVE_BRUTEFORCE] + pLagData->m_iMissedShotsBrute;
+				record->m_iResolverStep = step;
+				record->m_angEyeAngles.y = StandBruteYaw(step, angAway.y, record->m_flLowerBodyYawTarget,
 					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby);
 			}
 		}
@@ -463,8 +466,9 @@ namespace Engine {
 		// LBY tracks a moving player's yaw, but logs show runners whose sent yaw sits far from it and
 		// still dodge the LBY shot. Alternate the two on misses so a miss teaches us which one holds
 		Encrypted_t<Engine::C_EntityLagData> walkData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int walkMisses = walkData.IsValid() ? walkData->m_iMissedShotsWalk : 0;
-		record->m_angEyeAngles.y = (walkMisses % 2 == 0) ? record->m_flLowerBodyYawTarget : record->m_flNetworkedEyeYaw;
+		const int walkStep = walkData.IsValid() ? walkData->m_iLearnedStep[RESOLVE_WALK] + walkData->m_iMissedShotsWalk : 0;
+		record->m_iResolverStep = walkStep % 2;
+		record->m_angEyeAngles.y = (walkStep % 2 == 0) ? record->m_flLowerBodyYawTarget : record->m_flNetworkedEyeYaw;
 		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 		Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
 
@@ -499,10 +503,11 @@ namespace Engine {
 		record->m_resolver_mode2 = XorStr("FAKEWALK");
 
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int misses = lagData.IsValid() ? lagData->m_iMissedShotsFakewalk : 0;
+		const int step = lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_FAKEWALK] + lagData->m_iMissedShotsFakewalk : 0;
+		record->m_iResolverStep = step % 4;
 
 		float yaw = record->m_flMoveYaw;
-		switch (misses % 4) {
+		switch (step % 4) {
 		case 0: yaw += 180.f; break;
 		case 1: yaw -= 90.f; break;
 		case 2: yaw += 90.f; break;
@@ -534,11 +539,12 @@ namespace Engine {
 		// supremacy's guesses from their movement direction first: behind it, then either side. LBY
 		// (frozen at takeoff) went 0 for 6 in logs, so it comes last
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int misses = lagData.IsValid() ? lagData->m_iMissedShotsAir : 0;
+		const int step = lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] + lagData->m_iMissedShotsAir : 0;
+		record->m_iResolverStep = step % 4;
 		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
 
 		float yaw = record->m_flLowerBodyYawTarget;
-		switch (misses % 4) {
+		switch (step % 4) {
 		case 0: yaw = moveYaw + 180.f; break;
 		case 1: yaw = moveYaw - 90.f; break;
 		case 2: yaw = moveYaw + 90.f; break;
