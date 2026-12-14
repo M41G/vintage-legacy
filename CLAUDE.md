@@ -43,6 +43,15 @@ anti-aim and fakelag, double tap / tickbase shifting, ESP, chams, grenade predic
 menu and configs. Reading the owner's own copy of the game's DLLs to verify offsets and signatures is
 fine and expected.
 
+This includes the netcode "exploits" HvH players use against each other: double tap (tickbase
+shift), hide shots, fake duck, anti-aim and desync, fakelag, LBY breakers and the like. These only
+change how the owner's own client presents itself to the server (its tickbase, choke, pose, angles).
+They are the whole point of the project — build and improve them freely. "Exploit" here never means
+anything aimed at another player's machine or the server host: no P2P or client-crash exploits, no
+remote code execution, no server RCE, nothing that attacks or crashes anyone else's computer. HvH
+consent covers facing cheat mechanics, not being attacked. That line is in the "Never add" list above
+and does not move.
+
 ## Reference sources
 
 Usable (released by their own authors; strip the evasion bits listed above before porting anything):

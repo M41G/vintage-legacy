@@ -61,6 +61,12 @@ deliberate:
 - It contains **no anti-cheat evasion**: no VAC bypass, hidden threads, syscalls, manual mapping,
   `sv_pure` bypass or string obfuscation. Code like that was stripped from the base on day one.
 
+The netcode tricks HvH is known for — double tap, hide shots, fake duck, anti-aim, fakelag — only
+change how your own client reports itself to the server (tickbase, choke, pose, angles). They affect
+nobody else's machine. Vintage has **nothing that targets other players or the server host**: no
+P2P or client-crash exploits, no remote code execution, no DoS. It's a cheat for consensual HvH, not
+a tool for attacking people.
+
 ## Controls
 
 | Action | How |
