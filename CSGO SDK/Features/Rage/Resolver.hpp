@@ -41,6 +41,9 @@ namespace Engine {
 		int m_iMissedShots = 0;
 		int m_iMissedShotsLBY = 0;
 
+		// LBY breaker detection (layer 3 balance adjust); cleared when they move again
+		bool m_bBreaksLby = false;
+		int m_iBalanceAdjusts = 0;
 	};
 
 	class CResolver {
@@ -57,6 +60,7 @@ namespace Engine {
 		void ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow = false);
 		void ResolveYaw(C_CSPlayer* player, C_AnimationRecord* record);
 		void PredictBodyUpdates(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev);
+		void DetectLbyBreaker(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev);
 	public:
 		// check if the players yaw is sideways.
 		bool IsLastMoveValid(C_AnimationRecord* record, float m_yaw) {

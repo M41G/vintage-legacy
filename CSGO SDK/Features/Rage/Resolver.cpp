@@ -286,14 +286,14 @@ namespace Engine {
 			&& (data.m_sMoveData.m_vecOrigin - record->m_vecOrigin).Length() <= 128.f
 			&& !record->m_bFakeFlicking && !record->m_bFakeWalking;
 
-		if (data.m_bCollectedValidMoveData && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
+		if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 1");
 			record->m_resolver_mode2 = XorStr("LAST MOVE 1");
 			record->m_angEyeAngles.y = data.m_sMoveData.m_flLowerBodyYawTarget;
 		}
-		else if (data.m_bCollectedValidMoveData && pLagData->m_iMissedShotsLastmove < 1 && delta > 1.1f && !ShouldUseFreestand(player, record)) // if in open.
+		else if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta > 1.1f && !ShouldUseFreestand(player, record)) // if in open.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 2");
@@ -315,9 +315,44 @@ namespace Engine {
 				record->m_resolver_mode = XorStr("bruteforce");
 				record->m_resolver_mode2 = XorStr("BRUTE");
 				record->m_angEyeAngles.y = StandBruteYaw(pLagData->m_iMissedShotsBrute, angAway.y, record->m_flLowerBodyYawTarget,
-					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget);
+					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby);
 			}
 		}
+	}
+
+	void CResolver::DetectLbyBreaker(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev)
+	{
+		// ACT_CSGO_IDLE_TURN_BALANCEADJUST, verified in the 1.36.2.9 client.dll activity registration
+		constexpr int ACT_BALANCE_ADJUST = 979;
+
+		auto& data = g_ResolverData[player->EntIndex()];
+
+		// moving refreshes LBY every tick, so whatever we learned while they stood no longer holds
+		const bool moving = record->m_vecAnimationVelocity.Length() > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking;
+		if (!(record->m_fFlags & FL_ONGROUND) || moving) {
+			data.m_bBreaksLby = false;
+			data.m_iBalanceAdjusts = 0;
+			return;
+		}
+
+		if (!prev)
+			return;
+
+		// the server plays balance adjust whenever the body turns more than ~35 degrees from LBY.
+		// A breaker does that on every LBY update; an ordinary player only when they swing their view
+		const auto& adjust = record->m_serverAnimOverlays[3];
+		const auto& before = prev->m_serverAnimOverlays[3];
+		const bool adjusting = adjust.m_flWeight > 0.f && player->GetSequenceActivity(adjust.m_nSequence) == ACT_BALANCE_ADJUST;
+		const bool started = adjusting && (before.m_flWeight <= 0.f || adjust.m_nSequence != before.m_nSequence || adjust.m_flCycle < before.m_flCycle);
+		if (started)
+			++data.m_iBalanceAdjusts;
+
+		// Jan 2018 idea: an LBY far from where they faced when they stopped is a flicked one
+		const bool farFromLastMove = data.m_bCollectedValidMoveData
+			&& std::abs(Math::AngleNormalize(record->m_flLowerBodyYawTarget - data.m_sMoveData.m_flLowerBodyYawTarget)) > 100.f;
+
+		if (adjusting && (farFromLastMove || data.m_iBalanceAdjusts >= 2))
+			data.m_bBreaksLby = true;
 	}
 
 	void CResolver::PredictBodyUpdates(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev) 
@@ -352,7 +387,7 @@ namespace Engine {
 
 		// an LBY breaker turns the head away on the flick tick, so its LBY is never the real head;
 		// after two flick misses stop trusting flicks until they move again (the walk resolver resets this)
-		if (pLagData->m_iMissedShotsLBY >= 2) {
+		if (pLagData->m_iMissedShotsLBY >= 2 || Engine::g_ResolverData[player->EntIndex()].m_bBreaksLby) {
 			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 			return;
 		}

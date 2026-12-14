@@ -48,6 +48,15 @@ LBY era), so 2019+ ideas need checking against it before we rely on them.
     wrong resolver mode.
   - Study the animstate's `SetupVelocity` (LBY and layer 3), `SetupMovement` and `SetupAliveLoop`.
 
+## Other 2018 projects
+
+- **stickrpghook** (UC cs-go-releases 399376, Jun 2020): author-released 2018 HvH source with basic LBY
+  backtracking; the author says the interfaces and hooks were pasted, and users reported crashes. Source
+  sits behind a UC login (download 29959). Low value next to supremacy-reborn and csgo-legacy.
+- **FamilyHook**: no source anywhere public. Nothing on GitLab (API search for familyhook, family-hook,
+  "family hook"), nothing on UnknownCheats. It ships as a prebuilt download through its Discord and Hack
+  vs Hack forum threads; its Discord also runs hvhlegacy.info, a live list of 2018 HvH servers.
+
 ## Thread index
 
 | ID | Title | Date |
