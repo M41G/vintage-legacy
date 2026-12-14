@@ -357,6 +357,35 @@ void __fastcall hkAddRenderable( void* ecx, void* edx, IClientRenderable* pRende
 	oAddRenderable( ecx, pRenderable, bRenderWithViewModels, type, nModelType, nSplitscreenEnabled );
 }
 
+// Engine errors (e.g. "CUtlLinkedList overflow") close the game with no crash record. Log who raised
+// one, as module+offset return addresses, to log.error in the game folder before the engine exits.
+using ErrorFn = void( __cdecl* ) ( const char* format, ... );
+ErrorFn oError;
+void __cdecl hkError( const char* format, ... ) {
+	char message[ 1024 ];
+	va_list args;
+	va_start( args, format );
+	vsnprintf( message, sizeof( message ), format, args );
+	va_end( args );
+
+	if( FILE* log = fopen( "log.error", "a" ) ) {
+		fprintf( log, "Engine error: %s\n", message );
+		void* frames[ 32 ];
+		const USHORT count = RtlCaptureStackBackTrace( 1, 32, frames, nullptr );
+		for( USHORT i = 0; i < count; ++i ) {
+			HMODULE module = nullptr;
+			char name[ MAX_PATH ] = "?";
+			if( GetModuleHandleExA( GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, ( LPCSTR )frames[ i ], &module ) )
+				GetModuleFileNameA( module, name, MAX_PATH );
+			const char* file = strrchr( name, '\\' );
+			fprintf( log, "  %s+0x%X\n", file ? file + 1 : name, unsigned( uintptr_t( frames[ i ] ) - uintptr_t( module ) ) );
+		}
+		fclose( log );
+	}
+
+	oError( "%s", message );
+}
+
 using PhysicsSimulateFn = void( __thiscall* ) ( void* ecx );
 PhysicsSimulateFn oPhysicsSimulate;
 void __fastcall hkPhysicsSimulate( void* ecx, void* edx ) {
@@ -872,6 +901,8 @@ namespace Interfaces
 		oInterpolateServerEntities = Hooked::HooksManager.CreateHook<decltype( oInterpolateServerEntities ) >( &Hooked::InterpolateServerEntities, ( void* )interpolate );
 		oProcessInterpolatedList = Hooked::HooksManager.CreateHook<decltype( oProcessInterpolatedList ) >( &hkProcessInterpolatedList, ( void* )process_interpolated_list );
 		oReportHit = Hooked::HooksManager.CreateHook<decltype( oReportHit ) >( &ReportHit, ( void* )reporthit );
+
+		oError = Hooked::HooksManager.CreateHook<decltype( oError ) >( &hkError, ( void* )GetProcAddress( GetModuleHandleA( XorStr( "tier0.dll" ) ), XorStr( "Error" ) ) );
 
 		auto physics_simulate_adr = rel32_resolve( Memory::Scan( XorStr( "client.dll" ), XorStr( "E8 ? ? ? ? 80 BE ? ? ? ? ? 0F 84 ? ? ? ? 8B 06" ) ) );
 		oPhysicsSimulate = Hooked::HooksManager.CreateHook<decltype( oPhysicsSimulate ) >( &hkPhysicsSimulate, ( void* )physics_simulate_adr );
