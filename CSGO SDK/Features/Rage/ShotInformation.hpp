@@ -6,6 +6,7 @@
 namespace Engine
 {
 	struct ShotSnapshot {
+		int id = 0;           // stable handle: weapon fires find their snapshot by this, never by a stored iterator
 		int playerIdx;
 		int outSequence;
 		bool correctEyePos;
@@ -58,7 +59,8 @@ namespace Engine
 	struct WeaponFire_t {
 		std::vector< Vector > impacts;
 		std::vector< PlayerHurt_t > damage;
-		std::deque< ShotSnapshot >::iterator snapshot;
+		int snapshotId = 0;
+		std::deque< ShotSnapshot >::iterator snapshot; // looked up from snapshotId each time; never kept across erases
 		bool didDraw = false;
 	};
 

@@ -155,17 +155,16 @@ namespace Engine
 					break;
 				}
 
-				auto snapshot = it->snapshot;
-
-				if (!(&it->snapshot) || !&(*it->snapshot)) {
-					it = this->m_Weaponfire.erase(it);
-					continue;
-				}
-
+				// snapshots get erased (expired, death, weapon switch) and deque erases invalidate iterators,
+				// so a stored iterator can point at freed memory; find the snapshot by id instead
+				const int wantedId = it->snapshotId;
+				auto snapshot = std::find_if(this->m_Shapshots.begin(), this->m_Shapshots.end(),
+					[wantedId](const ShotSnapshot& shot) { return shot.id == wantedId; });
 				if (snapshot == this->m_Shapshots.end()) {
 					it = this->m_Weaponfire.erase(it);
 					continue;
 				}
+				it->snapshot = snapshot;
 
 				auto player = snapshot->player;
 				if (!player) {
@@ -500,13 +499,13 @@ namespace Engine
 			if (Interfaces::m_pEngine->GetPlayerForUserID(gameEvent->GetInt(XorStr("userid"))) != local->EntIndex())
 				return;
 
-			int nElement = this->m_Weaponfire.size() / weapon_data->m_iBullets;
+			int nElement = int(this->m_Weaponfire.size()) / std::max(1, weapon_data->m_iBullets);
 
 			// will get iBullets weapon_fire events
-			if (nElement != this->m_Shapshots.size()) {
+			if (nElement >= 0 && nElement < (int)this->m_Shapshots.size()) {
 				snapshot = this->m_Shapshots.begin() + nElement;
 				auto& fire = this->m_Weaponfire.emplace_back();
-				fire.snapshot = snapshot;
+				fire.snapshotId = snapshot->id;
 			}
 			break;
 		}
@@ -545,6 +544,8 @@ namespace Engine
 
 	void C_ShotInformation::CreateSnapshot(C_CSPlayer* player, const Vector& shootPosition, const Vector& aimPoint, Engine::C_LagRecord* record, int resolverSide, int hitgroup, int hitbox, int nDamage, bool doubleTap) {
 		auto& snapshot = this->m_Shapshots.emplace_back();
+		static int nextSnapshotId = 0;
+		snapshot.id = ++nextSnapshotId;
 
 		snapshot.playerIdx = player->m_entIndex;
 		snapshot.player = player;

@@ -76,6 +76,9 @@
     <Link>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <GenerateDebugInformation>false</GenerateDebugInformation>
+      <!-- function addresses for reading crash offsets from Windows Error Reporting -->
+      <GenerateMapFile>true</GenerateMapFile>
+      <MapFileName>$(OutDir)Vintage.map</MapFileName>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
