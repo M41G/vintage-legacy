@@ -97,8 +97,6 @@ bool __fastcall Hooked::SendNetMsg(INetChannel* pNetChan, void* edx, INetMessage
 	if (pNetChan != Interfaces::m_pEngine->GetNetChannelInfo() || !g_Vars.globals.HackIsReady)
 		return oSendNetMsg(pNetChan, msg, bForceReliable, bVoice);
 
-	if (msg.GetType() == 14) // Return and don't send messsage if its FileCRCCheck
-		return false;
 	/*
 	if( msg.GetGroup( ) == 11 ) {
 		BypassChokeLimit( ( CCLCMsg_Move_t* )&msg, pNetChan );
@@ -146,11 +144,11 @@ void __fastcall Hooked::ProcessPacket(INetChannel* pNetChan, void* edx, void* pa
 	oProcessPacket(pNetChan, packet, header);
 
 	IncomingSequences.push_back(CIncomingSequence{ pNetChan->m_nInSequenceNr, pNetChan->m_nInReliableState });
-	for (auto it = IncomingSequences.begin(); it != IncomingSequences.end(); ++it) {
-		auto delta = abs(pNetChan->m_nInSequenceNr - it->InSequence);
-		if (delta > 128) {
+	for (auto it = IncomingSequences.begin(); it != IncomingSequences.end();) {
+		if (abs(pNetChan->m_nInSequenceNr - it->InSequence) > 128)
 			it = IncomingSequences.erase(it);
-		}
+		else
+			++it;
 	}
 
 	// get this from CL_FireEvents string "Failed to execute event for classId" in engine.dll
@@ -170,12 +168,4 @@ void __fastcall Hooked::ProcessPacket(INetChannel* pNetChan, void* edx, void* pa
 void __fastcall Hooked::Shutdown(INetChannel* pNetChan, void* EDX, const char* reason) {
 	g_Vars.globals.szLastHookCalled = XorStr("35");
 	return oShutdown(pNetChan, reason);
-}
-
-bool __fastcall Hooked::LooseFileAllowed(void* ecx, void* edx) {
-	return true;
-}
-
-void __fastcall Hooked::CheckFileCRCsWithServer(void* ecx, void* edx) {
-	return;
 }
