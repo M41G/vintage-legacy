@@ -26,6 +26,29 @@ namespace Interfaces
 		MATERIAL_SHINY,
 	};
 
+	// Turns a rendered skeleton about the player's origin by `degrees` of yaw: the same
+	// pose, facing another way. Draws the local player where the server's LBY has them.
+	void RotateBonesAboutZ(const matrix3x4_t* bones, matrix3x4_t* out, int count, const Vector& origin, float degrees) {
+		const float radians = degrees * 3.14159265f / 180.0f;
+		const float c = std::cos(radians), s = std::sin(radians);
+
+		for (int i = 0; i < count; ++i) {
+			const auto& in = bones[i].m;
+			auto& rotated = out[i].m;
+
+			for (int column = 0; column < 3; ++column) {
+				rotated[0][column] = c * in[0][column] - s * in[1][column];
+				rotated[1][column] = s * in[0][column] + c * in[1][column];
+				rotated[2][column] = in[2][column];
+			}
+
+			const float x = in[0][3] - origin.x, y = in[1][3] - origin.y;
+			rotated[0][3] = origin.x + c * x - s * y;
+			rotated[1][3] = origin.y + s * x + c * y;
+			rotated[2][3] = in[2][3];
+		}
+	}
+
 	struct C_HitMatrixEntry {
 		int ent_index;
 		ModelRenderInfo_t info;
@@ -524,6 +547,31 @@ namespace Interfaces
 				static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
 				bool invalid = g_GameRules && *(bool*)(*(uintptr_t*)g_GameRules + 0x20) || (entity->m_fFlags() & (1 << 6));
 
+				// ghost: this frame's pose turned to the fake (the sent yaw enemies see) or to the server's
+				// LBY, drawn first so the real model sits on top; skipped while the two line up
+				const bool ghostIsLby = g_Vars.esp.chams_ghost_mode == 1;
+				const float ghostTarget = ghostIsLby ? entity->m_flLowerBodyYawTarget() : g_Vars.globals.m_FakeAngles.y;
+				const float ghostYaw = Math::AngleNormalize(ghostTarget - entity->GetAbsAngles().y);
+				const bool ghostHasData = ghostIsLby || g_Vars.antiaim.enabled;
+				CStudioHdr* studioHdr = entity->m_pStudioHdr();
+				if (g_Vars.esp.chams_ghost && ghostHasData && !invalid && pBoneToWorld && studioHdr && std::abs(ghostYaw) >= 1.0f) {
+					constexpr int MAX_BONES = 128;
+					matrix3x4_t ghost[MAX_BONES];
+					const int boneCount = std::min(studioHdr->_m_pStudioHdr->numbones, MAX_BONES);
+					RotateBonesAboutZ(pBoneToWorld, ghost, boneCount, entity->GetAbsOrigin(), ghostYaw);
+
+					OverrideMaterial(false, g_Vars.esp.chams_desync_mat, g_Vars.esp.chams_desync_color);
+					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, ghost);
+
+					if (g_Vars.esp.chams_ghost_outline) {
+						OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_ghost_outline_color,
+							std::clamp<float>((100.0f - g_Vars.esp.chams_ghost_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_ghost_outline_wireframe);
+						Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, ghost);
+					}
+
+					InvalidateMaterial();
+				}
+
 				//set local player chams
 				if (g_Vars.esp.chams_local) {
 					OverrideMaterial(false, g_Vars.esp.chams_local_mat, g_Vars.esp.chams_local_color, 0.f, false,
@@ -647,7 +695,7 @@ namespace Interfaces
 					break;
 
 				std::pair< Engine::C_LagRecord*, Engine::C_LagRecord* > last;
-				if (Engine::LagCompensation::Get()->IsRecordOutOfBounds(*it, 0.2f, -1, false) && it + 1 != data->m_History.end() && !Engine::LagCompensation::Get()->IsRecordOutOfBounds(*(it + 1), 0.2f, -1, false))
+				if (Engine::LagCompensation::Get()->IsRecordInBounds(*it, 0.2f, -1, false) && it + 1 != data->m_History.end() && !Engine::LagCompensation::Get()->IsRecordInBounds(*(it + 1), 0.2f, -1, false))
 					last = std::make_pair(&*(it + 1), &*it);
 
 				if (!last.first || !last.second)

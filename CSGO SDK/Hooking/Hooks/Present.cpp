@@ -62,7 +62,11 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 			}
 
 			Hitmarkers::RenderHitmarkers();
+
+			static const float kMenuScales[] = { 1.f, 1.25f, 1.5f };
+			Render::DirectX::set_menu_scale(kMenuScales[std::clamp(g_Vars.misc.menu_scale, 0, 2)]);
 			Menu::Draw();
+			Render::DirectX::scale = 1.f;
 		}
 		Render::DirectX::end();
 

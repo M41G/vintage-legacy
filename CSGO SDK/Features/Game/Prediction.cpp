@@ -97,10 +97,17 @@ namespace Engine
 		*(bool*)(uintptr_t(Interfaces::m_pPrediction.Xor()) + 24) = predictionData->m_bFirstTimePrediction;
 		*(bool*)(uintptr_t(Interfaces::m_pPrediction.Xor()) + 8) = predictionData->m_bInPrediction;
 
-		predictionData->m_pWeapon->UpdateAccuracyPenalty();
+		{
+			// UpdateAccuracyPenalty moves the penalty a step each call and the game already makes
+			// that call once per tick; restore it so our read doesn't make the gun recover faster
+			float& penalty = *(float*)(uintptr_t(predictionData->m_pWeapon) + Engine::Displacement.DT_WeaponCSBase.m_fAccuracyPenalty);
+			const float penaltyBackup = penalty;
+			predictionData->m_pWeapon->UpdateAccuracyPenalty();
 
-		m_flSpread = predictionData->m_pWeapon->GetSpread();
-		m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			m_flSpread = predictionData->m_pWeapon->GetSpread();
+			m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			penalty = penaltyBackup;
+		}
 		m_flWeaponRange = predictionData->m_pWeaponInfo->m_flWeaponRange;
 	}
 
@@ -138,10 +145,17 @@ namespace Engine
 		*(bool*)(uintptr_t(Interfaces::m_pPrediction.Xor()) + 24) = predictionData->m_bFirstTimePrediction;
 		*(bool*)(uintptr_t(Interfaces::m_pPrediction.Xor()) + 8) = predictionData->m_bInPrediction;
 
-		predictionData->m_pWeapon->UpdateAccuracyPenalty();
+		{
+			// UpdateAccuracyPenalty moves the penalty a step each call and the game already makes
+			// that call once per tick; restore it so our read doesn't make the gun recover faster
+			float& penalty = *(float*)(uintptr_t(predictionData->m_pWeapon) + Engine::Displacement.DT_WeaponCSBase.m_fAccuracyPenalty);
+			const float penaltyBackup = penalty;
+			predictionData->m_pWeapon->UpdateAccuracyPenalty();
 
-		m_flSpread = predictionData->m_pWeapon->GetSpread();
-		m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			m_flSpread = predictionData->m_pWeapon->GetSpread();
+			m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			penalty = penaltyBackup;
+		}
 		m_flWeaponRange = predictionData->m_pWeaponInfo->m_flWeaponRange;
 	}
 

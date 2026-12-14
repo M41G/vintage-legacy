@@ -13,6 +13,7 @@ class font {
 private:
 	void Draw(std::string text, Vector2D pos, Color c, int flags) {
 		RECT rect;
+		pos *= scale;
 		SetRect(&rect, pos.x, pos.y, pos.x, pos.y);
 		p_font->DrawTextA(NULL, text.data(), -1, &rect, ((flags & font_centered) ? DT_CENTER : DT_LEFT) | DT_NOCLIP, D3DCOLOR_RGBA(c.r(), c.g(), c.b(), c.a()));
 	}
@@ -36,12 +37,13 @@ public:
 
 	IDirect3DDevice9* device;
 	LPD3DXFONT p_font;
+	float scale = 1.f;   // menu zoom the font is built for
 	void setup(IDirect3DDevice9* p_device) {
 		this->device = p_device;
 	}
 
 	void init() {
-		D3DXCreateFontA(device, height, 0, weight, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, anti_aliased ? CLEARTYPE_NATURAL_QUALITY : NONANTIALIASED_QUALITY, DEFAULT_PITCH, name.data(), &p_font);
+		D3DXCreateFontA(device, int(height * scale + 0.5f), 0, weight, 0, 0, ANSI_CHARSET, OUT_DEFAULT_PRECIS, anti_aliased ? CLEARTYPE_NATURAL_QUALITY : NONANTIALIASED_QUALITY, DEFAULT_PITCH, name.data(), &p_font);
 	}
 
 	void invalidate() {
@@ -65,6 +67,6 @@ public:
 	Vector2D measure_size(const std::string& text) {
 		RECT rect;
 		p_font->DrawTextA(0, text.c_str(), text.size(), &rect, DT_CALCRECT, 0);
-		return Vector2D(rect.right - rect.left, rect.bottom - rect.top);
+		return Vector2D((rect.right - rect.left) / scale, (rect.bottom - rect.top) / scale);
 	}
 };

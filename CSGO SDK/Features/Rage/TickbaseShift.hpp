@@ -51,3 +51,33 @@ public:
 };
 
 extern TickbaseSystem g_TickbaseController;
+
+// Double tap, stage 1. Recharge: send commands the server drops (tick_count INT_MAX), so its
+// tickbase falls one tick behind per command. Shift: on a shot, write that many extra commands
+// into one move message; the server runs them all in one tick and its tickbase jumps forward.
+struct DoubleTap_t {
+	// sv_maxusrcmdprocessticks defaults to 16: room for the real command and one spare
+	static constexpr int MAX_CHARGE = 14;
+	static constexpr int MAX_NEW_COMMANDS = 16;
+
+	int charged = 0;      // ticks the server owes us
+	bool weaponOk = false; // held gun can use the charge (for the indicator)
+	bool teleport = false; // slow gun: the charge moves us after the shot instead of a second shot
+
+	// the player's own movement this tick, before auto stop or anti-aim touch the command;
+	// teleport copies use it so the shift carries us where we were heading
+	float inputForward = 0.f;
+	float inputSide = 0.f;
+	QAngle inputAngles;
+	int shiftAmount = 0;  // set on the shot, consumed by the next move message
+
+	// stage 2: the shot the charge was spent behind, so prediction can follow the server's jump
+	int shotCommand = 0;
+	int shotTickbase = 0;
+
+	// debug check: the tickbase the server should network once it has processed the shift
+	bool checkPending = false;
+	int checkCommand = 0;
+	int checkTickbase = 0;
+};
+inline DoubleTap_t g_DoubleTap;

@@ -5,6 +5,9 @@
 #include "../../SDK/Classes/weapon.hpp"
 #include "../../Renderer/Render.hpp"
 #include "../Rage/Autowall.h"
+#include "../../SDK/Displacement.hpp"
+#include <cstring>
+#include <map>
 
 class CGrenadePrediction : public IGrenadePrediction {
 public:
@@ -13,6 +16,10 @@ public:
 private:
 	void Setup(C_BasePlayer* pl, Vector& vecSrc, Vector& vecThrow, const QAngle& angEyeAngles);
 	void Simulate(QAngle& Angles, C_BasePlayer* pLocal);
+	// flies a grenade of type wpn_index from vecSrc; fills vecPath / vecBounces; returns the detonation tick, -1 if none
+	int RunSimulation(Vector vecSrc, Vector vecThrow, int startTick);
+	void UpdateWarnings(C_CSPlayer* pLocal);
+	void PaintWarnings(C_CSPlayer* pLocal);
 	int Step(Vector& vecSrc, Vector& vecThrow, int tick, float interval);
 	bool CheckDetonate(const Vector& vecThrow, const CGameTrace& tr, int tick, float interval);
 	void TraceHull(Vector& src, Vector& end, CGameTrace& tr);
@@ -27,6 +34,23 @@ private:
 	std::vector<Vector> vecPath;
 	std::vector<std::pair<Vector, Color>> vecBounces;
 	std::vector< C_BaseEntity* > vecIgnoredEntities;
+
+	// grenades already in flight that can hurt the local player
+	struct Warning {
+		C_BaseEntity* entity = nullptr;
+		float firstSeen = 0.f;       // no spawn time is networked: the fuse is counted from first sight
+		Vector lastOrigin;           // last networked position and its time, for measuring velocity
+		float lastSimTime = 0.f;
+		Vector velocity;
+		int type = 0;                // WEAPON_HEGRENADE or WEAPON_MOLOTOV
+		std::vector<Vector> path;
+		float timeLeft = 0.f;
+		int damage = 0;              // HE only, to the local player, after armor
+		bool threat = false;         // can hurt us at all
+	};
+	std::map<int, Warning> warnings;  // threats to draw, by entity index
+	std::map<int, Warning> tracked;   // every damaging grenade in flight, threat or not
+	int lastWarningTick = -1;
 };
 
 class CPredTraceFilter : public ITraceFilter {
@@ -34,7 +58,7 @@ public:
 	CPredTraceFilter() = default;
 
 	bool ShouldHitEntity(IHandleEntity* pEntityHandle, int /*contentsMask*/) {
-		if (!pEntityHandle || entities.empty())
+		if (!pEntityHandle)
 			return false;
 
 		auto it = std::find(entities.begin(), entities.end(), pEntityHandle);
@@ -43,7 +67,7 @@ public:
 
 		ClientClass* pEntCC = ((IClientEntity*)pEntityHandle)->GetClientClass();
 		if (pEntCC && strcmp(ccIgnore, "")) {
-			if (pEntCC->m_pNetworkName == ccIgnore)
+			if (pEntCC->m_pNetworkName && !strcmp(pEntCC->m_pNetworkName, ccIgnore))
 				return false;
 		}
 
@@ -64,12 +88,21 @@ IGrenadePrediction* IGrenadePrediction::Get() {
 }
 
 void CGrenadePrediction::View() {
-	if (!g_Vars.esp.NadePred)
-		return;
-
 	C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
 
-	if (!pLocal || pLocal->IsDead())
+	if (!pLocal || pLocal->IsDead()) {
+		warnings.clear();
+		tracked.clear();
+		return;
+	}
+
+	// before the local throw: both share vecPath and wpn_index
+	if (g_Vars.esp.nade_warning)
+		UpdateWarnings(pLocal);
+	else
+		warnings.clear();
+
+	if (!g_Vars.esp.NadePred)
 		return;
 
 	auto pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();
@@ -117,12 +150,15 @@ inline float CSGO_Armor(float flDamage, int ArmorValue) {
 
 
 void CGrenadePrediction::Paint() {
-	if (!g_Vars.esp.NadePred)
-		return;
-
 	C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
 
 	if (!pLocal || pLocal->IsDead())
+		return;
+
+	if (g_Vars.esp.nade_warning)
+		PaintWarnings(pLocal);
+
+	if (!g_Vars.esp.NadePred)
 		return;
 
 	auto pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();
@@ -343,36 +379,209 @@ void CGrenadePrediction::Simulate(QAngle& Angles, C_BasePlayer* pLocal) {
 	Vector vecSrc, vecThrow;
 	Setup(pLocal, vecSrc, vecThrow, Angles);
 
+	vecIgnoredEntities.clear();
+	vecIgnoredEntities.push_back(pLocal);
+	RunSimulation(vecSrc, vecThrow, 0);
+}
+
+int CGrenadePrediction::RunSimulation(Vector vecSrc, Vector vecThrow, int startTick) {
 	float interval = Interfaces::m_pGlobalVars->interval_per_tick;
 
 	// Log positions 20 times per sec
 	int logstep = TIME_TO_TICKS(0.05f);
 
 	int logtimer = 0;
+	int detonateTick = -1;
 
-	vecIgnoredEntities.clear();
 	vecPath.clear();
 	vecBounces.clear();
 
-	vecIgnoredEntities.push_back(pLocal);
-
-	for (unsigned int i = 0; i < 2048; ++i) {
+	// the tick counter runs from the throw, so the fuse checks line up for grenades already in flight
+	for (int i = startTick; i < startTick + 2048; ++i) {
 		if (!logtimer)
 			vecPath.push_back(vecSrc);
 
 		int s = Step(vecSrc, vecThrow, i, interval);
-		if ((s & 1) || vecThrow == Vector(0, 0, 0))
+		if (s & 1) {
+			detonateTick = i;
+			break;
+		}
+
+		if (vecThrow == Vector(0, 0, 0))
 			break;
 
 		// Reset the log timer every logstep OR we bounced
 		if ((s & 2) || logtimer >= logstep) logtimer = 0;
 		else ++logtimer;
-
-		if (vecThrow == Vector())
-			break;
 	}
 
 	vecPath.push_back(vecSrc);
+	return detonateTick;
+}
+
+void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
+	// once per tick is enough; the projectiles only move on network updates anyway
+	if (Interfaces::m_pGlobalVars->tickcount == lastWarningTick)
+		return;
+	lastWarningTick = Interfaces::m_pGlobalVars->tickcount;
+
+	const float curtime = Interfaces::m_pGlobalVars->curtime;
+	const bool friendlyFire = g_Vars.mp_friendlyfire && g_Vars.mp_friendlyfire->GetInt() != 0;
+	const int localWeapon = wpn_index;
+	std::map<int, Warning> current;
+
+	for (int i = 1; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); ++i) {
+		auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
+		if (!entity || entity->IsDormant() || !entity->GetClientClass())
+			continue;
+
+		int type = 0;
+		const int classId = entity->GetClientClass()->m_ClassID;
+		if (classId == ClassId_t::CMolotovProjectile) {
+			type = WEAPON_MOLOTOV;  // molotov and incendiary burn the same
+		}
+		else if (classId == ClassId_t::CBaseCSGrenadeProjectile) {
+			// flashbangs share this class but do no damage
+			const model_t* model = entity->GetModel();
+			studiohdr_t* hdr = model ? Interfaces::m_pModelInfo->GetStudiomodel(model) : nullptr;
+			if (!hdr || strstr(hdr->szName, "flash"))
+				continue;
+			type = WEAPON_HEGRENADE;
+		}
+		else {
+			continue;
+		}
+
+		// teammates' grenades only hurt with friendly fire; our own always can
+		auto thrower = (C_CSPlayer*)entity->m_hOwnerEntity().Get();
+		if (thrower && thrower != pLocal && thrower->IsTeammate(pLocal) && !friendlyFire)
+			continue;
+
+		Warning warning;
+		auto previous = tracked.find(i);
+		const bool known = previous != tracked.end() && previous->second.entity == entity;
+		warning.firstSeen = known ? previous->second.firstSeen : curtime;
+		warning.entity = entity;
+		warning.type = type;
+		warning.lastOrigin = entity->m_vecOrigin();
+		warning.lastSimTime = entity->m_flSimulationTime();
+		warning.velocity = known ? previous->second.velocity : Vector();
+
+		// shortcut: uses the interpolated origin, so the path starts ~lerp behind; switch to the network origin if paths look late
+		// velocity measured from the grenade's own networked moves; the netvar is only a fallback
+		// for the first sighting, and only if it reads like a velocity
+		const float dt = known ? warning.lastSimTime - previous->second.lastSimTime : 0.f;
+		if (known && dt > 0.f) {
+			warning.velocity = (warning.lastOrigin - previous->second.lastOrigin) * (1.f / dt);
+		}
+		else if (!known && Engine::Displacement.DT_BaseGrenade.m_vecVelocity) {
+			const Vector networked = *(Vector*)(uintptr_t(entity) + Engine::Displacement.DT_BaseGrenade.m_vecVelocity);
+			if (networked.Length() < 3000.f)
+				warning.velocity = networked;
+		}
+
+		// keep tracking it even while it is no threat, so the next update can measure velocity
+		tracked[i] = warning;
+		if (warning.velocity.IsZero() && !known)
+			continue;
+
+		const Vector velocity = warning.velocity;
+		const int elapsedTicks = TIME_TO_TICKS(curtime - warning.firstSeen);
+
+		wpn_index = type;
+		vecIgnoredEntities.clear();
+		vecIgnoredEntities.push_back(entity);
+		if (thrower)
+			vecIgnoredEntities.push_back(thrower);
+
+		const int detonateTick = RunSimulation(entity->m_vecOrigin(), velocity, elapsedTicks);
+		if (detonateTick < 0 || vecPath.empty())
+			continue;
+
+		warning.path = vecPath;
+		warning.timeLeft = TICKS_TO_TIME(detonateTick - elapsedTicks);
+
+		const Vector landing = vecPath.back();
+		const Vector center = pLocal->WorldSpaceCenter();
+		if (type == WEAPON_HEGRENADE) {
+			// same fitted falloff as the throw prediction above, aimed at ourselves
+			if ((center - landing).Length() <= 475.f) {
+				CTraceFilter filter{ };
+				filter.pSkip = entity;
+				CGameTrace trace;
+				Interfaces::m_pEngineTrace->TraceRay(Ray_t(landing, center), MASK_SHOT, (ITraceFilter*)&filter, &trace);
+				if (trace.hit_entity == pLocal) {
+					const float d = ((center - landing).Length() - 25.f) / 140.f;
+					warning.damage = std::max(int(ceilf(CSGO_Armor(105.f * exp(-d * d), pLocal->m_ArmorValue()))), 0);
+				}
+			}
+			warning.threat = warning.damage > 0;
+		}
+		else {
+			// fire spreads past the impact point; anything landing this close can reach us
+			warning.threat = (center - landing).Length2D() <= 250.f;
+		}
+
+		// every damaging grenade is drawn; threats to us stand out in colour
+		current[i] = std::move(warning);
+	}
+
+	for (auto it = tracked.begin(); it != tracked.end();) {
+		auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(it->first);
+		if (entity != it->second.entity || !entity || entity->IsDormant())
+			it = tracked.erase(it);
+		else
+			++it;
+	}
+
+	warnings = std::move(current);
+	wpn_index = localWeapon;
+}
+
+void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
+	const Vector2D screenSize = Render::GetScreenSize();
+	QAngle view;
+	Interfaces::m_pEngine->GetViewAngles(view);
+
+	for (const auto& [index, warning] : warnings) {
+		const bool lethal = warning.type == WEAPON_HEGRENADE && warning.damage >= pLocal->m_iHealth();
+		// white: can't reach us; orange: can; red: would kill us
+		const int red = 255, green = !warning.threat ? 255 : lethal ? 60 : 170, blue = !warning.threat ? 255 : lethal ? 60 : 40;
+		const Color pathColor(red, green, blue, 220);
+		const Vector landing = warning.path.back();
+
+		// path
+		Vector2D a, b;
+		for (size_t i = 1; i < warning.path.size(); ++i) {
+			if (WorldToScreen(warning.path[i - 1], a) && WorldToScreen(warning.path[i], b))
+				Render::Engine::Line(a, b, pathColor);
+		}
+
+		// landing area: HE damage reach, molotov fire
+		Render::Engine::WorldCircle(landing, warning.type == WEAPON_HEGRENADE ? 350.f : 131.f,
+			Color(red, green, blue, 140), Color(red, green, blue, 25));
+
+		char label[48];
+		if (warning.type == WEAPON_HEGRENADE && !warning.threat)
+			snprintf(label, sizeof(label), "HE %.1fs", warning.timeLeft);
+		else if (warning.type == WEAPON_HEGRENADE)
+			snprintf(label, sizeof(label), "HE %.1fs -%d%s", warning.timeLeft, warning.damage, lethal ? " LETHAL" : "");
+		else
+			snprintf(label, sizeof(label), "FIRE %.1fs", warning.timeLeft);
+
+		Vector2D screen;
+		const bool onScreen = WorldToScreen(landing, screen)
+			&& screen.x >= 0.f && screen.y >= 0.f && screen.x <= screenSize.x && screen.y <= screenSize.y;
+		if (!onScreen && !warning.threat)
+			continue;
+		if (!onScreen) {
+			// off screen: the label sits on a ring around the crosshair, pointing at the landing spot
+			const float yaw = DEG2RAD(Math::AngleNormalize(Math::CalcAngle(pLocal->GetEyePosition(), landing).y - view.y));
+			screen = Vector2D(screenSize.x * 0.5f - std::sin(yaw) * 160.f, screenSize.y * 0.5f - std::cos(yaw) * 160.f);
+		}
+
+		Render::Engine::segoe.string(screen.x, screen.y - 14.f, pathColor, std::string(label), Render::Engine::ALIGN_CENTER);
+	}
 }
 
 int CGrenadePrediction::Step(Vector& vecSrc, Vector& vecThrow, int tick, float interval) {

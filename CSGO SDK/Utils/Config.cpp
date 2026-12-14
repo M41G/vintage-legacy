@@ -23,7 +23,7 @@ std::vector<std::string> ConfigManager::GetConfigs( ) {
 	if( created_cfg ) {
 		namespace fs = std::experimental::filesystem;
 		fs::path full_path( fs::current_path( ) );
-		std::wstring str = full_path.wstring( ) + XorStr( L"\\autism" );
+		std::wstring str = full_path.wstring( ) + XorStr( L"\\vintage" );
 
 		CreateDirectoryW( str.c_str( ), nullptr );
 		str += XorStr( L"\\cfg" );
@@ -36,7 +36,7 @@ std::vector<std::string> ConfigManager::GetConfigs( ) {
 	std::vector<std::string> names;
 
 	WIN32_FIND_DATAA find_data;
-	HANDLE preset_file = FindFirstFileA( ( XorStr( "autism\\cfg\\*" ) + config_extension ).c_str( ), &find_data );
+	HANDLE preset_file = FindFirstFileA( ( XorStr( "vintage\\cfg\\*" ) + config_extension ).c_str( ), &find_data );
 
 	if( preset_file != INVALID_HANDLE_VALUE ) {
 		do {
@@ -58,7 +58,7 @@ std::vector<std::string> ConfigManager::GetConfigs( ) {
 }
 
 void ConfigManager::LoadConfig( std::string configname ) {
-	std::ifstream input_file = std::ifstream( ( XorStr( "autism\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
+	std::ifstream input_file = std::ifstream( ( XorStr( "vintage\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
 	if( !input_file.good( ) )
 		return;
 
@@ -100,7 +100,7 @@ void ConfigManager::LoadConfig( std::string configname ) {
 }
 
 void ConfigManager::SaveConfig( std::string configname ) {
-	std::ofstream o( ( XorStr( "autism\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
+	std::ofstream o( ( XorStr( "vintage\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
 	if( !o.is_open( ) )
 		return;
 
@@ -121,11 +121,11 @@ void ConfigManager::SaveConfig( std::string configname ) {
 }
 
 void ConfigManager::RemoveConfig( std::string configname ) {
-	std::remove( ( XorStr( "autism\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
+	std::remove( ( XorStr( "vintage\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
 }
 
 void ConfigManager::CreateConfig( std::string configname ) {
-	std::ofstream o( ( XorStr( "autism\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
+	std::ofstream o( ( XorStr( "vintage\\cfg\\" ) + configname + XorStr( ".json" ) ).c_str( ) );
 }
 
 void ConfigManager::ResetConfig( ) {
@@ -138,7 +138,7 @@ void ConfigManager::OpenConfigFolder( ) {
 	namespace fs = std::experimental::filesystem;
 	fs::path full_path( fs::current_path( ) );
 
-	std::wstring str = full_path.wstring( ) + XorStr( L"\\autism\\cfg" );
+	std::wstring str = full_path.wstring( ) + XorStr( L"\\vintage\\cfg" );
 
 	PIDLIST_ABSOLUTE pidl;
 	if( SUCCEEDED( SHParseDisplayName( str.c_str( ), 0, &pidl, 0, 0 ) ) ) {

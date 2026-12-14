@@ -440,7 +440,10 @@ namespace Interfaces
 
 		const float PitchPosBackup = *(float*)(uintptr_t(m_movement_data->m_pLocal) + Engine::Displacement.DT_BaseAnimating.m_flPoseParameter + 48);
 
-		*(float*)(uintptr_t(m_movement_data->m_pLocal) + Engine::Displacement.DT_BaseAnimating.m_flPoseParameter + 48) = 0.5f;
+		// landing, ducking or in air the game clamps the eye to the head bone; the server fires this
+		// command from bones posed with the previous command's pitch (anti-aim pitch, not 0)
+		*(float*)(uintptr_t(m_movement_data->m_pLocal) + Engine::Displacement.DT_BaseAnimating.m_flPoseParameter + 48) =
+			std::clamp((Math::AngleNormalize(g_Vars.globals.m_flLastCmdPitch) + 90.f) / 180.f, 0.f, 1.f);
 
 		g_BoneSetup.BuildBones(m_movement_data->m_pLocal, BONE_USED_BY_ANYTHING, BoneSetupFlags::None);
 
@@ -890,24 +893,25 @@ namespace Interfaces
 			return;
 		}
 
-		*m_movement_data->m_pSendPacket = Interfaces::m_pClientState->m_nChokedCommands() > g_Vars.misc.slow_walk_speed;
-		if (Interfaces::m_pClientState->m_nChokedCommands() > 16)
-			*m_movement_data->m_pSendPacket = true;
+		// the server runs at most 16 commands per packet (sv_maxusrcmdprocessticks); 14 choked + 1 keeps a spare.
+		// More and it drops the rest and snaps us back.
+		const int chokeLimit = std::min(g_Vars.misc.slow_walk_speed, 14);
+		*m_movement_data->m_pSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= chokeLimit;
 
 		g_Vars.globals.Fakewalking = true;
 
 		m_movement_data->m_pCmd->buttons &= ~IN_SPEED;
 
 		// compensate for lost speed
-		int nTicksToStop = g_Vars.misc.slow_walk_speed * 25 / 100; // 25% of the choke limit
+		int nTicksToStop = chokeLimit * 25 / 100; // 25% of the choke limit
 
 		// stop when necessary
-		if (Interfaces::m_pClientState->m_nChokedCommands() > (g_Vars.misc.slow_walk_speed - nTicksToStop) || !Interfaces::m_pClientState->m_nChokedCommands() || *m_movement_data->m_pSendPacket) {
+		if (Interfaces::m_pClientState->m_nChokedCommands() > (chokeLimit - nTicksToStop) || !Interfaces::m_pClientState->m_nChokedCommands() || *m_movement_data->m_pSendPacket) {
 			InstantStop();
 		}
 
 		// fix event delay
-		g_Vars.globals.FakeWalkWillChoke = g_Vars.misc.slow_walk_speed - Interfaces::m_pClientState->m_nChokedCommands();
+		g_Vars.globals.FakeWalkWillChoke = chokeLimit - Interfaces::m_pClientState->m_nChokedCommands();
 
 		if (!g_Vars.globals.Fakewalking) {
 			g_Vars.globals.FakeWalkWillChoke = 0;

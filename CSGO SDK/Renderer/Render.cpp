@@ -21,6 +21,19 @@ IDirect3DVertexBuffer9* Render::DirectX::vert_buf;
 
 bool Render::DirectX::initialized;
 std::vector<font*> Render::DirectX::font_arr;
+float Render::DirectX::scale = 1.f;
+
+void Render::DirectX::set_menu_scale(float menuScale) {
+	// fonts are rebuilt at the new size only when the zoom changes
+	if (initialized && Fonts::menu.scale != menuScale) {
+		for (auto font : font_arr) {
+			font->invalidate();
+			font->scale = menuScale;
+			font->init();
+		}
+	}
+	scale = menuScale;
+}
 
 void Render::DirectX::set_render_states() {
 	device->SetVertexShader(nullptr);
@@ -98,17 +111,26 @@ void Render::DirectX::restore(IDirect3DDevice9* dev) {
 	Textures::background->setup(device, background_texture, sizeof(background_texture), 2000, 2000);
 }
 
+// viewports and scissors travel in menu units: scaled on the way in, unscaled on the way out
+static void ScaleViewport(D3DVIEWPORT9& vp, float by) {
+	vp.X = DWORD(vp.X * by); vp.Y = DWORD(vp.Y * by);
+	vp.Width = DWORD(vp.Width * by); vp.Height = DWORD(vp.Height * by);
+}
+
 void Render::DirectX::set_viewport(D3DVIEWPORT9 vp) {
+	ScaleViewport(vp, scale);
 	device->SetViewport(&vp);
 }
 
 D3DVIEWPORT9 Render::DirectX::get_viewport() {
 	D3DVIEWPORT9 vp;
 	device->GetViewport(&vp);
+	ScaleViewport(vp, 1.f / scale);
 	return vp;
 }
 
 void Render::DirectX::set_scissor_rect(D3DVIEWPORT9 vp) {
+	ScaleViewport(vp, scale);
 	RECT rec;
 	rec.left = static_cast<LONG>(vp.X);
 	rec.top = static_cast<LONG>(vp.Y);
@@ -124,6 +146,7 @@ D3DVIEWPORT9 Render::DirectX::get_scissor_rect() {
 	device->GetScissorRect(&rec);
 
 	D3DVIEWPORT9 vp = { rec.left, rec.top, rec.right, rec.bottom, 0.f, 1.0f };
+	ScaleViewport(vp, 1.f / scale);
 	return vp;
 }
 
@@ -144,6 +167,7 @@ struct vertice {
 };
 
 void Render::DirectX::rect(Vector2D pos, Vector2D size, Color c) {
+	pos *= scale; size *= scale;
 	vertice verts[5] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c.ToARGB() },
@@ -157,6 +181,7 @@ void Render::DirectX::rect(Vector2D pos, Vector2D size, Color c) {
 }
 
 void Render::DirectX::rect_fill(Vector2D pos, Vector2D size, Color c) {
+	pos *= scale; size *= scale;
 	vertice verts[4] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c.ToARGB() },
@@ -169,6 +194,7 @@ void Render::DirectX::rect_fill(Vector2D pos, Vector2D size, Color c) {
 }
 
 void Render::DirectX::triangle(Vector2D pos1, Vector2D pos2, Vector2D pos3, Color c) {
+	pos1 *= scale; pos2 *= scale; pos3 *= scale;
 	vertice verts[4] = {
 		{ int(pos1.x), int(pos1.y), 0.01f, 0.01f, c.ToARGB() },
 		{ int(pos2.x), int(pos2.y), 0.01f, 0.01f, c.ToARGB() },
@@ -185,6 +211,7 @@ void Render::DirectX::triangle(Vector2D pos1, Vector2D pos2, Vector2D pos3, Colo
 }
 
 void Render::DirectX::triangle_filled(Vector2D pos1, Vector2D pos2, Vector2D pos3, Color c) {
+	pos1 *= scale; pos2 *= scale; pos3 *= scale;
 	vertice verts[3] = {
 		{ int(pos1.x), int(pos1.y), 0.01f, 0.01f, c.ToARGB() },
 		{ int(pos2.x), int(pos2.y), 0.01f, 0.01f, c.ToARGB() },
@@ -200,6 +227,7 @@ void Render::DirectX::triangle_filled(Vector2D pos1, Vector2D pos2, Vector2D pos
 }
 
 void Render::DirectX::polygon_gradient(Vector2D pos1, Vector2D pos2, Vector2D pos3, Vector2D pos4, Color c_a, Color c_b) {
+	pos1 *= scale; pos2 *= scale; pos3 *= scale; pos4 *= scale;
 	vertice verts[4] = {
 		{ int(pos1.x), int(pos1.y), 0.01f, 0.01f, c_a.ToARGB() },
 		{ int(pos2.x), int(pos2.y), 0.01f, 0.01f, c_a.ToARGB() },
@@ -212,6 +240,7 @@ void Render::DirectX::polygon_gradient(Vector2D pos1, Vector2D pos2, Vector2D po
 }
 
 void Render::DirectX::gradient_v(Vector2D pos, Vector2D size, Color c_a, Color c_b) {
+	pos *= scale; size *= scale;
 	vertice verts[4] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c_a.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c_a.ToARGB() },
@@ -224,6 +253,7 @@ void Render::DirectX::gradient_v(Vector2D pos, Vector2D size, Color c_a, Color c
 }
 
 void Render::DirectX::gradient_multi_color(Vector2D pos, Vector2D size, Color c_a, Color c_b, Color c_c, Color c_d) {
+	pos *= scale; size *= scale;
 	vertice verts[5] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c_a.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c_b.ToARGB() },
@@ -237,6 +267,7 @@ void Render::DirectX::gradient_multi_color(Vector2D pos, Vector2D size, Color c_
 }
 
 void Render::DirectX::gradient_multi_color_filled(Vector2D pos, Vector2D size, Color c_a, Color c_b, Color c_c, Color c_d) {
+	pos *= scale; size *= scale;
 	vertice verts[4] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c_a.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c_b.ToARGB() },
@@ -249,6 +280,7 @@ void Render::DirectX::gradient_multi_color_filled(Vector2D pos, Vector2D size, C
 }
 
 void Render::DirectX::gradient_h(Vector2D pos, Vector2D size, Color c_a, Color c_b) {
+	pos *= scale; size *= scale;
 	vertice verts[4] = {
 		{ int(pos.x), int(pos.y), 0.01f, 0.01f, c_a.ToARGB() },
 		{ int(pos.x + size.x), int(pos.y), 0.01f, 0.01f, c_b.ToARGB() },
@@ -261,6 +293,7 @@ void Render::DirectX::gradient_h(Vector2D pos, Vector2D size, Color c_a, Color c
 }
 
 void Render::DirectX::line(Vector2D a, Vector2D b, Color c) {
+	a *= scale; b *= scale;
 	vertice verts[2] = {
 		{ (int)a.x, (int)a.y, 0.01f, 0.01f, c.ToARGB() },
 		{ (int)b.x, (int)b.y, 0.01f, 0.01f, c.ToARGB() }
@@ -271,6 +304,7 @@ void Render::DirectX::line(Vector2D a, Vector2D b, Color c) {
 }
 
 void Render::DirectX::arc(Vector2D center, float radius, float multiplier, Color c, bool antialias) {
+	center *= scale; radius *= scale;
 	const auto d3d_col = c.ToARGB();
 	const float pi = D3DX_PI * multiplier;
 	const auto step_angle = pi / 180;
@@ -304,6 +338,7 @@ void Render::DirectX::arc(Vector2D center, float radius, float multiplier, Color
 }
 
 void Render::DirectX::circle_filled(Vector2D center, float radius, int rotate, int type, bool smoothing, int resolution, Color c) {
+	center *= scale; radius *= scale;
 	device->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, TRUE);
 	device->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, TRUE);
 
@@ -363,6 +398,7 @@ void Render::DirectX::circle_filled(Vector2D center, float radius, int rotate, i
 }
 
 void Render::DirectX::circle_gradient(Vector2D center, float radius, int rotate, int type, int resolution, Color color, Color color2) {
+	center *= scale; radius *= scale;
 	LPDIRECT3DVERTEXBUFFER9 g_pVB2;
 
 	std::vector<vertice> circle(resolution + 2);

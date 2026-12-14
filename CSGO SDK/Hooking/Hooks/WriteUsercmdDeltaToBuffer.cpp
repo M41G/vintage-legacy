@@ -1,6 +1,7 @@
 #include "../Hooked.hpp"
 #include "../../SDK/Displacement.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
+#include "../../Features/Miscellaneous/Movement.hpp"
 
 void WriteUsercmdD(bf_write* buf, CUserCmd* incmd, CUserCmd* outcmd) {
 	__asm
@@ -13,54 +14,81 @@ void WriteUsercmdD(bf_write* buf, CUserCmd* incmd, CUserCmd* outcmd) {
 	}
 }
 
-#define nigger 0
+// IBaseClientDLL slot 23 (verified in the 1.36.2.9 client.dll: it forwards to CInput::WriteUsercmdDeltaToBuffer).
+// The engine calls it once per command in a move message; the first call has from == -1.
 bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlot, void* buffer, int o_from, int o_to, bool isnewcommand) {
+	static bool messageWritten = false;
 
-	if (g_TickbaseController.iCommandsToShift <= 0)
-		return oWriteUsercmdDeltaToBuffer;
+	if (o_from == -1)
+		messageWritten = false;
 
-	if (o_from != -1)
+	// this message was written in full on its first call
+	if (messageWritten)
 		return true;
 
-	o_from = -1;
+	if (o_from != -1 || g_DoubleTap.shiftAmount <= 0)
+		return oWriteUsercmdDeltaToBuffer(ECX, nSlot, buffer, o_from, o_to, isnewcommand);
 
-	int m_nTickbase = g_TickbaseController.iCommandsToShift;
-	g_TickbaseController.iCommandsToShift = 0;
+	// CCLCMsg_Move: the bit buffer sits 0x3C into the message, after the two command counts
+	int* backupCommands = (int*)((uintptr_t)buffer - 0x30);
+	int* newCommands = (int*)((uintptr_t)buffer - 0x2C);
 
-	int* m_pnNewCmds = (int*)((uintptr_t)buffer - 0x2C);
-	int* m_pnBackupCmds = (int*)((uintptr_t)buffer - 0x30);
+	const int realCommands = *newCommands;
+	const int shift = std::clamp(g_DoubleTap.shiftAmount, 0, DoubleTap_t::MAX_NEW_COMMANDS - realCommands);
+	g_DoubleTap.shiftAmount = 0;
 
-	*m_pnBackupCmds = 0;
+	*backupCommands = 0;
+	*newCommands = realCommands + shift;
 
-	int m_nNewCmds = *m_pnNewCmds;
-	int m_nNextCmd = Interfaces::m_pClientState->m_nChokedCommands() + Interfaces::m_pClientState->m_nLastOutgoingCommand() + 1;
-	int m_nTotalNewCmds = std::min(m_nNewCmds + abs(m_nTickbase), 16);
+	const int newestCommand = Interfaces::m_pClientState->m_nLastOutgoingCommand() + Interfaces::m_pClientState->m_nChokedCommands() + 1;
 
-	*m_pnNewCmds = m_nTotalNewCmds;
-
-	for (o_to = m_nNextCmd - m_nNewCmds + 1; o_to <= m_nNextCmd; o_to++) {
-		if (!oWriteUsercmdDeltaToBuffer)
+	// the real commands, as the engine would have written them
+	int from = -1;
+	for (int to = newestCommand - realCommands + 1; to <= newestCommand; ++to) {
+		if (!oWriteUsercmdDeltaToBuffer(ECX, nSlot, buffer, from, to, true))
 			return false;
-
-		o_from = o_to;
+		from = to;
 	}
+	messageWritten = true;
 
-	CUserCmd* m_pCmd = Interfaces::m_pInput->GetUserCmd(nSlot, o_from);
-	if (!m_pCmd)
+	CUserCmd* newest = Interfaces::m_pInput->GetUserCmd(nSlot, newestCommand);
+	if (!newest || shift <= 0)
 		return true;
 
-	CUserCmd m_ToCmd = *m_pCmd, m_FromCmd = *m_pCmd;
-	m_ToCmd.command_number++;
-	m_ToCmd.tick_count += 3 * (int)std::round(1.f / Interfaces::m_pGlobalVars->interval_per_tick);
+	// the server runs the extra commands too, so its tickbase lands `shift` ticks past what we
+	// predicted; pin the next command's tickbase to that so CanShoot sees the jump right away
+	const int nextTickbase = g_DoubleTap.shotTickbase + (newestCommand - g_DoubleTap.shotCommand) + 1 + shift;
+	g_TickbaseController.g_iTickbaseShifts.emplace_back(newestCommand + 1, nextTickbase);
 
-	for (int i = m_nNewCmds; i <= m_nTotalNewCmds; i++) {
-		WriteUsercmdD((bf_write*)buffer, &m_ToCmd, &m_FromCmd);
-		m_FromCmd = m_ToCmd;
+	g_DoubleTap.checkPending = true;
+	g_DoubleTap.checkCommand = newestCommand + 1;
+	g_DoubleTap.checkTickbase = nextTickbase;
 
-		m_ToCmd.command_number++;
-		m_ToCmd.tick_count++;
+	// the extra commands: the newest one again, minus anything that acts
+	CUserCmd fromCmd = *newest;
+	CUserCmd toCmd = *newest;
+	toCmd.buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_USE | IN_JUMP | IN_RELOAD);
+
+	// The server's DetermineSimulationTicks counts every command in the message (numcmds) and
+	// shifts the timebase by that much, but RunCommand skips any command whose tick_count is past
+	// tickcount + sv_max_usercmd_future_ticks. So a doubletap only needs the fakes COUNTED, not run:
+	// push their tick_count far ahead and the tickbase jumps without replaying our movement.
+	// Teleport is the exception: it WANTS the fakes to run, carrying our own movement forward.
+	const int futureSkip = g_Vars.sv_max_usercmd_future_ticks->GetInt() + 2;
+
+	if (g_DoubleTap.teleport) {
+		toCmd.forwardmove = g_DoubleTap.inputForward;
+		toCmd.sidemove = g_DoubleTap.inputSide;
+		RotateMovement(&toCmd, g_DoubleTap.inputAngles, toCmd.viewangles);
 	}
 
-	// g_tickbase.m_shift_data.m_current_shift = m_nTickbase;
+	for (int i = 0; i < shift; ++i) {
+		++toCmd.command_number;
+		// teleport: next real tick (runs). doubletap: far future (counted, skipped, no movement)
+		toCmd.tick_count = g_DoubleTap.teleport ? toCmd.tick_count + 1 : newest->tick_count + futureSkip + i;
+		WriteUsercmdD((bf_write*)buffer, &toCmd, &fromCmd);
+		fromCmd = toCmd;
+	}
+
 	return true;
 }

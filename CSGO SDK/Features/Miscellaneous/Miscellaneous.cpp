@@ -186,7 +186,7 @@ namespace Interfaces
 		std::string szClanTag;
 
 		if (*(bool*)(*(uintptr_t*)g_GameRules + 0x20)) { // freeze period.
-			szClanTag = (XorStr("AutismWare"));
+			szClanTag = (XorStr("Vintage"));
 			fnClantagChanged(szClanTag.data(), szClanTag.data());
 			return;
 		}
@@ -199,18 +199,18 @@ namespace Interfaces
 			switch (iCurFrame % 14) {
 			case 0: {  szClanTag = (XorStr("")); break; }
 			case 1: {  szClanTag = (XorStr("")); break; }
-			case 2: {  szClanTag = (XorStr("Au")); break; }
-			case 3: {  szClanTag = (XorStr("Au")); break; }
-			case 4: {  szClanTag = (XorStr("Aut")); break; }
-			case 5: {  szClanTag = (XorStr("Aut")); break; }
-			case 6: {  szClanTag = (XorStr("Auti")); break; }
-			case 7: {  szClanTag = (XorStr("Auti")); break; }
-			case 8: {  szClanTag = (XorStr("Autis")); break; }
-			case 9: {  szClanTag = (XorStr("Autis")); break; }
-			case 10: { szClanTag = (XorStr("Autism")); break; }
-			case 11: { szClanTag = (XorStr("Autism")); break; }
-			case 12: { szClanTag = (XorStr("Autism\n")); break; }
-			case 13: { szClanTag = (XorStr("Autism\n")); break; }
+			case 2: {  szClanTag = (XorStr("Vin")); break; }
+			case 3: {  szClanTag = (XorStr("Vin")); break; }
+			case 4: {  szClanTag = (XorStr("Vint")); break; }
+			case 5: {  szClanTag = (XorStr("Vint")); break; }
+			case 6: {  szClanTag = (XorStr("Vinta")); break; }
+			case 7: {  szClanTag = (XorStr("Vinta")); break; }
+			case 8: {  szClanTag = (XorStr("Vintag")); break; }
+			case 9: {  szClanTag = (XorStr("Vintag")); break; }
+			case 10: { szClanTag = (XorStr("Vintage")); break; }
+			case 11: { szClanTag = (XorStr("Vintage")); break; }
+			case 12: { szClanTag = (XorStr("Vintage\n")); break; }
+			case 13: { szClanTag = (XorStr("Vintage\n")); break; }
 			}
 
 			// set our clantag

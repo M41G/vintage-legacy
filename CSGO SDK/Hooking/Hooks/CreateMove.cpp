@@ -199,7 +199,7 @@ namespace Hooked
 		local->m_AnimOverlay().Element(12).m_flWeight = 0.f;
 
 		// land fall anim fix.
-		if (FL_ONGROUND) {
+		if (local->m_fFlags() & FL_ONGROUND) {
 			// they are on ground.
 			state->m_bOnGround = true;
 			// no they didnt land.
@@ -212,8 +212,10 @@ namespace Hooked
 		float flLandTime = 0.f;
 		float m_anim_time = Interfaces::m_pGlobalVars->curtime;
 
-		if (FL_ONGROUND) {
-			flLandTime = m_anim_time - float(local->m_AnimOverlay().Element(4).m_flPlaybackRate / local->m_AnimOverlay().Element(4).m_flCycle);
+		// time spent in the land layer = cycle / playback rate
+		const auto& landLayer = local->m_AnimOverlay().Element(4);
+		if (bOnGround && landLayer.m_flPlaybackRate > 0.f) {
+			flLandTime = m_anim_time - landLayer.m_flCycle / landLayer.m_flPlaybackRate;
 			bLandedOnServer = flLandTime >= m_anim_time;
 		}
 
@@ -289,15 +291,40 @@ namespace Hooked
 	}
 
 	std::deque< NetPos >   m_net_pos;
+
+	// double tap is on and the held weapon is a gun
+	bool DoubleTapActive(C_WeaponCSBaseGun* weapon) {
+		auto weaponData = weapon->GetCSWeaponData();
+		// fake-walk times its own choke cycle; recharge commands and shift copies would break it
+		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
+		// fast guns fire again within the 14-tick shift (real double tap); the rest teleport after
+		// the shot. By type, since the weapon-data cycle-time offset is unverified for this build
+		const int type = weaponData.IsValid() ? weaponData->m_iWeaponType : -1;
+		const short id = weapon->m_iItemDefinitionIndex();
+		const bool gun = type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN;
+		const bool fastGun = gun && type != WEAPONTYPE_SHOTGUN && type != WEAPONTYPE_SNIPER_RIFLE
+			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
+		g_DoubleTap.weaponOk = gun;
+		g_DoubleTap.teleport = gun && !fastGun;
+		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && gun;
+	}
+
 	bool CreateMoveHandler(float ft, CUserCmd* _cmd, bool* bSendPacket, bool* bFinalTick) {
 		auto bRet = oCreateMove(ft, _cmd);
 
 		g_Vars.globals.m_bInCreateMove = true;
 
+		g_DoubleTap.inputForward = _cmd->forwardmove;
+		g_DoubleTap.inputSide = _cmd->sidemove;
+		g_DoubleTap.inputAngles = _cmd->viewangles;
+
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
 		if (!pLocal || pLocal->IsDead()) {
 			g_Vars.globals.WasShootingInPeek = false;
 			AutoPeekPos.Set();
+
+			// the server resets our tickbase on spawn
+			g_DoubleTap = DoubleTap_t{ };
 
 			Engine::Prediction::Instance().Invalidate();
 			g_Vars.globals.m_bInCreateMove = false;
@@ -310,6 +337,30 @@ namespace Hooked
 			g_Vars.globals.m_bInCreateMove = false;
 
 			return bRet;
+		}
+
+		if (!DoubleTapActive(weapon)) {
+			// switched off while charged: hand the server its ticks back
+			if (g_DoubleTap.charged > 0) {
+				g_DoubleTap.shiftAmount = g_DoubleTap.charged;
+				g_DoubleTap.charged = 0;
+				g_DoubleTap.shotCommand = _cmd->command_number;
+				g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
+			}
+		}
+		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
+			&& !(_cmd->buttons & IN_ATTACK)
+			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f) {
+			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
+			// behind. Sent at once, together with any choked commands (those still run), so a full
+			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
+			++g_DoubleTap.charged;
+			_cmd->tick_count = INT_MAX;
+			_cmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_USE | IN_JUMP);
+			*bSendPacket = true;
+
+			g_Vars.globals.m_bInCreateMove = false;
+			return false;
 		}
 
 
@@ -442,6 +493,14 @@ namespace Hooked
 				g_Vars.globals.WasShootingInChokeCycle = !(*bSendPacket);
 				g_Vars.globals.WasShooting = true;
 
+				// double tap: spend the whole charge right behind this shot
+				if (g_DoubleTap.charged > 0) {
+					g_DoubleTap.shiftAmount = g_DoubleTap.charged;
+					g_DoubleTap.charged = 0;
+					g_DoubleTap.shotCommand = cmd->command_number;
+					g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
+				}
+
 				if (weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE)
 					g_Vars.globals.WasShootingInPeek = true;
 
@@ -472,6 +531,10 @@ namespace Hooked
 				if (!g_Vars.globals.Fakewalking)
 					*bSendPacket = false;
 			}
+
+			// a charged shot goes out now: choked commands ahead of it would eat into the shift
+			if (g_DoubleTap.shiftAmount > 0)
+				*bSendPacket = true;
 
 			UpdateInformation(cmd.Xor());
 
@@ -526,6 +589,8 @@ namespace Hooked
 			cmd->viewangles.Normalize();
 			cmd->viewangles.Clamp();
 		}
+
+		g_Vars.globals.m_flLastCmdPitch = cmd->viewangles.x;
 
 		g_Vars.globals.m_bInCreateMove = false;
 

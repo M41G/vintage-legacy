@@ -19,7 +19,6 @@ TickbaseShift_t::TickbaseShift_t(int _cmdnum, int _tickbase) :
 
 #define OFFSET_LASTOUTGOING 0x4CAC
 #define OFFSET_CHOKED 0x4CB0
-#define OFFSET_TICKBASE 0x3404
 
 bool TickbaseSystem::IsTickcountValid(int nTick) {
 	return nTick >= (Interfaces::m_pGlobalVars->tickcount + int(1 / Interfaces::m_pGlobalVars->interval_per_tick) + g_Vars.sv_max_usercmd_future_ticks->GetInt());
@@ -27,9 +26,6 @@ bool TickbaseSystem::IsTickcountValid(int nTick) {
 
 //lol you wish this was still here monkey, go paste supremacy dt.
 
-//also hi artens i know you want some p training wheel features!
-
-//artens ip 67.162.21.17
 
 void InvokeRunSimulation(void* this_, float curtime, int cmdnum, CUserCmd* cmd, size_t local) {
 	__asm {
@@ -79,7 +75,7 @@ void TickbaseSystem::OnRunSimulation(void* this_, int iCommandNumber, CUserCmd* 
 
 	if (tickbase != -1 && local)
 	{
-		*(int*)(local + OFFSET_TICKBASE) = tickbase;
+		((C_CSPlayer*)local)->m_nTickBase() = tickbase;
 		curtime = tickbase * s_flTickInterval;
 	}
 	InvokeRunSimulation(this_, curtime, iCommandNumber, pCmd, local);
@@ -91,7 +87,7 @@ void TickbaseSystem::OnPredictionUpdate(void* prediction, void*, int startframe,
 	fn(prediction, startframe, validframe, incoming_acknowledged, outgoing_command);
 
 	if (s_bInMove && g_pLocal) {
-		*(int*)((size_t)g_pLocal + OFFSET_TICKBASE) = s_iMoveTickBase;
+		((C_CSPlayer*)g_pLocal)->m_nTickBase() = s_iMoveTickBase;
 	}
 
 	if (g_pLocal) {
@@ -99,7 +95,7 @@ void TickbaseSystem::OnPredictionUpdate(void* prediction, void*, int startframe,
 			const auto& elem = g_iTickbaseShifts[i];
 
 			if (elem.cmdnum == (outgoing_command + 1)) {
-				*(int*)((size_t)g_pLocal + OFFSET_TICKBASE) = elem.tickbase;
+				((C_CSPlayer*)g_pLocal)->m_nTickBase() = elem.tickbase;
 				break;
 			}
 		}

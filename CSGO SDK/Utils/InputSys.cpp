@@ -9,6 +9,8 @@
 
 #include "../SDK/CVariables.hpp"
 
+namespace Render { namespace DirectX { extern float scale; } }
+
 class Win32InputSys : public InputSys {
 public:
 	Win32InputSys( );
@@ -28,7 +30,7 @@ public:
 	virtual void RemoveHotkey( int vk );
 
 	virtual Vector2D GetMousePosition( ) {
-		return m_MousePos;
+		return Vector2D( m_MousePos.x / Render::DirectX::scale, m_MousePos.y / Render::DirectX::scale );
 	}
 
 	virtual float GetScrollMouse( ) {
@@ -223,11 +225,12 @@ bool Win32InputSys::IsKeyDown( int vk ) {
 }
 
 bool Win32InputSys::IsInBox( Vector2D box_pos, Vector2D box_size ) {
+	const Vector2D mouse = GetMousePosition( );
 	return (
-		m_MousePos.x > box_pos.x &&
-		m_MousePos.y > box_pos.y &&
-		m_MousePos.x < box_pos.x + box_size.x &&
-		m_MousePos.y < box_pos.y + box_size.y
+		mouse.x > box_pos.x &&
+		mouse.y > box_pos.y &&
+		mouse.x < box_pos.x + box_size.x &&
+		mouse.y < box_pos.y + box_size.y
 		);
 }
 

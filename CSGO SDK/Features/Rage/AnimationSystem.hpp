@@ -53,6 +53,7 @@ namespace Engine
 		Vector m_vecAnimationVelocity;
 		QAngle m_angEyeAngles;
 		QAngle m_angLastFlick;
+		float m_flNetworkedEyeYaw = 0.f; // what they sent, before the resolver replaces it
 
 		int m_fFlags;
 		int m_iChokeTicks;

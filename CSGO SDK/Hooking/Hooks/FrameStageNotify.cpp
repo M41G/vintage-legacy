@@ -20,6 +20,8 @@
 #include "../../Features/Rage/AnimationSystem.hpp"
 #include "../../Features/Rage/ShotInformation.hpp"
 #include "../../Features/Rage/Resolver.hpp"
+#include "../../Features/Rage/TickbaseShift.hpp"
+#include "../../Utils/LogSystem.hpp"
 #include "../../Features/Miscellaneous/BulletBeamTracer.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
 #include "../../Features/Visuals/CChams.hpp"
@@ -470,6 +472,27 @@ namespace Hooked
 
 		if (stage == FRAME_NET_UPDATE_END) {
 			Hooked::CL_FireEvents();
+
+			// double tap check: once the server has processed a shift, the tickbase it networks
+			// for the next command must equal the one we pinned; any difference is a bad pin
+			auto local = C_CSPlayer::GetLocalPlayer();
+			const int acked = Interfaces::m_pClientState->m_nLastCommandAck();
+			if (g_DoubleTap.checkPending && local && acked >= g_DoubleTap.checkCommand - 1) {
+				g_DoubleTap.checkPending = false;
+
+				if (g_Vars.misc.resolver_debug) {
+					const int expected = g_DoubleTap.checkTickbase + (acked + 1 - g_DoubleTap.checkCommand);
+					const int off = local->m_nTickBase() - expected;
+					char line[192];
+					const char* mode = g_DoubleTap.teleport ? "teleport" : "second-shot shift";
+					if (off == 0)
+						snprintf(line, sizeof(line), "[doubletap] OK: server ran the %s (tickbase %d as expected)", mode, local->m_nTickBase());
+					else
+						snprintf(line, sizeof(line), "[doubletap] FAILED %s: server tickbase %d ticks off what we expected; the charge was likely reset", mode, off);
+					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+				}
+			}
 		}
 	}
 

@@ -92,9 +92,9 @@ void CLogger::PushEvent(std::string msg, FloatColor clr, bool visualise, std::st
 	Color accent2 = g_Vars.misc.log_color.ToRegularColor();
 
 	if (!g_Vars.misc.print_color)
-		Interfaces::m_pCvar->ConsoleColorPrintf(accent, XorStr("[Autism] "));
+		Interfaces::m_pCvar->ConsoleColorPrintf(accent, XorStr("[Vintage] "));
 	else
-		Interfaces::m_pCvar->ConsoleColorPrintf(accent2, XorStr("[Autism] "));
+		Interfaces::m_pCvar->ConsoleColorPrintf(accent2, XorStr("[Vintage] "));
 
 	if (!prefix.empty()) {
 		Interfaces::m_pCvar->ConsoleColorPrintf(g_Vars.menu.ascent.ToRegularColor(), std::string(XorStr("")).append(prefix.data()).append(XorStr("")).data());

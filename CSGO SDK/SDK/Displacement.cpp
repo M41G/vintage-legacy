@@ -158,6 +158,7 @@ namespace Engine
 		Displacement.DT_WeaponCSBase.m_weaponMode = pPropManager->GetOffset( XorStr( "DT_WeaponCSBase" ), XorStr( "m_weaponMode" ) );
 		Displacement.DT_WeaponCSBase.m_flPostponeFireReadyTime = pPropManager->GetOffset( XorStr( "DT_WeaponCSBase" ), XorStr( "m_flPostponeFireReadyTime" ) );
 		Displacement.DT_WeaponCSBase.m_fLastShotTime = pPropManager->GetOffset( XorStr( "DT_WeaponCSBase" ), XorStr( "m_fLastShotTime" ) );
+		Displacement.DT_WeaponCSBase.m_fAccuracyPenalty = pPropManager->GetOffset( XorStr( "DT_WeaponCSBase" ), XorStr( "m_fAccuracyPenalty" ) );
 
 		Displacement.DT_WeaponCSBaseGun.m_zoomLevel = pPropManager->GetOffset( XorStr( "DT_WeaponCSBaseGun" ), XorStr( "m_zoomLevel" ) );
 		Displacement.DT_WeaponCSBaseGun.m_iBurstShotsRemaining = pPropManager->GetOffset( XorStr( "DT_WeaponCSBaseGun" ), XorStr( "m_iBurstShotsRemaining" ) );
@@ -187,6 +188,7 @@ namespace Engine
 		Displacement.DT_BaseViewModel.m_hWeapon = pPropManager->GetOffset( XorStr( "DT_BaseViewModel" ), XorStr( "m_hWeapon" ) );
 		Displacement.DT_BaseViewModel.m_nSequence = pPropManager->GetOffset( XorStr( "DT_BaseViewModel" ), XorStr( "m_nSequence" ) );
 
+		Displacement.DT_BaseGrenade.m_vecVelocity = pPropManager->GetOffset( XorStr( "DT_BaseGrenade" ), XorStr( "m_vecVelocity" ) );
 		Displacement.DT_SmokeGrenadeProjectile.m_nSmokeEffectTickBegin = pPropManager->GetOffset( XorStr( "DT_SmokeGrenadeProjectile" ), XorStr( "m_bDidSmokeEffect" ) );
 		Displacement.DT_SmokeGrenadeProjectile.m_nSmokeCount = Memory::Scan( image_client, XorStr( "A3 ? ? ? ? 57 8B CB" ) ) + 0x1;
 		//Displacement.DT_SmokeGrenadeProjectile.m_SmokeParticlesSpawned = *( int* )( Memory::Scan( image_client, XorStr( "80 BF ?? ?? ?? ?? ?? 0F 85 ?? ?? ?? ?? F3 0F 7E 87 ?? ?? ?? ??" ) ) + 2 );

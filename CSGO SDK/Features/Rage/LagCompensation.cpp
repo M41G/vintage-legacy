@@ -1,4 +1,5 @@
 #include "LagCompensation.hpp"
+#include "LagCompMath.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -46,7 +47,7 @@ namespace Engine
 	class C_LagCompensation : public Engine::LagCompensation {
 	public:
 		virtual void Update();
-		virtual bool IsRecordOutOfBounds(const Engine::C_LagRecord& record, float target_time = 0.2f, int tickbase_shift = -1, bool bDeadTimeCheck = true) const;
+		virtual bool IsRecordInBounds(const Engine::C_LagRecord& record, float target_time = 0.2f, int tickbase_shift = -1, bool bDeadTimeCheck = true) const;
 		virtual void SetupLerpTime();
 
 		virtual Encrypted_t<C_EntityLagData> GetLagData(int entindex) {
@@ -117,31 +118,33 @@ namespace Engine
 		}
 	}
 
-	bool C_LagCompensation::IsRecordOutOfBounds(const Engine::C_LagRecord& record, float flTargetTime, int nTickbaseShiftTicks, bool bDeadTimeCheck) const {
+	bool C_LagCompensation::IsRecordInBounds(const Engine::C_LagRecord& record, float flTargetTime, int nTickbaseShiftTicks, bool bDeadTimeCheck) const {
 		Encrypted_t<INetChannel> pNetChannel = Encrypted_t<INetChannel>(Interfaces::m_pEngine->GetNetChannelInfo());
 		if (!pNetChannel.IsValid())
-			return true;
+			return false;
 
 		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
 		if (!pLocal)
-			return true;
+			return false;
 
-		// use prediction curtime for this.
-		float curtime = TICKS_TO_TIME(pLocal->m_nTickBase());
+		// the server runs our command at about our predicted tickbase time
+		const float arrival = TICKS_TO_TIME(pLocal->m_nTickBase());
+		const float maxUnlag = g_Vars.sv_maxunlag->GetFloat();
+		// the server rounds lerp to whole ticks; its latency towards us is our incoming latency
+		const float lerp = TICKS_TO_TIME(TIME_TO_TICKS(g_Vars.globals.m_lerp));
+		const float serverOut = pNetChannel->GetLatency(FLOW_INCOMING);
+		const float simTime = record.m_flSimulationTime;
+		const float tickDelta = std::abs(std::clamp(serverOut + lerp, 0.f, maxUnlag) - (arrival - simTime));
 
-		// correct is the amount of time we have to correct game time,
-		float correct = g_Vars.globals.m_lerp + pNetChannel->GetLatency(FLOW_OUTGOING);
+		if (!bDeadTimeCheck)
+			return tickDelta <= 0.2f;
 
-		// stupid fake latency goes into the incoming latency.
-		float in = pNetChannel->GetLatency(FLOW_INCOMING);
-		correct += in;
-
-		// check bounds [ 0, sv_maxunlag ]
-		std::clamp(correct, 0.f, 1.f);
-
-		// calculate difference between tick sent by player and our latency based tick.
-		// ensure this record isn't too old.
-		return std::abs(correct - (curtime - record.m_flSimulationTime)) < 0.19f;
+		// valid only if the server rewinds to exactly this record. The margin (logged per shot) is how far
+		// inside the limits it sat, or, when negative, how much newer a moment the server will use instead
+		const float evalTime = ServerEvalTime(arrival, serverOut, lerp, simTime, maxUnlag);
+		const bool exact = std::abs(evalTime - simTime) < Interfaces::m_pGlobalVars->interval_per_tick * 0.5f;
+		g_Vars.globals.m_flLastLagCompMargin = exact ? std::min(0.2f - tickDelta, simTime - (arrival - maxUnlag)) : simTime - evalTime;
+		return exact;
 	}
 
 
@@ -228,6 +231,7 @@ namespace Engine
 		record->m_flServerLatency = Engine::LagCompensation::Get()->m_flServerLatency;
 		record->m_flDuckAmount = anim_record->m_flDuckAmount;
 		record->m_flEyeYaw = anim_record->m_angEyeAngles.yaw;
+		record->m_flNetworkedEyeYaw = anim_record->m_flNetworkedEyeYaw;
 		record->m_flEyePitch = anim_record->m_angEyeAngles.pitch;
 		record->m_bIsShoting = anim_record->m_bIsShoting;
 		record->m_bIsValid = !anim_record->m_bIsInvalid;
@@ -238,6 +242,8 @@ namespace Engine
 		record->m_iLaggedTicks = TIME_TO_TICKS(player->m_flSimulationTime() - player->m_flOldSimulationTime());
 		record->m_bResolved = anim_record->m_bResolved;
 		record->m_iResolverMode = anim_record->m_iResolverMode;
+		record->m_iChokeTicks = anim_record->m_iChokeTicks;
+		record->m_flLowerBodyYaw = anim_record->m_flLowerBodyYawTarget;
 
 		std::memcpy(record->m_BoneMatrix, anim_data->m_Bones, player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
 	}

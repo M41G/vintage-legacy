@@ -645,3 +645,55 @@ float Autowall::FireBullets(Encrypted_t<C_FireBulletData> data) {
 	g_Vars.globals.m_InHBP = false;
 	return -1.f;
 }
+
+float Autowall::DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, const Vector& start, const Vector& end) {
+	CCSWeaponInfo* weaponData = weapon ? weapon->GetCSWeaponData().Xor() : nullptr;
+	if (!shooter || !weaponData || (end - start).Length() > weaponData->m_flWeaponRange)
+		return 0.f;
+
+	// only cover stops this bullet; players in the way are ignored
+	CTraceFilterWorldAndPropsOnly filter;
+
+	C_FireBulletData data;
+	data.m_Player = shooter;
+	data.m_Weapon = weapon;
+	data.m_WeaponData = weaponData;
+	data.m_bPenetration = true;
+	data.m_Filter = &filter;
+	data.m_vecStart = start;
+	data.m_vecDirection = (end - start).Normalized();
+	data.m_flTraceLength = 0.f;
+	data.m_flCurrentDamage = static_cast<float>(weaponData->m_iWeaponDamage);
+
+	g_Vars.globals.m_InHBP = true;
+
+	float damage = 0.f;
+	while (data.m_flCurrentDamage > 5.f) {
+		const float remaining = (end - data.m_vecStart).Length();
+		TraceLine(data.m_vecStart, end, MASK_SHOT_PLAYER, &filter, &data.m_EnterTrace);
+
+		const float travelled = data.m_EnterTrace.fraction * remaining;
+		data.m_flTraceLength += travelled;
+		data.m_flCurrentDamage *= powf(weaponData->m_flRangeModifier, travelled * 0.002f);
+
+		// nothing more in the way: the bullet arrives
+		if (data.m_EnterTrace.fraction == 1.f) {
+			damage = data.m_flCurrentDamage;
+			break;
+		}
+
+		data.m_EnterSurfaceData = Interfaces::m_pPhysSurface->GetSurfaceData(data.m_EnterTrace.surface.surfaceProps);
+		if (!data.m_EnterSurfaceData)
+			break;
+
+		if ((data.m_flTraceLength > 3150.f && weaponData->m_flPenetration > 0.f) ||
+			data.m_EnterSurfaceData->game.flPenetrationModifier < 0.1f)
+			break;
+
+		if (HandleBulletPenetration(&data))
+			break;
+	}
+
+	g_Vars.globals.m_InHBP = false;
+	return damage;
+}

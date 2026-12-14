@@ -496,7 +496,8 @@ namespace Interfaces
 		//		return true;
 		//}
 
-		bool LbyUpdate = Interfaces::m_pGlobalVars->curtime + 0.3 == g_Vars.globals.m_flBodyPred;
+		const float flUntilBodyUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+		bool LbyUpdate = flUntilBodyUpdate > 0.f && flUntilBodyUpdate <= 0.3f; // within 0.3s of the predicted LBY update
 		bool move = local->m_vecVelocity().Length2D() > 0.1f;
 		bool air = !(local->m_fFlags() & FL_ONGROUND);
 
@@ -546,7 +547,8 @@ namespace Interfaces
 		auto animState = local->m_PlayerAnimState();
 		auto velocity = Math::GetSmoothedVelocity(Interfaces::m_pGlobalVars->interval_per_tick * 2000.0f, local->m_vecVelocity(), animState->m_vecVelocity);
 
-		bool LbyUpdate = Interfaces::m_pGlobalVars->curtime + 0.3 == g_Vars.globals.m_flBodyPred;
+		const float flUntilBodyUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+		bool LbyUpdate = flUntilBodyUpdate > 0.f && flUntilBodyUpdate <= 0.3f; // within 0.3s of the predicted LBY update
 		bool moving = velocity.Length() >= 1.2f;
 		bool air = !(local->m_fFlags() & FL_ONGROUND);
 

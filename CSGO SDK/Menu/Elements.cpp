@@ -10,7 +10,7 @@
 namespace Menu {
 
 	void DrawMenu() {
-		if (GUI::Form::BeginWindow(XorStr("AutismWare")) || GUI::ctx->setup) {
+		if (GUI::Form::BeginWindow(XorStr("Vintage")) || GUI::ctx->setup) {
 			static int current_weapon = 0;
 			static int rage_current_group = 0;
 			static int current_group = 0;
@@ -184,7 +184,7 @@ namespace Menu {
 						GUI::Controls::Slider(("Jitter amount"), &g_Vars.antiaim.random_jitter, -360, 360);
 					}
 
-					GUI::Controls::Dropdown(("Fake yaw"), { ("Off"), ("Static"), ("Default") }, &settings->fake_yaw);
+					GUI::Controls::Dropdown(("Fake yaw"), { ("Off"), ("Static"), ("Default"), ("Freestand (exposed)") }, &settings->fake_yaw);
 					GUI::Controls::Dropdown(("Body yaw"), { ("Off"), ("Twist"), ("Static"), ("Break Logic") }, &settings->yaw);
 
 					if (settings->yaw > 0 && settings->yaw != 3) {
@@ -193,7 +193,7 @@ namespace Menu {
 
 					if (settings->base_yaw == 0) {}
 
-					GUI::Controls::Checkbox(("Freestanding"), &g_Vars.antiaim.freestand);
+					GUI::Controls::Checkbox(("Freestanding (hide head)"), &g_Vars.antiaim.freestand);
 					if (GUI::Controls::Checkbox(("Manual"), &g_Vars.antiaim.manual) || GUI::ctx->setup) {
 						GUI::Controls::ColorPicker(("Manual color"), &g_Vars.antiaim.manual_color);
 						GUI::Controls::Label(("Left"));
@@ -226,7 +226,7 @@ namespace Menu {
 
 					if (GUI::Controls::Checkbox(("Fake-walk"), &g_Vars.misc.slow_walk)) {
 						GUI::Controls::Hotkey(("Fake-walk key#Key"), &g_Vars.misc.slow_walk_bind);
-						GUI::Controls::Slider(("Fake-walk speed"), &g_Vars.misc.slow_walk_speed, 4, 16);
+						GUI::Controls::Slider(("Fake-walk speed"), &g_Vars.misc.slow_walk_speed, 4, 14);
 					}
 
 
@@ -260,6 +260,8 @@ namespace Menu {
 				GUI::Group::EndGroup();
 
 				GUI::Group::BeginGroup(XorStr("Exploits"), Vector2D(50, 50)); {
+					GUI::Controls::Checkbox(XorStr("Double tap"), &g_Vars.rage.exploit);
+					GUI::Controls::Hotkey(XorStr("Double tap key"), &g_Vars.rage.double_tap_bind);
 				}
 				GUI::Group::EndGroup();
 			}
@@ -429,6 +431,20 @@ namespace Menu {
 						}
 					}
 
+					if (GUI::Controls::Checkbox(XorStr("Ghost chams"), &g_Vars.esp.chams_ghost) || GUI::ctx->setup) {
+						GUI::Controls::Dropdown(XorStr("Ghost shows"), { XorStr("Fake (sent yaw)"), XorStr("LBY") }, &g_Vars.esp.chams_ghost_mode);
+						GUI::Controls::ColorPicker(XorStr("Ghost chams color##Ghost"), &g_Vars.esp.chams_desync_color);
+						GUI::Controls::Dropdown(XorStr("Ghost chams material"), {
+							XorStr("Off"), XorStr("Flat"), XorStr("Material"), XorStr("Ghost"), XorStr("Outline"), XorStr("Shiny")
+							}, &g_Vars.esp.chams_desync_mat);
+
+						if (GUI::Controls::Checkbox(XorStr("Add glow ghost#Ghost"), &g_Vars.esp.chams_ghost_outline) || GUI::ctx->setup) {
+							GUI::Controls::ColorPicker(XorStr("Add glow ghost color#Ghost"), &g_Vars.esp.chams_ghost_outline_color);
+							GUI::Controls::Checkbox(XorStr("Wireframe ghost#Ghost"), &g_Vars.esp.chams_ghost_outline_wireframe);
+							GUI::Controls::Slider(XorStr("Ghost glow strength#Ghost"), &g_Vars.esp.chams_ghost_outline_value, 1.f, 100.f, XorStr("%0.0f"));
+						}
+					}
+
 					GUI::Controls::Checkbox(XorStr("Transparency in scope"), &g_Vars.esp.blur_in_scoped);
 					GUI::Controls::Slider(XorStr("Transparency##Transparency In Scope"), &g_Vars.esp.blur_in_scoped_value, 0.0f, 100.f, XorStr("%0.f%%"));
 
@@ -487,7 +503,6 @@ namespace Menu {
 					}
 
 					GUI::Controls::Checkbox(XorStr("Visualize damage"), &g_Vars.esp.visualize_damage);
-					GUI::Controls::Checkbox(XorStr("Disable post processing"), &g_Vars.esp.remove_post_proccesing);
 					GUI::Controls::Checkbox(XorStr("Taser range"), &g_Vars.esp.zeus_distance);
 					GUI::Controls::ColorPicker(XorStr("Taser range color"), &g_Vars.esp.zeus_distance_color);
 					GUI::Controls::Checkbox(XorStr("Keybind list"), &g_Vars.esp.keybind_window_enabled);
@@ -516,6 +531,7 @@ namespace Menu {
 
 					GUI::Controls::Checkbox(XorStr("Grenades"), &g_Vars.esp.nades);
 
+					GUI::Controls::Checkbox(XorStr("Grenade warning"), &g_Vars.esp.nade_warning);
 					if (GUI::Controls::Checkbox(XorStr("Grenade prediction"), &g_Vars.esp.NadePred) || GUI::ctx->setup) {
 						GUI::Controls::ColorPicker(XorStr("Grenade prediction color"), &g_Vars.esp.nade_pred_color);
 					}
@@ -576,6 +592,7 @@ namespace Menu {
 						{ XorStr("Recoil shake"), &g_Vars.esp.remove_recoil_shake },
 						{ XorStr("Recoil punch"), &g_Vars.esp.remove_recoil_punch },
 						{ XorStr("View bob"), &g_Vars.esp.remove_bob },
+						{ XorStr("Post processing"), &g_Vars.esp.remove_post_proccesing },
 					};
 
 					GUI::Controls::MultiDropdown(XorStr("Removals"), removals);
@@ -698,6 +715,8 @@ namespace Menu {
 					GUI::Controls::MultiDropdown(XorStr("Indicators"), m_indicators);
 
 					GUI::Controls::Checkbox(XorStr("Clan-tag"), &g_Vars.misc.clantag_changer);
+					GUI::Controls::Checkbox(XorStr("Resolver debug log"), &g_Vars.misc.resolver_debug);
+					GUI::Controls::Dropdown(XorStr("Menu scale"), { XorStr("100%"), XorStr("125%"), XorStr("150%") }, &g_Vars.misc.menu_scale);
 
 					std::vector<MultiItem_t> notifications = {
 						{ XorStr("Bomb"), &g_Vars.esp.event_bomb },

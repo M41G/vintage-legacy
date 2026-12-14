@@ -191,6 +191,7 @@ struct DllInitializeData {
 	  DWORD32 m_weaponMode;
 	  DWORD32 m_flPostponeFireReadyTime;
 	  DWORD32 m_fLastShotTime;
+	  DWORD32 m_fAccuracyPenalty;
    } DT_WeaponCSBase;
 
    // DT_WeaponCSBaseGun
@@ -232,6 +233,11 @@ struct DllInitializeData {
 	  DWORD32 m_hWeapon;
 	  DWORD32 m_nSequence;
    } DT_BaseViewModel;
+
+   // DT_BaseGrenade
+   struct {
+	  DWORD32 m_vecVelocity;
+   } DT_BaseGrenade;
 
    // DT_SmokeGrenadeProjectile
    struct {

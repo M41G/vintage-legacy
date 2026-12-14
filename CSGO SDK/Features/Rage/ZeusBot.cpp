@@ -80,7 +80,7 @@ namespace Interfaces {
 			Engine::C_LagRecord backup;
 			backup.Setup(Target);
 			for (auto& record : lag_data->m_History) {
-				if (!(Engine::LagCompensation::Get()->IsRecordOutOfBounds(record, 0.2f))
+				if (!(Engine::LagCompensation::Get()->IsRecordInBounds(record, 0.2f, -1, false)) // close range: ignore the history cutoff
 					|| record.m_bSkipDueToResolver
 					|| !record.m_bIsValid) {
 					continue;
@@ -96,7 +96,7 @@ namespace Interfaces {
 
 					record.Apply(Target);
 					if (TargetEntity(Target, sendPacket, &record)) {
-						zeusBotData->m_pCmd->tick_count = TIME_TO_TICKS(record.m_flSimulationTime + g_Vars.globals.m_lerp);
+						zeusBotData->m_pCmd->tick_count = TIME_TO_TICKS(record.m_flSimulationTime) + TIME_TO_TICKS(g_Vars.globals.m_lerp);
 						break;
 					}
 				}

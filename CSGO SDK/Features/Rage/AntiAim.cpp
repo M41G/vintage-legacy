@@ -27,13 +27,9 @@ namespace Interfaces
 
 		virtual void Distort(Encrypted_t<CUserCmd> cmd);
 
-		enum class Directions : int {
-			YAW_RIGHT = -1,
-			YAW_BACK,
-			YAW_LEFT,
-			YAW_NONE,
-		};
-		virtual Directions HandleDirection(Encrypted_t<CUserCmd> cmd);
+		// scores head positions around us against every enemy and stores the picks; false when
+		// there is no threat to hide from
+		bool UpdateFreestand(C_CSPlayer* local, float viewYaw);
 
 		virtual bool IsEnabled(Encrypted_t<CUserCmd> cmd, Encrypted_t<CVariables::ANTIAIM_STATE> settings);
 
@@ -46,7 +42,107 @@ namespace Interfaces
 		float  m_auto_last;
 		float  m_view;
 		float  m_auto_time;
+
+		float  m_freestandReal = 0.f;  // least exposed head yaw, the real
+		float  m_freestandFake = 0.f;  // most exposed yaw away from the real, the fake
+		bool   m_freestandValid = false;
+		int    m_freestandPrevious = -1;
+		int    m_freestandNextTick = 0;
 	};
+
+	namespace
+	{
+		constexpr int   FREESTAND_YAWS = 12;            // one head position every 30 degrees
+		constexpr float FREESTAND_HEAD_OFFSET = 25.f;   // how far the head sits from the eye axis
+		constexpr float FREESTAND_PEEK_TIME = 0.2f;     // enemies are also checked where they will be
+		constexpr int   FREESTAND_INTERVAL_TICKS = 4;   // rescan rate; autowall is not free
+		constexpr float FREESTAND_KEEP_MARGIN = 5.f;    // damage a new yaw must save to replace the old
+
+		float AngleDistance(float a, float b) {
+			return std::fabs(std::remainder(a - b, 360.f));
+		}
+	}
+
+	// Real: the least exposed yaw (ties go to the one nearest `preferredYaw`), kept as `previousReal`
+	// unless another saves more than FREESTAND_KEEP_MARGIN damage. Fake: the most exposed yaw at
+	// least 90 degrees from the real (ties go to the one furthest from it), so the head enemies
+	// see sits out in the open while the real one hides.
+	struct FreestandPick { int real; int fake; };
+
+	FreestandPick PickFreestandYaws(const float* exposure, const float* yaws, int count, float preferredYaw, int previousReal) {
+		int real = 0;
+		for (int i = 1; i < count; ++i) {
+			const bool lessExposed = exposure[i] < exposure[real];
+			const bool tieButCloser = exposure[i] == exposure[real] &&
+				AngleDistance(yaws[i], preferredYaw) < AngleDistance(yaws[real], preferredYaw);
+			if (lessExposed || tieButCloser)
+				real = i;
+		}
+
+		if (previousReal >= 0 && previousReal < count && exposure[previousReal] <= exposure[real] + FREESTAND_KEEP_MARGIN)
+			real = previousReal;
+
+		int fake = -1;
+		for (int i = 0; i < count; ++i) {
+			const float away = AngleDistance(yaws[i], yaws[real]);
+			if (away < 90.f)
+				continue;
+
+			const bool moreExposed = fake < 0 || exposure[i] > exposure[fake];
+			const bool tieButFurther = fake >= 0 && exposure[i] == exposure[fake] && away > AngleDistance(yaws[fake], yaws[real]);
+			if (moreExposed || tieButFurther)
+				fake = i;
+		}
+
+		return { real, fake < 0 ? real : fake };
+	}
+
+	bool C_AntiAimbot::UpdateFreestand(C_CSPlayer* local, float viewYaw) {
+		if (Interfaces::m_pGlobalVars->tickcount < m_freestandNextTick)
+			return m_freestandValid;
+		m_freestandNextTick = Interfaces::m_pGlobalVars->tickcount + FREESTAND_INTERVAL_TICKS;
+
+		struct Threat { C_CSPlayer* player; C_WeaponCSBaseGun* weapon; Vector eyes[2]; };
+		std::vector<Threat> threats;
+		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
+			auto player = C_CSPlayer::GetPlayerByIndex(i);
+			if (!player || player->IsDead() || player->IsDormant() || player->IsTeammate(local))
+				continue;
+
+			auto weapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
+			if (!weapon || !weapon->GetCSWeaponData().IsValid())
+				continue;
+
+			const Vector eye = player->GetEyePosition();
+			threats.push_back({ player, weapon, { eye, eye + player->m_vecVelocity() * FREESTAND_PEEK_TIME } });
+		}
+
+		m_freestandValid = !threats.empty();
+		if (!m_freestandValid) {
+			m_freestandPrevious = -1;
+			return false;
+		}
+
+		const Vector eye = local->GetEyePosition();
+		float yaws[FREESTAND_YAWS], exposure[FREESTAND_YAWS];
+		for (int i = 0; i < FREESTAND_YAWS; ++i) {
+			yaws[i] = Math::AngleNormalize(viewYaw + 180.f + i * (360.f / FREESTAND_YAWS));
+
+			const float radians = DEG2RAD(yaws[i]);
+			const Vector head = eye + Vector(std::cos(radians), std::sin(radians), 0.f) * FREESTAND_HEAD_OFFSET;
+
+			exposure[i] = 0.f;
+			for (const Threat& threat : threats)
+				for (const Vector& from : threat.eyes)
+					exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, from, head));
+		}
+
+		const FreestandPick pick = PickFreestandYaws(exposure, yaws, FREESTAND_YAWS, Math::AngleNormalize(viewYaw + 180.f), m_freestandPrevious);
+		m_freestandPrevious = pick.real;
+		m_freestandReal = yaws[pick.real];
+		m_freestandFake = yaws[pick.fake];
+		return true;
+	}
 
 	bool C_AntiAimbot::IsEnabled(Encrypted_t<CUserCmd> cmd, Encrypted_t<CVariables::ANTIAIM_STATE> settings) {
 		C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
@@ -233,6 +329,10 @@ namespace Interfaces
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180 + random(generator));
 				break;
 
+			case 3: // freestand: the most exposed head yaw, away from the hidden real
+				cmd->viewangles.y = g_Vars.antiaim.freestand && m_freestandValid ? m_freestandFake : Math::AngleNormalize(flYaw + 180);
+				break;
+
 			default:
 				break;
 			}
@@ -266,6 +366,10 @@ namespace Interfaces
 			}
 		}
 		Distort(cmd);
+
+		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
+		if (*bSendPacket && *bFinalPacket)
+			g_Vars.globals.m_FakeAngles = cmd->viewangles;
 	}
 
 	void C_AntiAimbot::PrePrediction(bool* bSendPacket, Encrypted_t<CUserCmd> cmd) {
@@ -335,94 +439,17 @@ namespace Interfaces
 			break;
 		}
 
-		if (g_Vars.antiaim.freestand) {
-			const C_AntiAimbot::Directions Direction = HandleDirection(cmd);
-			switch (Direction) {
-			case Directions::YAW_BACK:
-				switch (settings->base_yaw) {
-				case 1: // backwards.
-					flRetValue = flViewAnlge + 180.f;
-					break;
-				case 2: // 180z
-					flRetValue = (flViewAnlge - 180.f / 2.f);
-					flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (3.5 * 20.f), 180.f);
-					break;
-				case 3:
-					flRetValue = flViewAnlge + 180.f;
-					if (settings->jitter_mode == 0)
-						flRetValue += RandomFloat(-g_Vars.antiaim.random_jitter / 2 * 1.15, g_Vars.antiaim.random_jitter / 2 * 1.15);
-					else
-						flRetValue += m_jitter_update ? -g_Vars.antiaim.random_jitter / 2 * 1.15 : g_Vars.antiaim.random_jitter / 2 * 1.15;
-					break;
-				default:
-					break;
-				}
-				break;
-			case Directions::YAW_LEFT:
-				switch (settings->base_yaw) {
-				case 1: // backwards.
-					flRetValue = flViewAnlge + 90.f;
-					break;
-				case 2: // 180z
-					flRetValue = (flViewAnlge + 90.f / 2.f);
-					flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (3.5 * 20.f), 90.f);
-					break;
-				case 3:
-					flRetValue = flViewAnlge + 90.f;
-					if (settings->jitter_mode == 0)
-						flRetValue += RandomFloat(-g_Vars.antiaim.random_jitter / 2, g_Vars.antiaim.random_jitter / 2);
-					else
-						flRetValue += m_jitter_update ? -g_Vars.antiaim.random_jitter / 2 : g_Vars.antiaim.random_jitter / 2;
-					break;
-				default:
-					break;
-				}
-				break;
-			case Directions::YAW_RIGHT:
-				// right yaw.
-				switch (settings->base_yaw) {
-				case 1: // backwards.
-					flRetValue = flViewAnlge - 90.f;
-					break;
-				case 2: // 180z
-					flRetValue = (flViewAnlge - 90.f / 2.f);
-					flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (3.5 * 20.f), -90.f);
-					break;
-				case 3:
-					flRetValue = flViewAnlge - 90.f;
-					if (settings->jitter_mode == 0)
-						flRetValue += RandomFloat(-g_Vars.antiaim.random_jitter / 2, g_Vars.antiaim.random_jitter / 2);
-					else
-						flRetValue += m_jitter_update ? -g_Vars.antiaim.random_jitter / 2 : g_Vars.antiaim.random_jitter / 2;
-					break;
-				default:
-					break;
-				}
-				break;
-			case Directions::YAW_NONE:
-				switch (settings->base_yaw) {
-				case 1: // backwards.
-					flRetValue = flViewAnlge + 180.f;
-					break;
-				case 2: // 180z
-					flRetValue = (flViewAnlge - 180.f / 2.f);
-					flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (3.5 * 20.f), 180.f);
-					break;
-				case 3:
-					flRetValue = flViewAnlge + 180.f;
-					if (settings->jitter_mode == 0)
-						flRetValue += RandomFloat(-g_Vars.antiaim.random_jitter / 2 * 1.15, g_Vars.antiaim.random_jitter / 2 * 1.15);
-					else
-						flRetValue += m_jitter_update ? -g_Vars.antiaim.random_jitter / 2 * 1.15 : g_Vars.antiaim.random_jitter / 2 * 1.15;
-					break;
-				default:
-					break;
-				}
-				break;
+		// freestanding hides the head behind cover, so the yaw addition must not move it back out
+		if (g_Vars.antiaim.freestand && UpdateFreestand(local, flViewAnlge)) {
+			flRetValue = m_freestandReal;
+			if (settings->base_yaw == 3) {
+				if (settings->jitter_mode == 0)
+					flRetValue += RandomFloat(-g_Vars.antiaim.random_jitter / 2, g_Vars.antiaim.random_jitter / 2);
+				else
+					flRetValue += m_jitter_update ? -g_Vars.antiaim.random_jitter / 2 : g_Vars.antiaim.random_jitter / 2;
 			}
 		}
-
-		if (settings->base_yaw > 0)
+		else if (settings->base_yaw > 0)
 			flRetValue += g_Vars.antiaim.yaw_addition;
 
 		if (bUsingManualAA) {
@@ -518,116 +545,4 @@ namespace Interfaces
 		}
 	}
 
-	C_AntiAimbot::Directions C_AntiAimbot::HandleDirection(Encrypted_t<CUserCmd> cmd) {
-		const auto pLocal = C_CSPlayer::GetLocalPlayer();
-		if (!pLocal)
-			return Directions::YAW_NONE;
-
-		// best target.
-		struct AutoTarget_t { float fov; C_CSPlayer* player; };
-		AutoTarget_t target{ 180.f + 1.f, nullptr };
-
-		// iterate players, for closest distance.
-		for (int i{ 1 }; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
-			auto player = C_CSPlayer::GetPlayerByIndex(i);
-			if (!player || player->IsDead())
-				continue;
-
-			if (player->IsDormant())
-				continue;
-
-			bool is_team = player->IsTeammate(pLocal);
-			if (is_team)
-				continue;
-
-			auto lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
-			if (!lag_data.IsValid())
-				continue;
-
-			// get best target based on fov.
-			Vector origin = player->m_vecOrigin();
-
-			auto AngleDistance = [&](QAngle& angles, const Vector& start, const Vector& end) -> float {
-				auto direction = end - start;
-				auto aimAngles = direction.ToEulerAngles();
-				auto delta = aimAngles - angles;
-				delta.Normalize();
-
-				return sqrtf(delta.x * delta.x + delta.y * delta.y);
-			};
-
-			float fov = AngleDistance(cmd->viewangles, g_Vars.globals.m_vecFixedEyePosition, origin);
-
-			if (fov < target.fov) {
-				target.fov = fov;
-				target.player = player;
-			}
-		}
-
-		// get best player.
-		const auto player = target.player;
-		if (!player)
-			return Directions::YAW_NONE;
-
-		Vector& bestOrigin = player->m_vecOrigin();
-
-		// calculate direction from bestOrigin to our origin
-		const auto yaw = Math::CalcAngle(bestOrigin, pLocal->m_vecOrigin());
-
-		Vector forward, right, up;
-		Math::AngleVectors(yaw, forward, right, up);
-
-		Vector vecStart = pLocal->GetEyePosition();
-		Vector vecEnd = vecStart + forward * 100.0f;
-
-		Ray_t rightRay(vecStart + right * 35.0f, vecEnd + right * 35.0f), leftRay(vecStart - right * 35.0f, vecEnd - right * 35.0f);
-
-		// setup trace filter
-		CTraceFilter filter{ };
-		filter.pSkip = pLocal;
-
-		CGameTrace tr{ };
-
-		m_pEngineTrace->TraceRay(rightRay, MASK_SOLID, &filter, &tr);
-		float rightLength = (tr.endpos - tr.startpos).Length();
-
-		m_pEngineTrace->TraceRay(leftRay, MASK_SOLID, &filter, &tr);
-		float leftLength = (tr.endpos - tr.startpos).Length();
-
-		static auto leftTicks = 0;
-		static auto rightTicks = 0;
-		static auto backTicks = 0;
-
-		if (rightLength - leftLength > 20.0f)
-			leftTicks++;
-		else
-			leftTicks = 0;
-
-		if (leftLength - rightLength > 20.0f)
-			rightTicks++;
-		else
-			rightTicks = 0;
-
-		if (fabs(rightLength - leftLength) <= 20.0f)
-			backTicks++;
-		else
-			backTicks = 0;
-
-		Directions direction = Directions::YAW_NONE;
-
-		if (rightTicks > 2) {
-			direction = Directions::YAW_RIGHT;
-		}
-		else {
-			if (leftTicks > 2) {
-				direction = Directions::YAW_LEFT;
-			}
-			else {
-				if (backTicks > 2)
-					direction = Directions::YAW_BACK;
-			}
-		}
-
-		return direction;
-	}
 }

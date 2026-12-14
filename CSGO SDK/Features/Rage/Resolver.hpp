@@ -51,7 +51,6 @@ namespace Engine {
 		void ResolveAir(C_CSPlayer* player, C_AnimationRecord* record);
 		bool ShouldUseFreestand(C_CSPlayer* player, C_AnimationRecord* record);
 		void Freestand(C_CSPlayer* player, C_AnimationRecord* record);
-		int GetChokedPackets(C_CSPlayer* player);
 		bool bFacingright;
 		bool bFacingleft;
 	public:

@@ -1,4 +1,5 @@
 #include "Resolver.hpp"
+#include "ResolverMath.hpp"
 #include "../../SDK/CVariables.hpp"
 #include "../Visuals/CChams.hpp"
 #include "../Rage/AntiAim.hpp"
@@ -13,22 +14,9 @@ namespace Engine {
 
 	// resolver ported from supremacy autismware (p100).
 
-	int last_ticks[65];
-	int CResolver::GetChokedPackets(C_CSPlayer* player)
-	{
-		auto ticks = TIME_TO_TICKS(player->m_flSimulationTime() - player->m_flOldSimulationTime());
-		if (ticks == 0 && last_ticks[player->EntIndex()] > 0) {
-			return last_ticks[player->EntIndex()] - 1;
-		}
-		else {
-			last_ticks[player->EntIndex()] = ticks;
-			return ticks;
-		}
-	}
-
 	void CResolver::ResolveAngles(C_CSPlayer* player, C_AnimationRecord* record)
 	{
-		bool fake = GetChokedPackets(player) > 1;
+		bool fake = record->m_iChokeTicks > 1;
 
 		if (record->m_iResolverMode == EResolverModes::RESOLVE_WALK && fake)
 			ResolveWalk(player, record);
@@ -49,6 +37,7 @@ namespace Engine {
 
 	void CResolver::ResolveYaw(C_CSPlayer* player, C_AnimationRecord* record)
 	{
+		record->m_flNetworkedEyeYaw = record->m_angEyeAngles.y;
 
 		float speed = record->m_vecAnimationVelocity.Length();
 
@@ -79,7 +68,7 @@ namespace Engine {
 			return false;
 
 		// don't resolve if no fake
-		bool fake = GetChokedPackets(player) > 1;
+		bool fake = record->m_iChokeTicks > 1;
 		if (!fake)
 			return false;
 
@@ -136,7 +125,7 @@ namespace Engine {
 			return;
 
 		// don't resolve if no fake
-		bool fake = GetChokedPackets(player) > 1;
+		bool fake = record->m_iChokeTicks > 1;
 		if (!fake)
 			return;
 
@@ -292,16 +281,10 @@ namespace Engine {
 			return;
 		}
 
-		// we have a valid moving record.
-		if (g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime > 0.f) {
-			Vector delta = g_ResolverData[player->EntIndex()].m_sMoveData.m_vecOrigin - record->m_vecOrigin;
-
-			// check if moving record is close.
-			if (delta.Length() <= 128.f && !record->m_bFakeFlicking && !record->m_bFakeWalking) {
-				// indicate that we are using the moving lby.
-				data.m_bCollectedValidMoveData = true;
-			}
-		}
+		// last-move LBY only counts while it is from this life and close to where they stand now
+		data.m_bCollectedValidMoveData = data.m_sMoveData.m_flSimulationTime > 0.f
+			&& (data.m_sMoveData.m_vecOrigin - record->m_vecOrigin).Length() <= 128.f
+			&& !record->m_bFakeFlicking && !record->m_bFakeWalking;
 
 		if (data.m_bCollectedValidMoveData && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
 		{
@@ -324,47 +307,15 @@ namespace Engine {
 				Freestand(player, record);
 				return;
 			}
-			else if (data.m_bCollectedValidMoveData) // brute based off last move.
-			{
-				record->m_iResolverMode = EResolverModes::RESOLVE_BRUTEFORCE;
-				record->m_resolver_mode = XorStr("bruteforce 1");
-				record->m_resolver_mode2 = XorStr("BRUTE 1");
-				switch (pLagData->m_iMissedShotsBrute % 2) {
-
-				case 0:
-					record->m_angEyeAngles.y = data.m_sMoveData.m_flLowerBodyYawTarget + 35.f;
-					break;
-
-				case 1:
-					record->m_angEyeAngles.y = data.m_sMoveData.m_flLowerBodyYawTarget - 35.f;
-					break;
-				
-				default:
-					break;
-				}
-			}
 			else
 			{
+				// one rotation for every standing case: backwards from us, current LBY, the common
+				// LBY-breaker deltas, last-move LBY +-35 when known, then facing us (ResolverMath.hpp)
 				record->m_iResolverMode = EResolverModes::RESOLVE_BRUTEFORCE;
-				record->m_resolver_mode = XorStr("bruteforce 2");
-				record->m_resolver_mode2 = XorStr("BRUTE 2");
-				switch (pLagData->m_iMissedShotsBrute % 3) {
-
-				case 0:
-					record->m_angEyeAngles.y = angAway.y + 180.f;
-					break;
-
-				case 1:
-					record->m_angEyeAngles.y = angAway.y + 145.f;
-					break;
-
-				case 2:
-					record->m_angEyeAngles.y = angAway.y - 145.f;
-					break;
-
-				default:
-					break;
-				}
+				record->m_resolver_mode = XorStr("bruteforce");
+				record->m_resolver_mode2 = XorStr("BRUTE");
+				record->m_angEyeAngles.y = StandBruteYaw(pLagData->m_iMissedShotsBrute, angAway.y, record->m_flLowerBodyYawTarget,
+					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget);
 			}
 		}
 	}
@@ -375,15 +326,9 @@ namespace Engine {
 		if (!local)
 			return;
 
-		if (!(local->m_fFlags() & FL_ONGROUND))
+		// LBY only updates while the target is on the ground
+		if (!(player->m_fFlags() & FL_ONGROUND))
 			return;
-
-		// nah
-		if (local->IsDead()) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
-			return;
-		}
 
 		// we have no reliable move data, we can't predict
 		if (!Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData) {
@@ -401,6 +346,13 @@ namespace Engine {
 		// get lag data about this player
 		Encrypted_t<Engine::C_EntityLagData> pLagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!pLagData.IsValid()) {
+			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
+			return;
+		}
+
+		// an LBY breaker turns the head away on the flick tick, so its LBY is never the real head;
+		// after two flick misses stop trusting flicks until they move again (the walk resolver resets this)
+		if (pLagData->m_iMissedShotsLBY >= 2) {
 			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 			return;
 		}
@@ -436,7 +388,8 @@ namespace Engine {
 				record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
 				record->m_resolver_mode = XorStr("flick");
 				record->m_resolver_mode2 = XorStr("FLICK");
-				Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + Interfaces::m_pGlobalVars->interval_per_tick + TIME_TO_TICKS(player->m_flSimulationTime() - prev->m_serverAnimOverlays[3].m_flCycle);
+				// flick just happened, server realigns LBY again 1.1s later
+				Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 1.1f;
 				record->m_angEyeAngles.y = record->m_angLastFlick.y = player->m_angEyeAngles().y = record->m_flLowerBodyYawTarget;
 			}
 			else if (player->m_flAnimationTime() >= Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate)
@@ -505,7 +458,21 @@ namespace Engine {
 		record->m_iResolverMode = RESOLVE_AIR;
 		record->m_resolver_mode = XorStr("air");
 		record->m_resolver_mode2 = XorStr("AIR");
-		record->m_angEyeAngles.y = record->m_flLowerBodyYawTarget;
+
+		// LBY doesn't update in the air, so it's their yaw at takeoff: try it first. After each miss,
+		// supremacy's guesses from their movement direction: behind it, then either side
+		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
+		const int misses = lagData.IsValid() ? lagData->m_iMissedShotsAir : 0;
+		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
+
+		float yaw = record->m_flLowerBodyYawTarget;
+		switch (misses % 4) {
+		case 1: yaw = moveYaw + 180.f; break;
+		case 2: yaw = moveYaw - 90.f; break;
+		case 3: yaw = moveYaw + 90.f; break;
+		default: break;
+		}
+		record->m_angEyeAngles.y = Math::AngleNormalize(yaw);
 	}
 
 	void CResolver::ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow)
@@ -514,11 +481,20 @@ namespace Engine {
 		if (!local)
 			return;
 
-		static auto bHasTarget = false;
+		// per player: a held side must not leak from one target to the next
+		static bool bHasTarget[65] = { };
+		static float m_flLastDelta[65] = { };
+		static float m_flLastAngle[65] = { };
+		const int index = player->EntIndex();
+
 		if (!g_Vars.rage.override_reoslver.enabled) {
-			bHasTarget = false;
+			bHasTarget[index] = false;
 			return;
 		}
+
+		// already resolved (LBY flick, moving): the override must not overwrite it
+		if (bDisallow)
+			return;
 
 		static std::vector<C_CSPlayer*> pTargets;
 		static auto bLastChecked = 0.f;
@@ -537,7 +513,7 @@ namespace Engine {
 			const auto m_flNeededFOV = 20.f;
 			for (int i{ 1 }; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
 				auto entity = reinterpret_cast<C_CSPlayer*>(Interfaces::m_pEntList->GetClientEntity(i));
-				if (!entity || entity->IsDead() || !entity->IsTeammate(local))
+				if (!entity || entity->IsDead() || entity->IsTeammate(local))
 					continue;
 
 				auto AngleDistance = [&](QAngle& angles, const Vector& start, const Vector& end) -> float {
@@ -561,7 +537,7 @@ namespace Engine {
 
 		// we dont have any targets.
 		if (pTargets.empty()) {
-			bHasTarget = false;
+			bHasTarget[index] = false;
 			return;
 		}
 
@@ -588,18 +564,15 @@ namespace Engine {
 		QAngle m_vecViewAngles;
 		Interfaces::m_pEngine->GetViewAngles(m_vecViewAngles);
 
-		static auto m_flLastDelta = 0.f;
-		static auto m_flLastAngle = 0.f;
-
 		const auto angAway = Math::CalcAngle(local->GetEyePosition(), player->GetEyePosition()).y;
 		auto m_flDelta = Math::AngleNormalize(m_vecViewAngles.y - angAway);
 
-		if (bHasTarget && fabsf(m_vecViewAngles.y - m_flLastAngle) < 0.1f) {
-			m_vecViewAngles.y = m_flLastAngle;
-			m_flDelta = m_flLastDelta;
+		if (bHasTarget[index] && fabsf(m_vecViewAngles.y - m_flLastAngle[index]) < 0.1f) {
+			m_vecViewAngles.y = m_flLastAngle[index];
+			m_flDelta = m_flLastDelta[index];
 		}
 
-		bHasTarget = true;
+		bHasTarget[index] = true;
 
 		if (g_Vars.rage.override_reoslver.enabled) {
 			if (m_flDelta > 1.2f)
@@ -610,7 +583,7 @@ namespace Engine {
 				record->m_angEyeAngles.y = angAway;
 		}
 
-		m_flLastAngle = m_vecViewAngles.y;
-		m_flLastDelta = m_flDelta;
+		m_flLastAngle[index] = m_vecViewAngles.y;
+		m_flLastDelta[index] = m_flDelta;
 	}
 }

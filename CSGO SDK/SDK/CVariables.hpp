@@ -385,6 +385,8 @@ public:
 		bool bInRagebot = false;
 		QAngle PreviousViewangles;
 		QAngle RegularAngles;
+		float m_flLastCmdPitch = 0.f;
+		float m_flLastLagCompMargin = 0.f; // seconds the last checked record sat inside the server's 200 ms backtrack limit // final pitch of the previous command (what the server's head pose follows)
 		float YawDelta = 0.0f;
 		bool ResetWeapon = false;
 		float LastVelocityModifier = 0.0f;
@@ -919,6 +921,7 @@ public:
 
 	config_option(bool, chams_local, false);
 	config_option(bool, chams_ghost, false);
+	config_option(int, chams_ghost_mode, 0); // 0 fake (sent yaw), 1 LBY
 	config_option(bool, chams_hands, false);
 	config_option(bool, chams_weapon, false);
 	config_option(bool, chams_attachments, false);
@@ -1059,6 +1062,7 @@ public:
 	config_option(FloatColor, glow_local_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, NadePred, false);
+	config_option(bool, nade_warning, false);
 	config_option(FloatColor, nade_pred_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, walls, false);
@@ -1274,6 +1278,8 @@ public:
 	config_option(bool, print_color, false);
 	config_option(FloatColor, log_color, FloatColor(0.647058824f, 0.57254902f, 0.952941176f, 1.0f));
 	config_option(bool, clantag_changer, false);
+	config_option(bool, resolver_debug, false);
+	config_option(int, menu_scale, 0); // 0 = 100%, 1 = 125%, 2 = 150%
 
 	config_option(bool, chat_spammer, false);
 
@@ -1305,7 +1311,6 @@ public:
 	config_option(bool, zeus_bot, false);
 	config_option(float, zeus_bot_hitchance, 80.f);
 
-	config_option(bool, sv_pure_bypass, false);
 
 	config_option(bool, extended_backtrack, false);
 	config_option(float, extended_backtrack_time, 0.2f);

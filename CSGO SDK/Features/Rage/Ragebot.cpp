@@ -875,7 +875,7 @@ namespace Interfaces
 
 
 
-		float percentage = 0.40;
+		float percentage = 0.34f;
 		float v4 = percentage * (m_rage_data->m_pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
 
 
@@ -903,6 +903,7 @@ namespace Interfaces
 			// nospread enabled
 			if (m_rage_data->m_flSpread == 0.0f || m_rage_data->m_flInaccuracy == 0.0f)
 				return false;
+			return true;
 		};
 
 		float hitchance = m_rage_data->rbot->hitchance;
@@ -1454,7 +1455,8 @@ namespace Interfaces
 					if (m_rage_data->m_pCmd->buttons & IN_ATTACK) {
 
 						Encrypted_t<Engine::C_EntityLagData> m_lag_data = Engine::LagCompensation::Get()->GetLagData(bestPoint->target->player->m_entIndex);
-						auto targedt = TIME_TO_TICKS(bestPoint->target->record->m_flSimulationTime + g_Vars.globals.m_lerp);
+						// the server subtracts TIME_TO_TICKS(lerp) on its own; rounding the sum instead can land a tick off
+						auto targedt = TIME_TO_TICKS(bestPoint->target->record->m_flSimulationTime) + TIME_TO_TICKS(g_Vars.globals.m_lerp);
 
 						m_rage_data->m_pCmd->tick_count = targedt;
 
@@ -1548,6 +1550,28 @@ namespace Interfaces
 						m_rage_data->m_pLastTarget = m_rage_data->m_pBestTarget->player;
 
 						Engine::C_ShotInformation::Get()->CreateSnapshot(bestPoint->target->player, m_rage_data->m_vecEyePos, bestPoint->position, bestPoint->target->record, bestPoint->target->record->m_iResolverMode, bestPoint->hitgroup, bestPoint->hitboxIndex, int(bestPoint->damage));
+						{
+							auto& shot = Engine::C_ShotInformation::Get()->m_Shapshots.back();
+							shot.hitchance = bestPoint->hitchance;
+							shot.cone = m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread;
+							shot.speed = g_Vars.globals.m_vecUnpredictedVel.Length2D();
+							shot.accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
+							shot.scoped = m_rage_data->m_pLocal->m_bIsScoped();
+							Engine::LagCompensation::Get()->IsRecordInBounds(*bestPoint->target->record);
+							shot.lagCompMargin = g_Vars.globals.m_flLastLagCompMargin;
+							if (auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo())
+								shot.latency = netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING);
+							auto history = Engine::LagCompensation::Get()->GetLagData(bestPoint->target->player->m_entIndex);
+							if (history.IsValid() && history->m_History.size() > 1)
+								shot.updateMove = (history->m_History[0].m_vecOrigin - history->m_History[1].m_vecOrigin).Length2D();
+							shot.eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
+							shot.baseDamage = m_rage_data->m_pWeaponInfo->m_iWeaponDamage;
+							shot.distance = m_rage_data->m_vecEyePos.Distance(bestPoint->position);
+							shot.targetArmor = bestPoint->target->player->m_ArmorValue();
+							shot.targetHelmet = bestPoint->target->player->m_bHasHelmet();
+							shot.recoilIndex = m_rage_data->m_pWeapon->m_flRecoilIndex();
+							{ const QAngle p = m_rage_data->m_pLocal->m_aimPunchAngle(); shot.punch = sqrtf(p.pitch * p.pitch + p.yaw * p.yaw) * g_Vars.weapon_recoil_scale->GetFloat(); }
+						}
 
 
 						if (g_Vars.esp.hitmatrix)
@@ -1813,16 +1837,43 @@ namespace Interfaces
 			arrRecords[recordsCount] = &*it;
 			recordsCount++;
 
+			// the server never backtracks past a teleport: records older than this one are invalid
 			if (it->m_bTeleportDistance)
-				continue;
+				break;
 
 
 			if (recordsCount + 1 >= 64)
 				break;
 		}
 
-		if (recordsCount <= 1) {
-			return &record;
+		if (recordsCount == 0) {
+			// past what the server will rewind to (high ping): it will use a newer moment than any record
+			// we have, so move the newest record forward to that moment along its velocity
+			if (!(record.m_iFlags & FL_ONGROUND) || record.m_bSkipDueToResolver)
+				return nullptr; // shortcut: no gravity model, so players in the air aren't extrapolated
+
+			Engine::LagCompensation::Get()->IsRecordInBounds(record);
+			const float ahead = -g_Vars.globals.m_flLastLagCompMargin;
+			if (ahead <= 0.f || ahead > 0.1f)
+				return nullptr; // past 100 ms a straight line is too loose a guess
+
+			// shortcut: a straight line ignores walls and turns; good for the 20-50 ms a ~200 ms ping adds
+			static Engine::C_LagRecord extrapolated[65];
+			auto& copy = extrapolated[player->EntIndex()];
+			copy = record;
+			const float dx = record.m_vecVelocity.x * ahead, dy = record.m_vecVelocity.y * ahead;
+			copy.m_vecOrigin.x += dx;
+			copy.m_vecOrigin.y += dy;
+			for (auto& bone : copy.m_BoneMatrix) {
+				bone.m[0][3] += dx;
+				bone.m[1][3] += dy;
+			}
+			copy.m_bExtrapolated = true;
+			return &copy;
+		}
+
+		if (recordsCount == 1) {
+			return arrRecords[0];
 		}
 
 		Engine::C_LagRecord* pBestRecord = nullptr;
@@ -1854,7 +1905,7 @@ namespace Interfaces
 	}
 
 	bool C_Ragebot::IsRecordValid(C_CSPlayer* player, Engine::C_LagRecord* record) {
-		return (Engine::LagCompensation::Get()->IsRecordOutOfBounds(*record, 0.2f));
+		return record->m_bExtrapolated || Engine::LagCompensation::Get()->IsRecordInBounds(*record, 0.2f);
 	}
 
 	bool C_Ragebot::AimAtPoint(C_AimPoint* bestPoint) {

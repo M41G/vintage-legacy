@@ -101,14 +101,6 @@ namespace Hooked
 	inline ShutdownFn oShutdown;
 	void __fastcall Shutdown(INetChannel* pNetChan, void* EDX, const char* reason);
 
-	using LooseFileAllowedFn = bool(__thiscall*)(void*);
-	inline LooseFileAllowedFn oLooseFileAllowed;
-	bool __fastcall LooseFileAllowed(void* ecx, void* edx);
-
-	using CheckFileCRCsWithServerFn = void(__thiscall*)(void*);
-	inline CheckFileCRCsWithServerFn oCheckFileCRCsWithServer;
-	void __fastcall CheckFileCRCsWithServer(void* ecx, void* edx);
-
 	using DrawModelFn = void(__thiscall*)(void*, void*, DrawModelInfo_t*, const matrix3x4_t*, float*, float*, Vector&, int);
 	inline DrawModelFn oDrawModel;
 	void __fastcall DrawModel(void* ECX, void* EDX, void* pResults, DrawModelInfo_t* pInfo, matrix3x4_t* pBoneToWorld, float* flpFlexWeights, float* flpFlexDelayedWeights, Vector& vrModelOrigin, int32_t iFlags);

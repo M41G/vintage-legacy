@@ -216,14 +216,14 @@ void DrawWatermark() {
 			return;
 		int ms = (std::max(0, (int)std::round(netchannel->GetLatency(FLOW_OUTGOING) * 1000.f)) + std::max(0, (int)std::round(netchannel->GetLatency(FLOW_INCOMING) * 1000.f)));
 
-		text = XorStr("Autism | Build: " __DATE__ " | Ping: ");
+		text = XorStr("Vintage | Build: " __DATE__ " | Ping: ");
 		text += std::to_string(ms);
 		text += XorStr(" ms");
 		text += XorStr(" | ");
 		text += XorStr(g_Vars.globals.server_adress);
 	}
 	else
-		text = XorStr("Autism | Build: " __DATE__ "");
+		text = XorStr("Vintage | Build: " __DATE__ "");
 
 	Render::Engine::FontSize_t size = Render::Engine::watermark.size(text);
 
@@ -339,6 +339,30 @@ void CEsp::Indicators() {
 			indicators.push_back(ind);
 		}
 
+		// DT (second shot) or TP (teleport after the shot, slow guns): green charged,
+		// yellow charging with the count, red empty, grey when not holding a gun
+		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits) {
+			Indicator_t ind{ };
+			const std::string mode = g_DoubleTap.teleport ? XorStr("TP") : XorStr("DT");
+			if (!g_DoubleTap.weaponOk) {
+				ind.color = Color(140, 140, 140, 255);
+				ind.text = XorStr("DT (weapon)");
+			}
+			else if (g_DoubleTap.charged >= DoubleTap_t::MAX_CHARGE) {
+				ind.color = ff15c27b;
+				ind.text = mode;
+			}
+			else if (g_DoubleTap.charged > 0) {
+				ind.color = Color(230, 200, 40, 255);
+				ind.text = mode + " " + std::to_string(g_DoubleTap.charged);
+			}
+			else {
+				ind.color = ff0000ff;
+				ind.text = mode;
+			}
+			indicators.push_back(ind);
+		}
+
 		if (g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim) {
 			Indicator_t ind{ };
 			ind.color = ff15c27b;
@@ -440,6 +464,10 @@ void CEsp::Keybinds() {
 
 	if (g_Vars.misc.slow_walk) {
 		AddBind(XorStr("Slow-motion"), g_Vars.misc.slow_walk_bind);
+	}
+
+	if (g_Vars.rage.exploit) {
+		AddBind(XorStr("Double tap"), g_Vars.rage.double_tap_bind);
 	}
 
 	float gaySize = this->m_KeyBinds.size.y;

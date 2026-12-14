@@ -57,6 +57,9 @@ namespace Engine
 		int m_iFlags;
 		int m_iLaggedTicks = 0;
 		int m_iResolverMode;
+		int m_iChokeTicks = 0;          // from the alive-loop layer (AnimationSystem)
+		float m_flLowerBodyYaw = 0.f;
+		float m_flNetworkedEyeYaw = 0.f; // what they sent; m_flEyeYaw is our resolved guess
 
 		float m_flInterpolateTime = 0.f;
 
@@ -66,6 +69,7 @@ namespace Engine
 
 		bool m_bSkipDueToResolver = false; // skip record in hitscan
 		bool m_bTeleportDistance = false; // teleport distance was broken
+		bool m_bExtrapolated = false;     // copy moved forward to where the server will rewind to (high ping)
 
 		float GetAbsYaw();
 		matrix3x4_t* GetBoneMatrix();
@@ -87,13 +91,13 @@ namespace Engine
 		float m_flLastUpdateTime = 0.0f;
 		float m_flRate = 0.0f;
 
-		int m_iMissedShots;
-		int m_iMissedShotsLBY;
-		int m_iMissedShotsLastmove;
-		int m_iMissedShotsFreestand;
-		int m_iMissedShotsBrute;
-		int m_iMissedShotsAir;
-		int m_iMissedShotsDistort;
+		int m_iMissedShots = 0;
+		int m_iMissedShotsLBY = 0;
+		int m_iMissedShotsLastmove = 0;
+		int m_iMissedShotsFreestand = 0;
+		int m_iMissedShotsBrute = 0;
+		int m_iMissedShotsAir = 0;
+		int m_iMissedShotsDistort = 0;
 		bool m_bHitLastMove = false;
 		std::deque< float > m_flLastMoveYaw;
 
@@ -118,7 +122,7 @@ namespace Engine
 		static LagCompensation* Get();
 
 		virtual void Update() = 0;
-		virtual bool IsRecordOutOfBounds(const Engine::C_LagRecord& record, float target_time = 0.2f, int tickbase_shift = -1, bool tick_count_check = true) const = 0;;
+		virtual bool IsRecordInBounds(const Engine::C_LagRecord& record, float target_time = 0.2f, int tickbase_shift = -1, bool tick_count_check = true) const = 0;;
 		virtual float GetLerp() const = 0;
 
 		virtual Encrypted_t<C_EntityLagData> GetLagData(int entindex) = 0;

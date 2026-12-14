@@ -65,6 +65,10 @@ namespace Render {
 
 		extern bool initialized;
 
+		// menu zoom: every menu primitive, text and mouse read is scaled by this while the menu draws
+		extern float scale;
+		void set_menu_scale(float menuScale);
+
 		void set_render_states();
 
 		void init(IDirect3DDevice9* p_device);

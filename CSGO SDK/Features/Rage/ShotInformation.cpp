@@ -3,6 +3,7 @@
 #include <sstream>
 #include "Autowall.h"
 #include "Resolver.hpp"
+#include "../../Utils/LogSystem.hpp"
 
 namespace Engine
 {
@@ -10,6 +11,11 @@ namespace Engine
 		bool is_resolver_issue;
 		bool is_correct;
 	};
+
+	const char* ResolverModeName(int mode) {
+		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update" };
+		return mode >= 0 && mode < 8 ? NAMES[mode] : "?";
+	}
 
 	bool CanHitPlayer(C_LagRecord* pRecord, int iSide, const Vector& vecEyePos, const Vector& vecEnd, int iHitboxIndex) {
 		auto hdr = *(studiohdr_t**)pRecord->player->m_pStudioHdr();
@@ -209,6 +215,77 @@ namespace Engine
 
 				g_Vars.globals.m_iFiredShots++;
 
+				// one line per shot for tuning the resolver: console + log.resolver in the game folder
+				auto LogShotDebug = [&](const std::string& outcome) {
+					if (!g_Vars.misc.resolver_debug)
+						return;
+
+					const auto& shot = *it->snapshot;
+					const auto& record = shot.resolve_record;
+					player_info_t info{ };
+					const bool known = Interfaces::m_pEngine->GetPlayerInfo(shot.playerIdx, &info);
+
+					// where the bullet went against where we aimed: the angle, and the gap at the target.
+					// Inside the cone is real spread; outside it something moved the bullet (eye position, angles)
+					const Vector toAim = shot.AimPoint - shot.eye_pos;
+					const Vector aimDir = toAim.Normalized();
+					const Vector hitDir = (last_impact - shot.eye_pos).Normalized();
+					const float offDeg = RAD2DEG(acosf(std::clamp(aimDir.Dot(hitDir), -1.f, 1.f)));
+					const float offUnits = hitDir.Cross(toAim).Length();
+					const float coneDeg = RAD2DEG(atanf(shot.cone));
+					// an impact well short of the target (a wall near us) turns tiny start-point differences
+					// into big angles, so the cone test only means something when the bullet got near the target
+					const bool impactNearTarget = (last_impact - shot.eye_pos).Length() >= toAim.Length() * 0.5f;
+					const char* verdict = !impactNearTarget ? "n/a (bullet stopped well short of the target)"
+						: offDeg <= coneDeg * 1.1f ? "inside cone (real spread)" : "OUTSIDE cone (aim or eye position off)";
+
+					const float speed = record.m_vecVelocity.Length2D();
+
+					// running per-mode tally for this session; spread and wall misses aren't the resolver's fault
+					static int modeHits[8] = { }, modeMisses[8] = { };
+					const size_t mode = std::min<size_t>(shot.ResolverType, 7);
+					if (outcome.rfind("HIT", 0) == 0)
+						++modeHits[mode];
+					else if (outcome.rfind("MISS, resolver", 0) == 0)
+						++modeMisses[mode];
+					std::string session;
+					for (size_t m = 0; m < 8; ++m) {
+						if (!modeHits[m] && !modeMisses[m])
+							continue;
+						session += std::string(session.empty() ? "" : ", ") + ResolverModeName(m)
+							+ " " + std::to_string(modeHits[m]) + "/" + std::to_string(modeHits[m] + modeMisses[m]);
+					}
+
+					char backtrackNote[96];
+					if (record.m_bExtrapolated)
+						snprintf(backtrackNote, sizeof(backtrackNote), "past the server's limit, aimed %.0f ms ahead along their movement", -shot.lagCompMargin * 1000.f);
+					else
+						snprintf(backtrackNote, sizeof(backtrackNote), "%.0f ms inside the server's limits", shot.lagCompMargin * 1000.f);
+
+					char line[1280];
+					snprintf(line, sizeof(line),
+						"[shot] %s%s: %s (aimed %s, expected %d)\n"
+						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
+						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units | misses lby %d last-move %d freestand %d brute %d air %d | double tap %s\n"
+						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s",
+						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
+						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
+						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight,
+						shot.hitchance, coneDeg, offDeg, offUnits, (last_impact - shot.eye_pos).Length(), toAim.Length(), verdict,
+						ResolverModeName(shot.ResolverType), record.m_iChokeTicks, shot.backtrackTicks,
+						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
+						(record.m_iFlags & FL_ONGROUND) ? "on ground" : "in air", record.m_flDuckAmount,
+						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw, record.m_flAbsRotation, shot.updateMove,
+						lag_data->m_iMissedShotsLBY, lag_data->m_iMissedShotsLastmove, lag_data->m_iMissedShotsFreestand,
+						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir,
+						shot.doubleTap ? "yes" : "no",
+						backtrackNote, shot.latency * 1000.f, g_Vars.globals.m_lerp * 1000.f,
+						session.empty() ? "none yet" : session.c_str());
+
+					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+				};
+
 				if (!did_hit) {
 					auto aimpoint_distance = it->snapshot->eye_pos.Distance(it->snapshot->AimPoint) - 32.f;
 					auto impact_distance = it->snapshot->eye_pos.Distance(last_impact);
@@ -219,7 +296,6 @@ namespace Engine
 
 					auto AddMissLog = [&](std::string reason) -> void {
 						std::stringstream msg;
-						auto prev = &anim_data->m_AnimationRecord.at(1);
 						player_info_t info;
 						if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && !td->is_resolver_issue) {
 
@@ -230,13 +306,21 @@ namespace Engine
 						}
 						else if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && td->is_resolver_issue)
 						{
-							msg << XorStr("Missed shot with ") << prev->m_resolver_mode << XorStr(" resolver");
+							msg << XorStr("Missed shot with ") << ResolverModeName(it->snapshot->ResolverType) << XorStr(" resolver");
 
 							ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 25, 255), true);
 						}
 					};
 
-					if (td->is_resolver_issue) {
+					// legs barely move when the body turns, so a leg-aimed miss says little about the yaw guess
+					const bool legShot = it->snapshot->Hitbox >= HITBOX_RIGHT_THIGH && it->snapshot->Hitbox <= HITBOX_LEFT_FOOT;
+
+					if (td->is_resolver_issue && legShot) {
+						if (g_Vars.esp.event_resolver)
+							AddMissLog(XorStr("resolver (leg shot, guess kept)"));
+						LogShotDebug(XorStr("MISS on a leg shot (resolver guess kept, not counted)"));
+					}
+					else if (td->is_resolver_issue) {
 
 						if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LBY_UPDATE)
 							++lag_data->m_iMissedShotsLBY;
@@ -254,16 +338,19 @@ namespace Engine
 						if (g_Vars.esp.event_resolver) {
 							AddMissLog(XorStr("resolver"));
 						}
+						LogShotDebug(XorStr("MISS, resolver"));
 					}
 					else if (aimpoint_distance > impact_distance) { // occulusion issue
 						if (g_Vars.esp.event_resolver) {
 							AddMissLog(XorStr("occlusion"));
 						}
+						LogShotDebug(XorStr("MISS, blocked by a wall"));
 					}
 					else { // spread issue
 						if (g_Vars.esp.event_resolver) {
 							AddMissLog(XorStr("spread"));
 						}
+						LogShotDebug(XorStr("MISS, spread"));
 					}
 				}
 				else {
@@ -283,6 +370,17 @@ namespace Engine
 						dmg++;
 					}
 
+
+					static const char* const HITGROUP_NAMES[] = { "generic", "head", "chest", "stomach", "left arm", "right arm", "left leg", "right leg" };
+					const int group = best_damage->hitgroup;
+					// the game's hit-group multipliers: a hit on another group should land near this
+					auto groupScale = [](int g) { return g == 1 ? 4.f : g == 3 ? 1.25f : (g == 6 || g == 7) ? 0.75f : 1.f; };
+					const int expectedHere = int(it->snapshot->m_nSelectedDamage / groupScale(it->snapshot->Hitgroup) * groupScale(group));
+					LogShotDebug(std::string(XorStr("HIT ")) + (group >= 0 && group < 8 ? HITGROUP_NAMES[group] : "gear")
+						+ " for " + std::to_string(best_damage->damage)
+						+ (it->snapshot->Hitgroup != group
+							? std::string(XorStr(", wrong group; damage math says ~")) + std::to_string(expectedHere) + XorStr(" there")
+							: ""));
 
 					if (it->snapshot->Hitgroup != best_damage->hitgroup) {
 
@@ -431,6 +529,7 @@ namespace Engine
 		snapshot.AimPoint = aimPoint;
 		snapshot.Hitgroup = hitgroup;
 		snapshot.m_nSelectedDamage = nDamage;
+		snapshot.backtrackTicks = TIME_TO_TICKS(player->m_flSimulationTime() - record->m_flSimulationTime);
 
 		auto data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
 		if (data) {

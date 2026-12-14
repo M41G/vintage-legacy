@@ -88,6 +88,91 @@ namespace Engine
 		}
 	}
 
+	// Commands the server ran since the last update, from how far the alive-loop layer (11) advanced.
+	// Falls back to the simulation time delta when the layer can't tell (stopped, or sequence changed).
+	int CountChokedTicks(const C_AnimationLayer& prev, const C_AnimationLayer& cur, int nSimulationTicks, float flInterval) {
+		constexpr int MAX_CHOKED_TICKS = 64;
+
+		if (prev.m_flPlaybackRate <= 0.0f || cur.m_flPlaybackRate <= 0.0f || prev.m_nSequence != cur.m_nSequence)
+			return std::clamp(nSimulationTicks, 1, MAX_CHOKED_TICKS);
+
+		float flCycle = prev.m_flCycle;
+		float flTargetCycle = cur.m_flCycle;
+		float flStep = prev.m_flPlaybackRate * flInterval;
+
+		// the cycle wrapped past 1.0
+		if (flCycle > flTargetCycle)
+			flTargetCycle += 1.0f;
+
+		int nTicks = 0;
+		while (flCycle < flTargetCycle && nTicks < MAX_CHOKED_TICKS) {
+			++nTicks;
+
+			// the server switches to the new playback rate once the sequence completes
+			if (flCycle + flStep >= 1.0f)
+				flStep = cur.m_flPlaybackRate * flInterval;
+
+			flCycle += flStep;
+		}
+
+		// overshot the target by more than half a step: the last tick didn't happen
+		if (flCycle - flTargetCycle > flStep * 0.5f)
+			--nTicks;
+
+		return std::clamp(nTicks, 1, MAX_CHOKED_TICKS);
+	}
+
+	// Refines an origin-delta velocity with what the server's own anim layers say.
+	// May raise nChokeTicks when the player covered more ground than the counted ticks allow.
+	// Returns true when the result is exact (taken from the layers), false when it is still an estimate.
+	bool RefineVelocity(Vector& vecVelocity, int& nChokeTicks, const Vector& vecOriginDelta,
+		const C_AnimationLayer* curLayers, const C_AnimationLayer* prevLayers,
+		bool bOnGround, bool bWasOnGround, bool bCanUseAliveLoop, float flMaxSpeed, float flInterval) {
+		constexpr int MAX_CHOKED_TICKS = 64;
+
+		// nobody runs faster than max speed on the ground: more ticks passed than we counted
+		if (bOnGround && bWasOnGround && flMaxSpeed > 0.0f) {
+			while (vecVelocity.Length() > flMaxSpeed && nChokeTicks < MAX_CHOKED_TICKS) {
+				++nChokeTicks;
+				vecVelocity = vecOriginDelta * (1.0f / (nChokeTicks * flInterval));
+			}
+		}
+
+		// drop rounding noise so idle animations don't shuffle
+		for (float* flAxis : { &vecVelocity.x, &vecVelocity.y, &vecVelocity.z }) {
+			if (std::abs(*flAxis) < 0.001f)
+				*flAxis = 0.0f;
+		}
+
+		// movement layer (6) not playing: the server has them standing still
+		if (curLayers[6].m_flPlaybackRate == 0.0f) {
+			vecVelocity = { 0.0f, 0.0f, 0.0f };
+			return true;
+		}
+
+		if (!bOnGround)
+			return false;
+
+		vecVelocity.z = 0.0f;
+		const float flSpeed = vecVelocity.Length();
+		if (flSpeed <= 0.0f || !bCanUseAliveLoop)
+			return false;
+
+		// alive-loop weight (layer 11) = remap(speed / max speed, 0.55..0.9 -> 1..0), so invert it for the exact speed
+		const auto& curAliveLoop = curLayers[11];
+		const auto& prevAliveLoop = prevLayers[11];
+		const bool bSteadyAliveLoop = curAliveLoop.m_nSequence == prevAliveLoop.m_nSequence
+			&& curAliveLoop.m_flPlaybackRate == prevAliveLoop.m_flPlaybackRate;
+		if (!bSteadyAliveLoop || curAliveLoop.m_flWeight <= 0.0f || curAliveLoop.m_flWeight >= 1.0f)
+			return false;
+
+		const float flSpeedAsPortionOfTopSpeed = 0.55f + (1.0f - curAliveLoop.m_flWeight) * 0.35f;
+		const float flScale = flSpeedAsPortionOfTopSpeed * flMaxSpeed / flSpeed;
+		vecVelocity.x *= flScale;
+		vecVelocity.y *= flScale;
+		return true;
+	}
+
 	class C_AnimationSystem : public AnimationSystem {
 	public:
 		virtual void CollectData();
@@ -229,6 +314,7 @@ namespace Engine
 			return;
 
 		pThis->m_bIsAlive = true;
+		const float flBackupOldSimulationTime = pThis->m_flOldSimulationTime;
 		pThis->m_flOldSimulationTime = pThis->m_flSimulationTime;
 		pThis->m_flSimulationTime = pThis->player->m_flSimulationTime();
 
@@ -240,7 +326,18 @@ namespace Engine
 			return;
 		}
 
-		if (pThis->m_flOldSimulationTime == pThis->m_flSimulationTime) {
+		// new server data only arrives when the alive-loop layer (11) advances;
+		// simulation time alone misses tickbase shifts and repeats on duplicate packets
+		if (!pThis->m_bIsDormant && !pThis->m_AnimationRecord.empty()) {
+			const auto& prevAliveLoop = pThis->m_AnimationRecord.front().m_serverAnimOverlays[11];
+			const auto& curAliveLoop = player->m_AnimOverlay().Element(11);
+			if (curAliveLoop.m_flCycle == prevAliveLoop.m_flCycle && curAliveLoop.m_flPlaybackRate == prevAliveLoop.m_flPlaybackRate) {
+				pThis->m_flSimulationTime = pThis->m_flOldSimulationTime;
+				pThis->m_flOldSimulationTime = flBackupOldSimulationTime;
+				return;
+			}
+		}
+		else if (pThis->m_flOldSimulationTime == pThis->m_flSimulationTime) {
 			return;
 		}
 
@@ -268,6 +365,10 @@ namespace Engine
 			}
 
 			pThis->m_flSpawnTime = pThis->player->m_flSpawnTime();
+
+			// new life: last round's moving LBY means nothing now
+			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
 		}
 
 		int nTickRate = int(1.0f / Interfaces::m_pGlobalVars->interval_per_tick);
@@ -330,8 +431,10 @@ namespace Engine
 		record->m_bFakeWalking = false;
 
 		if (previous_record.IsValid()) {
-			record->m_flChokeTime = pThis->m_flSimulationTime - pThis->m_flOldSimulationTime;
-			record->m_iChokeTicks = TIME_TO_TICKS(record->m_flChokeTime);
+			const int nSimulationTicks = TIME_TO_TICKS(pThis->m_flSimulationTime - pThis->m_flOldSimulationTime);
+			record->m_iChokeTicks = CountChokedTicks(previous_record->m_serverAnimOverlays[11], record->m_serverAnimOverlays[11],
+				nSimulationTicks, Interfaces::m_pGlobalVars->interval_per_tick);
+			record->m_flChokeTime = TICKS_TO_TIME(record->m_iChokeTicks);
 		}
 		else {
 			record->m_flChokeTime = Interfaces::m_pGlobalVars->interval_per_tick;
@@ -393,9 +496,22 @@ namespace Engine
 
 		// fix velocity
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/game/client/c_baseplayer.cpp#L659
+		const Vector vecOriginDelta = record->m_vecOrigin - previous_record->m_vecOrigin;
 		if (record->m_iChokeTicks > 0 && record->m_iChokeTicks < 16 && pThis->m_AnimationRecord.size() >= 2) {
-			record->m_vecVelocity = (record->m_vecOrigin - previous_record->m_vecOrigin) * (1.f / record->m_flChokeTime);
+			record->m_vecVelocity = vecOriginDelta * (1.f / record->m_flChokeTime);
 		}
+
+		const bool bRecordOnGround = record->m_fFlags & FL_ONGROUND;
+
+		// moved, yet the server's movement layer (6) isn't playing
+		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f && record->m_vecVelocity.Length2D() > 0.1f;
+
+		const bool bWalking = *(bool*)(uintptr_t(player) + Engine::Displacement.DT_CSPlayer.m_bIsWalking);
+		const bool bAccurateVelocity = RefineVelocity(record->m_vecVelocity, record->m_iChokeTicks, vecOriginDelta,
+			record->m_serverAnimOverlays, previous_record->m_serverAnimOverlays,
+			bRecordOnGround, previous_record->m_fFlags & FL_ONGROUND, record->m_flDuckAmount == 0.0f && !bWalking,
+			player->GetMaxSpeed(), Interfaces::m_pGlobalVars->interval_per_tick);
+		record->m_flChokeTime = TICKS_TO_TIME(record->m_iChokeTicks);
 
 		// fix CGameMovement::FinishGravity
 		if (!(player->m_fFlags() & FL_ONGROUND))
@@ -405,14 +521,11 @@ namespace Engine
 
 		record->m_vecAnimationVelocity = record->m_vecVelocity;
 
-		if (record->m_bFakeWalking) {
-			record->m_vecAnimationVelocity.Init();
-		}
+		// delta in time.. (choke time, not simtime: simtime can stand still on tickbase shift)
+		float time = record->m_flChokeTime;
 
-		// delta in time..
-		float time = record->m_flSimulationTime - previous_record->m_flSimulationTime;
-
-		if (!record->m_bFakeWalking) {
+		// exact velocity needs no prediction
+		if (!bAccurateVelocity) {
 			// fix the velocity till the moment of animation.
 			Vector velo = record->m_vecVelocity - previous_record->m_vecVelocity;
 
@@ -422,13 +535,18 @@ namespace Engine
 			// set the anim velocity to the previous velocity.
 			// and predict one tick ahead.
 			record->m_vecAnimationVelocity = previous_record->m_vecVelocity + accel;
+
+			// server still plays the movement layer (6): don't let the anim state think they stopped
+			if (record->m_serverAnimOverlays[6].m_flPlaybackRate != 0.0f && record->m_vecAnimationVelocity.Length() <= 1.0f)
+				record->m_vecAnimationVelocity = { 1.1f, 0.0f, 0.0f };
 		}
 
 		record->m_bTeleportDistance = record->m_vecOrigin.DistanceSquared(previous_record->m_vecOrigin) > 4096.0f;
 
 		C_SimulationInfo& data = pThis->m_vecSimulationData.emplace_back();
 		data.m_flTime = previous_record->m_flSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick;
-		data.m_flDuckAmount = record->m_flDuckAmount;
+		// animate the first choked command: duck amount one step from the previous record
+		data.m_flDuckAmount = previous_record->m_flDuckAmount + (record->m_flDuckAmount - previous_record->m_flDuckAmount) / record->m_iChokeTicks;
 		data.m_flLowerBodyYawTarget = record->m_flLowerBodyYawTarget;
 		data.m_vecOrigin = record->m_vecOrigin;
 		data.m_vecVelocity = record->m_vecAnimationVelocity;
@@ -441,13 +559,10 @@ namespace Engine
 			float flLandTime = 0.0f;
 			bool bJumped = false;
 			bool bLandedOnServer = false;
-			if (record->m_serverAnimOverlays[4].m_flCycle < 0.5f && (!(record->m_fFlags & FL_ONGROUND) || !(previous_record->m_fFlags & FL_ONGROUND))) {
-				// note - VIO (violations btw);
-				// well i guess when llama wrote v3, he was drunk or sum cuz this is incorrect. -> cuz he changed this in v4.
-				// and alpha didn't realize this but i did, so its fine.
-				// improper way to do this -> flLandTime = record->m_flSimulationTime - float( record->m_serverAnimOverlays[ 4 ].m_flPlaybackRate * record->m_serverAnimOverlays[ 4 ].m_flCycle );
-				// we need to divide instead of multiply.
-				flLandTime = record->m_flSimulationTime - float(record->m_serverAnimOverlays[4].m_flPlaybackRate / record->m_serverAnimOverlays[4].m_flCycle);
+			const auto& landLayer = record->m_serverAnimOverlays[4];
+			if (landLayer.m_flCycle < 0.5f && landLayer.m_flPlaybackRate > 0.0f && (!(record->m_fFlags & FL_ONGROUND) || !(previous_record->m_fFlags & FL_ONGROUND))) {
+				// time spent in the land layer = cycle / playback rate
+				flLandTime = record->m_flSimulationTime - landLayer.m_flCycle / landLayer.m_flPlaybackRate;
 				bLandedOnServer = flLandTime >= previous_record->m_flSimulationTime;
 			}
 
@@ -464,21 +579,6 @@ namespace Engine
 			}
 
 			data.bOnGround = bOnGround;
-
-			// detect fakewalking players
-			if (record->m_vecVelocity.Length() > 0.1f
-				&& record->m_iChokeTicks >= 13
-				&& record->m_serverAnimOverlays[6].m_flWeight == 0.0f
-				&& record->m_serverAnimOverlays[6].m_flPlaybackRate < 0.0001f
-				&& record->m_serverAnimOverlays[12].m_flWeight > 0.0f
-				&& (record->m_fFlags & FL_ONGROUND))
-				record->m_bFakeWalking = true;
-
-			if (record->m_vecVelocity.Length() > 0.1f && record->m_fFlags & FL_ONGROUND && record->m_serverAnimOverlays[6].m_flWeight == 0.0f && record->m_vecVelocity.Length() < 100.f)
-				record->m_bFakeWalking = true;
-
-			if (record->m_bFakeWalking)
-				record->m_vecAnimationVelocity = record->m_vecVelocity = { 0.f, 0.f, 0.f };
 
 			// detect fake flicking players
 			if (record->m_vecVelocity.Length() < 18.f
@@ -578,29 +678,44 @@ namespace Engine
 
 		auto animState = player->m_PlayerAnimState();
 
+		// seed the anim state from the server layers of the record we animate from
+		auto SeedFromLayers = [&](const C_AnimationRecord* from) {
+			animState->m_flFeetCycle = from->m_flFeetCycle;
+
+			// move weight (layer 6) only maps to the anim state while grounded, not landing (layer 5), and mid-blend
+			const auto& moveLayer = from->m_serverAnimOverlays[6];
+			const bool bGrounded = (from->m_fFlags & FL_ONGROUND) && (current->m_fFlags & FL_ONGROUND);
+			const bool bLanding = from->m_serverAnimOverlays[5].m_flWeight > 0.0f || current->m_serverAnimOverlays[5].m_flWeight > 0.0f;
+			if (bGrounded && !bLanding && moveLayer.m_flWeight > 0.0f && moveLayer.m_flWeight < 1.0f)
+				animState->m_flFeetYawRate = moveLayer.m_flWeight;
+
+			// anim state offsets verified in 1.36.2.9 client.dll (SetUpLean / SetUpMovement)
+			constexpr uintptr_t ACCELERATION_WEIGHT = 0x180;
+			constexpr uintptr_t STRAFE_CHANGE_WEIGHT = 0x190;
+			constexpr uintptr_t STRAFE_CHANGE_CYCLE = 0x198;
+			constexpr uintptr_t STRAFE_SEQUENCE = 0x19C;
+
+			const auto base = uintptr_t(animState);
+			const auto& leanLayer = from->m_serverAnimOverlays[12];
+			const auto& strafeLayer = from->m_serverAnimOverlays[7];
+			*(float*)(base + ACCELERATION_WEIGHT) = leanLayer.m_flWeight;
+			*(float*)(base + STRAFE_CHANGE_WEIGHT) = strafeLayer.m_flWeight;
+			*(float*)(base + STRAFE_CHANGE_CYCLE) = strafeLayer.m_flCycle;
+			*(int*)(base + STRAFE_SEQUENCE) = strafeLayer.m_nSequence;
+		};
+
 		if (previous.IsValid()) {
 			if (previous->m_bIsInvalid && current->m_fFlags & FL_ONGROUND) {
 				animState->m_bOnGround = true;
 				animState->m_bHitground = false;
 			}
 
-			if (previous.IsValid()) {
-				if (previous->m_bIsInvalid && current->m_fFlags & FL_ONGROUND) {
-					animState->m_bOnGround = true;
-					animState->m_bHitground = false;
-				}
+			SeedFromLayers(previous.Xor());
 
-				animState->m_flFeetCycle = previous->m_flFeetCycle;
-				animState->m_flFeetYawRate = previous->m_flFeetYawRate;
-				*(float*)(uintptr_t(animState) + 0x180) = previous->m_serverAnimOverlays[12].m_flWeight;
-
-				std::memcpy(player->m_AnimOverlay().Base(), previous->m_serverAnimOverlays, sizeof(previous->m_serverAnimOverlays));
-			}
-			else {
-				animState->m_flFeetCycle = current->m_flFeetCycle;
-				animState->m_flFeetYawRate = current->m_flFeetYawRate;
-				*(float*)(uintptr_t(animState) + 0x180) = current->m_serverAnimOverlays[12].m_flWeight;
-			}
+			std::memcpy(player->m_AnimOverlay().Base(), previous->m_serverAnimOverlays, sizeof(previous->m_serverAnimOverlays));
+		}
+		else {
+			SeedFromLayers(current.Xor());
 		}
 
 		if (current->m_iChokeTicks > 1) {
