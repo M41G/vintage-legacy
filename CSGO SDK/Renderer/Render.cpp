@@ -519,6 +519,7 @@ Render::Engine::FontSize_t Render::Engine::Font::wsize(const std::wstring& text)
 
 namespace Render::Engine {
 	Font esp;
+	Font esp_bold;
 	Font pixel;
 	Font pixel_reg;
 	Font console;
@@ -539,6 +540,7 @@ void Render::Engine::Initialise() {
 	LoadFontFromResource(weaponicons, sizeof(weaponicons));
 
 	esp = Font(XorStr("Verdana"), 12, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	esp_bold = Font(XorStr("Verdana"), 12, FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	segoe = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
 	pixel = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
 	pixel_reg = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);

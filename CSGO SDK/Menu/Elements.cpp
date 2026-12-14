@@ -286,6 +286,7 @@ namespace Menu {
 					}
 
 					GUI::Controls::Checkbox(XorStr("Name"), &g_Vars.esp.name);
+					GUI::Controls::Checkbox(XorStr("Bold name"), &g_Vars.esp.name_bold);
 					GUI::Controls::ColorPicker(XorStr("Name color"), &g_Vars.esp.name_color);
 
 					GUI::Controls::Checkbox(XorStr("Health"), &g_Vars.esp.health);
@@ -317,6 +318,9 @@ namespace Menu {
 						{ XorStr("Distance"), &g_Vars.esp.draw_distance },
 						{ XorStr("Grenade pin"), &g_Vars.esp.draw_grenade_pin },
 						{ XorStr("Resolver mode"), &g_Vars.esp.draw_resolver },
+						{ XorStr("Lethal"), &g_Vars.esp.draw_lethal },
+						{ XorStr("Hit chance"), &g_Vars.esp.draw_hitchance },
+						{ XorStr("Fake"), &g_Vars.esp.draw_fake },
 					};
 
 					GUI::Controls::MultiDropdown(XorStr("Flags"), flags);

@@ -1553,9 +1553,11 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 	// retarded servers that go above 100 hp..
 	int hp = std::min(100, player->m_iHealth());
 
-	// calculate hp bar color.
-	int r = std::min((510 * (100 - hp)) / 100, 255);
-	int g = std::min((510 * hp) / 100, 255);
+	// calculate hp bar color: a soft red at 0 hp fading to green at full
+	const float t = std::clamp(hp / 100.f, 0.f, 1.f);
+	const int r = int(254 + (120 - 254) * t);
+	const int g = int(50 + (225 - 50) * t);
+	const int b = int(81 + (80 - 81) * t);
 
 	// get hp bar height.
 	int fill = (int)std::round(hp * h / 100.f);
@@ -1565,10 +1567,10 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 
 	// render actual bar.
 	Render::Engine::Rect(bbox.x - 5, y + h - fill, 2, fill, g_Vars.esp.health_override ? g_Vars.esp.health_color.ToRegularColor().OverrideAlpha(210 * GetAlpha(player->EntIndex()), true)
-		: Color(r, g, 0, 210 * GetAlpha(player->EntIndex())));
+		: Color(r, g, b, 210 * GetAlpha(player->EntIndex())));
 
-	// if hp is below max, draw a string.
-	if (hp < 100)
+	// show the number once they have taken a real hit
+	if (hp < 93)
 		Render::Engine::pixel_reg.string(bbox.x - 5, y + (h - fill) - 5, Color(255, 255, 255, 200 * GetAlpha(player->EntIndex())), std::to_string(hp), Render::Engine::ALIGN_CENTER);
 }
 
@@ -1675,6 +1677,21 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 			}
 		}
 	}
+
+	const int alpha = (int)(180 * m_flAlpha[player->EntIndex()]);
+
+	// choking packets: what they show us is not their real angle
+	if (g_Vars.esp.draw_fake && lag_data.IsValid() && !lag_data->m_History.empty() && lag_data->m_History.front().m_iChokeTicks > 1)
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, alpha), XorStr("FAKE"));
+
+	// the ragebot's current target: its hit chance, and whether the shot it would take kills
+	const bool isRageTarget = g_Vars.globals.m_iRageTarget == player->EntIndex()
+		&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flRageTargetTime < 0.25f;
+	if (isRageTarget && g_Vars.esp.draw_lethal && g_Vars.globals.m_flRageTargetDamage >= player->m_iHealth())
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(120, 225, 80, alpha), XorStr("LETHAL"));
+	if (isRageTarget && g_Vars.esp.draw_hitchance)
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, alpha),
+			std::to_string(int(g_Vars.globals.m_flRageTargetHitchance)) + XorStr("%"));
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	if (!local->IsDead() && anim_data && lag_data.IsValid() && g_Vars.esp.draw_resolver) {
@@ -1824,7 +1841,8 @@ void CEsp::DrawName(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	Color clr = g_Vars.esp.name_color.ToRegularColor().OverrideAlpha(180, true);
 	clr.RGBA[3] *= m_flAlpha[player->EntIndex()];
 
-	Render::Engine::esp.string(bbox.x + bbox.w / 2, bbox.y - Render::Engine::segoe.m_size.m_height - 1, clr, name, Render::Engine::ALIGN_CENTER);
+	auto& font = g_Vars.esp.name_bold ? Render::Engine::esp_bold : Render::Engine::esp;
+	font.string(bbox.x + bbox.w / 2, bbox.y - Render::Engine::segoe.m_size.m_height - 1, clr, name, Render::Engine::ALIGN_CENTER);
 
 }
 

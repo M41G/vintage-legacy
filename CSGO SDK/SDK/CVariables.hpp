@@ -385,8 +385,14 @@ public:
 		bool bInRagebot = false;
 		QAngle PreviousViewangles;
 		QAngle RegularAngles;
-		float m_flLastCmdPitch = 0.f;
-		float m_flLastLagCompMargin = 0.f; // seconds the last checked record sat inside the server's 200 ms backtrack limit // final pitch of the previous command (what the server's head pose follows)
+		float m_flLastCmdPitch = 0.f; // final pitch of the previous command (what the server's head pose follows)
+		float m_flLastLagCompMargin = 0.f; // seconds the last checked record sat inside the server's 200 ms backtrack limit
+
+		// the ragebot's current target, for the ESP's hit chance and lethal flags
+		int m_iRageTarget = -1;
+		float m_flRageTargetHitchance = 0.f;
+		float m_flRageTargetDamage = 0.f;
+		float m_flRageTargetTime = 0.f;
 		float YawDelta = 0.0f;
 		bool ResetWeapon = false;
 		float LastVelocityModifier = 0.0f;
@@ -890,6 +896,9 @@ public:
 	config_option(bool, draw_resolver, false);
 	config_option(bool, draw_scoped, false);
 	config_option(bool, draw_money, false);
+	config_option(bool, draw_lethal, false);
+	config_option(bool, draw_hitchance, false);
+	config_option(bool, draw_fake, false);
 	config_option(bool, draw_distance, false);
 	config_option(bool, draw_flashed, false);
 	config_option(bool, draw_reloading, false);
@@ -899,6 +908,7 @@ public:
 	config_option(bool, draw_ammo_bar, false);
 	config_option(bool, draw_lby_bar, false);
 	config_option(bool, name, false);
+	config_option(bool, name_bold, false);
 	config_option(FloatColor, name_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, weapon_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, ammo_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));

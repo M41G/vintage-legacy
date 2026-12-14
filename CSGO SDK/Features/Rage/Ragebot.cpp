@@ -1446,7 +1446,13 @@ namespace Interfaces
 			}
 
 
-			if (IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos)) {
+			const bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
+			g_Vars.globals.m_iRageTarget = bestPoint->target->player->EntIndex();
+			g_Vars.globals.m_flRageTargetHitchance = bestPoint->hitchance;
+			g_Vars.globals.m_flRageTargetDamage = bestPoint->damage;
+			g_Vars.globals.m_flRageTargetTime = Interfaces::m_pGlobalVars->realtime;
+
+			if (accurate) {
 				bool bDidDelayHeadShot = m_rage_data->m_bDelayedHeadAim;
 				m_rage_data->m_bDelayedHeadAim = false;
 				g_Vars.globals.m_bDelayingShot[bestPoint->target->record->player->EntIndex()] = false;
