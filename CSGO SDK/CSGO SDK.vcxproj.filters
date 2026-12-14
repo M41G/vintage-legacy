@@ -771,9 +771,6 @@
     <ClInclude Include="Utils\InputSys.hpp">
       <Filter>Features</Filter>
     </ClInclude>
-    <ClInclude Include="Utils\syscall.hpp">
-      <Filter>Utils</Filter>
-    </ClInclude>
     <ClInclude Include="SDK\Classes\IInputSystem.hpp" />
     <ClInclude Include="Utils\Math.h">
       <Filter>Misc</Filter>
@@ -792,9 +789,6 @@
     </ClInclude>
     <ClInclude Include="SDK\Valve\recv_swap.hpp">
       <Filter>SDK\Classes</Filter>
-    </ClInclude>
-    <ClInclude Include="Utils\lazy_importer.hpp">
-      <Filter>Utils</Filter>
     </ClInclude>
     <ClInclude Include="Features\Miscellaneous\VisibilityOptimization.hpp">
       <Filter>Features\Engine</Filter>
