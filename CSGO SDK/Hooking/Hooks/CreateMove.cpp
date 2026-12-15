@@ -17,6 +17,8 @@
 #include <thread>
 #include "../../Features/Visuals/GrenadePrediction.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
+extern Vector AutoPeekPos;
+#include "../../Features/Miscellaneous/StrafeMath.hpp"
 #include "../../Features/Game/SetupBones.hpp"
 #include "../../Features/Visuals/Hitmarker.hpp"
 #include "../../Features/Rage/AntiAim.hpp"
@@ -302,11 +304,46 @@ namespace Hooked
 		const int type = weaponData.IsValid() ? weaponData->m_iWeaponType : -1;
 		const short id = weapon->m_iItemDefinitionIndex();
 		const bool gun = type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN;
-		const bool fastGun = gun && type != WEAPONTYPE_SHOTGUN && type != WEAPONTYPE_SNIPER_RIFLE
+		const bool autoSniper = id == WEAPON_SCAR20 || id == WEAPON_G3SG1;
+		const bool fastGun = gun && type != WEAPONTYPE_SHOTGUN
+			&& (type != WEAPONTYPE_SNIPER_RIFLE || autoSniper)
 			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
 		g_DoubleTap.weaponOk = gun;
 		g_DoubleTap.teleport = gun && !fastGun;
 		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && gun;
+	}
+
+	// spend the whole charge on the next move message; ideal: the extras run toward the auto peek start
+	void ReleaseCharge(C_CSPlayer* pLocal, int command, bool ideal) {
+		g_DoubleTap.traceShotCommand = command;
+		g_DoubleTap.traceUntilCommand = command + DoubleTap_t::MAX_NEW_COMMANDS;
+		g_DoubleTap.shiftAmount = g_DoubleTap.charged;
+		g_DoubleTap.charged = 0;
+		g_DoubleTap.idealPending = false;
+		g_DoubleTap.shotCommand = command;
+		g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
+		g_DoubleTap.shotOrigin = pLocal->m_vecOrigin();
+		g_DoubleTap.idealTick = ideal;
+		g_DoubleTap.idealPushTicks = 0;
+
+		Vector delta = AutoPeekPos - pLocal->GetAbsOrigin();
+		if (!ideal || delta.Length2D() <= 2.f)
+			return;
+
+		g_DoubleTap.inputForward = g_Vars.cl_forwardspeed->GetFloat();
+		g_DoubleTap.inputSide = 0.f;
+		g_DoubleTap.inputAngles = delta.ToEulerAngles();
+
+		static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+		static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+		static int surfaceFrictionOffset = SDK::Memory::FindInDataMap(pLocal->GetPredDescMap(), XorStr("m_surfaceFriction"));
+		const Vector2D direction = Vector2D(delta.x, delta.y) / delta.Length2D();
+		const Vector velocity = pLocal->m_vecVelocity();
+		g_DoubleTap.idealPushTicks = PushTicksToReach(delta.Length2D(), velocity.x * direction.x + velocity.y * direction.y,
+			g_DoubleTap.shiftAmount, sv_friction->GetFloat(), sv_stopspeed->GetFloat(), g_Vars.sv_accelerate->GetFloat(),
+			*(float*)(uintptr_t(pLocal) + surfaceFrictionOffset), Interfaces::m_pGlobalVars->interval_per_tick, pLocal->GetMaxSpeed());
+		DoubleTapLog("IDEAL TICK: teleport toward peek start (%.0f, %.0f, %.0f), distance %.0f units, push %d ticks then coast",
+			AutoPeekPos.x, AutoPeekPos.y, AutoPeekPos.z, delta.Length2D(), g_DoubleTap.idealPushTicks);
 	}
 
 	bool CreateMoveHandler(float ft, CUserCmd* _cmd, bool* bSendPacket, bool* bFinalTick) {
@@ -344,15 +381,31 @@ namespace Hooked
 			if (g_DoubleTap.charged > 0) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
-				g_DoubleTap.shiftAmount = g_DoubleTap.charged;
-				g_DoubleTap.charged = 0;
-				g_DoubleTap.shotCommand = _cmd->command_number;
-				g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
+				ReleaseCharge(pLocal, _cmd->command_number, false);
+			}
+		}
+		else if (g_DoubleTap.idealPending) {
+			// ideal tick: release once auto peek has us running back near full speed (or close, or after 16 ticks)
+			const bool peek = g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero();
+			const Vector delta = AutoPeekPos - pLocal->GetAbsOrigin();
+			const float distance = delta.Length2D();
+			const Vector velocity = pLocal->m_vecVelocity();
+			const float toward = distance > 0.f ? (velocity.x * delta.x + velocity.y * delta.y) / distance : 0.f;
+			const int waited = _cmd->command_number - g_DoubleTap.idealPendingSince;
+			if (!peek || toward >= pLocal->GetMaxSpeed() * 0.9f || distance <= 50.f || waited >= 16) {
+				DoubleTapLog("IDEAL TICK: releasing after %d ticks, running back at %.0f u/s, %.0f units to go%s", waited, toward, distance,
+					peek ? "" : " (auto peek off: our own movement)");
+				ReleaseCharge(pLocal, _cmd->command_number, peek);
 			}
 		}
 		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
 			&& !(_cmd->buttons & IN_ATTACK)
-			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f) {
+			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
+			// the server doesn't move us on charge ticks: wait until auto peek has walked us back, and time it to
+			// finish as the gun is ready again (a slow gun's charge is no use before that)
+			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)
+			&& (g_DoubleTap.charged > 0 || (!g_Vars.globals.WasShootingInPeek
+				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::MAX_CHARGE)))) {
 			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
@@ -382,7 +435,9 @@ namespace Hooked
 			// not charging although not full: say why, once per reason
 			const char* wait = g_DoubleTap.shiftAmount ? "a shift is still waiting to be sent"
 				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
-				: "less than 0.2 s since the last shot";
+				: Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime <= 0.2f ? "less than 0.2 s since the last shot"
+				: g_Vars.globals.WasShootingInPeek ? "auto peek is walking us back"
+				: "the gun is not ready soon enough to need it";
 			if (wait != g_DoubleTap.lastWait)
 				DoubleTapLog("charge paused at %d: %s (cmd %d)", g_DoubleTap.charged, wait, _cmd->command_number);
 			g_DoubleTap.lastWait = wait;
@@ -526,12 +581,15 @@ namespace Hooked
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
 						int(g_Vars.globals.m_bAimbotShot));
-					g_DoubleTap.traceShotCommand = cmd->command_number;
-					g_DoubleTap.traceUntilCommand = cmd->command_number + DoubleTap_t::MAX_NEW_COMMANDS;
-					g_DoubleTap.shiftAmount = g_DoubleTap.charged;
-					g_DoubleTap.charged = 0;
-					g_DoubleTap.shotCommand = cmd->command_number;
-					g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
+					// ideal tick: hold the charge until auto peek has us running back, so it covers full speed
+					if (g_DoubleTap.teleport && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero()) {
+						g_DoubleTap.idealPending = true;
+						g_DoubleTap.idealPendingSince = cmd->command_number;
+						DoubleTapLog("IDEAL TICK: holding the charge until auto peek has us running back");
+					}
+					else {
+						ReleaseCharge(pLocal, cmd->command_number, false);
+					}
 				}
 
 				if (weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE)

@@ -475,6 +475,13 @@ namespace Interfaces
 
 		Interfaces::KnifeBot::Get()->Main(m_movement_data->m_pCmd, m_movement_data->m_pSendPacket);
 		Interfaces::ZeusBot::Get()->Main(m_movement_data->m_pCmd, m_movement_data->m_pSendPacket);
+
+		// a held double tap charge and choked commands share the server's 16-command budget:
+		// send before the choke eats the room the shift needs
+		const int held = g_DoubleTap.charged + g_DoubleTap.shiftAmount;
+		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && held > 0
+			&& Interfaces::m_pClientState->m_nChokedCommands() >= DoubleTap_t::MAX_NEW_COMMANDS - 1 - held)
+			*m_movement_data->m_pSendPacket = true;
 		g_Vars.globals.m_bInCreateMove = false;
 	}
 
@@ -597,6 +604,10 @@ namespace Interfaces
 			return;
 
 		if (!(modes & AUTOSTOP_BETWEEN_SHOTS) && !local->CanShoot())
+			return;
+
+		// auto peek is taking us back after a shot: braking between shots would pin us in the open
+		if (g_Vars.globals.WasShootingInPeek && !local->CanShoot())
 			return;
 
 		auto weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get();

@@ -36,3 +36,34 @@ inline float BrakeWishSpeed(float speed, float targetSpeed, float friction, floa
 		return 0.f;
 	return std::fmin(excess / (accelerate * interval * surfaceFriction), maxSpeed);
 }
+
+// Ideal tick: of `ticks` ground ticks that run back toward a spot `distance` ahead (starting at `speed`
+// along that line, negative = moving away), how many may push before friction alone would slide us past
+// it. The rest coast. Friction then acceleration per tick, as the game runs it.
+// shortcut: 1D along the line, sideways velocity ignored; fine after auto stop, upgrade if it overshoots.
+inline int PushTicksToReach(float distance, float speed, int ticks, float friction, float stopSpeed,
+	float accelerate, float surfaceFriction, float interval, float maxSpeed) {
+	const auto applyFriction = [&](float v) {
+		const float drop = std::fmax(std::fabs(v), stopSpeed) * friction * interval * surfaceFriction;
+		return std::copysign(std::fmax(std::fabs(v) - drop, 0.f), v);
+	};
+	const auto slide = [&](float v) {
+		float d = 0.f;
+		for (int i = 0; i < 256 && std::fabs(v) > 0.1f; ++i) {
+			v = applyFriction(v);
+			d += v * interval;
+		}
+		return d;
+	};
+
+	float traveled = 0.f;
+	for (int pushed = 0; pushed < ticks; ++pushed) {
+		float v = applyFriction(speed);
+		v += std::fmin(accelerate * interval * maxSpeed * surfaceFriction, std::fmax(maxSpeed - v, 0.f));
+		if (traveled + v * interval + slide(v) > distance)
+			return pushed;
+		speed = v;
+		traveled += v * interval;
+	}
+	return ticks;
+}

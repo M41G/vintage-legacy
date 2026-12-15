@@ -63,6 +63,10 @@ struct DoubleTap_t {
 	int charged = 0;      // ticks the server owes us
 	bool weaponOk = false; // held gun can use the charge (for the indicator)
 	bool teleport = false; // slow gun: the charge moves us after the shot instead of a second shot
+	bool idealTick = false; // teleport goes toward auto peek start instead of current movement
+	int idealPushTicks = 0; // ideal tick: extras that push toward the spot; the rest coast so we stop on it
+	bool idealPending = false;  // ideal tick: shot fired, charge held until auto peek has us running back
+	int idealPendingSince = 0;  // command of that shot
 
 	// the player's own movement this tick, before auto stop or anti-aim touch the command;
 	// teleport copies use it so the shift carries us where we were heading
@@ -74,6 +78,7 @@ struct DoubleTap_t {
 	// stage 2: the shot the charge was spent behind, so prediction can follow the server's jump
 	int shotCommand = 0;
 	int shotTickbase = 0;
+	Vector shotOrigin; // teleport check: how far the server moved us
 
 	// debug check: the tickbase the server should network once it has processed the shift
 	bool checkPending = false;

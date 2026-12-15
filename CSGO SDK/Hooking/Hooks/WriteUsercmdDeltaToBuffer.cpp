@@ -57,19 +57,22 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	if (!newest || shift <= 0)
 		return true;
 
-	// the server runs the extra commands too, so its tickbase lands `shift` ticks past what we
-	// predicted; pin the next command's tickbase to that so CanShoot sees the jump right away
-	const int nextTickbase = g_DoubleTap.shotTickbase + (newestCommand - g_DoubleTap.shotCommand) + 1 + shift;
-	g_TickbaseController.g_iTickbaseShifts.emplace_back(newestCommand + 1, nextTickbase);
+	// doubletap: the server's tickbase lands `shift` ticks past what we predicted; pin the next
+	// command's tickbase to that so CanShoot sees the jump right away. Teleport: the extras run, and
+	// the server clock-corrects the tickbase back to its own clock, so pinning would put prediction
+	// `shift` ticks ahead and rubber-band us
+	const int nextTickbase = g_DoubleTap.shotTickbase + (newestCommand - g_DoubleTap.shotCommand) + 1 + (g_DoubleTap.teleport ? 0 : shift);
+	if (!g_DoubleTap.teleport)
+		g_TickbaseController.g_iTickbaseShifts.emplace_back(newestCommand + 1, nextTickbase);
 
 	g_DoubleTap.checkPending = true;
 	g_DoubleTap.checkCommand = newestCommand + 1;
 	g_DoubleTap.checkTickbase = nextTickbase;
 
 	DoubleTapLog("SHIFT packet: %d real + %d extra commands (asked %d, cap %d), backup %d -> 0, newest cmd %d, extras %s; "
-		"pinned tickbase %d for cmd %d (shot tickbase %d on cmd %d)", realCommands, shift, requested, DoubleTap_t::MAX_NEW_COMMANDS,
-		backupBefore, newestCommand, g_DoubleTap.teleport ? "run (teleport, our movement)" : "tick_count in the future (counted, skipped)",
-		nextTickbase, newestCommand + 1, g_DoubleTap.shotTickbase, g_DoubleTap.shotCommand);
+		"%s tickbase %d for cmd %d (shot tickbase %d on cmd %d)", realCommands, shift, requested, DoubleTap_t::MAX_NEW_COMMANDS,
+		backupBefore, newestCommand, g_DoubleTap.idealTick ? "run (ideal tick, toward peek start)" : g_DoubleTap.teleport ? "run (teleport, our movement)" : "tick_count in the future (counted, skipped)",
+		g_DoubleTap.teleport ? "expect" : "pinned", nextTickbase, newestCommand + 1, g_DoubleTap.shotTickbase, g_DoubleTap.shotCommand);
 	if (shift < requested)
 		DoubleTapLog("  %d of the charge lost: %d real commands left room for only %d extras", requested - shift, realCommands, shift);
 
@@ -92,9 +95,13 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	}
 
 	for (int i = 0; i < shift; ++i) {
+		// ideal tick: stop pushing once friction alone carries us to the peek spot
+		if (g_DoubleTap.idealTick && i == g_DoubleTap.idealPushTicks)
+			toCmd.forwardmove = toCmd.sidemove = 0.f;
 		++toCmd.command_number;
-		// teleport: next real tick (runs). doubletap: far future (counted, skipped, no movement)
-		toCmd.tick_count = g_DoubleTap.teleport ? toCmd.tick_count + 1 : newest->tick_count + futureSkip + i;
+		// teleport: the shot's own tick, so all run (+1 per extra would pass sv_max_usercmd_future_ticks
+		// after ~8 and the rest get skipped). doubletap: far future (counted, skipped, no movement)
+		toCmd.tick_count = g_DoubleTap.teleport ? newest->tick_count : newest->tick_count + futureSkip + i;
 		WriteUsercmdD((bf_write*)buffer, &toCmd, &fromCmd);
 		fromCmd = toCmd;
 	}

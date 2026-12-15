@@ -487,7 +487,11 @@ namespace Hooked
 						acked, g_DoubleTap.checkCommand, local->m_nTickBase(), expected, off);
 					char line[192];
 					const char* mode = g_DoubleTap.teleport ? "teleport" : "second-shot shift";
-					if (off == 0)
+					// teleport is judged by distance: the server clock-corrects its tickbase either way
+					if (g_DoubleTap.teleport)
+						snprintf(line, sizeof(line), "[doubletap] teleport: server moved us %.0f units from where we shot (tickbase off %+d is the server's clock correction)",
+							(local->m_vecOrigin() - g_DoubleTap.shotOrigin).Length2D(), off);
+					else if (off == 0)
 						snprintf(line, sizeof(line), "[doubletap] OK: server ran the %s (tickbase %d as expected)", mode, local->m_nTickBase());
 					else
 						snprintf(line, sizeof(line), "[doubletap] FAILED %s: server tickbase %d ticks off what we expected; the charge was likely reset", mode, off);
