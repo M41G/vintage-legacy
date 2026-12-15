@@ -178,9 +178,19 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .ticks li::before { content: ""; position: absolute; left: 0; top: 4px; width: 20px; height: 20px; border-radius: 6px; background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 13px no-repeat; }
 .note { margin: 0; color: var(--muted); border-top: 1px solid var(--steel); padding-top: 18px; }
 
-.credits { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; color: var(--muted); }
-.credits li { padding: 14px 18px; background: var(--slate); border: 1px solid var(--steel); border-radius: 10px; }
+.vibe { display: flex; gap: 22px; align-items: center; padding: 28px 30px; margin-bottom: 26px; border-radius: var(--radius); border: 1px solid rgba(255, 196, 77, 0.45); background: linear-gradient(135deg, rgba(255, 196, 77, 0.12), rgba(20, 24, 33, 0.6)); }
+.vibe-icon { font-size: 60px; line-height: 1; color: #FFC44D; }
+.vibe h2 { margin: 0 0 6px; font-size: clamp(36px, 5.2vw, 64px); color: #FFE2A6; }
+.vibe p { margin: 0; color: #C9C2B0; font-size: 13px; }
+.spoiler summary { cursor: pointer; width: fit-content; color: var(--muted); font-size: 12px; padding: 6px 12px; border: 1px solid var(--steel); border-radius: 999px; list-style: none; user-select: none; }
+.spoiler summary::-webkit-details-marker { display: none; }
+.spoiler summary::after { content: " +"; color: var(--accent); }
+.spoiler[open] summary::after { content: " −"; }
+.spoiler summary:hover { color: var(--cloud); border-color: var(--accent); }
+.spoiler[open] summary { margin-bottom: 12px; }
+.credits { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 .credits a { color: var(--cloud); text-decoration-color: rgba(76, 141, 255, 0.6); text-underline-offset: 3px; }
+.fine { margin: 0; color: #6F7889; font-size: 10px; line-height: 1.5; }
 
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding: 32px clamp(20px, 5vw, 64px); border-top: 1px solid var(--steel); color: var(--muted); font-size: 14px; }
 .footer-brand { display: flex; align-items: center; gap: 12px; color: var(--cloud); font-weight: 600; }
