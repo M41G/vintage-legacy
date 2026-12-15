@@ -45,17 +45,18 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Ragebot** | Multipoint with head and body scales, autowall, per-weapon groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots. |
-| **Hit chance** | Taken from the weapon's real spread cone, including landing and crouch inaccuracy. |
+| **Ragebot** | Multipoint with head and body scales, side points placed across your line of sight so they sit on the edges you can see, autowall, per-weapon groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots. |
+| **Hit chance** | Taken from the weapon's real spread cone over all 256 of the game's spread seeds, including landing and crouch inaccuracy. |
+| **Safe points** | A point is safe when it still hits with the target turned 45° either way, so it lands whichever nearby angle is real. Prefer or force them on a key; targets the resolver knows exactly count as safe everywhere. |
 | **Auto stop** | Friction-aware braking with selectable modes, held off while auto peek returns after a shot. |
-| **Lethal handling** | Body aim and safe points preferred when one shot kills. |
+| **Lethal handling** | When one shot kills: body aim, and a safe point over a bigger hit that isn't. |
 
 ### Resolver, animation and lag compensation
 
 | | |
 | --- | --- |
-| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas, and shot records. Misses rule out the angles a bullet passed through, and hits teach each player's step. |
-| **Animation fix** | Choked ticks counted from the alive-loop layer, velocity recovered from the server's animation layers, duplicate packets skipped, anim-state fields verified against the game binary. |
+| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
+| **Animation fix** | Every choked tick simulated, choke counted from the alive-loop layer, exact speed recovered from the server's animation layers (slow and crouch walks included), duplicate packets skipped, anim-state fields verified against the game binary. |
 | **Lag compensation** | Record validity that mirrors the server's own rules, and extrapolation for high-ping targets past the server's 200 ms history. |
 
 ### Anti-aim and exploits
@@ -66,12 +67,14 @@ nearly every system has been rewritten and tuned from real match logs.
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
 | **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones, and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. |
+| **Air jump** | Spends the double tap charge so the server plays out the rest of your fall, lands you and jumps you again in one tick: to everyone else you bounce back up mid-air. With the key held, the recharge waits for the top of each jump, so you also hover at full height for about 0.2 s. |
 
 ### Visuals
 
 | | |
 | --- | --- |
-| **ESP and chams** | Boxes, names, health, weapons and icons, flags; player, fake, LBY and backtrack chams; glow. |
+| **ESP and chams** | Boxes, names, health, weapons and icons, flags; player, fake, LBY and backtrack chams; glow; an on-shot skeleton where your shot hit; bullet tracers in any colour. |
+| **World** | Fog on every map (start, end, thickness, colour), sun shadow direction and distance, and colour pickers for walls and props. |
 | **Indicators** | Animated panels for double tap, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. |
 | **Bomb** | Planting progress, time to explode, the damage it would deal you after armor, the defuse and the site. |
 | **Watermark and menu** | A dark, blue-accented menu with search, hotkey manager, config manager and scaling to 200%. |
@@ -84,12 +87,13 @@ nearly every system has been rewritten and tuned from real match logs.
 | **Warnings** | Every damaging grenade in flight: where it lands, its timer, and what it would do to you. |
 | **Fire** | Drawn from the actual flames, with an outline that follows the ground and a draining timer badge. |
 | **HE field** | Damage bands (1+, 20+, 50+) traced against walls instead of a flat circle. |
-| **Nade helper** | Saved lineups per map: stand spot, aim point, recorded route and landing. Hold a key and it walks you onto the spot, aims, and runs, jumps and throws on the lineup's ticks. Throws are recorded from play, logged in full, and the OTC v3 community file can be imported. |
+| **Nade helper** | Saved lineups per map: stand spot, aim point, recorded route and landing. Hold a key and it walks you onto the spot on the game's own movement physics, aims, and runs, jumps and throws on the lineup's ticks. Throws are recorded from play, logged in full, and the OTC v3 community file can be imported. |
 
 ### Movement
 
-Bunny hop and an air strafer that uses the optimal strafe angle, auto peek, edge jump, fast stop,
-fake walk, accurate walk and slide walk.
+Bunny hop and an air strafer that uses the optimal strafe angle (a standing jump with no keys goes
+straight up), auto peek that walks you back onto the exact spot, air jump, edge jump, fast stop, fake
+walk, accurate walk and slide walk.
 
 ### Diagnostics
 
@@ -163,6 +167,13 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 4. To start from the community lineups, put the OTC v3 helper's `v3_helper.data` in the game folder
    and press **Import v3_helper.data**.
 
+### Air jump
+
+1. Turn on **Rage → Double tap** and **Misc → Air jump**, and bind both. Hold a gun.
+2. Jump and hold the air jump key. Near the ground it fires on its own; it can't fire high up, since
+   a jump only ever starts from the ground.
+3. Keep holding to chain: you rise, hover at the top while the charge refills, drop and bounce again.
+
 ## Files and logs
 
 All in the game folder, next to `csgo.exe`.
@@ -208,8 +219,8 @@ consensual HvH, not a tool for attacking people.
 | `scripts/` | `get-d3dx.ps1`, `play.ps1` |
 | `CLAUDE.md`, `AGENTS.md` | Handoffs for AI-assisted work: the agreed limits and how to work on this repo |
 
-Pure math (resolver, lag compensation, anti-aim, strafing, blast damage, lineups) lives in small
-headers that are self-tested on their own.
+Pure math (resolver, lag compensation, anti-aim, strafing and walking, safe points, air jump, blast
+damage, lineups) lives in small headers that are self-tested on their own.
 
 ## Credits
 
