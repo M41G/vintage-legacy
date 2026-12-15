@@ -100,11 +100,11 @@ The short `[Vintage]` event lines always show calc time, ticks waited by reason,
 
 ## Where things stand (2026-12-15)
 
-**Committed** (`main`, last 3 commits): resolver work (Annihilator/FamilyHook handling, bullet-line
+**Committed earlier:** resolver work (Annihilator/FamilyHook handling, bullet-line
 elimination, fresh-979 flick test, learn-from-hits), lag-comp wire-0 sim time fixes, accuracy fixes,
 lethal body/centre points, auto stop modes with friction-aware braking, the Vintage menu, `play.ps1`.
 
-**Built but not committed (working tree):**
+**Committed 2026-12-15 (`47636e2`), built, untested in game:**
 - Anti-aim: per-condition settings (standing, moving, in air, fake-walking, crouching, air crouch; others
   fall back to standing unless overridden), pitch Off uses the view pitch (was returning garbage),
   Annihilator rework (hidden real with twist, LBY flick kept behind us, fake spins/jitters and is kept
@@ -115,7 +115,7 @@ lethal body/centre points, auto stop modes with friction-aware braking, the Vint
   embedded Pixel Operator 8 (CC0, `Renderer/Textures/pixeloperator8.h`) at 2x/3x of its 8 px grid.
 - Logs: timing on `[Vintage]` lines; the detailed double tap trace.
 
-**Untested in game:** everything in the working tree, plus bullet-line elimination and the FamilyHook
+**Untested in game:** everything in `47636e2`, plus bullet-line elimination and the FamilyHook
 resolver cases.
 
 **Double tap** is built (charge by sending commands the server drops, hold 14, spend all on the shot;
