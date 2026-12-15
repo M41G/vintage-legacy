@@ -1368,8 +1368,10 @@ namespace Interfaces
 				}
 
 				// safe point: a body hitbox center sits near the yaw axis, so it hits whichever way the resolver guessed
-				const bool safer = p.center && !bestPoint->center;
-				const bool sameSafety = p.center == bestPoint->center;
+				// only body centres count: an arm, calf or foot centre is far off the yaw axis
+				const bool pSafe = p.center && p.isBody, bestSafe = bestPoint->center && bestPoint->isBody;
+				const bool safer = pSafe && !bestSafe;
+				const bool sameSafety = pSafe == bestSafe;
 				if (!bestPoint->isLethal || safer || (sameSafety && p.damage > bestPoint->damage))
 					bestPoint = &p;
 
@@ -1806,7 +1808,7 @@ namespace Interfaces
 		aim_target.record = record;
 		//aim_target.animrecord = animrecord;
 		aim_target.backup = backup;
-		aim_target.preferBody = (m_rage_data->rbot->prefer_body);
+		aim_target.preferBody = m_rage_data->rbot->prefer_body || g_Vars.rage.prefer_body.enabled; // + Force body aim
 		//									last move							 flick	
 		aim_target.preferHead = int(record->m_iResolverMode == 4) || int(record->m_iResolverMode == 7) || record->m_vecVelocity.Length() > 0.1f
 			|| record->m_iResolverMode == Engine::EResolverModes::RESOLVE_SHOT;
@@ -1867,9 +1869,12 @@ namespace Interfaces
 			return nullptr;
 
 		auto& record = lagData->m_History.front();
-		if (!record.m_bIsValid || record.m_bTeleportDistance) {
+		if (!record.m_bIsValid)
 			return nullptr;
-		}
+		// broke lag compensation: the server won't rewind them at all and checks the shot against where they
+		// are now, which is this newest record (verified in the 1.36.2.9 server.dll: 3D, 64 units)
+		if (record.m_bTeleportDistance)
+			return &record;
 
 		int recordsCount = 0;
 		Engine::C_LagRecord* arrRecords[64] = { nullptr };

@@ -32,6 +32,13 @@ namespace Engine {
 
 		else if (!fake) // no fake yaw detected.
 		{
+			// the sent yaw is the real one, but a run still has to be remembered: ResolveWalk stores the last-move
+			// LBY and clears the stand data, and used to run only for chokers
+			if (record->m_iResolverMode == EResolverModes::RESOLVE_WALK) {
+				const float sentYaw = record->m_angEyeAngles.y;
+				ResolveWalk(player, record);
+				record->m_angEyeAngles.y = player->m_angEyeAngles().y = sentYaw;
+			}
 			record->m_iResolverMode = EResolverModes::RESOLVE_NONE;
 			record->m_resolver_mode = XorStr("no");
 			record->m_resolver_mode2 = XorStr("");
@@ -698,6 +705,8 @@ namespace Engine {
 				record->m_angEyeAngles.y = angAway - 90.f;
 			else
 				record->m_angEyeAngles.y = angAway;
+			// the animation update right after this reads the player's angles, not the record's
+			player->m_angEyeAngles().y = record->m_angEyeAngles.y;
 		}
 
 		m_flLastAngle[index] = m_vecViewAngles.y;

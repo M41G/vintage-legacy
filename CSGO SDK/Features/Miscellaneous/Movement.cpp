@@ -758,6 +758,19 @@ namespace Interfaces
 			return;
 		}
 
+		// accurate walk: just cap the wish speed at `speed` (33% of max, under the inaccuracy threshold). It used to
+		// fall through into the fake-walk choke cycle at full speed
+		if (force_accurate) {
+			auto cmd = m_movement_data->m_pCmd;
+			const float wish = std::sqrt(cmd->forwardmove * cmd->forwardmove + cmd->sidemove * cmd->sidemove);
+			if (wish > speed && wish > 0.f) {
+				cmd->forwardmove *= speed / wish;
+				cmd->sidemove *= speed / wish;
+			}
+			cmd->buttons &= ~IN_SPEED;
+			return;
+		}
+
 		// the server runs at most 16 commands per packet (sv_maxusrcmdprocessticks); 14 choked + 1 keeps a spare.
 		// More and it drops the rest and snaps us back.
 		const int chokeLimit = std::min(g_Vars.misc.slow_walk_speed, 14);
@@ -767,8 +780,9 @@ namespace Interfaces
 
 		m_movement_data->m_pCmd->buttons &= ~IN_SPEED;
 
-		// compensate for lost speed
-		int nTicksToStop = chokeLimit * 25 / 100; // 25% of the choke limit
+		// brake for the second half of the cycle: with only 25% (3 of 14 ticks) we were still at ~60 u/s on the
+		// sent tick, and fake walk needs to stand still there
+		int nTicksToStop = chokeLimit / 2;
 
 		// stop when necessary
 		if (Interfaces::m_pClientState->m_nChokedCommands() > (chokeLimit - nTicksToStop) || !Interfaces::m_pClientState->m_nChokedCommands() || *m_movement_data->m_pSendPacket) {

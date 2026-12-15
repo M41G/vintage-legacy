@@ -76,7 +76,7 @@ namespace Interfaces
 		int    m_deatomizerSide = 1;
 		float  m_deatomizerNextFlip = 0.f;
 		int    m_deatomizerHealth = 0;
-		float  m_deatomizerLby = 0.f; // where the LBY flick goes, set by DeatomizerYaw
+		float  m_deatomizerLby = 0.f; // where our last LBY flick went: the Deatomizer's fake keeps clear of it
 		float  DeatomizerYaw(C_CSPlayer* local, float view);
 	};
 
@@ -376,7 +376,7 @@ namespace Interfaces
 		// last-move decoy: LBY follows our yaw on every moving tick, so the yaw we stop with is the "last move"
 		// resolvers shoot first. Coasting to a stop with no keys held, the real turns 90 away (Haskihook FakeMove)
 		if (g_Vars.antiaim.last_move_decoy && !deatomize && onGround && move && !fakeWalking
-			&& cmd->forwardmove == 0.f && cmd->sidemove == 0.f)
+			&& g_Vars.globals.manual_aa == -1 && cmd->forwardmove == 0.f && cmd->sidemove == 0.f)
 			flYaw += 90.f;
 
 		// hide in last miss: our own resolver rules out the yaws a missed bullet crossed, so the real waits there
@@ -429,6 +429,18 @@ namespace Interfaces
 		// choking across it the server updated the LBY to the real (11 from it, 0.09 s overdue, no flick in 28 s).
 		// Moving keeps it 0.22 s ahead; standing, it fires when due and re-arms 1.1 s later; in air it waits.
 		bool flickTick = false;
+		// a timer far in the future means server time restarted (map change, reconnect): start over
+		if (m_nextLbyUpdate - now > 1.5f)
+			m_nextLbyUpdate = now;
+		// the same for every other absolute time we keep, or they stall the feature until time catches up
+		if (m_lastHurt > now)
+			m_lastHurt = -1.f;
+		if (m_missUntil - now > 4.f)
+			m_missUntil = 0.f;
+		if (m_deatomizerNextFlip - now > 5.f)
+			m_deatomizerNextFlip = now;
+		if (m_freestandNextTick - Interfaces::m_pGlobalVars->tickcount > 64)
+			m_freestandNextTick = 0;
 		if (onGround) {
 			if (move)
 				m_nextLbyUpdate = now + 0.22f;
@@ -437,14 +449,17 @@ namespace Interfaces
 				m_nextLbyUpdate = now + 1.1f;
 			}
 		}
-		if (preFlickMode && onGround && !move && !flickTick
-			&& now >= m_nextLbyUpdate - Interfaces::m_pGlobalVars->interval_per_tick * 2.f)
+		g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
+		const bool preFlickTick = preFlickMode && onGround && !move && !flickTick
+			&& now >= m_nextLbyUpdate - Interfaces::m_pGlobalVars->interval_per_tick * 2.f;
+		if (preFlickTick)
 			cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * (flickDelta + PREFLICK_PAST));
 
 		static bool bNegative = false;
 		static int negative = false;
 		auto bSwap = std::fabs(Interfaces::m_pGlobalVars->curtime - g_Vars.globals.m_flBodyPred) > 1.1 - (Interfaces::m_pGlobalVars->interval_per_tick * 5);
-		if (flickTick) {
+		// Body yaw Off has no flick: leave that tick alone (it carried the real out on sent ticks)
+		if (flickTick && (deatomize || settings->yaw != 0)) {
 			// lby. Every mode measures its flick from the real: the flick tick can be sent (carrying the fake) or
 			// choked (carrying the real), and adding to whichever it held put the flick 20 from the real at times
 			m_lastFlick = Interfaces::m_pGlobalVars->curtime;
@@ -453,6 +468,7 @@ namespace Interfaces
 			case -1: // deatomizer: real +-55, alternating, after a pre-flick
 			case 4:  // pre-flick: real +-delta, alternating
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * flickDelta);
+				m_deatomizerLby = cmd->viewangles.y; // the LBY the server now holds, until the next flick
 				m_flickSide = -m_flickSide;
 				break;
 
@@ -475,7 +491,8 @@ namespace Interfaces
 			}
 		}
 		// distortion sways the real; the sent tick carries the fake untouched
-		if (!deatomize && (!*bSendPacket || !*bFinalPacket))
+		// never on the flick or pre-flick ticks: swaying those moves the LBY away from where we placed it
+		if (!deatomize && !flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket))
 			Distort(cmd);
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
@@ -652,7 +669,6 @@ namespace Interfaces
 		// first) is then 90 from where the head goes once we stand
 		const bool moving = (local->m_fFlags() & FL_ONGROUND) && velocity.Length2D() > 0.1f;
 		const float yaw = back + (moving ? -m_deatomizerSide : m_deatomizerSide) * DEATOMIZER_REAL_OFFSET;
-		m_deatomizerLby = Math::AngleNormalize(yaw + m_flickSide * DEATOMIZER_FLICK);
 
 		const float twist = std::sin(now * DirectX::XM_2PI / DEATOMIZER_TWIST_TIME) * DEATOMIZER_TWIST;
 		return Math::AngleNormalize(yaw + twist);

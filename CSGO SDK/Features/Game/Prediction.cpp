@@ -348,13 +348,10 @@ namespace Engine
 		if (!local || local != player || !predictionData.IsValid())
 			return;
 
-		if (cmd->hasbeenpredicted) {
-			for (auto& data : predictionData->m_Data) {
-				data.m_nTickbase--;
-			}
-
+		// a re-run stores again under the same tickbase key, so nothing to shift (decrementing every key here made
+		// the post-update compression check miss exactly when prediction errors happened)
+		if (cmd->hasbeenpredicted)
 			return;
-		}
 	}
 
 	bool Prediction::ShouldSimulate(int command_number) {

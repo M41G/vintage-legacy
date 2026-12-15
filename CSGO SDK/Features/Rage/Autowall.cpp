@@ -335,7 +335,8 @@ bool Autowall::TraceToExit(CGameTrace* pEnterTrace, Vector vecStartPos, Vector v
 				if (pEnterTrace->DidHitNonWorldEntity() && IsBreakable((C_BaseEntity*)pEnterTrace->hit_entity)) {
 					// if we hit a breakable, make the assumption that we broke it if we can't find an exit (hopefully..)
 					// fake the end pos
-					pExitTrace = pEnterTrace;
+					// copy the trace: assigning the pointer left the caller's exit trace empty and moved the entry's end
+					*pExitTrace = *pEnterTrace;
 					pExitTrace->endpos = vecStartPos + vecDirection;
 					return true;
 				}

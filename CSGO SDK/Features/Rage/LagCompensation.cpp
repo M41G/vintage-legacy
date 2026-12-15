@@ -145,7 +145,7 @@ namespace Engine
 		// inside the limits it sat, or, when negative, how much newer a moment the server will use instead
 		const float evalTime = ServerEvalTime(arrival, serverOut, lerp, simTime, maxUnlag);
 		const bool exact = std::abs(evalTime - simTime) < Interfaces::m_pGlobalVars->interval_per_tick * 0.5f;
-		g_Vars.globals.m_flLastLagCompMargin = exact ? std::min(0.2f - tickDelta, simTime - (arrival - maxUnlag)) : simTime - evalTime;
+		g_Vars.globals.m_flLastLagCompMargin = exact ? std::min(0.2f - tickDelta, simTime - std::trunc(arrival - maxUnlag)) : simTime - evalTime;
 		return exact;
 	}
 
@@ -183,16 +183,15 @@ namespace Engine
 
 		if (isDormant) {
 			pThis->m_flLastUpdateTime = 0.0f;
-			if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance) {
-				pThis->m_History.clear();
-			}
+			// broke lag compensation: the older records are unreachable, but the newest is where they are
+			if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance)
+				pThis->m_History.resize(1);
 
 			return;
 		}
 
-		if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance && !(pThis->m_History.front().player->m_fFlags() & FL_ONGROUND)) {
-			pThis->m_History.clear();
-		}
+		if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance && !(pThis->m_History.front().player->m_fFlags() & FL_ONGROUND))
+			pThis->m_History.resize(1);
 
 		if (info.userId != pThis->m_iUserID) {
 			pThis->Clear();
@@ -246,7 +245,7 @@ namespace Engine
 		record->m_iChokeTicks = anim_record->m_iChokeTicks;
 		record->m_flLowerBodyYaw = anim_record->m_flLowerBodyYawTarget;
 
-		std::memcpy(record->m_BoneMatrix, anim_data->m_Bones, player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+		std::memcpy(record->m_BoneMatrix, anim_data->m_Bones, std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 	}
 
 	void Engine::C_EntityLagData::Clear() {
@@ -290,7 +289,7 @@ namespace Engine
 		this->m_iFlags = player->m_fFlags();
 
 		std::memcpy(this->m_BoneMatrix, player->m_CachedBoneData().Base(),
-			player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+			std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 
 		this->player = player;
 	}
@@ -313,7 +312,7 @@ namespace Engine
 
 		if (matrix) {
 			std::memcpy(player->m_CachedBoneData().Base(), matrix,
-				player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+				std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 
 			// force bone cache
 			player->m_iMostRecentModelBoneCounter() = *(int*)Engine::Displacement.Data.m_uModelBoneCounter;
@@ -331,12 +330,13 @@ namespace Engine
 
 		this->m_angAngles = player->GetAbsAngles();
 		this->m_vecOrigin = player->m_vecOrigin();
+		this->m_fFlags = player->m_fFlags();
 
 		if (player->m_PlayerAnimState() != nullptr)
 			this->m_flAbsRotation = player->m_PlayerAnimState()->m_flAbsRotation;
 
 		std::memcpy(this->m_BoneMatrix, player->m_CachedBoneData().Base(),
-			player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+			std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 
 		this->player = player;
 	}
@@ -349,12 +349,13 @@ namespace Engine
 
 		player->SetAbsAngles(this->m_angAngles);
 		player->SetAbsOrigin(this->m_vecOrigin);
+		player->m_fFlags() = this->m_fFlags;
 
 		if (player->m_PlayerAnimState() != nullptr)
 			player->m_PlayerAnimState()->m_flAbsRotation = this->m_flAbsRotation;
 
 		std::memcpy(player->m_CachedBoneData().Base(), this->m_BoneMatrix,
-			player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+			std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 
 		// force bone cache
 		player->m_iMostRecentModelBoneCounter() = *(int*)Engine::Displacement.Data.m_uModelBoneCounter;

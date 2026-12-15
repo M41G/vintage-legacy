@@ -143,7 +143,7 @@ namespace Interfaces {
 				const bool bIsAccurate = !(zeusBotData->m_pLocalWeapon->GetInaccuracy() >= ((100.0f - g_Vars.misc.zeus_bot_hitchance) * 0.65f * 0.01125f));
 				const float flDamage = Autowall::FireBullets(&fireData);
 				if (flDamage >= 105.f && bIsAccurate) {
-					Engine::C_ShotInformation::Get()->CreateSnapshot(pPlayer, zeusBotData->m_vecEyePos, vecHitboxPos, record, g_Vars.globals.m_iResolverSide[pPlayer->m_entIndex], Hitgroup_Stomach, HITBOX_STOMACH, int(flDamage));
+					Engine::C_ShotInformation::Get()->CreateSnapshot(pPlayer, zeusBotData->m_vecEyePos, vecHitboxPos, record, record->m_iResolverMode, Hitgroup_Stomach, HITBOX_STOMACH, int(flDamage));
 					if (g_Vars.esp.esp_enable && g_Vars.esp.hitmatrix)
 						IChams::Get()->AddHitmatrix(pPlayer, record->GetBoneMatrix());
 

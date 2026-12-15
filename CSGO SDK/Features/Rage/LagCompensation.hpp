@@ -27,6 +27,7 @@ namespace Engine
 		Vector m_vecOrigin;
 		QAngle m_angAngles;
 		float m_flAbsRotation;
+		int m_fFlags = 0; // restored with the rest: scanning an old record writes its flags onto the player
 
 		float m_flSimulationTime;
 

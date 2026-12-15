@@ -513,6 +513,7 @@ public:
 		float m_flAnimTime;
 		float m_flBody;
 		float m_flBodyPred;
+		float m_flNextLbyUpdate = 0.f; // the anti-aim's per-tick copy of the server's LBY timer (tickbase time)
 		bool  m_bUpdate;
 		float m_bGround;
 		int m_fFlags;
@@ -1098,7 +1099,7 @@ public:
 	config_option(FloatColor, skybox_modulation, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, beam_enabled, false);
-	config_option(int, beam_type, 2);
+	config_option(int, beam_type, 1); // Line / Beam: 2 was past the list
 
 	config_option(bool, offscren_enabled, false);
 	config_option(float, offscren_size, 16);

@@ -86,7 +86,9 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	// tickcount + sv_max_usercmd_future_ticks. So a doubletap only needs the fakes COUNTED, not run:
 	// push their tick_count far ahead and the tickbase jumps without replaying our movement.
 	// Teleport is the exception: it WANTS the fakes to run, carrying our own movement forward.
-	const int futureSkip = g_Vars.sv_max_usercmd_future_ticks->GetInt() + 2;
+	// well past the limit (the reference uses +200): the server's tick runs our ping ahead of tick_count, so +2 let
+	// the first ~5 fakes run at 190 ms (phantom movement, tickbase off the pinned value)
+	const int futureSkip = g_Vars.sv_max_usercmd_future_ticks->GetInt() + 200;
 
 	if (g_DoubleTap.teleport) {
 		toCmd.forwardmove = g_DoubleTap.inputForward;

@@ -179,7 +179,7 @@ namespace Hooked
 		g_Vars.globals.RegularAngles = cmd->viewangles;
 
 
-		Math::Clamp(g_Vars.globals.RegularAngles.x, -90.f, 90.f);
+		g_Vars.globals.RegularAngles.x = Math::Clamp(g_Vars.globals.RegularAngles.x, -90.f, 90.f);
 		g_Vars.globals.RegularAngles.Normalize();
 
 		// write angles to model.
@@ -358,6 +358,16 @@ namespace Hooked
 		g_DoubleTap.inputAngles = _cmd->viewangles;
 
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
+
+		// the server resets our tickbase on spawn, and surviving players respawn each round without dying
+		static float doubleTapSpawn = 0.f;
+		if (pLocal && pLocal->m_flSpawnTime() != doubleTapSpawn) {
+			doubleTapSpawn = pLocal->m_flSpawnTime();
+			g_DoubleTap = DoubleTap_t{ };
+			AutoPeekPos.Set(); // last round's auto peek spot means nothing now
+			g_Vars.globals.WasShootingInPeek = false;
+		}
+
 		if (!pLocal || pLocal->IsDead()) {
 			g_Vars.globals.WasShootingInPeek = false;
 			AutoPeekPos.Set();
@@ -386,6 +396,8 @@ namespace Hooked
 			if (g_DoubleTap.charged > 0) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
+				// hand them back as skipped commands: run as a teleport they carried our raw input ~55 units
+				g_DoubleTap.teleport = false;
 				ReleaseCharge(pLocal, _cmd->command_number, false);
 			}
 		}

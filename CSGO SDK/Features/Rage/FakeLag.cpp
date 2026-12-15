@@ -207,15 +207,20 @@ namespace Interfaces
 		if (**(int**)Engine::Displacement.Data.m_uHostFrameTicks > 1)
 			fakelagData->m_iMaxChoke += **(int**)Engine::Displacement.Data.m_uHostFrameTicks - 1;
 
-		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, g_Vars.fakelag.iLagLimit);
+		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+)
+		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, 14));
 
 		auto fakelag_amount = fakelagData->m_iMaxChoke;
 		fakelag_amount = apply_variance(variance, fakelag_amount);
 		fakelag_amount = apply_choketype(fakelag_amount);
-		*bSendPacket = Interfaces::m_pClientState->m_nChokedCommands() > fakelag_amount;
+		*bSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= fakelag_amount; // > choked one extra
 
-		if (Interfaces::m_pClientState->m_nChokedCommands() > 16)
+		if (Interfaces::m_pClientState->m_nChokedCommands() >= 14)
 			*bSendPacket = true;
+
+		// a trigger's alternate amount lasts one choke cycle; it used to stick until a timing guard cleared it
+		if (*bSendPacket)
+			fakelagData->m_bAlternative = false;
 
 		fakelagData->m_iWillChoke = fakelag_amount - Interfaces::m_pClientState->m_nChokedCommands();
 
@@ -415,7 +420,8 @@ namespace Interfaces
 		if (**(int**)Engine::Displacement.Data.m_uHostFrameTicks > 1)
 			fakelagData->m_iMaxChoke += **(int**)Engine::Displacement.Data.m_uHostFrameTicks - 1;
 
-		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, g_Vars.fakelag.iLagLimit);
+		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+)
+		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, 14));
 
 		*bSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= fakelagData->m_iMaxChoke;
 		fakelagData->m_iWillChoke = fakelagData->m_iMaxChoke - Interfaces::m_pClientState->m_nChokedCommands();
@@ -499,7 +505,7 @@ namespace Interfaces
 		//		return true;
 		//}
 
-		const float flUntilBodyUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+		const float flUntilBodyUpdate = g_Vars.globals.m_flNextLbyUpdate - Interfaces::m_pGlobalVars->curtime;
 		bool LbyUpdate = flUntilBodyUpdate > 0.f && flUntilBodyUpdate <= 0.3f; // within 0.3s of the predicted LBY update
 		bool move = local->m_vecVelocity().Length2D() > 0.1f;
 		bool air = !(local->m_fFlags() & FL_ONGROUND);
@@ -550,7 +556,7 @@ namespace Interfaces
 		auto animState = local->m_PlayerAnimState();
 		auto velocity = Math::GetSmoothedVelocity(Interfaces::m_pGlobalVars->interval_per_tick * 2000.0f, local->m_vecVelocity(), animState->m_vecVelocity);
 
-		const float flUntilBodyUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+		const float flUntilBodyUpdate = g_Vars.globals.m_flNextLbyUpdate - Interfaces::m_pGlobalVars->curtime;
 		bool LbyUpdate = flUntilBodyUpdate > 0.f && flUntilBodyUpdate <= 0.3f; // within 0.3s of the predicted LBY update
 		bool moving = velocity.Length() >= 1.2f;
 		bool air = !(local->m_fFlags() & FL_ONGROUND);
