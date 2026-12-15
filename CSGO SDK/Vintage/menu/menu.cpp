@@ -3,6 +3,7 @@
 #include "config.h"
 #include "defs.h"
 #include "controls/controls.h"
+#include <initializer_list>
 #include "hotkeys.h"
 #include "hud.h"
 #include "imgui_internal.h"
@@ -192,8 +193,6 @@ namespace menu
          * lines up with every other one however different their shapes are.
          */
         constexpr float TAB_ICON_SIZE = 18.0f;
-        constexpr float TAB_LABEL_GAP = 4.0f;
-        constexpr float TAB_TILE_MAX_HEIGHT = 54.0f;
 
         /**
          * The footer's two glyphs, drawn the same way the tab icons are: from
@@ -400,7 +399,8 @@ namespace menu
             {
                 /* A font glyph, not a drawing: wider than it is tall, so centred on the box. */
                 ImFont*      font  = Panel::GetFonts().weaponIcons;
-                const float  pixels = size * 1.1f;
+                // fit the glyph's width to the box, as wide as the other icons are tall
+                const float  pixels = size * 1.45f * font->FontSize / font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, "W").x;
                 const ImVec2 glyph = font->CalcTextSizeA(pixels, FLT_MAX, 0.0f, "W");
                 drawList->AddText(font, pixels,
                                   ImVec2(std::floor(centre.x - glyph.x * 0.5f), std::floor(centre.y - glyph.y * 0.5f)),
@@ -1269,56 +1269,22 @@ namespace menu
          */
         VerticalGradient(drawList, barTopLeft, barBottomRight, HEADER_TOP, HEADER_BOTTOM,
                          Scaled(panelRadius), ImDrawFlags_RoundCornersTop);
-        TintWash(drawList, barTopLeft, barBottomRight, 0.11f, 1.0f, false, Scaled(panelRadius),
-                 ImDrawFlags_RoundCornersTop);
-        /* The reference's inset 0 1px 0 #fff .06 highlight along the top edge. */
-        drawList->AddLine(ImVec2(barTopLeft.x + Scaled(panelRadius), barTopLeft.y),
-                          ImVec2(barBottomRight.x - Scaled(panelRadius), barTopLeft.y),
-                          Hex(0xFFFFFF, 15));
         drawList->AddLine(ImVec2(barTopLeft.x, barBottomRight.y - 1),
-                          ImVec2(barBottomRight.x, barBottomRight.y - 1), OUTLINE);
+                          ImVec2(barBottomRight.x, barBottomRight.y - 1), RULE);
 
-        /*
-         * Two-pixel blue-purple-lime line along the top edge. It is the panel's
-         * rounded outline, clipped to the corner height, so it bends into the
-         * corners whatever the Style tab sets them to; its inner pixel is darker.
-         */
-        const ImU32  blue = Hex(0x37B1DA), purple = Hex(0xCA46CD), lime = Hex(0xCCE335);
-        const float  radius     = Scaled(panelRadius);
-        const float  lineHeight = Scaled(2.0f);
-        const float  clipHeight = radius > lineHeight ? radius : lineHeight;
-        const float  midX       = barTopLeft.x + width * 0.5f;
-        const ImVec2 outlineTopLeft(barTopLeft.x + lineHeight * 0.5f, barTopLeft.y + lineHeight * 0.5f);
-        const ImVec2 outlineBottomRight(barTopLeft.x + width - lineHeight * 0.5f, barTopLeft.y + clipHeight * 2.0f);
-        const auto colourLine = [&](float left, float right, ImU32 from, ImU32 to) {
-            drawList->PushClipRect(ImVec2(left, barTopLeft.y), ImVec2(right, barTopLeft.y + clipHeight), true);
-            const int firstVertex = drawList->VtxBuffer.Size;
-            drawList->AddRect(outlineTopLeft, outlineBottomRight, IM_COL32_WHITE, radius,
-                              ImDrawFlags_RoundCornersTop, lineHeight);
-            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
-                                                          ImVec2(left, 0.0f), ImVec2(right, 0.0f), from, to);
-            drawList->PopClipRect();
-        };
-        colourLine(barTopLeft.x, midX, blue, purple);
-        colourLine(midX, barTopLeft.x + width, purple, lime);
-        drawList->PushClipRect(barTopLeft, ImVec2(barTopLeft.x + width, barTopLeft.y + clipHeight), true);
-        drawList->AddRect(ImVec2(outlineTopLeft.x + 1.0f, outlineTopLeft.y + 1.0f),
-                          ImVec2(outlineBottomRight.x - 1.0f, outlineBottomRight.y),
-                          Hex(0x000000, 100), radius > 1.0f ? radius - 1.0f : 0.0f, ImDrawFlags_RoundCornersTop);
-        drawList->PopClipRect();
+        // the accent line along the top edge: clear, accent, light accent, clear
+        {
+            const float lineTop = barTopLeft.y + 1.0f, lineBottom = lineTop + Scaled(2.0f);
+            const ImU32 clear = accent & 0x00FFFFFFu, light = Mix(accent, Hex(0xFFFFFF), 0.3f);
+            const float stops[] = { 0.0f, 0.3f, 0.6f, 1.0f };
+            const ImU32 colours[] = { clear, accent, light, light & 0x00FFFFFFu };
+            for (int i = 0; i < 3; ++i)
+                drawList->AddRectFilledMultiColor(ImVec2(barTopLeft.x + width * stops[i], lineTop),
+                                                  ImVec2(barTopLeft.x + width * stops[i + 1], lineBottom),
+                                                  colours[i], colours[i + 1], colours[i + 1], colours[i]);
+        }
 
-        /*
-         * Search field, right-aligned. Collapsed it is a square button, expanded
-         * a full field; the width is animated, so the two are one control at two
-         * sizes.
-         *
-         * It is submitted before the drag surface because the drag's width is
-         * derived from searchFieldTopLeft, which does not exist until the field
-         * has been laid out. The two never overlap in any frame of the
-         * animation, which is what actually keeps the drag from swallowing its
-         * clicks.
-         */
-        const float fieldHeight    = Scaled(22.0f);
+        const float fieldHeight    = Scaled(34.0f);
         const float collapsedWidth = fieldHeight;
         const float expandedWidth  = Scaled(190.0f);
         const float fieldWidth     = collapsedWidth +
@@ -1328,7 +1294,7 @@ namespace menu
          * The hotkey button sits hard right; the search field grows leftward
          * from beside it, so the icon never moves as the field opens and closes.
          */
-        const ImVec2 keysTopLeft(barBottomRight.x - Scaled(10.0f) - fieldHeight,
+        const ImVec2 keysTopLeft(barBottomRight.x - Scaled(13.0f) - fieldHeight,
                                  barTopLeft.y + (barHeight - fieldHeight) * 0.5f);
         const ImVec2 keysBottomRight(keysTopLeft.x + fieldHeight, keysTopLeft.y + fieldHeight);
 
@@ -1338,7 +1304,7 @@ namespace menu
          * same frame, or the popup trails a frame behind the field and slides
          * for the whole open and close animation.
          */
-        searchFieldTopLeft = ImVec2(keysTopLeft.x - Scaled(6.0f) - fieldWidth, keysTopLeft.y);
+        searchFieldTopLeft = ImVec2(keysTopLeft.x - Scaled(8.0f) - fieldWidth, keysTopLeft.y);
         searchFieldBottomRight = ImVec2(searchFieldTopLeft.x + fieldWidth,
                                         searchFieldTopLeft.y + fieldHeight);
         DrawSearch(searchFieldTopLeft, searchFieldBottomRight);
@@ -1353,21 +1319,44 @@ namespace menu
         ImGui::InvisibleButton("##drag", ImVec2(searchFieldTopLeft.x - barTopLeft.x, barHeight));
         dragging = ImGui::IsItemActive();
 
+        // the VL mark: V in white, L in the accent, as in assets/vintage-mark.svg (150 x 70 units)
+        const float markScale = Scaled(36.0f) / 150.0f;
+        const ImVec2 markOrigin(barTopLeft.x + Scaled(20.0f),
+                                std::floor(barTopLeft.y + (barHeight - 70.0f * markScale) * 0.5f));
+        const auto markPart = [&](std::initializer_list<ImVec2> units, ImU32 from, ImU32 to, ImVec2 along) {
+            ImVec2 points[6];
+            int count = 0;
+            for (const ImVec2& unit : units)
+                points[count++] = ImVec2(markOrigin.x + unit.x * markScale, markOrigin.y + unit.y * markScale);
+            const int firstVertex = drawList->VtxBuffer.Size;
+            drawList->AddConvexPolyFilled(points, count, IM_COL32_WHITE);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
+                markOrigin, ImVec2(markOrigin.x + along.x * markScale, markOrigin.y + along.y * markScale), from, to);
+        };
+        const ImU32 markWhite = Hex(0xFFFFFF), markSteel = Hex(0xC9D3E6), markLight = Mix(accent, Hex(0xFFFFFF), 0.8f);
+        markPart({ { 0, 0 }, { 24, 0 }, { 47, 50 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+        markPart({ { 47, 50 }, { 70, 0 }, { 86, 0 }, { 54, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+        markPart({ { 47, 50 }, { 54, 70 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+        const ImVec2 lAlong(150, 40);
+        markPart({ { 96, 0 }, { 112, 0 }, { 85, 56 }, { 63, 70 } }, markLight, accent, lAlong);
+        markPart({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, markLight, accent, lAlong);
+
+        const float dividerX = std::floor(markOrigin.x + 150.0f * markScale + Scaled(16.0f));
+        drawList->AddLine(ImVec2(dividerX, barTopLeft.y + barHeight * 0.3f),
+                          ImVec2(dividerX, barTopLeft.y + barHeight * 0.7f), OUTLINE);
+
         ImFont* titleFont = fonts.title;
-        drawList->AddText(titleFont, titleFont->FontSize,
-                          ImVec2(barTopLeft.x + Scaled(10.0f),
-                                 barTopLeft.y + (barHeight - titleFont->FontSize) * 0.5f),
-                          TEXT_TITLE, settings.menuName);
+        const float titleX = dividerX + Scaled(17.0f);
+        const float titleY = std::floor(barTopLeft.y + (barHeight - titleFont->FontSize) * 0.5f);
+        drawList->AddText(titleFont, titleFont->FontSize, ImVec2(titleX, titleY), TEXT_TITLE, settings.menuName);
         const float titleWidth =
             titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, settings.menuName).x;
 
-        ImFont* monoFont = fonts.monospace;
-        drawList->AddText(monoFont, monoFont->FontSize,
-                          ImVec2(barTopLeft.x + Scaled(10.0f) + titleWidth + Scaled(8.0f),
-                                 barTopLeft.y + (barHeight + titleFont->FontSize) * 0.5f -
-                                     monoFont->FontSize),
-                          accent, brandVersion);
-
+        ImFont* versionFont = fonts.tabLabel;
+        drawList->AddText(versionFont, versionFont->FontSize,
+                          ImVec2(titleX + titleWidth + Scaled(8.0f),
+                                 titleY + titleFont->FontSize - versionFont->FontSize - Scaled(0.5f)),
+                          TEXT_META, brandVersion);
     }
 
     void Panel::DrawHotkeysButton(ImVec2 topLeft, ImVec2 bottomRight)
@@ -1382,7 +1371,9 @@ namespace menu
         const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
 
         const bool managerOpen = (activeModal == MODAL_HOTKEYS);
-        FramedRect(drawList, topLeft, bottomRight, managerOpen ? HOVER_BG : SUNKEN_BG, INPUT_RING);
+        FramedRect(drawList, topLeft, bottomRight,
+                   managerOpen ? BUTTON_FACE_HOVER : Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hoverAmount),
+                   BUTTON_RING, Scaled(buttonRadius));
 
         /*
          * A keyboard: an outer shell, two rows of keys, and a wider bar for the
@@ -1400,8 +1391,9 @@ namespace menu
                                       ? TEXT_GROUP
                                       : Mix(restingTint, TEXT_GROUP, hoverAmount);
 
-        const ImVec2 shellTopLeft(topLeft.x + Scaled(4.0f), topLeft.y + Scaled(6.0f));
-        const ImVec2 shellBottomRight(bottomRight.x - Scaled(4.0f), bottomRight.y - Scaled(6.0f));
+        const float side = bottomRight.x - topLeft.x;
+        const ImVec2 shellTopLeft(topLeft.x + side * 0.24f, topLeft.y + side * 0.31f);
+        const ImVec2 shellBottomRight(bottomRight.x - side * 0.24f, bottomRight.y - side * 0.31f);
         drawList->AddRect(shellTopLeft, shellBottomRight, glyphTint, Scaled(1.0f), 0, Scaled(1.0f));
 
         const float keyWidth = (shellBottomRight.x - shellTopLeft.x - Scaled(2.0f) * 5.0f) / 4.0f;
@@ -1434,17 +1426,18 @@ namespace menu
          */
         const bool  expanded = searchExpanded;
 
-        FramedRect(drawList, fieldTopLeft, fieldBottomRight, SUNKEN_BG, INPUT_RING);
+        FramedRect(drawList, fieldTopLeft, fieldBottomRight, expanded ? SUNKEN_BG : BUTTON_FACE, BUTTON_RING,
+                   Scaled(buttonRadius));
 
         /*
          * Magnifier, drawn rather than pulled from an icon font. Dead centre of
          * the box while collapsed, sliding to the left inset as it expands.
          */
         const float centredX = (fieldTopLeft.x + fieldBottomRight.x) * 0.5f;
-        const float dockedX  = fieldTopLeft.x + Scaled(11.0f);
+        const float dockedX  = fieldTopLeft.x + Scaled(16.0f);
         const ImVec2 lens(centredX + (dockedX - centredX) * Ease(searchOpenAmount),
                           (fieldTopLeft.y + fieldBottomRight.y) * 0.5f);
-        Magnifier(drawList, lens, Scaled(4.0f), expanded ? TEXT_DIM : TEXT_GROUP, Scaled(1.2f));
+        Magnifier(drawList, lens, Scaled(5.5f), expanded ? TEXT_DIM : TEXT_GROUP, Scaled(1.7f));
 
         /* Collapsed, the whole thing is one button that opens the field. */
         if (!expanded)
@@ -1466,7 +1459,7 @@ namespace menu
          * cursor, so the live text lands on the same baseline as the "search"
          * placeholder instead of a few pixels off it.
          */
-        const float textX = fieldTopLeft.x + Scaled(22.0f);
+        const float textX = fieldTopLeft.x + Scaled(30.0f);
         const float textY = fieldTopLeft.y + (height - ImGui::GetFontSize()) * 0.5f;
 
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
@@ -3012,41 +3005,32 @@ namespace menu
 
         /* linear-gradient(180deg, tintCard, transparent 55%) over #111114. */
         drawList->AddRectFilled(sidebarTopLeft, sidebarBottomRight, SIDEBAR_BG);
-        TintWash(drawList, sidebarTopLeft, sidebarBottomRight, 0.045f, 0.55f);
-        /* The reference's inset -1px 0 0 rule, just inside the outline. */
-        drawList->AddLine(ImVec2(sidebarBottomRight.x - 2, sidebarTopLeft.y),
-                          ImVec2(sidebarBottomRight.x - 2, sidebarBottomRight.y), CARD_RING);
         drawList->AddLine(ImVec2(sidebarBottomRight.x - 1, sidebarTopLeft.y),
-                          ImVec2(sidebarBottomRight.x - 1, sidebarBottomRight.y), OUTLINE);
+                          ImVec2(sidebarBottomRight.x - 1, sidebarBottomRight.y), RULE);
 
         int categoryCount = 0;
         const Category* categories = Categories(categoryCount);
-
-        int totalTabs = 0;
-        for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
-            totalTabs += categories[categoryIndex].tabCount;
-        if (totalTabs == 0)
-            return;
-
-        /* One tile per tab, icon on top and name under it, splitting the column evenly. */
-        const float evenSplit  = height / totalTabs;
-        const float tileHeight = evenSplit < Scaled(TAB_TILE_MAX_HEIGHT) ? evenSplit : Scaled(TAB_TILE_MAX_HEIGHT);
+        const float inset      = Scaled(12.0f);
+        const float tileHeight = Scaled(40.0f);
+        const float tileGap    = Scaled(6.0f);
         const float iconSize   = Scaled(TAB_ICON_SIZE);
+        const float pillRadius = Scaled(tabPillRadius);
         ImFont*     labelFont  = fonts.tabLabel;
-        float       y          = sidebarTopLeft.y;
+        float       y          = sidebarTopLeft.y + Scaled(14.0f);
         int         flatTabIndex = 0;
+
         for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
         {
             for (int tabSlot = 0; tabSlot < categories[categoryIndex].tabCount;
-                 ++tabSlot, ++flatTabIndex, y += tileHeight)
+                 ++tabSlot, ++flatTabIndex, y += tileHeight + tileGap)
             {
                 const Tab&   tab = categories[categoryIndex].tabs[tabSlot];
-                const ImVec2 tileTopLeft = ImVec2(sidebarTopLeft.x, y);
-                const ImVec2 tileBottomRight = ImVec2(sidebarBottomRight.x, y + tileHeight);
+                const ImVec2 tileTopLeft = ImVec2(sidebarTopLeft.x + inset, y);
+                const ImVec2 tileBottomRight = ImVec2(sidebarBottomRight.x - inset, y + tileHeight);
 
                 ImGui::SetCursorScreenPos(tileTopLeft);
                 ImGui::PushID(flatTabIndex);
-                ImGui::InvisibleButton("##tab", ImVec2(sidebarWidth, tileHeight));
+                ImGui::InvisibleButton("##tab", ImVec2(tileBottomRight.x - tileTopLeft.x, tileHeight));
                 if (ImGui::IsItemClicked())
                 {
                     pendingTabIndex = flatTabIndex;
@@ -3056,34 +3040,31 @@ namespace menu
                     HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
                 ImGui::PopID();
 
-                /* The selected tile opens into the page: page colour, ruled top and bottom, no right edge. */
                 const bool selected = (tabIndex == flatTabIndex);
                 if (selected)
                 {
-                    drawList->AddRectFilled(tileTopLeft, tileBottomRight, CONTENT_BG);
-                    drawList->AddLine(tileTopLeft, ImVec2(tileBottomRight.x, tileTopLeft.y), OUTLINE);
-                    drawList->AddLine(ImVec2(tileTopLeft.x, tileTopLeft.y + 1),
-                                      ImVec2(tileBottomRight.x, tileTopLeft.y + 1), CARD_RING);
-                    drawList->AddLine(ImVec2(tileTopLeft.x, tileBottomRight.y - 2),
-                                      ImVec2(tileBottomRight.x, tileBottomRight.y - 2), CARD_RING);
-                    drawList->AddLine(ImVec2(tileTopLeft.x, tileBottomRight.y - 1),
-                                      ImVec2(tileBottomRight.x, tileBottomRight.y - 1), OUTLINE);
+                    drawList->AddRectFilled(tileTopLeft, tileBottomRight, SELECTED_BG, pillRadius);
+                    // the accent edge, clipped to the pill's left side so it follows the corners
+                    drawList->PushClipRect(tileTopLeft, ImVec2(tileTopLeft.x + Scaled(3.0f), tileBottomRight.y), true);
+                    drawList->AddRectFilled(tileTopLeft, tileBottomRight, accent, pillRadius);
+                    drawList->PopClipRect();
+                }
+                else if (hoverAmount > 0.0f)
+                {
+                    drawList->AddRectFilled(tileTopLeft, tileBottomRight,
+                                            Mix(SIDEBAR_BG, HOVER_BG, hoverAmount), pillRadius);
                 }
 
                 const ImU32 tint = selected ? TEXT_TAB_ACTIVE
                                             : Mix(TEXT_TAB_INACTIVE, TEXT_TAB_HOVER, hoverAmount);
-                const ImVec2 labelSize = labelFont->CalcTextSizeA(labelFont->FontSize, FLT_MAX, 0.0f, tab.name);
-                const float  blockHeight = iconSize + Scaled(TAB_LABEL_GAP) + labelSize.y;
-                const float  blockTop = y + (tileHeight - blockHeight) * 0.5f;
-                const float  centreX = (tileTopLeft.x + tileBottomRight.x) * 0.5f;
-
                 const ImU32 iconTint = (tint & 0x00FFFFFFu) |
                                        (static_cast<unsigned>(255.0f * iconOpacity) << 24);
-                DrawTabIcon(drawList, tab.icon, ImVec2(centreX - iconSize * 0.5f, blockTop), iconSize,
+                const float iconLeft = tileTopLeft.x + Scaled(13.0f);
+                DrawTabIcon(drawList, tab.icon, ImVec2(iconLeft, y + (tileHeight - iconSize) * 0.5f), iconSize,
                             selected ? accent : iconTint);
                 drawList->AddText(labelFont, labelFont->FontSize,
-                                  ImVec2(std::floor(centreX - labelSize.x * 0.5f),
-                                         blockTop + iconSize + Scaled(TAB_LABEL_GAP)),
+                                  ImVec2(std::floor(iconLeft + iconSize + Scaled(13.0f)),
+                                         std::floor(y + (tileHeight - labelFont->FontSize) * 0.5f)),
                                   tint, tab.name);
             }
         }
@@ -3629,15 +3610,10 @@ namespace menu
          */
         VerticalGradient(drawList, footerTopLeft, footerBottomRight, FOOTER_TOP, FOOTER_BOTTOM,
                          Scaled(panelRadius), ImDrawFlags_RoundCornersBottom);
-        TintWash(drawList, footerTopLeft, footerBottomRight, 0.11f, 1.0f, true,
-                 Scaled(panelRadius), ImDrawFlags_RoundCornersBottom);
-        drawList->AddLine(footerTopLeft, ImVec2(footerBottomRight.x, footerTopLeft.y), OUTLINE);
-        /* The reference's inset 0 1px 0 highlight, just under the top rule. */
-        drawList->AddLine(ImVec2(footerTopLeft.x, footerTopLeft.y + 1),
-                          ImVec2(footerBottomRight.x, footerTopLeft.y + 1), SUNKEN_RING);
+        drawList->AddLine(footerTopLeft, ImVec2(footerBottomRight.x, footerTopLeft.y), RULE);
 
-        const float  chipSize = Scaled(20.0f);
-        const ImVec2 chipTopLeft = ImVec2(footerTopLeft.x + Scaled(9.0f),
+        const float  chipSize = Scaled(32.0f);
+        const ImVec2 chipTopLeft = ImVec2(footerTopLeft.x + Scaled(16.0f),
                                           footerTopLeft.y + (footerHeight - chipSize) * 0.5f);
         const ImVec2 chipBottomRight(chipTopLeft.x + chipSize, chipTopLeft.y + chipSize);
 
@@ -3652,11 +3628,9 @@ namespace menu
          */
         const float nameWidth = fonts.tabLabel->CalcTextSizeA(
             fonts.tabLabel->FontSize, FLT_MAX, 0.0f, brandUser).x;
-        const ImVec2 profileTopLeft(footerTopLeft.x + Scaled(5.0f),
-                                    footerTopLeft.y + Scaled(4.0f));
-        const ImVec2 profileBottomRight(chipTopLeft.x + chipSize + Scaled(9.0f) + nameWidth +
-                                            Scaled(8.0f),
-                                        footerBottomRight.y - Scaled(4.0f));
+        const ImVec2 profileTopLeft(chipTopLeft.x - Scaled(4.0f), chipTopLeft.y - Scaled(4.0f));
+        const ImVec2 profileBottomRight(chipTopLeft.x + chipSize + Scaled(12.0f) + nameWidth + Scaled(10.0f),
+                                        chipTopLeft.y + chipSize + Scaled(4.0f));
         ImGui::SetCursorScreenPos(profileTopLeft);
         ImGui::InvisibleButton("##profile",
                                ImVec2(profileBottomRight.x - profileTopLeft.x,
@@ -3669,11 +3643,9 @@ namespace menu
                                 Scaled(cardRadius));
 
         /* linear-gradient(135deg,#33333c,#16161b), same midpoint trick. */
-        drawList->AddRectFilledMultiColor(chipTopLeft, chipBottomRight, Hex(0x33333C),
-                                          Hex(0x25252C), Hex(0x16161B), Hex(0x25252C));
-        FramedRect(drawList, chipTopLeft, chipBottomRight, 0, BUTTON_RING);
+        FramedRect(drawList, chipTopLeft, chipBottomRight, Hex(0x1E2430), BUTTON_RING, Scaled(buttonRadius));
         drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize,
-                          ImVec2(chipTopLeft.x + chipSize + Scaled(9.0f),
+                          ImVec2(chipTopLeft.x + chipSize + Scaled(12.0f),
                                  footerTopLeft.y + (footerHeight - fonts.tabLabel->FontSize) * 0.5f),
                           TEXT_STRONG, brandUser);
 
@@ -3683,8 +3655,8 @@ namespace menu
          * are now an avatar and an icon, and a word between them would read as
          * a third, different kind of thing.
          */
-        const float  cogSize = Scaled(24.0f);
-        const ImVec2 cogTopLeft(profileBottomRight.x + Scaled(4.0f),
+        const float  cogSize = Scaled(32.0f);
+        const ImVec2 cogTopLeft(profileBottomRight.x + Scaled(6.0f),
                                 footerTopLeft.y + (footerHeight - cogSize) * 0.5f);
         const ImVec2 cogBottomRight(cogTopLeft.x + cogSize, cogTopLeft.y + cogSize);
         ImGui::SetCursorScreenPos(cogTopLeft);
@@ -3696,7 +3668,7 @@ namespace menu
         DrawCogGlyph(drawList,
                      ImVec2((cogTopLeft.x + cogBottomRight.x) * 0.5f,
                             (cogTopLeft.y + cogBottomRight.y) * 0.5f),
-                     Scaled(13.0f), Mix(BUTTON_TEXT, TEXT_TITLE, cogHover));
+                     Scaled(16.0f), Mix(BUTTON_TEXT, TEXT_TITLE, cogHover));
         if (ImGui::IsItemClicked())
         {
             /*
@@ -3723,20 +3695,20 @@ namespace menu
          * already used by the CLEAR button in the keybind editor, so the menu
          * has one red rather than two that nearly match.
          */
-        const float  unloadSize = Scaled(24.0f);
-        const ImVec2 unloadTopLeft(footerBottomRight.x - Scaled(9.0f) - unloadSize,
+        const float  unloadSize = Scaled(32.0f);
+        const ImVec2 unloadTopLeft(footerBottomRight.x - Scaled(16.0f) - unloadSize,
                                    footerTopLeft.y + (footerHeight - unloadSize) * 0.5f);
         const ImVec2 unloadBottomRight(unloadTopLeft.x + unloadSize, unloadTopLeft.y + unloadSize);
         ImGui::SetCursorScreenPos(unloadTopLeft);
         ImGui::InvisibleButton("##unload", ImVec2(unloadSize, unloadSize));
         const float unloadHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
         FramedRect(drawList, unloadTopLeft, unloadBottomRight,
-                   Mix(DANGER_FACE, Hex(0x2A1A1E), unloadHover), DANGER_RING,
-                   Scaled(buttonRadius));
+                   Mix(BUTTON_FACE, Mix(BUTTON_FACE, accent, 0.18f), unloadHover),
+                   Mix(BUTTON_RING, accent, 0.6f + 0.4f * unloadHover), Scaled(buttonRadius));
         DrawExitGlyph(drawList,
                       ImVec2((unloadTopLeft.x + unloadBottomRight.x) * 0.5f,
                              (unloadTopLeft.y + unloadBottomRight.y) * 0.5f),
-                      Scaled(13.0f), DANGER_TEXT);
+                      Scaled(16.0f), accent);
         if (ImGui::IsItemClicked())
         {
             OnChanged("unload");

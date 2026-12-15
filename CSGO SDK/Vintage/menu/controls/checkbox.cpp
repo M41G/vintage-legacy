@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "../style.h"
+#include <cmath>
 
 /*
  * The toggle row, drawn as a horizontal switch rather than a tick box: track,
@@ -111,27 +112,29 @@ namespace menu
         const float easedTravel = Ease(travel);
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const float boxSize  = Scaled(8.0f);
-
-        /* Small square box on the left, label after it: gray gradient off, accent gradient on. */
-        const ImVec2 boxTopLeft(rowOrigin.x, rowOrigin.y + (rowHeight - boxSize) * 0.5f);
+        const float boxSize  = Scaled(layout.checkboxSize);
+        const float radius   = Scaled(4.0f);
+        const ImVec2 boxTopLeft(std::floor(rowOrigin.x), std::floor(rowOrigin.y + (rowHeight - boxSize) * 0.5f));
         const ImVec2 boxBottomRight(boxTopLeft.x + boxSize, boxTopLeft.y + boxSize);
-        const ImU32  offTop    = Mix(Hex(0x4B4B4B), Hex(0x535353), hoverAmount);
-        const ImU32  offBottom = Mix(Hex(0x333333), Hex(0x3A3A3A), hoverAmount);
-        const ImU32  faceTop    = Mix(offTop, accent, easedTravel);
-        const ImU32  faceBottom = Mix(offBottom, Mix(accent, OUTLINE, 0.25f), easedTravel);
-        drawList->AddRectFilledMultiColor(boxTopLeft, boxBottomRight, faceTop, faceTop, faceBottom, faceBottom);
-        drawList->AddRect(ImVec2(boxTopLeft.x - 1, boxTopLeft.y - 1), ImVec2(boxBottomRight.x + 1, boxBottomRight.y + 1), OUTLINE);
+
+        const ImU32 offRing = Mix(SUNKEN_RING, TEXT_DIM, hoverAmount);
+        drawList->AddRectFilled(boxTopLeft, boxBottomRight, Mix(SUNKEN_BG, accent, easedTravel), radius);
+        drawList->AddRect(boxTopLeft, boxBottomRight, Mix(offRing, accent, easedTravel), radius, 0, Scaled(1.4f));
+
+        if (easedTravel > 0.0f)
+        {
+            // the tick draws itself in as the box fills
+            const auto at = [&](float fx, float fy) {
+                return ImVec2(boxTopLeft.x + boxSize * fx, boxTopLeft.y + boxSize * fy);
+            };
+            const ImU32 tick = (TEXT_ON_ACCENT & 0x00FFFFFFu) | (static_cast<unsigned>(255.0f * easedTravel) << 24);
+            const ImVec2 points[] = { at(0.24f, 0.53f), at(0.43f, 0.71f), at(0.77f, 0.33f) };
+            drawList->AddPolyline(points, 3, tick, ImDrawFlags_None, Scaled(1.8f));
+        }
 
         drawList->AddText(
-            ImVec2(rowOrigin.x + Scaled(20.0f), rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
+            ImVec2(boxBottomRight.x + Scaled(11.0f), rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
             TEXT_ON, label);
-
-        /*
-         * No SetCursorScreenPos here, unlike every other value control. The
-         * InvisibleButton already advanced the cursor by exactly the row, and
-         * leaving it there is what earns a toggle row its ItemSpacing.y.
-         */
         return changed;
     }
 }

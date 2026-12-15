@@ -309,7 +309,7 @@ struct Settings
      * row from its neighbours. Anything near opaque puts the buttons back.
      */
     int   styleTabPillOpacity    = 30;   /* percent                       */
-    int   styleTabPillRadius     = 0;    /* design pixels                 */
+    int   styleTabPillRadius     = 8;    /* design pixels                 */
 
     /**
      * How solid an UNSELECTED tab's icon is, in percent.
@@ -323,10 +323,10 @@ struct Settings
      * Unselected only. The selected icon is the accent at full opacity whatever
      * this says, so turning it down never costs the selection its marker.
      */
-    int   styleIconOpacity       = 60;   /* percent                       */
-    int   stylePanelRadius       = 0;    /* design pixels                 */
-    int   styleCardRadius        = 0;    /* design pixels                 */
-    int   styleButtonRadius      = 0;    /* design pixels                 */
+    int   styleIconOpacity       = 100;   /* percent                       */
+    int   stylePanelRadius       = 14;    /* design pixels                 */
+    int   styleCardRadius        = 10;    /* design pixels                 */
+    int   styleButtonRadius      = 8;    /* design pixels                 */
 };
 
 /*

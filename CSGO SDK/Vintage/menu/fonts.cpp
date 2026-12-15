@@ -144,11 +144,11 @@ namespace menu
          */
         const float scale = dpiScale;
         Fonts fonts;
-        fonts.body        = Load(atlas, "tahoma.ttf",   12.0f * scale, 0.0f);
-        fonts.monospace   = Load(atlas, "cour.ttf",     11.0f * scale, 0.0f);
-        fonts.groupHeader = Load(atlas, "tahomabd.ttf", 10.0f * scale, 1.6f * scale);
-        fonts.tabLabel    = Load(atlas, "tahomabd.ttf", 11.0f * scale, 1.1f * scale);
-        fonts.title       = Load(atlas, "tahomabd.ttf", 14.0f * scale, 3.9f * scale);
+        fonts.body        = Load(atlas, "segoeui.ttf",  15.0f * scale, 0.0f);
+        fonts.monospace   = Load(atlas, "segoeui.ttf",  14.0f * scale, 0.0f);
+        fonts.groupHeader = Load(atlas, "segoeuib.ttf", 12.5f * scale, 2.0f * scale);
+        fonts.tabLabel    = Load(atlas, "segoeui.ttf",  15.5f * scale, 0.0f);
+        fonts.title       = Load(atlas, "segoeuib.ttf", 19.0f * scale, 1.7f * scale);
         /* the watermark sizes with the screen, like the cheat's indicator panels, not with the menu scale */
         const float displayHeight = ImGui::GetIO().DisplaySize.y > 0.0f ? ImGui::GetIO().DisplaySize.y
                                                                         : static_cast<float>(GetSystemMetrics(SM_CYSCREEN));

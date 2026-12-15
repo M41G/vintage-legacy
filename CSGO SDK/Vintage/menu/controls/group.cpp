@@ -2,6 +2,7 @@
 #include "../style.h"
 #include "../fonts.h"
 #include "../menu.h"
+#include <cmath>
 #include <cstdio>
 
 /*
@@ -92,15 +93,15 @@ namespace menu
         const ImVec2 cardOrigin        = groupOrigins[groupDepth - 1];
 
         /* Accent pip, then the tracked group caption. */
-        const ImVec2 pipTopLeft = ImVec2(cardOrigin.x + Scaled(8.0f),
-                                         cardOrigin.y + (groupHeaderHeight - Scaled(5.0f)) * 0.5f);
-        drawList->AddRectFilled(pipTopLeft,
-                                ImVec2(pipTopLeft.x + Scaled(5.0f), pipTopLeft.y + Scaled(5.0f)),
-                                accent);
+        const float  pipSize    = Scaled(8.0f);
+        const ImVec2 pipTopLeft = ImVec2(std::floor(cardOrigin.x + cardPadding),
+                                         std::floor(cardOrigin.y + (groupHeaderHeight - pipSize) * 0.5f));
+        drawList->AddRectFilled(pipTopLeft, ImVec2(pipTopLeft.x + pipSize, pipTopLeft.y + pipSize),
+                                accent, Scaled(2.0f));
 
         ImFont* font = Panel::GetFonts().groupHeader;
         drawList->AddText(font, font->FontSize,
-                          ImVec2(pipTopLeft.x + Scaled(11.0f),
+                          ImVec2(pipTopLeft.x + pipSize + Scaled(10.0f),
                                  cardOrigin.y + (groupHeaderHeight - font->FontSize) * 0.5f),
                           TEXT_GROUP, title);
 
@@ -166,21 +167,12 @@ namespace menu
 
         /* linear-gradient(170deg, tintCard, transparent 60%) over #111114. */
         FramedRect(drawList, cardTopLeft, cardBottomRight, CARD_BG, CARD_RING);
-        TintWashDiagonal(drawList, cardTopLeft, cardBottomRight, 0.045f, 0.60f);
 
-        /*
-         * The head is linear-gradient(180deg, tintHead, transparent) over
-         * linear-gradient(180deg, #1b1b21, #141418), rounded 1px on top only.
-         */
-        const ImVec2 headerBottomRight(cardBottomRight.x,
-                                       cardTopLeft.y + Scaled(layout.groupHeaderHeight));
-        VerticalGradient(drawList, cardTopLeft, headerBottomRight, GROUP_HEADER_TOP,
-                         GROUP_HEADER_BOTTOM);
-        TintWash(drawList, cardTopLeft, headerBottomRight, 0.11f);
+        // header separator
         drawList->AddLine(
             ImVec2(cardTopLeft.x, cardTopLeft.y + Scaled(layout.groupHeaderHeight)),
             ImVec2(cardBottomRight.x, cardTopLeft.y + Scaled(layout.groupHeaderHeight)),
-            OUTLINE);
+            RULE);
 
         /*
          * The head gradient and the diagonal wash are both square; the card is
@@ -188,7 +180,7 @@ namespace menu
          * content backdrop.
          */
         CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
-        drawList->AddRect(cardTopLeft, cardBottomRight, OUTLINE, Scaled(cardRadius));
+        drawList->AddRect(cardTopLeft, cardBottomRight, CARD_RING, Scaled(cardRadius));
 
         groupSplitters[groupDepth].Merge(drawList);
 

@@ -54,8 +54,8 @@ namespace menu
         ImDrawList*  drawList    = ImGui::GetWindowDrawList();
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
-        const float  rowHeight   = Scaled(24.0f);
-        const float  buttonWidth = rowWidth * 0.62f;
+        const float  rowHeight   = Scaled(36.0f);
+        const float  buttonWidth = rowWidth * 0.5f;
 
         drawList->AddText(
             ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
@@ -95,7 +95,7 @@ namespace menu
          */
         const bool popupOpen = ImGui::IsPopupOpen(popupId);
         FramedRect(drawList, buttonTopLeft, buttonBottomRight,
-                   popupOpen ? HOVER_BG : Hex(0x131318), INPUT_RING, Scaled(buttonRadius));
+                   popupOpen ? HOVER_BG : SUNKEN_BG, INPUT_RING, Scaled(buttonRadius));
 
         /*
          * Clipped 16px short of the right edge so a long option name is cut off
@@ -106,21 +106,21 @@ namespace menu
          * out-of-range value reads whatever memory sits past the array instead
          * of throwing.
          */
-        ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(16.0f),
+        ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(26.0f),
                                                   buttonBottomRight.y), true);
         drawList->AddText(
-            ImVec2(buttonTopLeft.x + Scaled(8.0f),
+            ImVec2(buttonTopLeft.x + Scaled(12.0f),
                    buttonTopLeft.y + ((buttonBottomRight.y - buttonTopLeft.y) -
                                       ImGui::GetFontSize()) * 0.5f),
             TEXT_STRONG, FitText(options[*selectedIndex], buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f)).c_str());
         ImGui::PopClipRect();
 
-        const float arrowCenterX = buttonBottomRight.x - Scaled(10.0f);
+        const float arrowCenterX = buttonBottomRight.x - Scaled(15.0f);
         const float arrowCenterY = (buttonTopLeft.y + buttonBottomRight.y) * 0.5f;
-        drawList->AddTriangleFilled(
-            ImVec2(arrowCenterX - Scaled(3.5f), arrowCenterY - Scaled(1.5f)),
-            ImVec2(arrowCenterX + Scaled(3.5f), arrowCenterY - Scaled(1.5f)),
-            ImVec2(arrowCenterX, arrowCenterY + Scaled(2.5f)), ARROW);
+        const ImVec2 chevron[] = { ImVec2(arrowCenterX - Scaled(4.5f), arrowCenterY - Scaled(2.0f)),
+                                   ImVec2(arrowCenterX, arrowCenterY + Scaled(2.5f)),
+                                   ImVec2(arrowCenterX + Scaled(4.5f), arrowCenterY - Scaled(2.0f)) };
+        drawList->AddPolyline(chevron, 3, ARROW, ImDrawFlags_None, Scaled(1.6f));
 
         /*
          * Back to the row's bottom-left, undoing the move up to the button. The
@@ -238,8 +238,8 @@ namespace menu
         ImDrawList*  drawList    = ImGui::GetWindowDrawList();
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
-        const float  rowHeight   = Scaled(24.0f);
-        const float  buttonWidth = rowWidth * 0.62f;
+        const float  rowHeight   = Scaled(36.0f);
+        const float  buttonWidth = rowWidth * 0.5f;
 
         drawList->AddText(
             ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
@@ -265,7 +265,7 @@ namespace menu
 
         const bool popupOpen = ImGui::IsPopupOpen(popupId);
         FramedRect(drawList, buttonTopLeft, buttonBottomRight,
-                   popupOpen ? HOVER_BG : Hex(0x131318), INPUT_RING, Scaled(buttonRadius));
+                   popupOpen ? HOVER_BG : SUNKEN_BG, INPUT_RING, Scaled(buttonRadius));
 
         /*
          * Summarise rather than list: one name if that is all there is, a count
@@ -291,21 +291,21 @@ namespace menu
                     summary += (summary.empty() ? "" : ", ") + std::string(options[i]);
         summary = FitText(summary, buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f));
 
-        ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(16.0f),
+        ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(26.0f),
                                                   buttonBottomRight.y), true);
         drawList->AddText(
-            ImVec2(buttonTopLeft.x + Scaled(8.0f),
+            ImVec2(buttonTopLeft.x + Scaled(12.0f),
                    buttonTopLeft.y + ((buttonBottomRight.y - buttonTopLeft.y) -
                                       ImGui::GetFontSize()) * 0.5f),
             chosenCount ? TEXT_STRONG : TEXT_OFF, summary.c_str());
         ImGui::PopClipRect();
 
-        const float arrowCenterX = buttonBottomRight.x - Scaled(10.0f);
+        const float arrowCenterX = buttonBottomRight.x - Scaled(15.0f);
         const float arrowCenterY = (buttonTopLeft.y + buttonBottomRight.y) * 0.5f;
-        drawList->AddTriangleFilled(
-            ImVec2(arrowCenterX - Scaled(3.5f), arrowCenterY - Scaled(1.5f)),
-            ImVec2(arrowCenterX + Scaled(3.5f), arrowCenterY - Scaled(1.5f)),
-            ImVec2(arrowCenterX, arrowCenterY + Scaled(2.5f)), ARROW);
+        const ImVec2 chevron[] = { ImVec2(arrowCenterX - Scaled(4.5f), arrowCenterY - Scaled(2.0f)),
+                                   ImVec2(arrowCenterX, arrowCenterY + Scaled(2.5f)),
+                                   ImVec2(arrowCenterX + Scaled(4.5f), arrowCenterY - Scaled(2.0f)) };
+        drawList->AddPolyline(chevron, 3, ARROW, ImDrawFlags_None, Scaled(1.6f));
 
         /* Row bottom-left again, for the same reason as in Dropdown above. */
         ImGui::SetCursorScreenPos(ImVec2(rowOrigin.x, rowOrigin.y + rowHeight));

@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "../style.h"
+#include <cmath>
 #include "../menu.h"
 
 #include <cstdio>
@@ -146,11 +147,13 @@ namespace menu
         {
             row.width  = ImGui::CalcItemWidth();
             row.origin = ImGui::GetCursorScreenPos();
-            row.barMin = ImVec2(row.origin.x, row.origin.y + ImGui::GetFontSize() + Scaled(5.0f));
+            row.barMin = ImVec2(row.origin.x, std::floor(row.origin.y + ImGui::GetFontSize() + Scaled(10.0f)));
             row.barMax = ImVec2(row.origin.x + row.width, row.barMin.y + Scaled(layout.trackHeight));
 
-            ImGui::SetCursorScreenPos(row.barMin);
-            ImGui::InvisibleButton(label, ImVec2(row.width, Scaled(layout.trackHeight)));
+            // grab area as tall as the knob, centred on the track
+            const float grabHeight = Scaled(layout.knobWidth) + Scaled(4.0f);
+            ImGui::SetCursorScreenPos(ImVec2(row.barMin.x, (row.barMin.y + row.barMax.y - grabHeight) * 0.5f));
+            ImGui::InvisibleButton(label, ImVec2(row.width, grabHeight));
             if (!ImGui::IsItemActive())
                 return false;
 
@@ -241,30 +244,18 @@ namespace menu
                                   Mix(TEXT_DIM & 0x00FFFFFFu, TEXT_DIM, hoverAmount));
             }
 
-            FramedRect(drawList, row.barMin, row.barMax, SUNKEN_BG, SUNKEN_RING);
+            const float trackRadius = (row.barMax.y - row.barMin.y) * 0.5f;
+            drawList->AddRectFilled(row.barMin, row.barMax, Hex(0x252C39), trackRadius);
 
-            const float fillWidth = (row.width - 2.0f) * fraction;
-            if (fillWidth > 0.0f)
-                drawList->AddRectFilled(ImVec2(row.barMin.x + 1.0f, row.barMin.y + 1.0f),
-                                        ImVec2(row.barMin.x + 1.0f + fillWidth, row.barMax.y - 1.0f),
-                                        accent);
+            const float knobRadius = Scaled(layout.knobWidth) * 0.5f;
+            const float knobX = row.barMin.x + knobRadius + (row.width - knobRadius * 2.0f) * fraction;
+            if (knobX > row.barMin.x)
+                drawList->AddRectFilled(row.barMin, ImVec2(knobX, row.barMax.y), accent, trackRadius);
 
-            const float knobWidth = Scaled(layout.knobWidth);
-            const float knobX     = row.barMin.x + (row.width - knobWidth) * fraction;
-            drawList->AddRectFilled(ImVec2(knobX, row.barMin.y),
-                                    ImVec2(knobX + knobWidth, row.barMax.y),
-                                    KNOB, Scaled(buttonRadius));
-            drawList->AddRect(ImVec2(knobX, row.barMin.y),
-                              ImVec2(knobX + knobWidth, row.barMax.y),
-                              OUTLINE, Scaled(buttonRadius));
-
-            /*
-             * Undoes Grab's move up to the track and parks the cursor at the
-             * row's natural bottom-left, which is where Panel::DrawContent reads
-             * it from to size the row rectangle for the hotkey editor and the
-             * bound-row marker bar.
-             */
-            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.barMax.y + Scaled(5.0f)));
+            const ImVec2 knobCentre(knobX, (row.barMin.y + row.barMax.y) * 0.5f);
+            drawList->AddCircleFilled(knobCentre, knobRadius + Scaled(3.0f), (accent & 0x00FFFFFFu) | 0x5A000000u);
+            drawList->AddCircleFilled(knobCentre, knobRadius, KNOB);
+            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.barMax.y + Scaled(9.0f)));
         }
 
         /**

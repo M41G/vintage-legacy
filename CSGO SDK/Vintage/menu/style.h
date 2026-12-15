@@ -57,12 +57,12 @@ namespace menu::theme
     }
 
     /* Surfaces */
-    constexpr ImU32 OUTLINE      = Hex(0x000000);
-    constexpr ImU32 PANEL_BG        = Hex(0x131313);
-    constexpr ImU32 CONTENT_BG      = Hex(0x131313);
-    constexpr ImU32 CARD_BG         = Hex(0x171717);
-    constexpr ImU32 SIDEBAR_BG      = Hex(0x0C0C0C);
-    constexpr ImU32 RULE         = Hex(0x2A2A2A);
+    constexpr ImU32 OUTLINE      = Hex(0x2A3342);
+    constexpr ImU32 PANEL_BG        = Hex(0x13161D);
+    constexpr ImU32 CONTENT_BG      = Hex(0x13161D);
+    constexpr ImU32 CARD_BG         = Hex(0x171B23);
+    constexpr ImU32 SIDEBAR_BG      = Hex(0x11141A);
+    constexpr ImU32 RULE         = Hex(0x232A36);
     /*
      * The transparent end of a rule gradient, and deliberately the same RGB as
      * RULE with only the alpha at zero. ImDrawList interpolates straight, not
@@ -71,51 +71,51 @@ namespace menu::theme
      * smear rather than a clean fade.
      */
     constexpr ImU32 RULE_FADE     = Hex(0x26262E, 0);
-    constexpr ImU32 CARD_RING     = Hex(0x2E2E2E);
-    constexpr ImU32 HEADER_TOP      = Hex(0x0C0C0C);
-    constexpr ImU32 HEADER_BOTTOM   = Hex(0x0C0C0C);
-    constexpr ImU32 GROUP_HEADER_TOP = Hex(0x171717);
-    constexpr ImU32 GROUP_HEADER_BOTTOM = Hex(0x171717);
-    constexpr ImU32 FOOTER_TOP      = Hex(0x0C0C0C);
-    constexpr ImU32 FOOTER_BOTTOM   = Hex(0x0C0C0C);
-    constexpr ImU32 SUNKEN_BG       = Hex(0x232323);
-    constexpr ImU32 SUNKEN_RING   = Hex(0x0A0A0A);
-    constexpr ImU32 INPUT_RING    = Hex(0x0A0A0A);
-    constexpr ImU32 SELECTED_BG     = Hex(0x1E1E1E);
-    constexpr ImU32 POPUP_BG        = Hex(0x1B1B1B);
-    constexpr ImU32 POPUP_RING    = Hex(0x0A0A0A);   /* dialogs and popups */
-    constexpr ImU32 PANEL_RING    = Hex(0x303030);   /* the main panel shell */
-    constexpr ImU32 HOVER_BG        = Hex(0x2B2B2B);
-    constexpr ImU32 MODAL_BODY_BG    = Hex(0x101013);   /* dialog body */
+    constexpr ImU32 CARD_RING     = Hex(0x252D3A);
+    constexpr ImU32 HEADER_TOP      = Hex(0x161A23);
+    constexpr ImU32 HEADER_BOTTOM   = Hex(0x151921);
+    constexpr ImU32 GROUP_HEADER_TOP = Hex(0x171B23);
+    constexpr ImU32 GROUP_HEADER_BOTTOM = Hex(0x171B23);
+    constexpr ImU32 FOOTER_TOP      = Hex(0x101319);
+    constexpr ImU32 FOOTER_BOTTOM   = Hex(0x0F1217);
+    constexpr ImU32 SUNKEN_BG       = Hex(0x11151C);
+    constexpr ImU32 SUNKEN_RING   = Hex(0x3A4456);
+    constexpr ImU32 INPUT_RING    = Hex(0x2A3342);
+    constexpr ImU32 SELECTED_BG     = Hex(0x1D2330);
+    constexpr ImU32 POPUP_BG        = Hex(0x161A23);
+    constexpr ImU32 POPUP_RING    = Hex(0x2A3342);   /* dialogs and popups */
+    constexpr ImU32 PANEL_RING    = Hex(0x2A3342);   /* the main panel shell */
+    constexpr ImU32 HOVER_BG        = Hex(0x1B2029);
+    constexpr ImU32 MODAL_BODY_BG    = Hex(0x13161D);   /* dialog body */
     /* Dialog list column, and the profile stat cards. */
-    constexpr ImU32 LIST_WELL_BG     = Hex(0x0D0D10);
-    constexpr ImU32 ROW_RULE      = Hex(0x1A1A1F);   /* list row separator */
-    constexpr ImU32 DETAIL_RULE   = Hex(0x1E1E24);   /* detail-pane rule */
+    constexpr ImU32 LIST_WELL_BG     = Hex(0x0F1218);
+    constexpr ImU32 ROW_RULE      = Hex(0x1D232E);   /* list row separator */
+    constexpr ImU32 DETAIL_RULE   = Hex(0x232A36);   /* detail-pane rule */
 
     /* Buttons */
-    constexpr ImU32 BUTTON_FACE      = Hex(0x232323);
-    constexpr ImU32 BUTTON_FACE_HOVER   = Hex(0x2D2D2D);
-    constexpr ImU32 BUTTON_RING      = Hex(0x0A0A0A);
-    constexpr ImU32 BUTTON_TEXT      = Hex(0xD2D2D2);
-    constexpr ImU32 TEXT_ON_ACCENT     = Hex(0x0A0A0C);
+    constexpr ImU32 BUTTON_FACE      = Hex(0x1B2029);
+    constexpr ImU32 BUTTON_FACE_HOVER   = Hex(0x232A36);
+    constexpr ImU32 BUTTON_RING      = Hex(0x2A3342);
+    constexpr ImU32 BUTTON_TEXT      = Hex(0xF2F4F8);
+    constexpr ImU32 TEXT_ON_ACCENT     = Hex(0xFFFFFF);
     constexpr ImU32 DANGER_TEXT   = Hex(0xFF7F90);
     constexpr ImU32 DANGER_FACE   = Hex(0x1D1416);
     constexpr ImU32 DANGER_RING   = Hex(0x3A2A2E);
 
     /* Text */
-    constexpr ImU32 TEXT_TITLE    = Hex(0xDCDCDC);
-    constexpr ImU32 TEXT_STRONG   = Hex(0xD2D2D2);
-    constexpr ImU32 TEXT_ON       = Hex(0xCDCDCD);
-    constexpr ImU32 TEXT_OFF      = Hex(0x9A9A9A);
-    constexpr ImU32 TEXT_LABEL    = Hex(0xCDCDCD);
-    constexpr ImU32 TEXT_GROUP    = Hex(0xD2D2D2);
-    constexpr ImU32 TEXT_TAB_ACTIVE    = Hex(0xD2D2D2);
-    constexpr ImU32 TEXT_TAB_INACTIVE   = Hex(0x5A5A5A);
-    constexpr ImU32 TEXT_DIM      = Hex(0x5F5F6A);
+    constexpr ImU32 TEXT_TITLE    = Hex(0xF2F4F8);
+    constexpr ImU32 TEXT_STRONG   = Hex(0xE6EAF2);
+    constexpr ImU32 TEXT_ON       = Hex(0xD6DBE5);
+    constexpr ImU32 TEXT_OFF      = Hex(0xC3C9D5);
+    constexpr ImU32 TEXT_LABEL    = Hex(0xD6DBE5);
+    constexpr ImU32 TEXT_GROUP    = Hex(0xF2F4F8);
+    constexpr ImU32 TEXT_TAB_ACTIVE    = Hex(0xF2F4F8);
+    constexpr ImU32 TEXT_TAB_INACTIVE   = Hex(0xB9C1D0);
+    constexpr ImU32 TEXT_DIM      = Hex(0x7A8496);
     /* List metadata and stat captions. */
-    constexpr ImU32 TEXT_META     = Hex(0x5C5C66);
-    constexpr ImU32 TEXT_CATEGORY = Hex(0x54545F);
-    constexpr ImU32 TEXT_FAINT    = Hex(0x33333C);
+    constexpr ImU32 TEXT_META     = Hex(0x8D97AA);
+    constexpr ImU32 TEXT_CATEGORY = Hex(0x5E6879);
+    constexpr ImU32 TEXT_FAINT    = Hex(0x3A4456);
     constexpr ImU32 TEXT_ROW_SELECTED    = Hex(0xEEEEF4);   /* selected list rows */
     constexpr ImU32 TEXT_DIALOG_TITLE   = Hex(0xB4B4C0);   /* modal titles */
     constexpr ImU32 TEXT_PICKER_TITLE = Hex(0xB0B0BC);   /* colour picker title */
@@ -125,9 +125,9 @@ namespace menu::theme
     constexpr ImU32 TEXT_SCRIPT_NAME   = Hex(0x8A8A95);   /* selected script name */
     constexpr ImU32 TEXT_STAT     = Hex(0xE2E2EA);   /* profile stat figures */
     constexpr ImU32 TEXT_CLOSE    = Hex(0x7B7B86);   /* modal close glyph */
-    constexpr ImU32 TEXT_TAB_HOVER = Hex(0x969696);   /* sidebar tab hover */
-    constexpr ImU32 KNOB         = Hex(0xE8E8EF);
-    constexpr ImU32 ARROW        = Hex(0x7A7A86);
+    constexpr ImU32 TEXT_TAB_HOVER = Hex(0xE0E5EE);   /* sidebar tab hover */
+    constexpr ImU32 KNOB         = Hex(0xF2F4F8);
+    constexpr ImU32 ARROW        = Hex(0x9AA4B8);
 
     /**
      * The reference's layout numbers, in design pixels, plus the factor that
@@ -150,25 +150,25 @@ namespace menu::theme
     struct Layout
     {
         float scale        = 1.0f;
-        float windowWidth     = 672.0f;
-        float windowHeight     = 552.0f;
-        float sidebarWidth    = 96.0f;
-        float headerHeight     = 38.0f;
-        float footerHeight     = 36.0f;
+        float windowWidth     = 720.0f;
+        float windowHeight     = 600.0f;
+        float sidebarWidth    = 150.0f;
+        float headerHeight     = 60.0f;
+        float footerHeight     = 54.0f;
         /** Content padding, and the gap between two cards. */
-        float padding      = 7.0f;
-        float groupHeaderHeight = 21.0f;
-        float groupPadding    = 8.0f;
-        float controlGap     = 3.0f;
-        float rowHeight        = 22.0f;
+        float padding      = 12.0f;
+        float groupHeaderHeight = 36.0f;
+        float groupPadding    = 15.0f;
+        float controlGap     = 4.0f;
+        float rowHeight        = 26.0f;
         /**
          * The toggle switch's track height. Named for a tick box the control
          * has not been for some time, and not to be confused with
          * `trackHeight` below, which is the slider's and is a different number.
          */
-        float checkboxSize   = 13.0f;
-        float trackHeight      = 6.0f;
-        float knobWidth       = 5.0f;
+        float checkboxSize   = 15.0f;
+        float trackHeight      = 5.0f;
+        float knobWidth       = 13.0f;
     };
 
     /**
@@ -209,7 +209,7 @@ namespace menu::theme
      * The accent for this frame, republished by SetAccent and read by Tinted
      * and by the washes. Not persisted here: that is config.
      */
-    inline ImU32         accent      = Hex(0x9AC527);
+    inline ImU32         accent      = Hex(0x4C8DFF);
 
     /**
      * A fixed grey, despite the name. SetAccent does not touch it and nothing
@@ -278,9 +278,9 @@ namespace menu::theme
      * buttons stay on the reference values, where `button{border-radius:1px}`
      * is a global rule so every button is 1px however large it is.
      */
-    constexpr float PANEL_RADIUS  = 0.0f;   /* panel, modals, picker popup, avatar */
-    constexpr float CARD_RADIUS   = 0.0f;   /* cards, inputs, tracks, popups, chips */
-    constexpr float BUTTON_RADIUS = 0.0f;   /* every <button>, and the slider knob */
+    constexpr float PANEL_RADIUS  = 14.0f;   /* panel, modals, picker popup, avatar */
+    constexpr float CARD_RADIUS   = 10.0f;   /* cards, inputs, tracks, popups, chips */
+    constexpr float BUTTON_RADIUS = 8.0f;   /* every <button>, and the slider knob */
 
     /*
      * The radii actually drawn with, seeded from the constants above and then
@@ -315,8 +315,8 @@ namespace menu::theme
      * grows on a high-DPI display.
      */
     inline float tabPillOpacity = 0.30f;
-    inline float tabPillRadius  = 0.0f;   /* design pixels */
-    inline float iconOpacity    = 0.60f;
+    inline float tabPillRadius  = 8.0f;   /* design pixels */
+    inline float iconOpacity    = 1.0f;
 
     /*
      * The drop shadow, likewise seeded and then owned by the Style tab.
