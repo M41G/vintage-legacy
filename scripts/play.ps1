@@ -1,0 +1,34 @@
+# Starts the 2018 client borderless at 2560x1600 with -insecure, then injects Vintage once the game
+# window has been up for 5 seconds. Steam must already be running.
+#   powershell -ExecutionPolicy Bypass -File scripts\play.ps1
+param(
+    [string]$Game     = "$env:USERPROFILE\Documents\My Games\Legacy\csgo.exe",
+    [string]$Injector = "$PSScriptRoot\..\..\..\build_x86\Release\inject.exe",
+    [string]$Dll      = "$PSScriptRoot\..\CSGO SDK\stable\Vintage.dll",
+    [int]$Width = 2560,
+    [int]$Height = 1600,
+    [int]$DelaySeconds = 5
+)
+$ErrorActionPreference = 'Stop'
+
+foreach ($path in $Game, $Injector, $Dll) {
+    if (-not (Test-Path $path)) { throw "Not found: $path" }
+}
+if (Get-Process csgo -ErrorAction SilentlyContinue) { throw 'CS:GO is already running. Close it first.' }
+
+# exclusive fullscreen crashes this client, so borderless at the screen's resolution
+$arguments = '-steam', '-insecure', '-windowed', '-noborder', '-novid', '-console', '-w', $Width, '-h', $Height
+$game = Start-Process $Game -WorkingDirectory (Split-Path $Game) -ArgumentList $arguments -PassThru
+Write-Host "Started CS:GO (pid $($game.Id)) at ${Width}x$Height."
+
+# Vintage does not wait for the game's DLLs, so count from the window, not from process start
+while ($game.MainWindowHandle -eq 0) {
+    if ($game.HasExited) { throw 'CS:GO closed before its window opened.' }
+    Start-Sleep -Milliseconds 250
+    $game.Refresh()
+}
+Write-Host "Window is up; injecting in $DelaySeconds s."
+Start-Sleep -Seconds $DelaySeconds
+
+& $Injector $Dll $game.Id
+if ($LASTEXITCODE -ne 0) { throw "Injection failed (exit $LASTEXITCODE)." }
