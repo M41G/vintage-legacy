@@ -51,10 +51,8 @@ bool Autowall::IsArmored(C_CSPlayer* player, int nHitgroup) {
 		case Hitgroup_Stomach:
 		case Hitgroup_LeftArm:
 		case Hitgroup_RightArm:
-		case Hitgroup_LeftLeg:
-		case Hitgroup_RightLeg:
 		case Hitgroup_Gear:
-			return true;
+			return true; // kevlar doesn't cover the legs
 			break;
 		case Hitgroup_Head:
 			return bHasHelmet || bHasHeavyArmor;

@@ -149,55 +149,17 @@ namespace Hooked
 
 		// cache random values cuz valve random system cause performance issues
 		if (!g_Vars.globals.RandomInit) {
-			std::vector<std::pair<int, float>> biggsetPi1;
-			int low_seeds_count = 0;
-			int high_seeds_count = 0;
-			int seeds_count = 0;
-			int add_seeds_count = 0;
-			bool low_seeds_created = false;
-			bool high_seeds_created = false;
-
-			while (seeds_count < 200 + add_seeds_count) {
-				seeds_count++;
-				bool add_seed = false;
-
-				RandomSeed(seeds_count + 1);
-
-				float pi1 = RandomFloat(0.0f, 6.2831855f);
-				float seed = RandomFloat(0.0f, 1.0f);
-				float pi2 = RandomFloat(0.0f, 6.2831855f);
-
-				if (low_seeds_count >= 50)
-					low_seeds_created = true;
-
-				if (high_seeds_count >= 100)
-					high_seeds_created = true;
-
-				if (!low_seeds_created) {
-					if (seed < 0.5f && low_seeds_count < 50) {
-						add_seed = true;
-						low_seeds_count++;
-					}
-					else
-						add_seeds_count++;
-				}
-				else if (!high_seeds_created) {
-					if (seed > 0.5f && high_seeds_count < 100) {
-						add_seed = true;
-						high_seeds_count++;
-					}
-					else
-						add_seeds_count++;
-				}
-
-				if (add_seed) {
-					g_Vars.globals.SpreadRandom[seeds_count - add_seeds_count].flRand1 = seed;
-					g_Vars.globals.SpreadRandom[seeds_count - add_seeds_count].flRandPi1 = pi1;
-					g_Vars.globals.SpreadRandom[seeds_count - add_seeds_count].flRand2 = seed;
-					g_Vars.globals.SpreadRandom[seeds_count - add_seeds_count].flRandPi2 = pi2;
-				}
+			// the game's own 256 spread seeds, in its order: RandomSeed(seed + 1), then the inaccuracy roll and
+			// angle, then the spread roll and angle. The old table reused one roll for both and kept 50 low and
+			// 77 high rolls (plus an unwritten all-zero slot), so hit chance read too low
+			for (int seed = 0; seed < 256; ++seed) {
+				RandomSeed(seed + 1);
+				auto& entry = g_Vars.globals.SpreadRandom[seed];
+				entry.flRand1 = RandomFloat(0.0f, 1.0f);
+				entry.flRandPi1 = RandomFloat(0.0f, 6.2831855f);
+				entry.flRand2 = RandomFloat(0.0f, 1.0f);
+				entry.flRandPi2 = RandomFloat(0.0f, 6.2831855f);
 			}
-
 			g_Vars.globals.RandomInit = true;
 		}
 

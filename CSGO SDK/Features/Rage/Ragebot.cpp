@@ -385,6 +385,14 @@ namespace Interfaces
 		// sort records, choose best and calculate damage
 		// return true if target is valid
 		__forceinline int GeneratePoints(C_CSPlayer* player, std::vector<C_AimTarget>& aim_targets, std::vector<C_AimPoint>& aim_points);
+		// damage a shot needs on a target with this much health: the setting (or override), 100+ meaning HP + the
+		// rest, never more than it takes to kill. One rule for both the point filter and the final check
+		float MinDamage(int hp) {
+			const int setting = m_rage_data->rbot->min_damage_override && g_Vars.rage.key_dmg_override.enabled
+				? m_rage_data->rbot->min_damage_override_amount : m_rage_data->rbot->min_damage_visible;
+			const float needed = setting > 100 ? float(hp + setting - 100) : float(setting);
+			return std::min(needed, float(hp));
+		}
 		virtual Engine::C_LagRecord* GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup);
 
 		virtual bool IsRecordValid(C_CSPlayer* player, Engine::C_LagRecord* record);
@@ -665,7 +673,7 @@ namespace Interfaces
 			auto weapon_inaccuracy = Engine::Prediction::Instance()->GetInaccuracy();
 			auto weapon_spread = Engine::Prediction::Instance()->GetSpread();
 
-			auto random_seed = m_rage_data->m_pCmd->random_seed & 149;
+			auto random_seed = m_rage_data->m_pCmd->random_seed & 255; // the table is indexed by the game's seed
 
 			auto rand1 = g_Vars.globals.SpreadRandom[random_seed].flRand1;
 			auto rand_pi1 = g_Vars.globals.SpreadRandom[random_seed].flRandPi1;
@@ -813,7 +821,8 @@ namespace Interfaces
 			float flRandPi2 = g_Vars.globals.SpreadRandom[i].flRandPi2;
 
 			float m_flRecoilIndex = m_rage_data->m_pWeapon->m_flRecoilIndex();
-			if (m_rage_data->m_pWeapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER) {
+			// the revolver's 1 - r*r pattern belongs to its right-click fan; the ragebot fires with left click
+			if (m_rage_data->m_pWeapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER && (m_rage_data->m_pCmd->buttons & IN_ATTACK2)) {
 				flRand1 = 1.0f - flRand1 * flRand1;
 				flRand2 = 1.0f - flRand2 * flRand2;
 			}
@@ -1251,7 +1260,7 @@ namespace Interfaces
 
 			switch (m_rage_data->rbot->target_selection) {
 			case SELECT_HIGHEST_DAMAGE: {
-				float damageFirstTarget, damageSecondTarget;
+				float damageFirstTarget = 0.f, damageSecondTarget = 0.f;
 
 				for (auto& p : a->points)
 					damageFirstTarget += p.damage;
@@ -1436,21 +1445,8 @@ namespace Interfaces
 
 		int hp = std::clamp(bestPoint->target->player->m_iHealth(), 0, 100);
 
-		bool lethal = bestPoint->damage >= hp;
-		bool lethalx2 = (bestPoint->damage * 2) >= hp;
 
-		float mindmg = (m_rage_data->rbot->min_damage_visible > 100 ? hp + (m_rage_data->rbot->min_damage_visible - 100) : m_rage_data->rbot->min_damage_visible);
-		if (m_rage_data->rbot->min_damage_override && g_Vars.rage.key_dmg_override.enabled) {
-			mindmg = m_rage_data->rbot->min_damage_override_amount > 100 ? hp + (m_rage_data->rbot->min_damage_override_amount - 100) : m_rage_data->rbot->min_damage_override_amount;
-		}
-
-		if (hp < mindmg)
-			mindmg = hp;
-
-		if (mindmg < 100 && !lethalx2 && !lethal)
-			mindmg = std::ceil((mindmg / 100.f) * hp);
-		else if (mindmg == 100)
-			mindmg = hp;
+		const float mindmg = MinDamage(hp);
 
 		bool result = false;
 		const bool shootable = bestPoint && (bestPoint->damage >= mindmg || bestPoint->damage >= hp);
@@ -1718,18 +1714,8 @@ namespace Interfaces
 
 		int hp = std::clamp(pPoint->target->player->m_iHealth(), 0, 100);
 
-		bool lethal = pPoint->damage >= hp;
-		bool lethalx2 = (pPoint->damage * 2) >= hp;
 
-		float mindmg = (m_rage_data->rbot->min_damage_visible > 100 ? hp + (m_rage_data->rbot->min_damage_visible - 100) : m_rage_data->rbot->min_damage_visible);
-		if (m_rage_data->rbot->min_damage_override && g_Vars.rage.key_dmg_override.enabled) {
-			mindmg = m_rage_data->rbot->min_damage_override_amount > 100 ? hp + (m_rage_data->rbot->min_damage_override_amount - 100) : m_rage_data->rbot->min_damage_override_amount;
-		}
-
-		if (mindmg < 100 && !lethalx2 && !lethal)
-			mindmg = std::ceil((mindmg / 100.f) * hp);
-		else if (mindmg == 100)
-			mindmg = hp;
+		const float mindmg = MinDamage(hp);
 
 
 		// we did not hit head
@@ -1742,11 +1728,9 @@ namespace Interfaces
 
 		bool body = !(pPoint->hitboxIndex == HITBOX_HEAD);
 
-		if (pPoint->damage >= hp && body)
-			done = true;
-		else if (pPoint->damage * 2 >= hp && body)
-			done = true;
-		else if (pPoint->damage >= mindmg)
+		// only points the final check would shoot: a "two shots kill" body point under min damage used to get in
+		// here (arms and legs counted as body), win the pick and then fail min damage, blocking the shot
+		if (pPoint->damage >= mindmg)
 			done = true;
 
 
@@ -1815,6 +1799,8 @@ namespace Interfaces
 
 		//auto anim_data = Engine::AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
 		//auto animrecord = &anim_data->m_AnimationRecord.front();
+		// points keep a pointer to their target: never let the vector reallocate under them
+		aim_targets.reserve(65);
 		auto& aim_target = aim_targets.emplace_back();
 		aim_target.player = player;
 		aim_target.record = record;
