@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>A community hack-vs-hack client for the 2018 CS:GO legacy build.</b><br>
-  Built on Pastedora, rebuilt for accuracy, and limited to insecure HvH servers by design.
+  Rebuilt from the ground up for accuracy, and limited to insecure HvH servers by design.
 </p>
 
 <p align="center">
@@ -36,8 +36,8 @@ Vintage is a ragebot, resolver, anti-aim and visuals suite for the March 2018 CS
 servers where every player has agreed to play against cheats.
 
 The 2018 legacy HvH scene is still active, but most of what circulates is a prebuilt download nobody
-can read. Vintage is written to be understood line by line: Pastedora as the base, its bugs fixed,
-and every system since tuned from real match logs.
+can read. Vintage is written to be understood line by line: it started from Pandora, and since then
+nearly every system has been rewritten and tuned from real match logs.
 
 ## Features
 
@@ -204,7 +204,7 @@ consensual HvH, not a tool for attacking people.
 | `CSGO SDK/Vintage` | The menu: the Vintage menu framework on Dear ImGui; every option is declared in `defs.cpp` |
 | `CSGO SDK/SDK` | Game classes, netvars and offsets |
 | `CSGO SDK/Utils` | Crash handler, input, logging, threading |
-| `docs/` | Port plan, Pastedora vs csgo-legacy comparison, research notes, in-game test checklists |
+| `docs/` | Port plan, Pandora vs csgo-legacy comparison, research notes, in-game test checklists |
 | `scripts/` | `get-d3dx.ps1`, `play.ps1` |
 | `CLAUDE.md`, `AGENTS.md` | Handoffs for AI-assisted work: the agreed limits and how to work on this repo |
 
@@ -213,7 +213,7 @@ headers that are self-tested on their own.
 
 ## Credits
 
-- [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repository.
+- [Qualize/pastedora](https://github.com/Qualize/pastedora): Pandora, the base. Its history is kept in this repository.
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
 - supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for
   the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
@@ -240,5 +240,5 @@ backgrounds) and `vintage-icon.svg` (app icon). The menu uses the same palette.
 
 ## License
 
-Pastedora was published without a license, so this repository doesn't carry one either: the original
+Pandora was published without a license, so this repository doesn't carry one either: the original
 code stays under its authors' rights, and changes here are shared on the same terms.
