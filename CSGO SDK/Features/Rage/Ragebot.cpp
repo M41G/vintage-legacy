@@ -974,24 +974,14 @@ namespace Interfaces
 		else
 			using_dynamic = m_rage_data->rbot->point_scale <= 0;
 
-		if (using_dynamic && m_rage_data->m_pWeapon && hitbox->m_flRadius > 0.0f) {
-			pointScale = 0.91f; // we can go high here because the new multipoint is perfect
-
-			float spreadCone = Engine::Prediction::Instance()->GetSpread() + Engine::Prediction::Instance()->GetInaccuracy();
-			float dist = centerTrans.Distance(m_rage_data->m_vecEyePos);
-
-			dist /= sinf(DEG2RAD(90.0f - RAD2DEG(spreadCone)));
-
-			spreadCone = sinf(spreadCone);
-
-			float radiusScaled = (hitbox->m_flRadius - (dist * spreadCone));
-			if (radiusScaled < 0.0f) {
-				radiusScaled *= -1.f;
-			}
-
-			float ps = pointScale;
-			pointScale = (radiusScaled / hitbox->m_flRadius);
-			pointScale = Math::Clamp(pointScale, 0.0f, ps);
+		if (m_rage_data->m_pWeapon && hitbox->m_flRadius > 0.0f) {
+			// the spread cone's radius at the hitbox: a point further out than radius - cone can miss the
+			// hitbox on a spread roll inside the cone. Caps the configured scale too (logs: 80% heads missed
+			// at 700+ units with the bullet 1.5 units off aim).
+			const float spreadCone = Engine::Prediction::Instance()->GetSpread() + Engine::Prediction::Instance()->GetInaccuracy();
+			const float coneRadius = centerTrans.Distance(m_rage_data->m_vecEyePos) * std::tan(spreadCone);
+			const float safeScale = Math::Clamp((hitbox->m_flRadius - coneRadius) / hitbox->m_flRadius, 0.0f, 0.91f);
+			pointScale = using_dynamic ? safeScale : std::fmin(pointScale, safeScale);
 		}
 
 		/*
