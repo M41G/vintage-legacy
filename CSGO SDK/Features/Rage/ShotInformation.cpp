@@ -1,4 +1,5 @@
 #include "ShotInformation.hpp"
+#include <algorithm>
 #include "../Visuals/EventLogger.hpp"
 #include <sstream>
 #include "Autowall.h"
@@ -245,6 +246,9 @@ namespace Engine
 					continue;
 				}
 
+				// only damage to this shot's target counts: a wallbang that hurts someone else is still a miss on it
+				it->damage.erase(std::remove_if(it->damage.begin(), it->damage.end(),
+					[&](const auto& hurt) { return hurt.playerIdx != player->m_entIndex; }), it->damage.end());
 				auto did_hit = it->damage.size() > 0;
 
 				// last reseived impact
@@ -495,6 +499,20 @@ namespace Engine
 	}
 
 	void C_ShotInformation::EventCallback(IGameEvent* gameEvent, uint32_t hash) {
+		// before the early returns below: at round start we usually hold no snapshots or are dead, which
+		// used to skip this, so miss counters and ruled-out yaws carried into the next round
+		if (hash == hash_32_fnv1a_const("round_start")) {
+			for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
+				auto lagData = Engine::LagCompensation::Get()->GetLagData(i);
+				if (lagData.IsValid())
+					lagData->ResetMisses();
+				Engine::g_ResolverData[i].m_sMoveData.m_flSimulationTime = 0.f;
+			}
+			g_Vars.globals.m_iFiredShots = 0;
+			this->m_Shapshots.clear();
+			return;
+		}
+
 		if (this->m_Shapshots.empty()) {
 			return;
 		}
@@ -579,30 +597,6 @@ namespace Engine
 		case hash_32_fnv1a_const("player_death"):
 		{
 
-
-			break;
-		}
-		case hash_32_fnv1a_const("round_start"):
-		{
-			for (int i = 1; i < Interfaces::m_pGlobalVars->maxClients; ++i) {
-
-				auto lagData = Engine::LagCompensation::Get()->GetLagData(i);
-				if (lagData.IsValid()) {
-					Engine::g_ResolverData[i].m_sMoveData.m_flSimulationTime = 0.f;
-					lagData->m_iMissedShots = 0;
-					lagData->m_iMissedShotsLBY = 0;
-					lagData->m_iMissedShotsLastmove = 0;
-					lagData->m_iMissedShotsFreestand = 0;
-					lagData->m_iMissedShotsBrute = 0;
-					lagData->m_iMissedShotsAir = 0;
-					lagData->m_iMissedShotsWalk = 0;
-					lagData->m_iMissedShotsFakewalk = 0;
-					lagData->m_iMissedShotsDistort = 0;
-					for (auto& ruled : lagData->m_RuledOut)
-						ruled.Clear();
-					g_Vars.globals.m_iFiredShots = 0;
-				}
-			}
 
 			break;
 		}

@@ -425,35 +425,16 @@ namespace Engine
 			return;
 
 		// collect data for netvar compression fix
-		auto slot = cmd->command_number;
+		auto slot = local->m_nTickBase(); // read back by tickbase after the server's update
 		auto data = &predictionData->m_Data[slot % 150];
 
 		data->m_nCommandNumber = cmd->command_number;
+		data->m_nTickbase = slot;
 		data->m_aimPunchAngle = local->m_aimPunchAngle();
 		data->m_aimPunchAngleVel = local->m_aimPunchAngleVel();
 		data->m_vecViewOffset = local->m_vecViewOffset();
 		//data->m_flVelocityModifier = local->m_flVelocityModifier( );
 		m_bGetNetvarCompressionData = true;
-	}
-
-	void Prediction::RestoreNetvarCompression(CUserCmd* cmd)
-	{
-		auto local = C_CSPlayer::GetLocalPlayer();
-		if (!local)
-			return;
-
-		// restore data for netvar compression fix
-		auto slot = cmd->command_number;
-		auto data = predictionData->m_Data[slot % 150];
-		if (m_bGetNetvarCompressionData) {
-			cmd->command_number = data.m_nCommandNumber;
-			local->m_aimPunchAngle() = data.m_aimPunchAngle;
-			local->m_aimPunchAngleVel() = data.m_aimPunchAngleVel;
-			local->m_vecViewOffset() = data.m_vecViewOffset;
-			//local->m_flVelocityModifier( ) = data.m_flVelocityModifier;
-
-			m_bGetNetvarCompressionData = false;
-		}
 	}
 
 	static PredictionData _xoreddata;

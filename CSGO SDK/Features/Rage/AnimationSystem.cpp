@@ -132,7 +132,7 @@ namespace Engine
 
 		// nobody runs faster than max speed on the ground: more ticks passed than we counted
 		if (bOnGround && bWasOnGround && flMaxSpeed > 0.0f) {
-			while (vecVelocity.Length() > flMaxSpeed && nChokeTicks < MAX_CHOKED_TICKS) {
+			while (vecVelocity.Length2D() > flMaxSpeed && nChokeTicks < MAX_CHOKED_TICKS) {
 				++nChokeTicks;
 				vecVelocity = vecOriginDelta * (1.0f / (nChokeTicks * flInterval));
 			}

@@ -169,7 +169,6 @@ namespace Engine {
 
 
 		void StoreNetvarCompression(CUserCmd* cmd);
-		void RestoreNetvarCompression(CUserCmd* cmd);
 
 		bool InPrediction() {
 			return m_bInPrediction;

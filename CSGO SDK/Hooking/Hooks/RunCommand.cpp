@@ -95,11 +95,10 @@ namespace Hooked
 		//	if( g_Vars.globals.m_bInCreateMove && ucmd->command_number == Interfaces::m_pClientState->m_nLastCommandAck( ) + 1 )
 		//		local->m_flVelocityModifier( ) = g_Vars.globals.LastVelocityModifier;
 
-		Engine::Prediction::Instance()->StoreNetvarCompression(ucmd);
-
 		oRunCommand(ecx, player, ucmd, moveHelper);
 
-		Engine::Prediction::Instance()->RestoreNetvarCompression(ucmd);
+		// keep what prediction produced (it used to be saved before and written back after, undoing it)
+		Engine::Prediction::Instance()->StoreNetvarCompression(ucmd);
 
 		FixPostponeTime(ucmd->command_number);
 

@@ -130,9 +130,11 @@ namespace Engine
 		// the server runs our command at about our predicted tickbase time
 		const float arrival = TICKS_TO_TIME(pLocal->m_nTickBase());
 		const float maxUnlag = g_Vars.sv_maxunlag->GetFloat();
-		// the server rounds lerp to whole ticks; its latency towards us is our incoming latency
+		// the server rounds lerp to whole ticks. Its latency towards us is measured on its side as the round trip,
+		// which is our outgoing plus incoming (incoming alone is ~0 without fake latency, so records the server
+		// accepts at 100+ ms ping were judged too old)
 		const float lerp = TICKS_TO_TIME(TIME_TO_TICKS(g_Vars.globals.m_lerp));
-		const float serverOut = pNetChannel->GetLatency(FLOW_INCOMING);
+		const float serverOut = pNetChannel->GetLatency(FLOW_OUTGOING) + pNetChannel->GetLatency(FLOW_INCOMING);
 		const float simTime = record.m_flSimulationTime;
 		const float tickDelta = std::abs(std::clamp(serverOut + lerp, 0.f, maxUnlag) - (arrival - simTime));
 
@@ -251,10 +253,16 @@ namespace Engine
 		this->m_History.clear();
 		m_iUserID = -1;
 		std::fill(std::begin(m_iLearnedStep), std::end(m_iLearnedStep), 0); // a different player now
-		for (auto& ruled : m_RuledOut)
-			ruled.Clear();
+		ResetMisses(); // and nothing we missed on the last one in this slot carries over
 		m_flLastScanTime = 0.0f;
 		m_flLastUpdateTime = 0.0f;
+	}
+
+	void Engine::C_EntityLagData::ResetMisses() {
+		m_iMissedShots = m_iMissedShotsLBY = m_iMissedShotsLastmove = m_iMissedShotsFreestand = 0;
+		m_iMissedShotsBrute = m_iMissedShotsAir = m_iMissedShotsWalk = m_iMissedShotsFakewalk = m_iMissedShotsDistort = 0;
+		for (auto& ruled : m_RuledOut)
+			ruled.Clear();
 	}
 
 	float C_LagRecord::GetAbsYaw() {

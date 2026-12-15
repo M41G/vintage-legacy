@@ -135,16 +135,16 @@ namespace Engine {
 			return false;
 	}
 
-	void CResolver::Freestand(C_CSPlayer* player, C_AnimationRecord* record)
+	bool CResolver::Freestand(C_CSPlayer* player, C_AnimationRecord* record)
 	{
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
 		if (!pLocal)
-			return;
+			return false;
 
 		// don't resolve if no fake
 		bool fake = record->m_iChokeTicks > 1;
 		if (!fake)
-			return;
+			return false;
 
 		// constants
 		constexpr float STEP{ 4.f };
@@ -152,7 +152,11 @@ namespace Engine {
 
 		auto lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!lag_data.IsValid())
-			return;
+			return false;
+
+		// three freestand misses: hand over to bruteforce, which skips ruled-out yaws and learns
+		if (lag_data->m_iMissedShotsFreestand >= 3)
+			return false;
 
 		// best target.
 		Vector enemypos = player->GetEyePosition();
@@ -232,11 +236,10 @@ namespace Engine {
 			}
 		}
 
-		if (!valid) {
-			record->m_angEyeAngles.y = angAway.y + 190.f;
-			return;
-
-		}
+		// nothing blocks any side: no cover to read, so let the bruteforce rotation guess (it used to pin
+		// away +190 here with no mode, so misses were never counted and the same yaw was shot forever)
+		if (!valid)
+			return false;
 
 		// put the most distance at the front of the container.
 
@@ -267,7 +270,7 @@ namespace Engine {
 			record->m_angEyeAngles.y = best->m_yaw + 180.f;
 		else
 			record->m_angEyeAngles.y = best->m_yaw;
-		return;
+		return true;
 	}
 
 	void CResolver::ResolveStand(C_CSPlayer* player, C_AnimationRecord* record)
@@ -319,12 +322,9 @@ namespace Engine {
 		}
 		else
 		{
-			if (ShouldUseFreestand(player, record)) // if freestand would be useful.
-			{
-				Freestand(player, record);
+			if (ShouldUseFreestand(player, record) && Freestand(player, record)) // freestand when cover tells us something
 				return;
-			}
-			else
+
 			{
 				// one rotation for every standing case: backwards from us, current LBY, the common
 				// LBY-breaker deltas, last-move LBY +-35 when known, then facing us (ResolverMath.hpp)

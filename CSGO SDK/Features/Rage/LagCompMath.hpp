@@ -8,7 +8,7 @@ namespace Engine {
 	// own latency estimate (then it uses the estimate), and it keeps no history older than
 	// sv_maxunlag (a record past that resolves to the oldest moment it still has).
 	//   arrival           server time when the command runs (our predicted tickbase time)
-	//   serverOutLatency  the server's latency towards us = our incoming latency
+	//   serverOutLatency  the server's latency towards us = our outgoing + incoming latency
 	//   lerp              our interpolation, already rounded to whole ticks as the server does
 	inline float ServerEvalTime(float arrival, float serverOutLatency, float lerp, float simTime, float maxUnlag) {
 		const float correct = std::clamp(serverOutLatency + lerp, 0.f, maxUnlag);

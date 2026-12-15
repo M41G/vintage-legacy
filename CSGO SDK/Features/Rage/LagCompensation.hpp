@@ -87,6 +87,7 @@ namespace Engine
 		static void UpdateRecordData(Encrypted_t< C_EntityLagData > pThis, C_CSPlayer* player, const player_info_t& info, int updateType);
 
 		void Clear();
+		void ResetMisses(); // miss counters and ruled-out yaws: new round or new player
 
 		std::deque<Engine::C_LagRecord> m_History = {};
 		int m_iUserID = -1;
