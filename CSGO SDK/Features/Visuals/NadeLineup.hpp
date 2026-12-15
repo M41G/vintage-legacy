@@ -164,7 +164,7 @@ namespace nade {
 			return std::nullopt;
 
 		l.name = j[4].get<std::string>();
-		// that file stores heights at standing eye level (feet + 64): its floors sit 64 above the map's
+		// that file stores where to stand at standing eye level (feet + 64); its landing points are on the ground
 		constexpr float EYE = 64.f;
 		for (int i = 0; i < 3; ++i)
 			l.pos[i] = j[1][i].get<float>();
@@ -186,7 +186,6 @@ namespace nade {
 			l.hasLanding = true;
 			for (int i = 0; i < 3; ++i)
 				l.landing[i] = j[9][i].get<float>();
-			l.landing[2] -= EYE;
 		}
 		return std::make_pair(j[0].get<std::string>(), l);
 	}

@@ -413,7 +413,8 @@ namespace Interfaces
 				break;
 			}
 		}
-		if (!deatomize)
+		// distortion sways the real; the sent tick carries the fake untouched
+		if (!deatomize && (!*bSendPacket || !*bFinalPacket))
 			Distort(cmd);
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
@@ -450,7 +451,10 @@ namespace Interfaces
 			: crouched ? &g_Vars.antiaim_crouch
 			: moving ? &g_Vars.antiaim_move
 			: &g_Vars.antiaim_stand;
-		return state->override_stand ? state : &g_Vars.antiaim_stand;
+		// a condition with anything set (pitch, yaw, fake or body yaw) uses it; one left all Off falls back to
+		// standing's unless its toggle asks for exactly that
+		const bool configured = state->pitch != 0 || state->base_yaw != 0 || state->fake_yaw != 0 || state->yaw != 0;
+		return state->override_stand || configured ? state : &g_Vars.antiaim_stand;
 	}
 
 	float C_AntiAimbot::GetAntiAimX(Encrypted_t<CVariables::ANTIAIM_STATE> settings, float viewPitch) {
@@ -580,7 +584,7 @@ namespace Interfaces
 		if (g_Vars.antiaim.distort_disable_fakewalk && g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled)
 			bDoDistort = false;
 
-		if (g_Vars.antiaim.distort_disable_air && !FL_ONGROUND)
+		if (g_Vars.antiaim.distort_disable_air && !(local->m_fFlags() & FL_ONGROUND))
 			bDoDistort = false;
 
 		static float flLastMoveTime = FLT_MAX;
@@ -613,7 +617,8 @@ namespace Interfaces
 			if (bDoDistort) {
 
 				if (true) {
-					float flDistortion = std::sin((Interfaces::m_pGlobalVars->realtime * (g_Vars.antiaim.distort_speed * 2)) * 0.5f + 0.5f);
+					// speed 1 sways once every 2 s, 10 five times a second
+					float flDistortion = std::sin(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * DirectX::XM_PI);
 
 					cmd->viewangles.y += g_Vars.antiaim.distort_range * flDistortion;
 					return;

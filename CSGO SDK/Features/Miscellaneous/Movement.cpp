@@ -656,6 +656,11 @@ namespace Interfaces
 		if (m_movement_data->m_pLocal->m_MoveType() != MOVETYPE_WALK)
 			return;
 
+		// no movement key held: leave the jump alone (a standing jump-scout goes straight up, it doesn't drift)
+		const int keys = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
+		if (!(m_movement_data->m_pCmd->buttons & keys) && m_movement_data->m_pCmd->forwardmove == 0.0f && m_movement_data->m_pCmd->sidemove == 0.0f)
+			return;
+
 		const Vector velocity = m_movement_data->m_pLocal->m_vecVelocity();
 		const float speed = velocity.Length2D();
 

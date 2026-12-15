@@ -226,7 +226,7 @@ namespace menu
 		{
 			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
 			AntiAimCards cards{ { {
-				MakeToggle(id("Override"), "Use these settings (off: standing's)", state.override_stand),
+				MakeToggle(id("Override"), "Use even when all Off (else standing's)", state.override_stand),
 				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
 				MakeDropdown(id("Yaw"), "Yaw", state.base_yaw, YAW_OPTIONS),
 				MakeSlider(id("YawAddition"), "Yaw addition", state.yaw_addition, -180, 180, DEGREES),

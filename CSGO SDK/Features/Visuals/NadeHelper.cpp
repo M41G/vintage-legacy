@@ -5,6 +5,7 @@
 #include "../../SDK/Classes/player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
 #include "../../SDK/Classes/PropManager.hpp"
+#include "../../SDK/Displacement.hpp"
 #include "../../Renderer/Render.hpp"
 #include "../../Utils/Math.h"
 #include "../Miscellaneous/StrafeMath.hpp"
@@ -38,6 +39,8 @@ namespace nade {
 		int target = -1;
 		int throwTick = 0;
 		int approachTicks = 0;
+		Vector throwStart, throwJump; // where the auto throw really began and left the ground
+		bool throwJumped = false;
 		SpotWalker walker; // walks us onto the spot, minding how old the game's readings are
 
 		// where lining up spends its ticks, printed at the release
@@ -59,6 +62,9 @@ namespace nade {
 
 		struct {
 			bool active = false; // a thrown nade we're following to where it lands
+			bool hasExpected = false;
+			int releaseTick = 0;
+			Vector expected;     // auto throws: the lineup's saved landing, to say how far off it came down
 			int index = -1;      // the recorded lineup waiting for its landing point, if it was recorded
 			int entityIndex = 0;
 			C_BaseEntity* entity = nullptr;
@@ -278,6 +284,15 @@ namespace nade {
 			Save();
 		}
 
+		// on ground, vertical speed and stamina (a jump soon after another one is lower): what makes jump-throws differ
+		std::string BodyState(C_CSPlayer* local) {
+			static const auto stamina = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_flStamina"));
+			char text[96];
+			snprintf(text, sizeof(text), "on ground %d, vertical %.1f u/s, stamina %.1f", int((local->m_fFlags() & FL_ONGROUND) != 0),
+				local->m_vecVelocity().z, *(float*)(uintptr_t(local) + stamina));
+			return text;
+		}
+
 		void AppendLog(const std::string& line) {
 			std::ofstream(Folder() + L"log.nades", std::ios::app) << line << "\n";
 		}
@@ -356,8 +371,10 @@ namespace nade {
 				l.name = base + " " + std::to_string(n);
 
 			LogThrow(l, local);
+			AppendLog("  at the release: " + BodyState(local));
 			flight = {};
 			flight.active = true;
+			flight.releaseTick = tick;
 			if (g_Vars.misc.nade_record) {
 				lineups.push_back(l);
 				Save();
@@ -373,8 +390,10 @@ namespace nade {
 				return;
 			const auto finish = [&](bool landed) {
 				if (landed) {
-					char text[96];
-					snprintf(text, sizeof(text), "  landed at (%.3f, %.3f, %.3f)", flight.last.x, flight.last.y, flight.last.z);
+					char text[160];
+					int length = snprintf(text, sizeof(text), "  landed at (%.3f, %.3f, %.3f)", flight.last.x, flight.last.y, flight.last.z);
+					if (flight.hasExpected)
+						snprintf(text + length, sizeof(text) - length, ", %.1f units from the saved landing", (flight.last - flight.expected).Length());
 					Print(text + 2);
 					AppendLog(text);
 				}
@@ -404,6 +423,12 @@ namespace nade {
 					flight.entity = entity;
 					flight.entityIndex = i;
 					flight.last = entity->m_vecOrigin();
+					const Vector speed = *(Vector*)(uintptr_t(entity) + Engine::Displacement.DT_BaseGrenade.m_vecVelocity);
+					char text[192];
+					snprintf(text, sizeof(text), "  nade appeared %d ticks after the release at (%.3f, %.3f, %.3f) moving (%.1f, %.1f, %.1f) = %.1f u/s",
+						Interfaces::m_pGlobalVars->tickcount - flight.releaseTick, flight.last.x, flight.last.y, flight.last.z,
+						speed.x, speed.y, speed.z, speed.Length());
+					AppendLog(text);
 					break;
 				}
 				return;
@@ -461,6 +486,14 @@ namespace nade {
 
 			if (stage == Stage::Approach) {
 				cmd->buttons |= click; // the pin comes out on the way
+				if (approachTicks == 0) {
+					char text[320];
+					const Vector start = local->m_vecOrigin();
+					snprintf(text, sizeof(text), "auto throw %s on %s, %s: lineup stand (%.3f, %.3f, %.3f), aim pitch %.4f yaw %.4f, %s | starting %.2f units away at (%.3f, %.3f, %.3f)",
+						l.name.c_str(), mapName.c_str(), KindName(l.kind), l.pos[0], l.pos[1], l.pos[2], l.pitch, l.yaw, Describe(l).c_str(),
+						(ToVector(l.pos) - start).Length2D(), start.x, start.y, start.z);
+					AppendLog(text);
+				}
 
 				QAngle view;
 				Interfaces::m_pEngine->GetViewAngles(view);
@@ -514,6 +547,17 @@ namespace nade {
 					++timing.aim;
 				else
 					++timing.pin;
+
+				// every lining-up tick to log.nades: the reading, our lag-corrected estimate, what we asked for
+				char trace[224];
+				snprintf(trace, sizeof(trace), "  tick %3d: read %.2f units off at %.1f u/s, now %.2f at %.1f (lag %d), wish %.0f u/s, aim off %.3f, pin %d%s%s",
+					approachTicks, delta.Length2D(), velocity.Length2D(), distance, speed, walker.lag, std::hypot(wishX, wishY), AimDistance(view, l),
+					int(weapon->m_bPinPulled()), l.duck ? (crouched ? ", crouched" : ", crouching") : "", stage == Stage::Throw ? " -> throw" : "");
+				AppendLog(trace);
+				if (stage == Stage::Throw) {
+					throwStart = local->m_vecOrigin();
+					throwJumped = false;
+				}
 				return;
 			}
 
@@ -534,8 +578,13 @@ namespace nade {
 			}
 			if (t == jumpAt) {
 				cmd->buttons |= IN_JUMP;
+				throwJump = local->m_vecOrigin();
+				throwJumped = true;
 				if (l.hasJumpPos)
-					timing.jumpOff = (local->m_vecOrigin() - ToVector(l.jumpPos)).Length2D();
+					timing.jumpOff = (throwJump - ToVector(l.jumpPos)).Length2D();
+				char text[128];
+				snprintf(text, sizeof(text), "  jump on tick %d at (%.3f, %.3f, %.3f), ", t, throwJump.x, throwJump.y, throwJump.z);
+				AppendLog(text + BodyState(local));
 			}
 			if (t < release)
 				cmd->buttons |= click;
@@ -552,8 +601,34 @@ namespace nade {
 					else
 						snprintf(route, sizeof(route), " | released %.2f units from the recording", releaseOff);
 				}
-				Print(l.name + ": " + ms(approachTicks + release) + " from key to release = walk " + ms(timing.walk) + ", settle " + ms(timing.settle)
-					+ ", aim " + ms(timing.aim) + ", crouch " + ms(timing.crouch) + ", pin " + ms(timing.pin) + ", throw " + ms(release) + spot + route);
+				const std::string summary = l.name + ": " + ms(approachTicks + release) + " from key to release = walk " + ms(timing.walk) + ", settle "
+					+ ms(timing.settle) + ", aim " + ms(timing.aim) + ", crouch " + ms(timing.crouch) + ", pin " + ms(timing.pin) + ", throw " + ms(release) + spot + route;
+				Print(summary);
+				AppendLog("  " + summary);
+
+				// the release as it really happened, and the throw as a lineup: to replace this one if it lands right
+				const Vector at = local->m_vecOrigin();
+				char text[256];
+				snprintf(text, sizeof(text), "  released on tick %d at (%.3f, %.3f, %.3f) moving %.1f u/s, aim pitch %.4f yaw %.4f (lineup %.4f, %.4f), ",
+					t, at.x, at.y, at.z, local->m_vecVelocity().Length2D(), cmd->viewangles.x, cmd->viewangles.y, l.pitch, l.yaw);
+				AppendLog(text + BodyState(local));
+				Lineup thrown = l;
+				thrown.pos[0] = throwStart.x; thrown.pos[1] = throwStart.y; thrown.pos[2] = throwStart.z;
+				thrown.pitch = cmd->viewangles.x;
+				thrown.yaw = cmd->viewangles.y;
+				thrown.hasReleasePos = true;
+				thrown.releasePos[0] = at.x; thrown.releasePos[1] = at.y; thrown.releasePos[2] = at.z;
+				thrown.hasJumpPos = throwJumped;
+				thrown.jumpPos[0] = throwJump.x; thrown.jumpPos[1] = throwJump.y; thrown.jumpPos[2] = throwJump.z;
+				thrown.hasLanding = false;
+				AppendLog("  as thrown: " + ToJson(thrown).dump());
+
+				// follow it down, against the lineup's saved landing
+				flight = {};
+				flight.active = true;
+				flight.hasExpected = l.hasLanding;
+				flight.expected = ToVector(l.landing);
+				flight.releaseTick = Interfaces::m_pGlobalVars->tickcount;
 			}
 			if (t > release + 10)
 				stage = Stage::Done;

@@ -23,6 +23,7 @@ extern Vector AutoPeekPos;
 #include "../../Features/Visuals/Hitmarker.hpp"
 #include "../../Features/Rage/AntiAim.hpp"
 #include "../../Features/Visuals/NadeHelper.hpp"
+#include "../../Features/Miscellaneous/AutoBuy.hpp"
 
 extern float fl_Override;
 extern bool g_Override;
@@ -378,6 +379,7 @@ namespace Hooked
 		}
 
 		nade::CreateMove(_cmd, pLocal, weapon);
+		IAutoBuy::Get()->Think();
 
 		if (!DoubleTapActive(weapon)) {
 			// switched off while charged: hand the server its ticks back
