@@ -11,7 +11,7 @@ HvH servers started with `-insecure`, where every player has agreed to play agai
 
 - Repo: private GitHub `M41G/vintage-legacy`, branch `main`.
 - Local tree: `C:\Users\you\2018 HvH\cheat\pastedora`, code in `CSGO SDK\`.
-- Base: Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
+- Base: Pandora by Michal, published as Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
   (see README credits).
 - Game install used for testing: `C:\Users\you\Documents\My Games\Legacy` (its `csgo/bin/client.dll` and
   `bin/engine.dll` are the reference binaries for offsets and signatures).
@@ -39,7 +39,7 @@ auto stop, anti-aim, fakelag, double tap / tickbase shifting, hide shots, fake d
 prediction, movement, menu, configs. The HvH "exploits" meant here are netcode tricks that only change
 how the owner's own client presents itself to the server (tickbase, choke, angles, pose).
 
-**Sources.** Usable for ideas (author-released): csgo-legacy, Pastedora, supremacy-reborn, Haskihook,
+**Sources.** Usable for ideas (author-released): csgo-legacy, Pandora, supremacy-reborn, Haskihook,
 Vader.tech, Mutiny, Panguins/OneTap v1, solace-csgo, VeryElusive/game-hack (2023, concepts only; credit in
 README once anything lands). FamilyHook (author allowed study; ideas only, no copied code) and Jake's
 Synergy add-on (ideas only; its licensing/loader/patch code is off limits). **Not usable:** the leaked 2018

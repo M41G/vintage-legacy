@@ -1,4 +1,4 @@
-# In-game test: Pastedora steps 1-5
+# In-game test: Pandora steps 1-5
 
 Client: the 2018 legacy build (1.36.2.9). DLL: `CSGO SDK\stable\Vintage.dll`.
 Injector: the existing plain LoadLibrary one, `build_x86\Release\inject.exe` (injects a `.live` copy so rebuilds still work).

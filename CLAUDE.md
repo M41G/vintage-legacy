@@ -10,7 +10,7 @@ Vintage is the owner's own internal HvH cheat for the **2018 CS:GO legacy client
 It builds `Vintage.dll` and runs on community HvH servers launched with `-insecure`, where every
 player has agreed to play against cheats.
 
-Base: [Qualize/pastedora](https://github.com/Qualize/pastedora) (its commit history is kept here as
+Base: Pandora by Michal (on the forums), published as [Qualize/pastedora](https://github.com/Qualize/pastedora) (its commit history is kept here as
 credit; it was published without a license, so this repo has none either). Improvements ported from
 [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy) and studied from the sources
 listed below.
@@ -55,7 +55,7 @@ and does not move.
 ## Reference sources
 
 Usable (released by their own authors; strip the evasion bits listed above before porting anything):
-csgo-legacy, Pastedora, supremacy-reborn, Haskihook, Vader.tech, Mutiny, Panguins/OneTap (v1),
+csgo-legacy, Pandora, supremacy-reborn, Haskihook, Vader.tech, Mutiny, Panguins/OneTap (v1),
 emilyinure/solace-csgo.
 VeryElusive/game-hack (2023 CS:GO, so concepts only, re-verified against the 2018 client; credit it
 in README.md as soon as anything from it lands).
@@ -93,7 +93,7 @@ Command line:
   an in-game result that wasn't reported.
 - **Menu:** the Vintage menu framework, vendored in `CSGO SDK/Vintage/` (from `C:\Users\you\vintage-menu`,
   restyled here for the cheat; the public framework is untouched). Options live in `Vintage/defs.cpp`; new
-  settings get controls there. Pastedora's old menu (`Menu/`) still compiles but is no longer drawn.
+  settings get controls there. Pandora's old menu (`Menu/`) still compiles but is no longer drawn.
 
 ## Diagnostics
 
@@ -106,7 +106,7 @@ against the server's limits, and per-mode session hit totals. Double tap prints 
 
 ## Where things stand
 
-See `docs/PLAN.md` (phases), `docs/COMPARISON.md` (Pastedora vs csgo-legacy), `docs/TESTING.md`
+See `docs/PLAN.md` (phases), `docs/COMPARISON.md` (Pandora vs csgo-legacy), `docs/TESTING.md`
 (in-game checklists).
 
 - Done: phase 0 bug fixes; grenade warnings; high-ping lag compensation (server-exact record
