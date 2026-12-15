@@ -306,7 +306,7 @@ void CEsp::Indicators() {
 		// yellow charging with the count, red empty, grey when not holding a gun
 		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits) {
 			Indicator_t ind{ };
-			const std::string mode = g_DoubleTap.teleport ? XorStr("TP") : XorStr("DT");
+			const std::string mode = g_DoubleTap.idealTick ? XorStr("IT") : g_DoubleTap.teleport ? XorStr("TP") : XorStr("DT");
 			if (!g_DoubleTap.weaponOk) {
 				ind.color = Color(140, 140, 140, 255);
 				ind.text = XorStr("DT (weapon)");
@@ -1386,13 +1386,22 @@ void CEsp::RenderNades(C_WeaponCSBaseGun* nade) {
 		return;
 	}
 
-	Vector2D points_transformed[8];
-	BBox_t size;
-
-	if (!GetBBox(nade, points_transformed, size) || dont_render)
+	Vector2D screen;
+	if (dont_render || !WorldToScreen(nade->GetAbsOrigin(), screen))
 		return;
 
-	Render::Engine::segoe.string(size.x, size.y - 2, Color(255, 255, 255, 220), Name.c_str(), Render::Engine::ALIGN_CENTER);
+	// badge: dark disc with a white ring; "!" in red while an HE or fire could reach us from here
+	const float reach = item_definition == WEAPON_HEGRENADE ? 350.f
+		: (item_definition == WEAPON_MOLOTOV || item_definition == WEAPON_FIREBOMB) ? 250.f : 0.f;
+	const bool close = reach > 0.f && (nade->GetAbsOrigin() - m_LocalPlayer->WorldSpaceCenter()).Length() <= reach;
+	const std::string label = close ? XorStr("!") : Name;
+	const auto text = Render::Engine::pixel.size(label);
+	const float radius = std::max(text.m_width * 0.5f, float(text.m_height)) + 4.f;
+
+	Render::Engine::CircleFilled(screen.x, screen.y, radius + 1.f, 24, Color(255, 255, 255, 220));
+	Render::Engine::CircleFilled(screen.x, screen.y, radius, 24, Color(26, 26, 30, 210));
+	Render::Engine::pixel.string(screen.x, screen.y - text.m_height * 0.5f, close ? Color(255, 60, 60, 255) : Color(255, 255, 255, 230),
+		label, Render::Engine::ALIGN_CENTER);
 }
 
 void CEsp::DrawBox(BBox_t bbox, const FloatColor& clr, C_CSPlayer* player) {
