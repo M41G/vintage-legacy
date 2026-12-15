@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="150" viewBox="0 0 760 150">
+  <defs>
+    <linearGradient id="markV" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C9D3E6"/>
+    </linearGradient>
+    <linearGradient id="markL" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#DDE8FF"/>
+      <stop offset="0.45" stop-color="#7FAEFF"/>
+      <stop offset="1" stop-color="#4C8DFF"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(10 35) scale(1.15)">
+    <polygon points="0,0 24,0 47,50 70,0 86,0 54,70 34,70" fill="url(#markV)"/>
+    <polygon points="96,0 112,0 85,56 150,56 143,70 63,70" fill="url(#markL)"/>
+  </g>
+  <rect x="208" y="30" width="2" height="90" fill="#2A3342"/>
+  <text x="240" y="78" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="600" letter-spacing="13" fill="#F2F4F8">VINTAGE LEGACY</text>
+  <text x="242" y="116" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="600" letter-spacing="9" fill="#AAB4C8">COMMUNITY HVH CLIENT</text>
+</svg>

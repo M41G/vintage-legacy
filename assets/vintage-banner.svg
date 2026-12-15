@@ -1,38 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="840" height="190" viewBox="0 0 840 190">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400">
   <defs>
-    <linearGradient id="accent" x1="0" x2="1" y1="0" y2="0">
-      <stop offset="0" stop-color="#4D91FF"/>
-      <stop offset="0.6" stop-color="#7AB0FF"/>
-      <stop offset="1" stop-color="#4D91FF" stop-opacity="0.25"/>
+    <linearGradient id="markV" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#C9D3E6"/>
     </linearGradient>
-    <linearGradient id="panel" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0" stop-color="#17181C"/>
-      <stop offset="1" stop-color="#101114"/>
+    <linearGradient id="markL" x1="0" y1="0" x2="1" y2="0.6">
+      <stop offset="0" stop-color="#DDE8FF"/>
+      <stop offset="0.45" stop-color="#7FAEFF"/>
+      <stop offset="1" stop-color="#4C8DFF"/>
     </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#141821"/>
+      <stop offset="1" stop-color="#0B0D12"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4C8DFF" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#4C8DFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#4C8DFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2A3342" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2A3342"/>
+    </linearGradient>
+    <clipPath id="panel"><rect x="1" y="1" width="1278" height="398" rx="18"/></clipPath>
   </defs>
-  <!-- the menu's panel: near-black, a fine border, the accent line along the top -->
-  <rect x="0.5" y="0.5" width="839" height="189" rx="10" fill="url(#panel)" stroke="#2A2C31"/>
-  <rect x="10" y="0.5" width="820" height="2" fill="url(#accent)"/>
-  <!-- Rage tab's crosshair -->
-  <g fill="none" stroke="#4D91FF" stroke-width="4" stroke-linecap="round">
-    <circle cx="74" cy="82" r="22"/>
-    <line x1="74" y1="48" x2="74" y2="58"/>
-    <line x1="74" y1="106" x2="74" y2="116"/>
-    <line x1="40" y1="82" x2="50" y2="82"/>
-    <line x1="98" y1="82" x2="108" y2="82"/>
+  <rect x="1" y="1" width="1278" height="398" rx="18" fill="url(#base)"/>
+  <!-- diagonal light sweeps, top left and bottom right -->
+  <g clip-path="url(#panel)">
+    <polygon points="-80,150 380,-40 470,-40 -80,205" fill="url(#sweep)"/>
+    <polygon points="-80,175 300,10 330,10 -80,190" fill="#4C8DFF" opacity="0.18"/>
+    <polygon points="820,430 1360,180 1360,240 920,430" fill="url(#sweep)"/>
+    <polygon points="960,430 1360,255 1360,268 990,430" fill="#4C8DFF" opacity="0.2"/>
   </g>
-  <!-- title, as the menu writes it: wide-tracked capitals with the version in the accent -->
-  <text x="138" y="98" font-family="Tahoma, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="700"
-    letter-spacing="13" fill="#EDEEF1">VINTAGE</text>
-  <text x="452" y="98" font-family="Consolas, Courier New, monospace" font-size="18" letter-spacing="3" fill="#4D91FF">0.1.0</text>
-  <rect x="0.5" y="132" width="839" height="1" fill="#24262B"/>
-  <!-- group headers: a blue square, then the caps -->
-  <g font-family="Tahoma, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="4" fill="#C9CBD1">
-    <rect x="40" y="153" width="9" height="9" fill="#4D91FF"/>
-    <text x="60" y="162">2018 LEGACY HVH</text>
-    <rect x="290" y="153" width="9" height="9" fill="#4D91FF"/>
-    <text x="310" y="162">CS:GO 1.36.2.9</text>
-    <rect x="520" y="153" width="9" height="9" fill="#4D91FF"/>
-    <text x="540" y="162">-INSECURE ONLY</text>
+  <rect x="1" y="1" width="1278" height="398" rx="18" fill="none" stroke="#2A3342" stroke-width="2"/>
+  <g transform="translate(565 72) scale(1.0)">
+    <polygon points="0,0 24,0 47,50 70,0 86,0 54,70 34,70" fill="url(#markV)"/>
+    <polygon points="96,0 112,0 85,56 150,56 143,70 63,70" fill="url(#markL)"/>
   </g>
+  <text x="640" y="230" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="54" font-weight="600"
+    letter-spacing="17" fill="#F2F4F8">VINTAGE LEGACY</text>
+  <rect x="290" y="282" width="120" height="1.5" fill="url(#rule)"/>
+  <rect x="870" y="282" width="120" height="1.5" fill="url(#rule)" transform="rotate(180 930 282.75)"/>
+  <text x="640" y="289" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="19" font-weight="600"
+    letter-spacing="9" fill="#AAB4C8">COMMUNITY HVH CLIENT</text>
 </svg>

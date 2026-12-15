@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="assets/vintage-banner.svg" alt="Vintage" width="760">
+  <img src="assets/vintage-banner.svg" alt="Vintage Legacy: community HvH client" width="820">
 </p>
 
 <p align="center">
-  <b>An internal hack-vs-hack client for the 2018 CS:GO legacy build.</b><br>
+  <b>A community hack-vs-hack client for the 2018 CS:GO legacy build.</b><br>
   Built on Pastedora, rebuilt for accuracy, and limited to insecure HvH servers by design.
 </p>
 
 <p align="center">
-  <img alt="CS:GO 1.36.2.9" src="https://img.shields.io/badge/CS%3AGO-1.36.2.9%20(2018)-4D91FF">
-  <img alt="C++" src="https://img.shields.io/badge/C%2B%2B-latest-17181C?logo=cplusplus&logoColor=white">
-  <img alt="Windows x86" src="https://img.shields.io/badge/Windows-x86-4D91FF?logo=windows&logoColor=white">
-  <img alt="Visual Studio 2022" src="https://img.shields.io/badge/Visual%20Studio-2022-17181C?logo=visualstudio&logoColor=white">
-  <img alt="-insecure only" src="https://img.shields.io/badge/servers-%E2%80%91insecure%20only-4D91FF">
+  <img alt="CS:GO 1.36.2.9" src="https://img.shields.io/badge/CS%3AGO-1.36.2.9%20(2018)-4C8DFF">
+  <img alt="C++" src="https://img.shields.io/badge/C%2B%2B-latest-141821?logo=cplusplus&logoColor=white">
+  <img alt="Windows x86" src="https://img.shields.io/badge/Windows-x86-4C8DFF?logo=windows&logoColor=white">
+  <img alt="Visual Studio 2022" src="https://img.shields.io/badge/Visual%20Studio-2022-141821?logo=visualstudio&logoColor=white">
+  <img alt="-insecure only" src="https://img.shields.io/badge/servers-%E2%80%91insecure%20only-4C8DFF">
 </p>
 
 <p align="center">
@@ -23,7 +23,8 @@
   <a href="#files-and-logs">Files and logs</a> ·
   <a href="#scope">Scope</a> ·
   <a href="#project-layout">Project layout</a> ·
-  <a href="#credits">Credits</a>
+  <a href="#credits">Credits</a> ·
+  <a href="#brand">Brand</a>
 </p>
 
 ---
@@ -222,6 +223,20 @@ headers that are self-tested on their own.
   Neki_play and v1pix: the lineup format the importer reads. The data itself is not included.
 - Mikecool's primordial indicator script: the style of the indicator panels.
 - [Pixel Operator](https://www.dafont.com/pixel-operator.font) by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
+
+## Brand
+
+The mark is a white V with the L running out in the accent blue. Assets live in `assets/`:
+`vintage-banner.svg` (this page's header), `vintage-logo.svg` (mark and wordmark, for dark
+backgrounds) and `vintage-icon.svg` (app icon). The menu uses the same palette.
+
+| | Name | Hex | Use |
+| --- | --- | --- | --- |
+| <img src="https://img.shields.io/badge/-%20%20%20%20-0B0D12" alt=""> | Night | `#0B0D12` | Background, base |
+| <img src="https://img.shields.io/badge/-%20%20%20%20-141821" alt=""> | Slate | `#141821` | Panels, surfaces |
+| <img src="https://img.shields.io/badge/-%20%20%20%20-2A3342" alt=""> | Steel | `#2A3342` | Borders, dividers |
+| <img src="https://img.shields.io/badge/-%20%20%20%20-4C8DFF" alt=""> | Accent | `#4C8DFF` | Primary, active |
+| <img src="https://img.shields.io/badge/-%20%20%20%20-F2F4F8" alt=""> | Cloud | `#F2F4F8` | Text, highlights |
 
 ## License
 
