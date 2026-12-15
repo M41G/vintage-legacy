@@ -130,10 +130,10 @@ namespace Engine
 		// the server runs our command at about our predicted tickbase time
 		const float arrival = TICKS_TO_TIME(pLocal->m_nTickBase());
 		const float maxUnlag = g_Vars.sv_maxunlag->GetFloat();
-		// the server rounds lerp to whole ticks. Its latency towards us is measured on its side as the round trip,
+		// the server adds our lerp unrounded. Its latency towards us is measured on its side as the round trip,
 		// which is our outgoing plus incoming (incoming alone is ~0 without fake latency, so records the server
 		// accepts at 100+ ms ping were judged too old)
-		const float lerp = TICKS_TO_TIME(TIME_TO_TICKS(g_Vars.globals.m_lerp));
+		const float lerp = g_Vars.globals.m_lerp; // the 2018 server adds its m_fLerpTime as a float, not in ticks
 		const float serverOut = pNetChannel->GetLatency(FLOW_OUTGOING) + pNetChannel->GetLatency(FLOW_INCOMING);
 		const float simTime = record.m_flSimulationTime;
 		const float tickDelta = std::abs(std::clamp(serverOut + lerp, 0.f, maxUnlag) - (arrival - simTime));
