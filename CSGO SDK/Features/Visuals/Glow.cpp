@@ -66,16 +66,20 @@ void C_GlowOutline::Render() {
 		case CDecoyProjectile:
 		case CBaseCSGrenadeProjectile:
 		{
-			if (g_Vars.esp.glow_grenade) {
-				glowObject.m_bRenderWhenOccluded = false;
-				glowObject.m_bRenderWhenUnoccluded = false;
-				glowObject.m_vGlowColor.w = 0.0f;
-				color = g_Vars.esp.glow_grenade_color;
-			}
+			if (!g_Vars.esp.glow_grenade)
+				continue;
+			glowObject.m_bRenderWhenOccluded = false;
+			glowObject.m_bRenderWhenUnoccluded = false;
+			glowObject.m_vGlowColor.w = 0.0f;
+			color = g_Vars.esp.glow_grenade_color;
+			break; // fell into default, which then repainted grenades as weapons or blanked them
 		}
 		default:
 		{
-			if (entity->IsWeapon()) {
+			// only weapons are ours to glow: anything else (dropped C4, the game's own glows) is left alone
+			if (!entity->IsWeapon())
+				continue;
+			{
 				if (!g_Vars.esp.glow_weapons) {
 					if (weapon_enabled) {
 						glowObject.m_bRenderWhenOccluded = false;

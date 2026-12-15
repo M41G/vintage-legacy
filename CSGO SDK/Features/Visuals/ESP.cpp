@@ -163,7 +163,7 @@ void CEsp::AddSkeletonMatrix(C_CSPlayer* player, matrix3x4_t* bones) {
 	info.m_flTime = Interfaces::m_pGlobalVars->realtime + g_Vars.esp.hitskeleton_time;
 	info.m_flAlpha = 1.f;
 	info.m_pEntity = player;
-	std::memcpy(info.pBoneToWorld, bones, player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+	std::memcpy(info.pBoneToWorld, bones, std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 
 	m_Hitmatrix.push_back(info);
 }
@@ -341,7 +341,8 @@ void CEsp::Indicators() {
 		brokeLC ? "You are currently breaking LC" : "You are not breaking LC" });
 
 	const float lbyDelta = std::abs(Math::AngleNormalize(g_Vars.globals.m_flBody - g_Vars.globals.RegularAngles.y));
-	const float untilUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+	// the anti-aim's own timer, on the same clock (tickbase); the old one only ticked on packet starts
+	const float untilUpdate = g_Vars.globals.m_flNextLbyUpdate - TICKS_TO_TIME(pLocal->m_nTickBase());
 	snprintf(buf, sizeof(buf), "LBY will update in %.1fs", untilUpdate);
 	list.push_back({ "lby", g_Vars.esp.indicator_lby, lbyDelta > 35.f ? green : red, "LBY", untilUpdate > 0.f && untilUpdate < 2.f ? buf : "" });
 
@@ -557,7 +558,9 @@ void CEsp::PenetrateCrosshair(Vector2D center) {
 	if (type == WEAPONTYPE_KNIFE || type == WEAPONTYPE_C4 || type == WEAPONTYPE_GRENADE)
 		return;
 
-	// fps enhancer
+	// two full autowall runs: only when the penetration crosshair is on (they ran every frame regardless)
+	if (!g_Vars.esp.autowall_crosshair)
+		return;
 	g_Vars.globals.m_nPenetrationDmg = (int)GetPenetrationDamage(local, pWeapon);
 	g_Vars.globals.m_bAimAtEnemyThruWallOrVisibleLoool = IsAimingAtPlayerThroughPenetrableWall(local, pWeapon);
 	Color color = g_Vars.globals.m_bAimAtEnemyThruWallOrVisibleLoool ? (Color(0, 30, 225, 210)) : (g_Vars.globals.m_nPenetrationDmg >= 1 ? Color(0, 255, 0, 210) : Color(255, 0, 0, 210));
@@ -914,8 +917,16 @@ void CEsp::Main() {
 		Indicators();
 
 	// draw the damage at the latest pos we hit an enemy at
-	if (g_Vars.esp.visualize_damage && Hitmarkers::m_vecWorldHitmarkers.size()) {
-		Hitmarkers::Hitmarkers_t& info = Hitmarkers::m_vecWorldHitmarkers.back();
+	Hitmarkers::Hitmarkers_t info;
+	bool haveHit = false;
+	{
+		std::lock_guard<std::mutex> guard(Hitmarkers::m_hitmarkerLock); // a copy, not a reference into the shared list
+		if (!Hitmarkers::m_vecWorldHitmarkers.empty()) {
+			info = Hitmarkers::m_vecWorldHitmarkers.back();
+			haveHit = true;
+		}
+	}
+	if (g_Vars.esp.visualize_damage && haveHit) {
 		Vector2D vecPos;
 		if (WorldToScreen(Vector(info.m_flPosX, info.m_flPosY, info.m_flPosZ), vecPos)) {
 			auto vecTextSize = Render::Engine::esp.size(std::to_string(Hitmarkers::m_nLastDamageData.second));
@@ -1175,7 +1186,7 @@ void CEsp::Main() {
 
 				if (timer_bomb > 0.f) {
 					const auto spawn_time = TIME_TO_TICKS(bomb_time_tick_begin);
-					const auto factor = timer_bomb / mp_c4timer->GetFloat();
+					const auto factor = Math::Clamp(timer_bomb / mp_c4timer->GetFloat(), 0.f, 1.0f); // was clamped into nothing
 
 					char subs[64] = { };
 					sprintf(subs, XorStr("%.1fs"), timer_bomb);
@@ -1184,7 +1195,6 @@ void CEsp::Main() {
 					sprintf(buf, XorStr("C4 - %s"), subs);
 
 					if (factor > 0.f) {
-						Math::Clamp(factor, 0.f, 1.0f);
 
 						Vector2D center = Render::GetScreenSize();
 
@@ -1225,7 +1235,6 @@ void CEsp::Main() {
 						auto new_pos = Vector2D(screen_origin.x - size.x * 0.5, screen_origin.y - size.y * 0.5);
 
 						if (factor > 0.f) {
-							Math::Clamp(factor, 0.f, 1.0f);
 							Render::Engine::RectFilled(new_pos, size, FloatColor(0.f, 0.f, 0.f, 0.58f).ToRegularColor());
 							Render::Engine::RectFilled(Vector2D(new_pos.x + 1, new_pos.y + 1), Vector2D((size.x - 1) * factor, size.y - 2), g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(255 * 0.87f));
 
@@ -1574,9 +1583,6 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(235, 82, 82, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("DEF"));
 	}
 
-	if (player->m_bIsDefusing()) {
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(235, 82, 82, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("DEF"));
-	}
 
 
 
@@ -1622,7 +1628,7 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	for (size_t i = 0; i < 48; ++i) {
 		auto weapon_handle = weapons[i];
 		if (!weapon_handle.IsValid())
-			break;
+			continue; // dropped weapons leave gaps; stopping at the first one missed the bomb flag
 
 		auto weapon = (C_BaseCombatWeapon*)weapon_handle.Get();
 		if (!weapon)
@@ -1863,6 +1869,10 @@ void CEsp::DrawHitSkeleton() {
 	if (m_Hitmatrix.empty())
 		return;
 
+	// faded entries go: the list used to grow by one 6 KB entry per hit until disconnect
+	m_Hitmatrix.erase(std::remove_if(m_Hitmatrix.begin(), m_Hitmatrix.end(),
+		[](const auto& hit) { return hit.m_flAlpha <= 0.0f; }), m_Hitmatrix.end());
+
 	Vector2D bone1, bone2;
 	for (size_t i{ }; i < m_Hitmatrix.size(); ++i) {
 		auto delta = Interfaces::m_pGlobalVars->realtime - m_Hitmatrix[i].m_flTime;
@@ -1870,7 +1880,7 @@ void CEsp::DrawHitSkeleton() {
 			m_Hitmatrix[i].m_flAlpha -= delta;
 		}
 
-		if (m_Hitmatrix[i].m_flAlpha <= 0.0f || !m_Hitmatrix[i].pBoneToWorld || !m_Hitmatrix[i].m_pEntity->GetModel() || !m_Hitmatrix[i].m_pEntity) {
+		if (m_Hitmatrix[i].m_flAlpha <= 0.0f || !m_Hitmatrix[i].pBoneToWorld || !m_Hitmatrix[i].m_pEntity || !m_Hitmatrix[i].m_pEntity->GetModel()) {
 			continue;
 		}
 

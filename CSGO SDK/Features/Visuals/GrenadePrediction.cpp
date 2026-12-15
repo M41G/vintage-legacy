@@ -381,7 +381,7 @@ void CGrenadePrediction::Setup(C_BasePlayer* pl, Vector& vecSrc, Vector& vecThro
 	float flVel = flThrowVelocity * 0.9f;
 
 	// clipped to [ 15, 750 ]
-	Math::Clamp(flVel, 15.f, 750.f);
+	flVel = Math::Clamp(flVel, 15.f, 750.f); // returns the value; it was discarded
 
 	//clamp the throw strength ranges just to be sure
 	float flClampedThrowStrength = flThrowStrength;
@@ -461,8 +461,8 @@ int CGrenadePrediction::RunSimulation(Vector vecSrc, Vector vecThrow, int startT
 			break;
 		}
 
-		if (vecThrow == Vector(0, 0, 0))
-			break;
+		// at rest it still goes off on its fuse: keep ticking (stopping here dropped the warning for an HE
+		// that rolled to a stop at your feet)
 
 		// Reset the log timer every logstep OR we bounced
 		if ((s & 2) || logtimer >= logstep) logtimer = 0;

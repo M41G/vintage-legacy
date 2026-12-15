@@ -811,7 +811,7 @@ namespace menu
 			bind->enabled = *feature;
 
 		// dropdown Off/Left/Back/Right -> the cheat's -1/0/1/2
-		g_Vars.globals.manual_aa = manualDirection - 1;
+		g_Vars.globals.manual_aa = g_Vars.antiaim.manual ? manualDirection - 1 : -1; // the Manual toggle gates it
 
 		if (liveSettings)
 			g_Vars.menu.ascent = ToFloatColor(ResolveColor(liveSettings->accentColor));

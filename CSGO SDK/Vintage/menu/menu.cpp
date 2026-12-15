@@ -1620,8 +1620,8 @@ namespace menu
                 pendingTabIndex = matches[rowIndex].tabIndex;
                 if (const Group* group = matches[rowIndex].group; group->selector)
                     *group->selector = group->selectorValue;
-                if (const Group* group = matches[rowIndex].group; group->selector2)
-                    *group->selector2 = group->selectorValue2;
+                // not selector2: it is a real setting (the jitter card's Yaw), only read to show or hide the card;
+                // writing it turned a condition's yaw to Jitter just by clicking a search result
                 highlightedControl = matches[rowIndex].control;
                 highlightSecondsLeft = HIGHLIGHT_SECONDS;
                 searchText[0] = '\0';

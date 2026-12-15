@@ -12,6 +12,7 @@ public:
 		int m_nIndex;
 		int m_nTickbase;
 		bool ignore[64];
+		bool m_bBeamCreated = false; // beam type: one beam per impact, living out the impact's second
 	};
 
 	static Encrypted_t<IBulletBeamTracer> Get();

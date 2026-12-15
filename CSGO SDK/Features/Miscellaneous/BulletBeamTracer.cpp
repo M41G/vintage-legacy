@@ -79,7 +79,7 @@ void CBulletBeamTracer::DrawBeam() {
 		for (auto& it : bulletImpactInfo) {
 			float delta = time - it.m_flExpTime;
 			Color col = it.m_nIndex == LocalPlayer->EntIndex() ? Color::HSBtoRGB(delta, 1.0f, 1.0f) : Color(255, 15, 46);
-			col.SetAlpha(1.0f - delta * 255);
+			col.SetAlpha((1.0f - delta) * 255); // fades over the beam's second (was 1, then wrapped)
 			Vector2D w2s_start, w2s_end;
 			bool a = WorldToScreen(it.m_vecStartPos, w2s_start);
 			bool b = WorldToScreen(it.m_vecHitPos, w2s_end);
@@ -90,9 +90,11 @@ void CBulletBeamTracer::DrawBeam() {
 					Render::Engine::Line(w2s_start, w2s_end, col);
 				break;
 			case 1:
-				if (!PrecacheModel(XorStr("materials/sprites/laserbeam.vmt"))) {
+				// once per impact: this runs twice a frame, and a fresh 0.09 s beam each time drained the beam pool
+				if (it.m_bBeamCreated || !PrecacheModel(XorStr("materials/sprites/laserbeam.vmt"))) {
 					break;
 				}
+				it.m_bBeamCreated = true;
 
 				BeamInfo_t beam_info;
 
@@ -100,12 +102,12 @@ void CBulletBeamTracer::DrawBeam() {
 				beam_info.m_pszModelName = XorStr("materials/sprites/laserbeam.vmt");
 				beam_info.m_nModelIndex = Interfaces::m_pModelInfo->GetModelIndex(XorStr("materials/sprites/laserbeam.vmt"));
 				beam_info.m_flHaloScale = 0.0f;
-				beam_info.m_flLife = 0.09f; //0.09
+				beam_info.m_flLife = std::max(1.0f - delta, 0.05f);
 				beam_info.m_flWidth = .6f;
 				beam_info.m_flEndWidth = .75f;
 				beam_info.m_flFadeLength = 3.0f;
 				beam_info.m_flAmplitude = 0.f;
-				beam_info.m_flBrightness = (col.a() - 255.f) * 0.8f;
+				beam_info.m_flBrightness = col.a() * 0.8f;
 				beam_info.m_flSpeed = 1.f;
 				beam_info.m_nStartFrame = 1;
 				beam_info.m_flFrameRate = 60;
