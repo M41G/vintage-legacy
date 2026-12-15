@@ -1,4 +1,5 @@
 #include "AnimationSystem.hpp"
+#include "ChokeMath.hpp"
 #include "../../SDK/displacement.hpp"
 #include "../../Utils/Math.h"
 #include "../Game/SetupBones.hpp"
@@ -553,59 +554,59 @@ namespace Engine
 
 		record->m_bTeleportDistance = record->m_vecOrigin.DistanceSquared(previous_record->m_vecOrigin) > 4096.0f;
 
-		C_SimulationInfo& data = pThis->m_vecSimulationData.emplace_back();
-		data.m_flTime = previous_record->m_flSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick;
-		// animate the first choked command: duck amount one step from the previous record
-		data.m_flDuckAmount = previous_record->m_flDuckAmount + (record->m_flDuckAmount - previous_record->m_flDuckAmount) / record->m_iChokeTicks;
-		data.m_flLowerBodyYawTarget = record->m_flLowerBodyYawTarget;
-		data.m_vecOrigin = record->m_vecOrigin;
-		data.m_vecVelocity = record->m_vecAnimationVelocity;
-		data.bOnGround = record->m_fFlags & FL_ONGROUND;
+		// fake flickers: decided before stepping so every simulated tick sees the zeroed velocity
+		if (record->m_iChokeTicks > 1
+			&& record->m_vecVelocity.Length() < 18.f
+			&& record->m_serverAnimOverlays[6].m_flWeight != 1.0f
+			&& record->m_serverAnimOverlays[6].m_flWeight != 0.0f
+			&& record->m_serverAnimOverlays[6].m_flWeight != previous_record->m_serverAnimOverlays[6].m_flWeight
+			&& (record->m_fFlags & FL_ONGROUND))
+			record->m_bFakeFlicking = true;
 
-		// lets check if they are choking ticks.
-		if (record->m_iChokeTicks > 1) {
-			// TODO: calculate jump time
-			// calculate landing time
-			float flLandTime = 0.0f;
-			bool bJumped = false;
-			bool bLandedOnServer = false;
+		if (record->m_bFakeFlicking)
+			record->m_vecAnimationVelocity = record->m_vecVelocity = { 0.f, 0.f, 0.f };
+
+		// one simulated tick per choked command, as the server ran them (ChokeMath.hpp). It used to animate a single
+		// step at the start of the choke (duck one tick along, the first tick's ground state) and save that as the
+		// state at its end, so a player who crouched or landed while choking had their hitboxes where they weren't
+		const float interval = Interfaces::m_pGlobalVars->interval_per_tick;
+		const int chokeTicks = std::clamp(record->m_iChokeTicks, 1, 16);
+
+		int landTick = 0;
+		if (chokeTicks > 1) {
 			const auto& landLayer = record->m_serverAnimOverlays[4];
-			if (landLayer.m_flCycle < 0.5f && landLayer.m_flPlaybackRate > 0.0f && (!(record->m_fFlags & FL_ONGROUND) || !(previous_record->m_fFlags & FL_ONGROUND))) {
-				// time spent in the land layer = cycle / playback rate
-				flLandTime = record->m_flSimulationTime - landLayer.m_flCycle / landLayer.m_flPlaybackRate;
-				bLandedOnServer = flLandTime >= previous_record->m_flSimulationTime;
-			}
-
-			bool bOnGround = record->m_fFlags & FL_ONGROUND;
-			// jump_fall fix
-			if (bLandedOnServer && !bJumped) {
-				if (flLandTime <= data.m_flTime) {
-					bJumped = true;
-					bOnGround = true;
-				}
-				else {
-					bOnGround = previous_record->m_fFlags & FL_ONGROUND;
-				}
-			}
-
-			data.bOnGround = bOnGround;
-
-			// detect fake flicking players
-			if (record->m_vecVelocity.Length() < 18.f
-				&& record->m_serverAnimOverlays[6].m_flWeight != 1.0f
-				&& record->m_serverAnimOverlays[6].m_flWeight != 0.0f
-				&& record->m_serverAnimOverlays[6].m_flWeight != previous_record->m_serverAnimOverlays[6].m_flWeight
-				&& (record->m_fFlags & FL_ONGROUND))
-				record->m_bFakeFlicking = true;
-
-			if (record->m_bFakeFlicking)
-				record->m_vecAnimationVelocity = record->m_vecVelocity = { 0.f, 0.f, 0.f };
-
+			if (landLayer.m_flCycle < 0.5f && landLayer.m_flPlaybackRate > 0.0f
+				&& (!(record->m_fFlags & FL_ONGROUND) || !(previous_record->m_fFlags & FL_ONGROUND)))
+				landTick = LandTick(record->m_flSimulationTime - landLayer.m_flCycle / landLayer.m_flPlaybackRate,
+					previous_record->m_flSimulationTime, interval, chokeTicks);
 		}
+
+		const bool previousOnGround = previous_record->m_fFlags & FL_ONGROUND;
+		const bool currentOnGround = record->m_fFlags & FL_ONGROUND;
+		const bool movementLayerPlays = record->m_serverAnimOverlays[6].m_flPlaybackRate != 0.0f;
+		const Vector startVelocity = previous_record->m_vecVelocity;
+
+		for (int tick = 1; tick <= chokeTicks; ++tick) {
+			const float step = StepFraction(tick, chokeTicks);
+			C_SimulationInfo& data = pThis->m_vecSimulationData.emplace_back();
+			data.m_flTime = previous_record->m_flSimulationTime + TICKS_TO_TIME(tick);
+			data.m_flDuckAmount = previous_record->m_flDuckAmount + (record->m_flDuckAmount - previous_record->m_flDuckAmount) * step;
+			data.m_vecOrigin = previous_record->m_vecOrigin + (record->m_vecOrigin - previous_record->m_vecOrigin) * step;
+			data.m_vecVelocity = bAccurateVelocity || record->m_bFakeFlicking ? record->m_vecVelocity
+				: startVelocity + (record->m_vecVelocity - startVelocity) * step;
+			// the server still plays the movement layer: don't let the anim state think they stopped
+			if (movementLayerPlays && !record->m_bFakeFlicking && data.m_vecVelocity.Length() <= 1.0f)
+				data.m_vecVelocity = { 1.1f, 0.0f, 0.0f };
+			data.bOnGround = GroundAt(tick, chokeTicks, landTick, previousOnGround, currentOnGround);
+			data.m_flLowerBodyYawTarget = record->m_flLowerBodyYawTarget;
+		}
+
+		// the record carries the velocity at its own simtime (the last tick), not the first tick's guess
+		record->m_vecAnimationVelocity = pThis->m_vecSimulationData.back().m_vecVelocity;
 	}
 
 	void C_AnimationData::SimulateAnimations(Encrypted_t<Engine::C_AnimationRecord> current, Encrypted_t<Engine::C_AnimationRecord> previous) {
-		auto UpdateAnimations = [&](C_CSPlayer* player, float flTime) {
+		auto UpdateAnimations = [&](C_CSPlayer* player, float flTime, bool resolve) {
 			auto curtime = Interfaces::m_pGlobalVars->curtime;
 			auto frametime = Interfaces::m_pGlobalVars->frametime;
 
@@ -641,8 +642,9 @@ namespace Engine
 				return false;
 			};
 
-			// attempt to resolve the player	
-			if (!player->IsTeammate(C_CSPlayer::GetLocalPlayer()) && !IsPlayerBot()) {
+			// attempt to resolve the player, once per update (the first simulated tick): the eye angles it writes stay
+			// for the rest of the choke, and its counters and timers must not run once per choked tick
+			if (resolve && !player->IsTeammate(C_CSPlayer::GetLocalPlayer()) && !IsPlayerBot()) {
 
 				g_Resolver.DetectLbyBreaker(player, current.Xor(), previous.Xor());
 				g_Resolver.ResolveYaw(player, current.Xor());
@@ -730,7 +732,7 @@ namespace Engine
 			SeedFromLayers(current.Xor());
 		}
 
-		if (current->m_iChokeTicks > 1) {
+		if (current->m_iChokeTicks > 1 && !this->m_vecSimulationData.empty()) {
 			for (auto it = this->m_vecSimulationData.begin(); it < this->m_vecSimulationData.end(); it++) {
 				m_bForceVelocity = true;
 				const auto& simData = *it;
@@ -748,7 +750,7 @@ namespace Engine
 				player->SetAbsOrigin(simData.m_vecOrigin);
 				player->m_flLowerBodyYawTarget() = simData.m_flLowerBodyYawTarget;
 
-				UpdateAnimations(player, this->m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick);
+				UpdateAnimations(player, simData.m_flTime, it == this->m_vecSimulationData.begin());
 
 				m_bForceVelocity = false;
 			}
@@ -759,7 +761,7 @@ namespace Engine
 			this->player->SetAbsOrigin(current->m_vecOrigin);
 			this->player->m_flLowerBodyYawTarget() = current->m_flLowerBodyYawTarget;
 
-			UpdateAnimations(player, this->m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick);
+			UpdateAnimations(player, this->m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick, true);
 
 			m_bForceVelocity = false;
 		}
