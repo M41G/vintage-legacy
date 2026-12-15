@@ -238,7 +238,9 @@ namespace Engine
 			auto curtime = Interfaces::m_pGlobalVars->curtime;
 			auto frametime = Interfaces::m_pGlobalVars->frametime;
 
-			Interfaces::m_pGlobalVars->curtime = entity->m_flOldSimulationTime() + Interfaces::m_pGlobalVars->interval_per_tick;
+			// our own old simtime: the engine's can be a wire-0 split value (sim time encoded as 0 when the
+			// network base moved mid-choke), which never matches a real server update
+			Interfaces::m_pGlobalVars->curtime = value.m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick;
 			Interfaces::m_pGlobalVars->frametime = Interfaces::m_pGlobalVars->interval_per_tick;
 
 			if (value.m_bUpdated)
@@ -742,7 +744,7 @@ namespace Engine
 				player->SetAbsOrigin(simData.m_vecOrigin);
 				player->m_flLowerBodyYawTarget() = simData.m_flLowerBodyYawTarget;
 
-				UpdateAnimations(player, player->m_flOldSimulationTime() + Interfaces::m_pGlobalVars->interval_per_tick);
+				UpdateAnimations(player, this->m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick);
 
 				m_bForceVelocity = false;
 			}
@@ -753,7 +755,7 @@ namespace Engine
 			this->player->SetAbsOrigin(current->m_vecOrigin);
 			this->player->m_flLowerBodyYawTarget() = current->m_flLowerBodyYawTarget;
 
-			UpdateAnimations(player, player->m_flOldSimulationTime() + Interfaces::m_pGlobalVars->interval_per_tick);
+			UpdateAnimations(player, this->m_flOldSimulationTime + Interfaces::m_pGlobalVars->interval_per_tick);
 
 			m_bForceVelocity = false;
 		}

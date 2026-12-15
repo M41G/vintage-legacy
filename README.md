@@ -119,6 +119,9 @@ Microsoft-licensed, so it isn't committed here. The DLL lands in `CSGO SDK\stabl
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
 - supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for the
   resolver, lag compensation and double tap.
+- Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's
+  FamilyHook handling.
+- FamilyHook's author: allowed his cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
 
 ## License
 

@@ -37,6 +37,9 @@ namespace Engine
 		float latency = 0.f;       // our outgoing + incoming latency, seconds
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
+		float penalty = 0.f;       // the gun's predicted accuracy penalty that the cone was built from
+		int weaponMode = 0;        // the gun's own scope mode (picks the scoped or unscoped accuracy values)
+		int groundTicks = 0;       // ticks we had been on the ground before the shot (0 = just landed or in air)
 
 		// damage inputs at the shot, for checking the predicted damage
 		int baseDamage = 0;
@@ -47,6 +50,13 @@ namespace Engine
 		// recoil at the shot: spray position and the punch we compensated for
 		float recoilIndex = 0.f;
 		float punch = 0.f;
+
+		// timing: how long the ragebot worked on the shot tick, and how long it waited before firing
+		float scanMs = 0.f;        // CPU time from the start of the hitscan to the shot, this tick
+		int scanPoints = 0;
+		int scanTargets = 0;
+		int waitTicks = 0;         // commands between a point first passing minimum damage and the shot
+		int waitGun = 0, waitSpeed = 0, waitHitchance = 0; // of those, ticks blocked by each reason
 	};
 
 	struct PlayerHurt_t {

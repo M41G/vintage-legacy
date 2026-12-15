@@ -197,16 +197,6 @@ namespace Engine
 			pThis->m_iUserID = info.userId;
 		}
 
-		// did player update?
-		float simTime = player->m_flSimulationTime();
-		if (pThis->m_flLastUpdateTime >= simTime) {
-			return;
-		}
-
-		if (player->m_flOldSimulationTime() > simTime) {
-			return;
-		}
-
 		auto anim_data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
 		if (!anim_data)
 			return;
@@ -217,6 +207,13 @@ namespace Engine
 		auto anim_record = &anim_data->m_AnimationRecord.front();
 		if (anim_record->m_bShiftingTickbase)
 			return;
+
+		// did player update? Only when the animation system took a server update (alive-loop layer moved):
+		// the engine's sim time also changes on a wire-0 split, with no new origin behind it
+		float simTime = anim_record->m_flSimulationTime;
+		if (pThis->m_flLastUpdateTime >= simTime) {
+			return;
+		}
 
 		pThis->m_flLastUpdateTime = simTime;
 
@@ -241,7 +238,7 @@ namespace Engine
 		record->m_flAnimationVelocity = player->m_PlayerAnimState()->m_velocity;
 		record->m_bTeleportDistance = anim_record->m_bTeleportDistance;
 		record->m_flAbsRotation = player->m_PlayerAnimState()->m_flAbsRotation;
-		record->m_iLaggedTicks = TIME_TO_TICKS(player->m_flSimulationTime() - player->m_flOldSimulationTime());
+		record->m_iLaggedTicks = TIME_TO_TICKS(anim_data->m_flSimulationTime - anim_data->m_flOldSimulationTime);
 		record->m_bResolved = anim_record->m_bResolved;
 		record->m_iResolverMode = anim_record->m_iResolverMode;
 		record->m_iChokeTicks = anim_record->m_iChokeTicks;
@@ -254,6 +251,8 @@ namespace Engine
 		this->m_History.clear();
 		m_iUserID = -1;
 		std::fill(std::begin(m_iLearnedStep), std::end(m_iLearnedStep), 0); // a different player now
+		for (auto& ruled : m_RuledOut)
+			ruled.Clear();
 		m_flLastScanTime = 0.0f;
 		m_flLastUpdateTime = 0.0f;
 	}

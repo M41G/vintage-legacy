@@ -514,6 +514,7 @@ namespace Hooked
 			g_Vars.globals.iWeaponIndex = weapon->m_iItemDefinitionIndex();
 
 			g_Vars.globals.m_flPreviousDuckAmount = pLocal->m_flDuckAmount();
+			g_Vars.globals.m_iGroundTicks = (pLocal->m_fFlags() & FL_ONGROUND) ? g_Vars.globals.m_iGroundTicks + 1 : 0;
 
 			Engine::C_ShotInformation::Get()->CorrectSnapshots(*bSendPacket);
 

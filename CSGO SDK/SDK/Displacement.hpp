@@ -129,6 +129,7 @@ struct DllInitializeData {
 	  DWORD32 m_bHasHeavyArmor;
 	  DWORD32 m_ArmorValue;
 	  DWORD32 m_bScoped;
+	  DWORD32 m_bResumeZoom;
 	  DWORD32 m_bIsWalking;
 	  DWORD32 m_iAccount;
 	  DWORD32 m_iShotsFired;

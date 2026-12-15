@@ -4,6 +4,7 @@
 #include "../../SDK/Classes/weapon.hpp"
 #include "../../SDK/Classes/Player.hpp"
 
+#include "ResolverMath.hpp"
 #include <map>
 #include <deque>
 #include "AnimationSystem.hpp"
@@ -103,6 +104,8 @@ namespace Engine
 		int m_iMissedShotsFakewalk = 0;
 		// per resolver mode, the guess step that last hit this player; rotations start there (kept across rounds)
 		int m_iLearnedStep[9] = { };
+		// per resolver mode, yaws missed bullets proved wrong (standing modes share the bruteforce slot)
+		RuledOutYaws m_RuledOut[9];
 		int m_iMissedShotsDistort = 0;
 		bool m_bHitLastMove = false;
 		std::deque< float > m_flLastMoveYaw;

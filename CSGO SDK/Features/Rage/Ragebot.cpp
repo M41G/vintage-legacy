@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <chrono>
 #include "../../SDK/RayTracer.h"
 #include "../../SDK/Displacement.hpp"
 #include "ShotInformation.hpp"
@@ -272,6 +273,12 @@ namespace Interfaces
 		bool m_bDebugGetDamage = false;
 
 		bool m_bEarlyStop = false;
+
+		// shot timing for the [shot] log
+		std::chrono::steady_clock::time_point m_scanStart;
+		int m_iScannedPoints = 0;
+		int m_iReadyCommand = 0;   // first command a target point passed minimum damage, 0 = none yet
+		int m_iWaitGun = 0, m_iWaitSpeed = 0, m_iWaitHitchance = 0;
 
 		// hitchance
 		static std::vector<std::tuple<float, float, float>> precomputed_seeds;
@@ -632,6 +639,10 @@ namespace Interfaces
 		if (m_rage_data->rbot->autoscope &&
 			m_rage_data->m_pWeaponInfo->m_iWeaponType == WEAPONTYPE_SNIPER_RIFLE &&
 			m_rage_data->m_pWeapon->m_zoomLevel() <= 0 &&
+			// after a shot the scout unscopes and rescopes by itself once it can fire again; pressing
+			// scope then toggles it back off on the server while we still predict a scoped shot
+			// (logged: scoped, cone 0.19 deg, bullets 0.8-1.26 deg off, the unscoped cone)
+			!m_rage_data->m_pLocal->m_bResumeZoom() &&
 			m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND &&
 			!m_rage_data->m_bNoNeededScope) {
 			m_rage_data->m_pCmd->buttons |= IN_ATTACK2;
@@ -903,6 +914,13 @@ namespace Interfaces
 
 
 		if (bOnLand)
+			return false;
+
+		// the server can land a tick off from our prediction, and a crouched landing then fires from
+		// the other eye height (logged: eye 46.0, bullet 2.06 deg / 19.4 units off, the 18-unit
+		// crouch/stand gap), so hold fire for the first ticks on the ground
+		constexpr int LAND_SETTLE_TICKS = 2;
+		if ((m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.globals.m_iGroundTicks < LAND_SETTLE_TICKS)
 			return false;
 		auto ShouldHitchance = [&]() {
 			// nospread enabled
@@ -1309,10 +1327,15 @@ namespace Interfaces
 
 	std::pair<bool, C_AimPoint> C_Ragebot::RunHitscan() {
 		m_rage_data->m_vecEyePos = g_Vars.globals.m_vecFixedEyePosition;
+		m_rage_data->m_scanStart = std::chrono::steady_clock::now();
+		m_rage_data->m_iScannedPoints = 0;
 
 
-		if (!SetupTargets())
+		if (!SetupTargets()) {
+			m_rage_data->m_iReadyCommand = 0;
+			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
 			return { false, C_AimPoint() };
+		}
 
 
 		//for( auto& p : m_rage_data->m_aim_points ) {
@@ -1344,18 +1367,18 @@ namespace Interfaces
 					continue; // go to next point
 				}
 
-				// we always want this point, due to it being either choosen by bShouldBaim or p.is_should_baim
-				if (bestPoint->isHead || (int)p.damage >= int(bestPoint->damage))
+				// safe point: a body hitbox center sits near the yaw axis, so it hits whichever way the resolver guessed
+				const bool safer = p.center && !bestPoint->center;
+				const bool sameSafety = p.center == bestPoint->center;
+				if (!bestPoint->isLethal || safer || (sameSafety && p.damage > bestPoint->damage))
 					bestPoint = &p;
 
-				// if this damage is lethal, we actually want to break.
-				if (bestPoint->damage >= iHealth) {
-					break;
-				}
-
-				// let's continue searching for a better point instead of possibly overriding the current one later on.
 				continue;
 			}
+
+			// a lethal body point is never traded for a non-lethal one
+			if (bestPoint->isLethal)
+				continue;
 			else {
 				// if damage to body higher than hp, prioritize body or safe points
 				if (int(flMaxBodyDamage) >= iHealth) {
@@ -1439,19 +1462,33 @@ namespace Interfaces
 			mindmg = hp;
 
 		bool result = false;
-		if (bestPoint && (bestPoint->damage >= mindmg || bestPoint->damage >= hp)) {
+		const bool shootable = bestPoint && (bestPoint->damage >= mindmg || bestPoint->damage >= hp);
+		if (!shootable) {
+			m_rage_data->m_iReadyCommand = 0;
+			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
+		}
+		if (shootable) {
 
 
 			if (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) {
-				if (m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting) {
-					if (!g_Vars.globals.Fakewalking) {
-						Interfaces::Movement::Get()->AdjustVelocity();
-					}
-				}
+				if (m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting)
+					Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
 			}
 
 
 			const bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
+
+			if (!m_rage_data->m_iReadyCommand)
+				m_rage_data->m_iReadyCommand = m_rage_data->m_pCmd->command_number;
+			if (!accurate) {
+				const float accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
+				if (!m_rage_data->m_pLocal->CanShoot())
+					++m_rage_data->m_iWaitGun;
+				else if (g_Vars.globals.m_vecUnpredictedVel.Length2D() > accurateSpeed)
+					++m_rage_data->m_iWaitSpeed;
+				else
+					++m_rage_data->m_iWaitHitchance;
+			}
 			g_Vars.globals.m_iRageTarget = bestPoint->target->player->EntIndex();
 			g_Vars.globals.m_flRageTargetHitchance = bestPoint->hitchance;
 			g_Vars.globals.m_flRageTargetDamage = bestPoint->damage;
@@ -1576,12 +1613,24 @@ namespace Interfaces
 							if (history.IsValid() && history->m_History.size() > 1)
 								shot.updateMove = (history->m_History[0].m_vecOrigin - history->m_History[1].m_vecOrigin).Length2D();
 							shot.eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
+							shot.penalty = Engine::Prediction::Instance()->GetAccuracyPenalty();
+							shot.weaponMode = m_rage_data->m_pWeapon->m_weaponMode();
+							shot.groundTicks = g_Vars.globals.m_iGroundTicks;
 							shot.baseDamage = m_rage_data->m_pWeaponInfo->m_iWeaponDamage;
 							shot.distance = m_rage_data->m_vecEyePos.Distance(bestPoint->position);
 							shot.targetArmor = bestPoint->target->player->m_ArmorValue();
 							shot.targetHelmet = bestPoint->target->player->m_bHasHelmet();
 							shot.recoilIndex = m_rage_data->m_pWeapon->m_flRecoilIndex();
 							{ const QAngle p = m_rage_data->m_pLocal->m_aimPunchAngle(); shot.punch = sqrtf(p.pitch * p.pitch + p.yaw * p.yaw) * g_Vars.weapon_recoil_scale->GetFloat(); }
+							shot.scanMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - m_rage_data->m_scanStart).count();
+							shot.scanPoints = m_rage_data->m_iScannedPoints;
+							shot.scanTargets = int(m_rage_data->m_aim_data.size());
+							shot.waitTicks = m_rage_data->m_pCmd->command_number - m_rage_data->m_iReadyCommand;
+							shot.waitGun = m_rage_data->m_iWaitGun;
+							shot.waitSpeed = m_rage_data->m_iWaitSpeed;
+							shot.waitHitchance = m_rage_data->m_iWaitHitchance;
+							m_rage_data->m_iReadyCommand = 0;
+							m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
 						}
 
 
@@ -1637,6 +1686,7 @@ namespace Interfaces
 	}
 
 	void C_Ragebot::ScanPoint(C_AimPoint* pPoint) {
+		++m_rage_data->m_iScannedPoints;
 		if (!pPoint || !pPoint->target || !pPoint->target->player)
 			return;
 

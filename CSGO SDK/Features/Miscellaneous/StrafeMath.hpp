@@ -24,3 +24,15 @@ inline float StrafeWishYaw(float velocityYaw, float speed, float targetYaw, bool
 	}
 	return velocityYaw + side * 90.f;
 }
+
+// One ground tick as the game runs it: friction first, then acceleration against the velocity.
+// Returns the wish speed to push straight back so the tick ends at targetSpeed (0 = full stop).
+inline float BrakeWishSpeed(float speed, float targetSpeed, float friction, float stopSpeed,
+	float accelerate, float surfaceFriction, float interval, float maxSpeed) {
+	const float control = std::fmax(speed, stopSpeed);
+	const float afterFriction = std::fmax(speed - control * friction * interval * surfaceFriction, 0.f);
+	const float excess = afterFriction - targetSpeed;
+	if (excess <= 0.f)
+		return 0.f;
+	return std::fmin(excess / (accelerate * interval * surfaceFriction), maxSpeed);
+}

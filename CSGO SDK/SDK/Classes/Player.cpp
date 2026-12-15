@@ -295,6 +295,10 @@ bool& C_CSPlayer::m_bIsScoped( ) {
 	return *( bool* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_bScoped );
 }
 
+bool& C_CSPlayer::m_bResumeZoom( ) {
+	return *( bool* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_bResumeZoom );
+}
+
 bool& C_CSPlayer::m_bWaitForNoAttack( ) {
 	return *( bool* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_bWaitForNoAttack );
 }

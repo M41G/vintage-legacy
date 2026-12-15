@@ -113,6 +113,7 @@ namespace Engine
 		Displacement.DT_CSPlayer.m_bHasHeavyArmor = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bHasHeavyArmor" ) );
 		Displacement.DT_CSPlayer.m_ArmorValue = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_ArmorValue" ) );
 		Displacement.DT_CSPlayer.m_bScoped = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bIsScoped" ) );
+		Displacement.DT_CSPlayer.m_bResumeZoom = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bResumeZoom" ) );
 		Displacement.DT_CSPlayer.m_bIsWalking = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bIsWalking" ) );
 		Displacement.DT_CSPlayer.m_iAccount = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_iAccount" ) );
 		Displacement.DT_CSPlayer.m_iShotsFired = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_iShotsFired" ) );

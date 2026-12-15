@@ -57,6 +57,34 @@ LBY era), so 2019+ ideas need checking against it before we rely on them.
   "family hook"), nothing on UnknownCheats. It ships as a prebuilt download through its Discord and Hack
   vs Hack forum threads; its Discord also runs hvhlegacy.info, a live list of 2018 HvH servers.
 
+## FamilyHook anti-aim (static read of its DLL, author's permission; ideas only)
+
+Read from disassembly, never run. Defaults are the menu's slider defaults; configs can change them.
+
+- **LBY timer:** the game's own rule (moving: update every 0.22 s; standing: 1.1 s, only when feet are > 35 from eyes).
+- **Break:** aims LBY at real ± `body_value` (default 60) only for the directions picked in "fake body";
+  keeps the current LBY when the target is within lock range (default 45), or with "maintain" when real is
+  already > 35 from it. "Delay body flick" holds LBY for 0.75 s after stopping.
+- **Flick tick:** eye yaw set to the target, pushed to at least 36 + 100·dt from the feet ("FORCING LBY SHIFT").
+- **Twist (standing):** forces a send 5 ticks before the update, then swings the eyes to real ± max and a
+  pre-flick point ± 1.1·max so the server's feet are dragged before the flick.
+- **lby twist:** real tilted by `lby_avoid_stand` (default 40); held within 34.9 of LBY so LBY never updates.
+- **Sent fake:** LBY itself when real is > 35 from LBY or in air; otherwise another direction ± up to 15 jitter;
+  uniform random ±180 when fake-walking or on "random"; running sends real (no fake).
+- **Air twist:** yaw ≥ 45 (default) away from velocity + 180, LBY, previous yaw and the target angle.
+
+| Server shows | Real head |
+|---|---|
+| Standing, LBY flicks every 1.1 s by about 60 | LBY ± 60, side unknown |
+| Standing, sent yaw = LBY | more than 35 from LBY, most likely LBY ± 60 |
+| Standing, LBY unchanged well past 1.1 s | within about 35 of LBY (40 with lby twist) |
+| Fake-walking, sent yaw random | away from the shooter, or ± 90 of that |
+| Running | sent yaw is real |
+| In air, sent yaw = takeoff LBY | ≥ 45 from LBY and from velocity + 180; default away from the shooter |
+
+Unconfirmed: the direction finder's side choice (decides the sign of every break), dropdown defaults, what
+"raises model height" means.
+
 ## Thread index
 
 | ID | Title | Date |

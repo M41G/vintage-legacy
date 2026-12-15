@@ -98,6 +98,7 @@ public:
    bool& m_bHasHelmet( );
    bool& m_bHasHeavyArmor( );
    bool& m_bIsScoped( );
+   bool& m_bResumeZoom( );
    bool& m_bWaitForNoAttack( );
    bool& m_bIsPlayerGhost( );
    std::array<int, 5>& m_vecPlayerPatchEconIndices( );

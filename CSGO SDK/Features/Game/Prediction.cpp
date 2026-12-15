@@ -106,6 +106,7 @@ namespace Engine
 
 			m_flSpread = predictionData->m_pWeapon->GetSpread();
 			m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			m_flAccuracyPenalty = penalty;
 			penalty = penaltyBackup;
 		}
 		m_flWeaponRange = predictionData->m_pWeaponInfo->m_flWeaponRange;
@@ -154,6 +155,7 @@ namespace Engine
 
 			m_flSpread = predictionData->m_pWeapon->GetSpread();
 			m_flInaccuracy = predictionData->m_pWeapon->GetInaccuracy();
+			m_flAccuracyPenalty = penalty;
 			penalty = penaltyBackup;
 		}
 		m_flWeaponRange = predictionData->m_pWeaponInfo->m_flWeaponRange;
@@ -283,6 +285,10 @@ namespace Engine
 
 	float Prediction::GetInaccuracy() {
 		return m_flInaccuracy;
+	}
+
+	float Prediction::GetAccuracyPenalty() {
+		return m_flAccuracyPenalty;
 	}
 
 	float Prediction::GetWeaponRange() {
@@ -487,10 +493,8 @@ namespace Engine
 
 		auto weapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
 		if (weapon) {
-			static int fAccuracyPenalty = Memory::FindInDataMap(player->GetPredDescMap(), XorStr("m_fAccuracyPenalty"));
-			float playerfAccuracyPenalty = *(float*)(uintptr_t(player) + fAccuracyPenalty);
-
-			this->m_fAccuracyPenalty = playerfAccuracyPenalty;
+			// the penalty lives on the gun (DT_WeaponCSBase); the player's datamap has no such field
+			this->m_fAccuracyPenalty = *(float*)(uintptr_t(weapon) + Engine::Displacement.DT_WeaponCSBase.m_fAccuracyPenalty);
 			this->m_flRecoilIndex = weapon->m_flRecoilIndex();
 		}
 
@@ -528,9 +532,7 @@ namespace Engine
 
 		auto weapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
 		if (weapon) {
-			static int fAccuracyPenalty = Memory::FindInDataMap(player->GetPredDescMap(), XorStr("m_fAccuracyPenalty"));
-
-			*(float*)(uintptr_t(player) + fAccuracyPenalty) = this->m_fAccuracyPenalty;
+			*(float*)(uintptr_t(weapon) + Engine::Displacement.DT_WeaponCSBase.m_fAccuracyPenalty) = this->m_fAccuracyPenalty;
 			weapon->m_flRecoilIndex() = this->m_flRecoilIndex;
 		}
 	}

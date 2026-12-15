@@ -155,6 +155,7 @@ namespace Engine {
 		float GetCurtime();
 		float GetSpread();
 		float GetInaccuracy();
+		float GetAccuracyPenalty();
 		float GetWeaponRange();
 
 		void OnFrameStageNotify(ClientFrameStage_t stage);
@@ -189,6 +190,7 @@ namespace Engine {
 
 		float m_flSpread = 0.f;
 		float m_flInaccuracy = 0.f;
+		float m_flAccuracyPenalty = 0.f;
 		float m_flWeaponRange = 0.f;
 
 		bool m_bFixSendDataGram = false;

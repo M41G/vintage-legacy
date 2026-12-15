@@ -410,6 +410,7 @@ public:
 		int iWeaponIndex = 0;
 		Vector m_vecNetworkedOrigin;
 		float m_flPreviousDuckAmount = 0.0f;
+		int m_iGroundTicks = 0; // predicted ticks on the ground in a row, up to the previous command
 		bool HackIsReady = false;
 		bool RenderIsReady = false;
 		bool VoiceEnable = false;
@@ -711,7 +712,7 @@ public:
 	config_option(bool, autoscope, false);
 	config_option(bool, autoscope_hc, false);
 	config_option(int, target_selection, 0);
-	config_option(int, autostop, 0);//XD
+	config_option(int, autostop_modes, 1); // bit per AUTOSTOP_* in Movement.hpp; default: between shots
 	config_option(bool, autostop_check, false);
 
 	config_option(bool, always_stop, false);

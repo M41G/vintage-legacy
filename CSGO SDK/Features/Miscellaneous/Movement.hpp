@@ -22,6 +22,9 @@ extern void ExtrapolatePlayer(C_SimulationData& data, int ticks, const Vector& w
 class C_AnimationLayer;
 namespace Interfaces
 {
+	// auto stop mode bits, in the order of AUTOSTOP_OPTIONS in Vintage/defs.cpp
+	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2 };
+
 	class __declspec(novtable) Movement : public NonCopyable {
 	public:
 		static Movement* Get();
@@ -39,6 +42,7 @@ namespace Interfaces
 		virtual void AutoStop(int ticks = 1) = 0;
 		virtual void InstantStop(CUserCmd* cmd = nullptr) = 0;
 		virtual bool AdjustVelocity() = 0;
+		virtual void RageStop(int modes) = 0;
 		virtual void MoveExploit() = 0;
 	protected:
 		Movement() { };

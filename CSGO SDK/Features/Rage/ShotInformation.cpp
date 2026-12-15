@@ -50,6 +50,52 @@ namespace Engine
 		return bHitIntersection;
 	};
 
+	// which ruled-out list a mode's misses feed: every standing mode guesses into the bruteforce rotation
+	RuledOutYaws* RuledOutFor(C_EntityLagData* lagData, int mode) {
+		switch (mode) {
+		case EResolverModes::RESOLVE_STAND:
+		case EResolverModes::RESOLVE_LAST_LBY:
+		case EResolverModes::RESOLVE_FREESTAND:
+		case EResolverModes::RESOLVE_BRUTEFORCE:
+		case EResolverModes::RESOLVE_LBY_UPDATE:
+			return &lagData->m_RuledOut[EResolverModes::RESOLVE_BRUTEFORCE];
+		case EResolverModes::RESOLVE_FAKEWALK:
+			return &lagData->m_RuledOut[EResolverModes::RESOLVE_FAKEWALK];
+		default:
+			return nullptr;
+		}
+	}
+
+	// bullet-line elimination: turn the head about their origin through every yaw; wherever this bullet
+	// would have gone through it, that yaw is wrong. Returns how many yaws it newly ruled out
+	int RuleOutCrossedYaws(C_LagRecord* pRecord, const Vector& vecEyePos, const Vector& vecEnd, RuledOutYaws& ruled) {
+		constexpr int YAW_STEP = 15;
+		auto hdr = *(studiohdr_t**)pRecord->player->m_pStudioHdr();
+		if (!hdr)
+			return 0;
+		auto pHitboxSet = hdr->pHitboxSet(pRecord->player->m_nHitboxSet());
+		auto pHitbox = pHitboxSet ? pHitboxSet->pHitbox(HITBOX_HEAD) : nullptr;
+		if (!pHitbox || pHitbox->m_flRadius == -1.0f)
+			return 0;
+
+		matrix3x4_t* pBone = pRecord->GetBoneMatrix();
+		const Vector origin = pRecord->m_vecOrigin;
+		const Vector headMin = pHitbox->bbmin.Transform(pBone[pHitbox->bone]) - origin;
+		const Vector headMax = pHitbox->bbmax.Transform(pBone[pHitbox->bone]) - origin;
+		auto rotate = [&](const Vector& v, float radians) {
+			const float c = std::cos(radians), s = std::sin(radians);
+			return origin + Vector(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+		};
+
+		const int before = ruled.count;
+		for (int yaw = -180; yaw < 180; yaw += YAW_STEP) {
+			const float turn = DEG2RAD(Math::AngleNormalize(float(yaw) - pRecord->m_flEyeYaw));
+			if (Math::IntersectSegmentToSegment(vecEyePos, vecEnd, rotate(headMin, turn), rotate(headMax, turn), pHitbox->m_flRadius))
+				ruled.Add(float(yaw));
+		}
+		return ruled.count - before;
+	}
+
 	void TraceMatrix(const Vector& vecStart, const Vector& vecEnd, C_LagRecord* pRecord, C_CSPlayer* Player,
 		std::vector<C_TraceData>& TracesData, int iSide, bool bDidHit, int iHitboxIndex) {
 		auto& TraceData = TracesData.emplace_back();
@@ -261,26 +307,33 @@ namespace Engine
 					else
 						snprintf(backtrackNote, sizeof(backtrackNote), "%.0f ms inside the server's limits", shot.lagCompMargin * 1000.f);
 
-					char line[1280];
+					char line[1600];
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
-						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
-						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s",
+						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
+						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
+						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
+						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance | server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
-						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight,
+						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.groundTicks, shot.weaponMode, shot.penalty,
 						shot.hitchance, coneDeg, offDeg, offUnits, (last_impact - shot.eye_pos).Length(), toAim.Length(), verdict,
 						ResolverModeName(shot.ResolverType), record.m_iChokeTicks, shot.backtrackTicks,
 						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
 						(record.m_iFlags & FL_ONGROUND) ? "on ground" : "in air", record.m_flDuckAmount,
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw, record.m_flAbsRotation, shot.updateMove,
 						Engine::g_ResolverData[shot.playerIdx].m_bBreaksLby ? "yes" : "no", Engine::g_ResolverData[shot.playerIdx].m_iBalanceAdjusts,
+						Engine::g_ResolverData[shot.playerIdx].m_bFakeOnLby ? ", fake on LBY"
+							: Engine::g_ResolverData[shot.playerIdx].m_bLbyHeld ? ", LBY held" : "",
 						lag_data->m_iMissedShotsLBY, lag_data->m_iMissedShotsLastmove, lag_data->m_iMissedShotsFreestand,
 						lag_data->m_iMissedShotsBrute, lag_data->m_iMissedShotsAir, lag_data->m_iMissedShotsWalk, lag_data->m_iMissedShotsFakewalk,
 						shot.doubleTap ? "yes" : "no",
 						backtrackNote, shot.latency * 1000.f, g_Vars.globals.m_lerp * 1000.f,
-						session.empty() ? "none yet" : session.c_str());
+						session.empty() ? "none yet" : session.c_str(),
+						shot.scanMs, shot.scanPoints, shot.scanTargets,
+						shot.waitTicks, shot.waitTicks * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
+						shot.waitGun, shot.waitSpeed, shot.waitHitchance,
+						(Interfaces::m_pGlobalVars->realtime - shot.time) * 1000.f);
 
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
@@ -343,6 +396,18 @@ namespace Engine
 							AddMissLog(XorStr("resolver"));
 						}
 						LogShotDebug(XorStr("MISS, resolver"));
+
+						// a head shot's bullet line proves every yaw that would have put the head on it wrong
+						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType);
+						if (ruled && it->snapshot->Hitbox == HITBOX_HEAD) {
+							const int added = RuleOutCrossedYaws(&it->snapshot->resolve_record, it->snapshot->eye_pos, last_impact, *ruled);
+							if (g_Vars.misc.resolver_debug) {
+								char line[160];
+								snprintf(line, sizeof(line), "   ruled out: %d yaw(s) this bullet crossed, %d in total for this player", added, ruled->count);
+								Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 200, 120), "%s\n", line);
+								ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+							}
+						}
 					}
 					else if (aimpoint_distance > impact_distance) { // occulusion issue
 						if (g_Vars.esp.event_resolver) {
@@ -401,6 +466,8 @@ namespace Engine
 					if (learned) {
 						lag_data->m_iLearnedStep[mode] = rec.m_iResolverStep;
 						*misses = 0;
+						if (RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), int(mode)))
+							ruled->Clear(); // found them: start fresh from the guess that hit
 					}
 
 					// what the hit tells us: where the winning guess sat relative to the angles we can see
@@ -531,6 +598,8 @@ namespace Engine
 					lagData->m_iMissedShotsWalk = 0;
 					lagData->m_iMissedShotsFakewalk = 0;
 					lagData->m_iMissedShotsDistort = 0;
+					for (auto& ruled : lagData->m_RuledOut)
+						ruled.Clear();
 					g_Vars.globals.m_iFiredShots = 0;
 				}
 			}

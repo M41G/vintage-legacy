@@ -46,6 +46,9 @@ namespace Engine {
 		// LBY breaker detection (layer 3 balance adjust); cleared when they move again
 		bool m_bBreaksLby = false;
 		int m_iBalanceAdjusts = 0;
+		bool m_bFakeOnLby = false; // standing with a choked fake sent on their LBY: Annihilator's signature
+		float m_flLbyChangeTime = 0.f; // simulation time their LBY last changed (or they last moved)
+		bool m_bLbyHeld = false;   // standing with no LBY update well past 1.1 s
 	};
 
 	class CResolver {

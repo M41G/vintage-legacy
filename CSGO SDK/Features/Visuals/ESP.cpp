@@ -137,11 +137,9 @@ private:
 			return false;
 	};
 
-	C_Window m_KeyBinds = { Vector2D(g_Vars.esp.keybind_window_x, g_Vars.esp.keybind_window_y), Vector2D(180, 10), 0 };
 	C_Window m_SpecList = { Vector2D(g_Vars.esp.spec_window_x, g_Vars.esp.spec_window_y), Vector2D(180, 10), 1 };
 
 	void SpectatorList(bool window = false);
-	void Keybinds();
 
 	struct C_HitMatrixEntry {
 		float m_flTime = 0.0f;
@@ -200,41 +198,6 @@ void CEsp::BloomEffect() {
 			}
 		}
 	}
-}
-
-void DrawWatermark() {
-
-	if (!g_Vars.misc.watermark)
-		return;
-
-	bool connected = Interfaces::m_pEngine->IsInGame();
-	std::string text;
-
-	if (connected) {
-		auto netchannel = Encrypted_t<INetChannelInfo>(Interfaces::m_pEngine->GetNetChannelInfo());
-		if (!netchannel.IsValid())
-			return;
-		int ms = (std::max(0, (int)std::round(netchannel->GetLatency(FLOW_OUTGOING) * 1000.f)) + std::max(0, (int)std::round(netchannel->GetLatency(FLOW_INCOMING) * 1000.f)));
-
-		text = XorStr("Vintage | Build: " __DATE__ " | Ping: ");
-		text += std::to_string(ms);
-		text += XorStr(" ms");
-		text += XorStr(" | ");
-		text += XorStr(g_Vars.globals.server_adress);
-	}
-	else
-		text = XorStr("Vintage | Build: " __DATE__ "");
-
-	Render::Engine::FontSize_t size = Render::Engine::watermark.size(text);
-
-	Vector2D screen = Render::GetScreenSize();
-
-	// background.
-	Render::Engine::RectFilled(screen.x - size.m_width - 20, 10, size.m_width + 10, size.m_height + 4, Color(0, 0, 0, 210));
-	Render::Engine::RectFilled(screen.x - size.m_width - 20, 10, size.m_width + 10, size.m_height - 11, g_Vars.menu.ascent.ToRegularColor());
-
-	// text.
-	Render::Engine::watermark.string(screen.x - 15, 12, { 255, 255, 255, 220 }, text, Render::Engine::ALIGN_RIGHT);
 }
 
 bool CEsp::Begin(C_CSPlayer* player) {
@@ -425,115 +388,6 @@ void CEsp::SpectatorList(bool window) {
 	}
 
 
-}
-
-void CEsp::Keybinds() {
-	std::vector<
-		std::pair<std::string, int>
-	> vecNames;
-
-	this->m_KeyBinds.Drag();
-
-	Vector2D pos = { g_Vars.esp.keybind_window_x, g_Vars.esp.keybind_window_y };
-
-	this->m_KeyBinds.size.y = 20.0f;
-
-	auto AddBind = [this, &vecNames](const char* name, KeyBind_t& bind) {
-		if (!bind.enabled)
-			return;
-
-		if (!vecNames.empty())
-			this->m_KeyBinds.size.y += 13.0f;
-
-		vecNames.push_back(std::pair<std::string, int>(std::string(name), bind.cond));
-	};
-
-	if (g_Vars.rage.enabled) {
-		AddBind(XorStr("Damage override"), g_Vars.rage.key_dmg_override);
-		AddBind(XorStr("Force body-aim"), g_Vars.rage.prefer_body);
-	}
-
-
-	if (g_Vars.misc.edgejump) {
-		AddBind(XorStr("Edge jump"), g_Vars.misc.edgejump_bind);
-	}
-
-	if (g_Vars.misc.autopeek) {
-		AddBind(XorStr("Quickpeek assist"), g_Vars.misc.autopeek_bind);
-	}
-
-	if (g_Vars.misc.slow_walk) {
-		AddBind(XorStr("Slow-motion"), g_Vars.misc.slow_walk_bind);
-	}
-
-	if (g_Vars.rage.exploit) {
-		AddBind(XorStr("Double tap"), g_Vars.rage.double_tap_bind);
-	}
-
-	if (g_Vars.antiaim.annihilator) {
-		AddBind(XorStr("Annihilator"), g_Vars.antiaim.annihilator_bind);
-	}
-
-	float gaySize = this->m_KeyBinds.size.y;
-
-	static float alpha = 0.f;
-	bool condition = ((vecNames.empty() && g_Vars.globals.menuOpen) || !vecNames.empty());
-	float multiplier = static_cast<float>((1.0f / 0.05f) * Interfaces::m_pGlobalVars->frametime);
-	if (condition) {
-		alpha += multiplier * (1.0f - alpha);
-	}
-	else {
-		if (alpha > 0.01f)
-			alpha += multiplier * (0.0f - alpha);
-		else
-			alpha = 0.0f;
-	}
-
-	alpha = std::clamp(alpha, 0.f, 1.0f);
-
-	if (alpha <= 0.f)
-		return;
-
-	Color main = Color(39, 41, 54, 150 * alpha);
-	Color accent = g_Vars.menu.ascent.ToRegularColor();
-	accent.RGBA[3] *= alpha;
-
-	this->m_KeyBinds.size.y = 20.0f;
-
-	// header
-	Render::Engine::RectFilled(pos, this->m_KeyBinds.size, Color(39, 41, 54, 220 * alpha));
-
-	// line splitting
-	Render::Engine::Line(pos + Vector2D(0, this->m_KeyBinds.size.y), pos + this->m_KeyBinds.size, accent);
-	Render::Engine::Line(pos + Vector2D(0, this->m_KeyBinds.size.y + 1), pos + Vector2D(this->m_KeyBinds.size.x, this->m_KeyBinds.size.y + 1), accent);
-
-	this->m_KeyBinds.size.y = gaySize;
-
-	// the actual window
-	Render::Engine::RectFilled(pos + Vector2D(0, 20 + 2), Vector2D(this->m_KeyBinds.size.x, this->m_KeyBinds.size.y - 1), main);
-
-	auto hold_size = Render::Engine::esp.size(XorStr("[holding]"));
-	auto toggle_size = Render::Engine::esp.size(XorStr("[toggled]"));
-	auto always_size = Render::Engine::esp.size(XorStr("[always]"));
-
-	if (!vecNames.empty()) {
-		float offset = 14.0f;
-		for (auto name : vecNames) {
-			// hotkey name
-			Render::Engine::esp.string(pos.x + 5, pos.y + 9 + offset, Color::White().OverrideAlpha(255 * alpha), name.first.c_str(), Render::Engine::ALIGN_LEFT);
-
-			// hotkey type
-			Render::Engine::esp.string(pos.x + this->m_KeyBinds.size.x - 5, pos.y + 9 + offset, Color::White().OverrideAlpha(255 * alpha),
-				name.second == KeyBindType::HOLD ? XorStr("[holding]") : name.second == KeyBindType::TOGGLE ? XorStr("[toggled]") : XorStr("[always]"), Render::Engine::ALIGN_RIGHT);
-
-			// add offset
-			offset += 14.0f;
-		}
-	}
-
-	// title
-	auto size = Render::Engine::esp.size(XorStr("keybinds"));
-	Render::Engine::esp.string(pos.x + (this->m_KeyBinds.size.x * 0.5) - 2, pos.y + (size.m_height * 0.5) - 4, Color::White().OverrideAlpha(255 * alpha), XorStr("keybinds"), Render::Engine::ALIGN_CENTER);
 }
 
 // lol
@@ -860,11 +714,6 @@ void CEsp::DrawZeusDistance() {
 }
 
 void CEsp::Main() {
-	DrawWatermark();
-
-	if (g_Vars.esp.keybind_window_enabled)
-		Keybinds();
-
 	if (g_Vars.esp.spec_window_enabled)
 		SpectatorList(true);
 

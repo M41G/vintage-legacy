@@ -262,6 +262,7 @@ namespace Interfaces
 		}
 
 		virtual void AutoStop(int ticks = 1);
+		virtual void RageStop(int modes);
 		virtual bool GetStopState();
 		virtual bool CreateMoveRecursion();
 
@@ -274,6 +275,7 @@ namespace Interfaces
 		void MoveExploit();
 		bool AutoStopInternal();
 		bool AdjustVelocity();
+		void Brake(CUserCmd* cmd, float targetSpeed);
 		void AutoJump();
 		void AutoStrafe();
 		void SlowWalk(float speed, bool force_accurate = false);
@@ -550,180 +552,70 @@ namespace Interfaces
 	}
 
 	bool C_Movement::AdjustVelocity() {
-
-
-		bool m_between_shots = true;
-		bool m_force_accuracy = false;
-
-		auto pLocal = C_CSPlayer::GetLocalPlayer();
-		C_WeaponCSBaseGun* Weapon = (C_WeaponCSBaseGun*)m_movement_data->m_pLocal->m_hActiveWeapon().Get();
-		auto weaponInfo = Weapon->GetCSWeaponData();
-		auto m_weapon_id = Weapon->m_iItemDefinitionIndex();
-		bool not_auto = m_weapon_id == WEAPON_REVOLVER || m_weapon_id == WEAPON_AWP || m_weapon_id == WEAPON_SSG08 || m_weapon_id == WEAPON_ZEUS || weaponInfo->m_iWeaponType == WEAPONTYPE_SHOTGUN;
-
-
 		if (g_Vars.globals.Fakewalking)
 			return true;
 
-		if ((!m_between_shots && !pLocal->CanShoot()) || (not_auto && !pLocal->CanShoot()))
-			return false;
-
-		if (!(pLocal->m_fFlags() & FL_ONGROUND))
-			return false;
-
-		if ((pLocal->m_fFlags() & FL_ONGROUND))
-			InstantStop();
+		if (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
+			Brake(m_movement_data->m_pCmd.Xor(), 0.f);
 
 		return false;
+	}
 
+	void C_Movement::Brake(CUserCmd* cmd, float targetSpeed) {
+		C_CSPlayer* local = m_movement_data->m_pLocal;
+		const Vector velocity = local->m_vecVelocity();
+		const float speed = velocity.Length2D();
 
-		QAngle angle;
-		Math::VectorAngles(pLocal->m_vecVelocity(), angle);
+		static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+		static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+		static int surfaceFrictionOffset = SDK::Memory::FindInDataMap(local->GetPredDescMap(), XorStr("m_surfaceFriction"));
+		const float surfaceFriction = *(float*)(uintptr_t(local) + surfaceFrictionOffset);
 
-		float speed = pLocal->m_vecVelocity().Length();
+		const float wish = BrakeWishSpeed(speed, targetSpeed, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
+			g_Vars.sv_accelerate->GetFloat(), surfaceFriction, Interfaces::m_pGlobalVars->interval_per_tick, local->GetMaxSpeed());
 
-		angle.y = m_movement_data->m_pCmd->viewangles.y - angle.y;
-
-		Vector direction;
-		Math::AngleVectors(angle, &direction);
-
-		Vector stop = direction * -speed;
-		if ((pLocal->m_fFlags() & FL_ONGROUND)) {
-			if (g_Vars.globals.m_speed > 10.f) {
-				m_movement_data->m_pCmd->forwardmove = stop.x;
-				m_movement_data->m_pCmd->sidemove = stop.y * 5;
-			}
-			else {
-				m_movement_data->m_pCmd->forwardmove = 0.f;
-				m_movement_data->m_pCmd->sidemove = 0.f;
-			}
+		if (wish <= 0.f) {
+			// already at the target after friction: hold it by capping our own input to the target speed
+			const float input = std::sqrt(cmd->forwardmove * cmd->forwardmove + cmd->sidemove * cmd->sidemove);
+			const float scale = input > targetSpeed ? targetSpeed / input : 1.f;
+			cmd->forwardmove *= scale;
+			cmd->sidemove *= scale;
+			return;
 		}
 
-		/*
+		cmd->forwardmove = wish;
+		cmd->sidemove = 0.f;
 
-		float percentage = 0.22;
+		QAngle againstVelocity = m_movement_data->m_angMovementAngle;
+		againstVelocity.yaw = std::remainderf(ToDegrees(std::atan2(velocity.y, velocity.x)) + 180.f, 360.f);
+		RotateMovement(cmd, againstVelocity, cmd->viewangles);
+	}
 
+	void C_Movement::RageStop(int modes) {
+		C_CSPlayer* local = m_movement_data->m_pLocal;
+		if (g_Vars.globals.Fakewalking || !(local->m_fFlags() & FL_ONGROUND))
+			return;
 
-		if (not_auto || !m_between_shots) {
+		if (!(modes & AUTOSTOP_BETWEEN_SHOTS) && !local->CanShoot())
+			return;
 
-			QAngle angle;
-			Math::VectorAngles(pLocal->m_vecVelocity(), angle);
+		auto weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get();
+		if (!weapon)
+			return;
+		auto weaponInfo = weapon->GetCSWeaponData();
+		if (!weaponInfo.IsValid())
+			return;
 
-			float speed = pLocal->m_vecVelocity().Length2D();
+		// the gun is fully accurate under 34% of its max speed; aim a little under
+		const float accurateSpeed = 0.33f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
+		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) ? 0.f : accurateSpeed);
 
-			angle.y = m_movement_data->m_pCmd->viewangles.y - angle.y;
-
-			Vector direction;
-			Math::AngleVectors(angle, &direction);
-
-			Vector stop = direction * -speed;
-
-			if (g_Vars.globals.m_speed > 0.1f) {
-				m_movement_data->m_pCmd->forwardmove = stop.x;
-				m_movement_data->m_pCmd->sidemove = stop.y;
-			}
-			else {
-				m_movement_data->m_pCmd->forwardmove = 0.f;
-				m_movement_data->m_pCmd->sidemove = 0.f;
-			}
-
-			return true;
-		}
-
-
-		float v4 = percentage * (pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
-
-		if (g_Vars.globals.m_vecUnpredictedVel.Length() < v4) {
-
-			float squirt2 = std::sqrtf((m_movement_data->m_pCmd->forwardmove * m_movement_data->m_pCmd->forwardmove) + (m_movement_data->m_pCmd->sidemove * m_movement_data->m_pCmd->sidemove));
-
-			float cock1 = m_movement_data->m_pCmd->forwardmove / squirt2;
-			float cock2 = m_movement_data->m_pCmd->sidemove / squirt2;
-
-			auto Velocity = pLocal->m_vecVelocity().Length();
-
-			if (v4 + 1.0 <= Velocity) {
-				m_movement_data->m_pCmd->forwardmove = 0;
-				m_movement_data->m_pCmd->sidemove = 0;
-			}
-			else {
-				m_movement_data->m_pCmd->forwardmove = cock1 * v4;
-				m_movement_data->m_pCmd->sidemove = cock2 * v4;
-			}
-		}
-		else
-		{
-			QAngle angle;
-			Math::VectorAngles(pLocal->m_vecVelocity(), angle);
-
-			float speed = pLocal->m_vecVelocity().Length();
-
-			angle.y = m_movement_data->m_pCmd->viewangles.y - angle.y;
-
-			Vector direction;
-			Math::AngleVectors(angle, &direction);
-
-			Vector stop = direction * -speed;
-
-			m_movement_data->m_pCmd->forwardmove = stop.x;
-			m_movement_data->m_pCmd->sidemove = stop.y;
-
-			// onetap
-			if (m_force_accuracy)
-				return false;
-		}
-
-		return true;*/
+		if ((modes & AUTOSTOP_DUCK) && !m_movement_data->m_bFakeducking && local->m_vecVelocity().Length2D() <= accurateSpeed)
+			m_movement_data->m_pCmd->buttons |= IN_DUCK;
 	}
 
 	void C_Movement::InstantStop(CUserCmd* cmd) {
-		float maxSpeed = m_movement_data->m_pLocal->GetMaxSpeed();
-		Vector velocity = m_movement_data->m_pLocal->m_vecVelocity();
-		velocity.z = 0.0f;
-
-		CUserCmd* ucmd = cmd ? cmd : m_movement_data->m_pCmd.Xor();
-
-		float speed = velocity.Length2D();
-
-
-		auto pLocal = C_CSPlayer::GetLocalPlayer();
-		C_WeaponCSBaseGun* Weapon = (C_WeaponCSBaseGun*)m_movement_data->m_pLocal->m_hActiveWeapon().Get();
-		auto weaponInfo = Weapon->GetCSWeaponData();
-		auto m_weapon_id = Weapon->m_iItemDefinitionIndex();
-		bool not_auto = m_weapon_id == WEAPON_REVOLVER || m_weapon_id == WEAPON_AWP || m_weapon_id == WEAPON_SSG08 || m_weapon_id == WEAPON_ZEUS || weaponInfo->m_iWeaponType == WEAPONTYPE_SHOTGUN;
-
-
-		static int playerSurfaceFrictionOffset = SDK::Memory::FindInDataMap(m_movement_data->m_pLocal->GetPredDescMap(), XorStr("m_surfaceFriction"));
-		float playerSurfaceFriction = *(float*)(uintptr_t(m_movement_data->m_pLocal) + playerSurfaceFrictionOffset);
-		float max_accelspeed = g_Vars.sv_accelerate->GetFloat() * Interfaces::m_pGlobalVars->interval_per_tick * maxSpeed * playerSurfaceFriction;
-
-		float shit_stopithinkmb = -1.f;
-
-		if (!not_auto && !g_Vars.globals.Fakewalking) {
-			if (speed < maxSpeed * 0.29)
-				return;
-		}
-		else if (velocity.Length() < 10.f)
-			return;
-
-
-
-		if (speed - max_accelspeed <= -1.f) {
-			m_movement_data->m_bStopPlayer = 0;
-			ucmd->forwardmove = speed / max_accelspeed;
-		}
-		else {
-			ucmd->forwardmove = g_Vars.cl_forwardspeed->GetFloat();
-		}
-
-		ucmd->sidemove = 0.0f;
-
-		QAngle move_dir = m_movement_data->m_angMovementAngle;
-
-		float direction = atan2(velocity.y, velocity.x);
-		move_dir.yaw = std::remainderf(ToDegrees(direction) + 180.0f, 360.0f);
-		RotateMovement(ucmd, move_dir, ucmd->viewangles);
-
+		Brake(cmd ? cmd : m_movement_data->m_pCmd.Xor(), 0.f);
 	}
 
 	bool C_Movement::AutoStopInternal() {
