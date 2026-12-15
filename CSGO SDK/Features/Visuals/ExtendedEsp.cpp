@@ -208,8 +208,10 @@ void CExtendedSound::SetupAdjustPlayer(C_CSPlayer* player, SndInfo_t& sound) {
 	//*sound.m_pOrigin = (tr.fraction < 0.97 ? tr.endpos : *sound.m_pOrigin);
 	m_cSoundPlayers[sound.m_nSoundSource].m_vecOrigin = (tr.fraction < 0.97 ? tr.endpos : *sound.m_pOrigin);
 	m_cSoundPlayers[sound.m_nSoundSource].m_nFlags = player->m_fFlags();
-	m_cSoundPlayers[sound.m_nSoundSource].m_nFlags |= (tr.fraction < 0.50f ? FL_DUCKING : 0) | (tr.fraction != 1 ? FL_ONGROUND : 0);   // Turn flags on
-	m_cSoundPlayers[sound.m_nSoundSource].m_nFlags &= (tr.fraction > 0.50f ? ~FL_DUCKING : 0) | (tr.fraction == 1 ? ~FL_ONGROUND : 0); // Turn flags off
+	// set each flag from the ground trace; the old OR-ed masks wiped every other flag or never cleared ONGROUND
+	auto& soundFlags = m_cSoundPlayers[sound.m_nSoundSource].m_nFlags;
+	soundFlags = tr.fraction < 0.50f ? soundFlags | FL_DUCKING : soundFlags & ~FL_DUCKING;
+	soundFlags = tr.fraction != 1.f ? soundFlags | FL_ONGROUND : soundFlags & ~FL_ONGROUND;
 }
 
 bool CExtendedSound::ValidSound(SndInfo_t& sound) {

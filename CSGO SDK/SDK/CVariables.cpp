@@ -111,6 +111,17 @@ void CVariables::Create( ) {
    engine_no_focus_sleep = Interfaces::m_pCvar->FindVar( XorStr( "engine_no_focus_sleep" ) );
 
    r_3dsky = Interfaces::m_pCvar->FindVar( XorStr( "r_3dsky" ) );
+   fog_override = Interfaces::m_pCvar->FindVar( XorStr( "fog_override" ) );
+   fog_enable = Interfaces::m_pCvar->FindVar( XorStr( "fog_enable" ) );
+   fog_start = Interfaces::m_pCvar->FindVar( XorStr( "fog_start" ) );
+   fog_end = Interfaces::m_pCvar->FindVar( XorStr( "fog_end" ) );
+   fog_maxdensity = Interfaces::m_pCvar->FindVar( XorStr( "fog_maxdensity" ) );
+   fog_color = Interfaces::m_pCvar->FindVar( XorStr( "fog_color" ) );
+   fog_hdrcolorscale = Interfaces::m_pCvar->FindVar( XorStr( "fog_hdrcolorscale" ) );
+   cl_csm_rot_override = Interfaces::m_pCvar->FindVar( XorStr( "cl_csm_rot_override" ) );
+   cl_csm_rot_x = Interfaces::m_pCvar->FindVar( XorStr( "cl_csm_rot_x" ) );
+   cl_csm_rot_y = Interfaces::m_pCvar->FindVar( XorStr( "cl_csm_rot_y" ) );
+   cl_csm_max_shadow_dist = Interfaces::m_pCvar->FindVar( XorStr( "cl_csm_max_shadow_dist" ) );
    r_RainRadius = Interfaces::m_pCvar->FindVar( XorStr( "r_RainRadius" ) );
    r_rainalpha = Interfaces::m_pCvar->FindVar( XorStr( "r_rainalpha" ) );
    /*developer = Interfaces::m_pCvar->FindVar( XorStr( "developer" ) );

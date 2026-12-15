@@ -27,6 +27,97 @@
 #include "../../Features/Visuals/CChams.hpp"
 #include "../../Features/Miscellaneous/WeatherController.hpp"
 
+namespace {
+	// Sun shadows (cascaded shadow maps) through the engine's own cl_csm_ cvars: rot_override points the sun our
+	// way (x = height above the horizon, y = direction), max_shadow_dist sets how far shadows draw. The map's
+	// distance is saved first and put back, with the override off, when this is turned off.
+	void ApplyShadows() {
+		static bool active = false;
+		static float savedDistance = -1.f, lastPitch = -1e9f, lastYaw = -1e9f, lastDistance = -1e9f;
+		if (!g_Vars.cl_csm_rot_override || !g_Vars.cl_csm_rot_x || !g_Vars.cl_csm_rot_y || !g_Vars.cl_csm_max_shadow_dist)
+			return;
+
+		if (!g_Vars.esp.shadow_override) {
+			if (active) {
+				g_Vars.cl_csm_rot_override->SetValue(0);
+				if (savedDistance >= 0.f)
+					g_Vars.cl_csm_max_shadow_dist->SetValueFloat(savedDistance);
+				active = false;
+				lastPitch = lastYaw = lastDistance = -1e9f;
+			}
+			return;
+		}
+
+		if (!active) {
+			savedDistance = g_Vars.cl_csm_max_shadow_dist->GetFloat();
+			g_Vars.cl_csm_rot_override->SetValue(1);
+			active = true;
+		}
+		if (g_Vars.esp.shadow_pitch != lastPitch)
+			g_Vars.cl_csm_rot_x->SetValueFloat(lastPitch = g_Vars.esp.shadow_pitch);
+		if (g_Vars.esp.shadow_yaw != lastYaw)
+			g_Vars.cl_csm_rot_y->SetValueFloat(lastYaw = g_Vars.esp.shadow_yaw);
+		if (g_Vars.esp.shadow_distance != lastDistance)
+			g_Vars.cl_csm_max_shadow_dist->SetValueFloat(lastDistance = g_Vars.esp.shadow_distance);
+	}
+
+	// World fog through the engine's own fog cvars: fog_override makes it ignore the map's fog controller, so this
+	// works on every map, including ones that have none. Written only when a value changes; turning it off hands
+	// fog back to the map. Set from code (cheat-flagged cvars only refuse the console).
+	void ApplyFog() {
+		static bool active = false;
+		static int lastStart = -1, lastEnd = -1, lastDensity = -1;
+		static int64_t lastColour = -1;
+		if (!g_Vars.fog_override || !g_Vars.fog_enable || !g_Vars.fog_start || !g_Vars.fog_end || !g_Vars.fog_maxdensity || !g_Vars.fog_color)
+			return;
+
+		if (!g_Vars.esp.fog_effect) {
+			if (active) {
+				g_Vars.fog_override->SetValue(0);
+				g_Vars.r_3dsky->SetValue(1);
+				active = false;
+				lastStart = lastEnd = lastDensity = -1;
+				lastColour = -1;
+			}
+			return;
+		}
+
+		const int start = std::max(g_Vars.esp.fog_start, 0);
+		const int end = std::max(g_Vars.esp.fog_distance, start + 1);
+		const int density = int(std::clamp(g_Vars.esp.fog_density, 0.f, 100.f));
+		const auto channel = [](float v) { return int(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); };
+		const int r = channel(g_Vars.esp.fog_color.r), g = channel(g_Vars.esp.fog_color.g), b = channel(g_Vars.esp.fog_color.b);
+		const uint32_t colour = uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16);
+
+		if (!active) {
+			g_Vars.fog_override->SetValue(1);
+			g_Vars.fog_enable->SetValue(1);
+			// with HDR the colour is multiplied by this scale, which otherwise comes from the map's fog controller
+			// (0 or missing on many maps), so every colour rendered black
+			if (g_Vars.fog_hdrcolorscale)
+				g_Vars.fog_hdrcolorscale->SetValue(1);
+			g_Vars.r_3dsky->SetValue(0); // the 3D skybox draws without this fog
+			active = true;
+		}
+		if (start != lastStart)
+			g_Vars.fog_start->SetValue(lastStart = start);
+		if (end != lastEnd)
+			g_Vars.fog_end->SetValue(lastEnd = end);
+		if (density != lastDensity) {
+			char text[16];
+			snprintf(text, sizeof(text), "%.2f", density / 100.f);
+			g_Vars.fog_maxdensity->SetValue(text);
+			lastDensity = density;
+		}
+		if (int64_t(colour) != lastColour) {
+			char text[32];
+			snprintf(text, sizeof(text), "%d %d %d", r, g, b);
+			g_Vars.fog_color->SetValue(text);
+			lastColour = colour;
+		}
+	}
+}
+
 #ifdef DEV
 //#define SERVER_HITBOXES
 #endif
@@ -164,6 +255,8 @@ namespace Hooked
 		}
 
 		if (stage == FRAME_RENDER_START && Interfaces::m_pEngine->IsConnected() && local) {
+			ApplyFog();
+			ApplyShadows();
 
 			if (g_Vars.r_rainalpha->fnChangeCallback.m_Size != 0)
 				g_Vars.r_rainalpha->fnChangeCallback.m_Size = 0;

@@ -346,6 +346,19 @@ namespace Interfaces
 		}
 
 		bool peek = true;
+		// give up walking back after 1.5 s: a spot behind a ledge or a wall we can't reach kept us running into it
+		// with our own keys overridden until the bind was released
+		static float walkBackSince = -1.f;
+		const float now = Interfaces::m_pGlobalVars->curtime;
+		if (!g_Vars.globals.WasShootingInPeek)
+			walkBackSince = -1.f;
+		else if (walkBackSince < 0.f || walkBackSince > now)
+			walkBackSince = now;
+		else if (now - walkBackSince > 1.5f) {
+			g_Vars.globals.WasShootingInPeek = false;
+			walkBackSince = -1.f;
+		}
+
 		if (g_Vars.misc.autopeek && g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero()) {
 			cmd->buttons &= ~IN_JUMP;
 

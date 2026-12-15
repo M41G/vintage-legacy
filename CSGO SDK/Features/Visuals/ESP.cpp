@@ -472,7 +472,8 @@ bool IsAimingAtPlayerThroughPenetrableWall(C_CSPlayer* local, C_WeaponCSBaseGun*
 	data.m_bPenetration = true;
 	data.m_vecStart = local->GetEyePosition();
 	data.m_vecDirection = view_angles.ToVectors();
-	data.m_flMaxLength = data.m_vecDirection.Normalize();
+	data.m_vecDirection.Normalize();
+	data.m_flMaxLength = 8192.f; // a range, not the direction's length (that was 1, so falloff used the trace fraction)
 	data.m_WeaponData = weaponInfo.Xor();
 	data.m_flCurrentDamage = static_cast<float>(weaponInfo->m_iWeaponDamage);
 
@@ -494,7 +495,8 @@ float GetPenetrationDamage(C_CSPlayer* local, C_WeaponCSBaseGun* pWeapon) {
 	Interfaces::m_pEngine->GetViewAngles(view_angles);
 	data.m_vecStart = local->GetEyePosition();
 	data.m_vecDirection = view_angles.ToVectors();
-	data.m_flMaxLength = data.m_vecDirection.Normalize();
+	data.m_vecDirection.Normalize();
+	data.m_flMaxLength = 8192.f; // a range, not the direction's length (that was 1, so falloff used the trace fraction)
 	data.m_WeaponData = weaponInfo.Xor();
 	data.m_flTraceLength = 0.0f;
 
@@ -1123,34 +1125,11 @@ void CEsp::Main() {
 			}
 		}
 
-		auto rgb_to_int = [](int red, int green, int blue) -> int {
-			int r;
-			int g;
-			int b;
 
-			r = red & 0xFF;
-			g = green & 0xFF;
-			b = blue & 0xFF;
-			return (r << 16 | g << 8 | b);
-		};
-
-		if (entity->GetClientClass()->m_ClassID == CFogController) {
-			static DWORD dwFogEnable = Engine::Displacement.DT_FogController.m_fog_enable;
-			*(byte*)((uintptr_t)entity + dwFogEnable) = g_Vars.esp.fog_effect;
-
-			g_Vars.r_3dsky->SetValue(int(!g_Vars.esp.fog_effect));
-
-			*(bool*)(uintptr_t(entity) + 0xA1D) = g_Vars.esp.fog_effect;
-			*(float*)(uintptr_t(entity) + 0x9F8) = 0;
-			*(float*)(uintptr_t(entity) + 0x9FC) = g_Vars.esp.fog_distance;
-			*(float*)(uintptr_t(entity) + 0xA04) = g_Vars.esp.fog_density / 100.f;
-			*(float*)(uintptr_t(entity) + 0xA24) = g_Vars.esp.fog_hdr_scale / 100.f;
-			*(int*)(uintptr_t(entity) + 0x9E8) = rgb_to_int((int)(g_Vars.esp.fog_color.b * 255.f), (int)(g_Vars.esp.fog_color.g * 255.f), (int)(g_Vars.esp.fog_color.r * 255.f));
-			*(int*)(uintptr_t(entity) + 0x9EC) = rgb_to_int((int)(g_Vars.esp.fog_color.b * 255.f), (int)(g_Vars.esp.fog_color.g * 255.f), (int)(g_Vars.esp.fog_color.r * 255.f));
-
-
+		// fog is set through the engine's fog_ cvars (ApplyFog in FrameStageNotify), which works on maps with no
+		// fog controller too; the controller itself has nothing to draw
+		if (entity->GetClientClass()->m_ClassID == CFogController)
 			continue;
-		}
 
 		RenderNades((C_WeaponCSBaseGun*)entity);
 

@@ -12,6 +12,8 @@ public:
 	void Think() override;
 private:
 	float until = 0.f, next = 0.f;
+	int moneyAtLastTry = -1; // money when we last sent buys
+	int refusedTries = 0;    // tries in a row that left our money unchanged
 };
 
 Encrypted_t<IAutoBuy> IAutoBuy::Get() {
@@ -24,6 +26,8 @@ void CAutoBuy::Main() {
 		return;
 	until = Interfaces::m_pGlobalVars->realtime + 6.f;
 	next = 0.f;
+	moneyAtLastTry = -1;
+	refusedTries = 0;
 }
 
 void CAutoBuy::Think() {
@@ -100,6 +104,15 @@ void CAutoBuy::Think() {
 		until = 0.f; // everything's bought
 		return;
 	}
+	// our money didn't move after 3 tries (1.5 s): the server is refusing them (no money, outside the buy zone,
+	// buy time over), so stop instead of resending for the whole window. Not after one: at high ping the first
+	// tries can land before buying opens, which is why this retries at all
+	refusedTries = moneyAtLastTry >= 0 && local->m_iAccount() == moneyAtLastTry ? refusedTries + 1 : 0;
+	if (refusedTries >= 3) {
+		until = 0.f;
+		return;
+	}
+	moneyAtLastTry = local->m_iAccount();
 	for (const char* command : missing)
 		Interfaces::m_pEngine->ClientCmd(command);
 }

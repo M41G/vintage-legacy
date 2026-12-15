@@ -91,8 +91,12 @@ namespace Interfaces
 			float power = g_Vars.esp.world_adjustement_value / 100.f;
 			float power_props = g_Vars.esp.prop_adjustement_value / 100.f;
 
-			w = FloatColor(power, power, power, 1.f);
-			p = FloatColor(power_props, power_props, power_props, std::clamp<float>((g_Vars.esp.transparent_props + 0.1f) / 100.f, 0.f, 1.f));
+			// tint by the picked colours, dimmed by the brightness sliders (white = the old grey night mode)
+			const FloatColor& worldTint = g_Vars.esp.world_color;
+			const FloatColor& propTint = g_Vars.esp.prop_color;
+			w = FloatColor(worldTint.r * power, worldTint.g * power, worldTint.b * power, 1.f);
+			p = FloatColor(propTint.r * power_props, propTint.g * power_props, propTint.b * power_props,
+				std::clamp<float>((g_Vars.esp.transparent_props + 0.1f) / 100.f, 0.f, 1.f));
 		}
 		else {
 			w = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);

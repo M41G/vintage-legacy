@@ -111,7 +111,8 @@ void Hitmarkers::RenderScreenHitmarkers() {
 
 	constexpr float flFadeFactor = 1.0f / 0.2f;
 	float flFadeIncrement = (flFadeFactor * Interfaces::m_pGlobalVars->framecount);
-	m_flMarkerAlpha -= flFadeFactor;
+	// per second, not per frame: the marker lasted half as long at twice the fps
+	m_flMarkerAlpha -= 255.f * flFadeFactor * Interfaces::m_pGlobalVars->frametime;
 	m_flRandomEnlargement -= m_flMarkerAlpha / 1020;
 
 	if (m_flMarkerAlpha <= 0) {

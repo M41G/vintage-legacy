@@ -48,7 +48,6 @@ namespace menu
 		constexpr int YAW_JITTER = 3; // YAW_OPTIONS index of "Jitter"
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Static", "Default", "Freestand (exposed)" };
 		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic", "Pre-flick" };
-		const char* const MANUAL_OPTIONS[]      = { "Off", "Left", "Back", "Right" };
 		const char* const DISTORT_OFF_OPTIONS[] = { "Fakewalking", "Running", "Airborne" };
 		const char* const LAG_WHEN_OPTIONS[]    = { "Moving", "In air", "On shot", "On peek", "LBY update", "Break LC" };
 		const char* const LAG_TYPE_OPTIONS[]    = { "Maximum", "Dynamic", "Fluctuate" };
@@ -141,7 +140,7 @@ namespace menu
 		std::deque<ColorBinding> colorBindings;
 		std::deque<FlagsBinding> flagsBindings;
 		std::deque<std::string>  generatedIds;
-		int manualDirection = 0;
+		bool manualLeft = false, manualBack = false, manualRight = false; // one row per direction, each with its own key
 		int weaponType = 0;
 		int menuScaleChoice = 0;
 
@@ -408,7 +407,9 @@ namespace menu
 		static Control antiAimManual[] = {
 			MakeToggle("antiAimManual", "Manual", g_Vars.antiaim.manual),
 			BindColor("antiAimManualColor", "Manual colour", g_Vars.antiaim.manual_color),
-			MakeDropdown("antiAimManualDirection", "Direction (bind keys per value)", manualDirection, MANUAL_OPTIONS),
+			MakeToggle("antiAimManualLeft", "Left", manualLeft),
+			MakeToggle("antiAimManualBack", "Back", manualBack),
+			MakeToggle("antiAimManualRight", "Right", manualRight),
 		};
 		static Control antiAimDistortion[] = {
 			MakeToggle("distort", "Distortion", g_Vars.antiaim.distort),
@@ -613,6 +614,8 @@ namespace menu
 			BindFlags("worldAdjustment", "World adjustment", { &esp.night_mode, &esp.fullbright, &esp.skybox }, WORLD_ADJ_OPTIONS),
 			MakeSlider("worldBrightness", "World brightness", esp.world_adjustement_value, 1.0f, 100.0f, 0, "%"),
 			MakeSlider("propBrightness", "Prop brightness", esp.prop_adjustement_value, 1.0f, 100.0f, 0, "%"),
+			BindColor("worldColor", "World colour", esp.world_color),
+			BindColor("propColor", "Prop colour", esp.prop_color),
 			MakeSlider("propTransparency", "Prop transparency", esp.transparent_props, 0.0f, 100.0f, 0, "%"),
 			MakeDropdown("skyboxChanger", "Skybox changer", esp.sky_changer, SKYBOX_OPTIONS),
 			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
@@ -631,9 +634,24 @@ namespace menu
 			MakeToggle("thirdPersonGrenade", "Disable on grenade", g_Vars.misc.third_person_on_grenade),
 			MakeSlider("thirdPersonDistance", "Distance", g_Vars.misc.third_person_dist, 0.0f, 250.0f, 0),
 		};
+		static Control worldFog[] = {
+			MakeToggle("fogOverride", "Override fog", esp.fog_effect),
+			MakeSlider("fogStart", "Start", esp.fog_start, 0, 5000, " u"),
+			MakeSlider("fogEnd", "End", esp.fog_distance, 0, 10000, " u"),
+			MakeSlider("fogDensity", "Thickness", esp.fog_density, 0.0f, 100.0f, 0, "%"),
+			BindColor("fogColor", "Fog colour", esp.fog_color),
+		};
+		static Control worldShadows[] = {
+			MakeToggle("shadowOverride", "Override shadows", esp.shadow_override),
+			MakeSlider("shadowPitch", "Sun height", esp.shadow_pitch, 0.0f, 90.0f, 0, DEGREES),
+			MakeSlider("shadowYaw", "Sun direction", esp.shadow_yaw, 0.0f, 360.0f, 0, DEGREES),
+			MakeSlider("shadowDistance", "Shadow distance", esp.shadow_distance, 0.0f, 3000.0f, 0, " u"),
+		};
 		static Group world[] = {
 			{ "OTHER ESP",    worldOther,       IM_ARRAYSIZE(worldOther) },
 			{ "EFFECTS",      worldEffects,     IM_ARRAYSIZE(worldEffects) },
+			{ "FOG",          worldFog,         IM_ARRAYSIZE(worldFog) },
+			{ "SHADOWS",      worldShadows,     IM_ARRAYSIZE(worldShadows) },
 			{ "THIRD PERSON", worldThirdPerson, IM_ARRAYSIZE(worldThirdPerson) },
 		};
 
@@ -811,7 +829,19 @@ namespace menu
 			bind->enabled = *feature;
 
 		// dropdown Off/Left/Back/Right -> the cheat's -1/0/1/2
-		g_Vars.globals.manual_aa = g_Vars.antiaim.manual ? manualDirection - 1 : -1; // the Manual toggle gates it
+		// one direction at a time: the row just switched on (by its key or a click) turns the other two off
+		static bool wasLeft = false, wasBack = false, wasRight = false;
+		if (manualLeft && !wasLeft)
+			manualBack = manualRight = false;
+		else if (manualBack && !wasBack)
+			manualLeft = manualRight = false;
+		else if (manualRight && !wasRight)
+			manualLeft = manualBack = false;
+		wasLeft = manualLeft, wasBack = manualBack, wasRight = manualRight;
+
+		// the cheat's -1 off / 0 left / 1 back / 2 right; the Manual toggle gates it
+		const int direction = manualLeft ? 0 : manualBack ? 1 : manualRight ? 2 : -1;
+		g_Vars.globals.manual_aa = g_Vars.antiaim.manual ? direction : -1;
 
 		if (liveSettings)
 			g_Vars.menu.ascent = ToFloatColor(ResolveColor(liveSettings->accentColor));

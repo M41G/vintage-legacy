@@ -1219,6 +1219,12 @@ public:
 	config_option(bool, night_mode, false);
 	config_option(float, world_adjustement_value, 50.f);
 	config_option(float, prop_adjustement_value, 50.f);
+	config_option(FloatColor, world_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f)); // night mode tint for walls
+	config_option(FloatColor, prop_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));  // night mode tint for props
+	config_option(bool, shadow_override, false);
+	config_option(float, shadow_pitch, 50.f);     // sun height above the horizon, degrees
+	config_option(float, shadow_yaw, 0.f);        // sun direction, degrees
+	config_option(float, shadow_distance, 800.f); // how far shadows draw, units
 	config_option(float, transparent_props, 67.f);
 	config_option(int, weather, 0);
 	config_option(float, weather_alpha, 40.f);
@@ -1239,9 +1245,10 @@ public:
 
 	config_option(bool, fog_effect, false);
 	config_option(bool, fog_blind, false);
-	config_option(float, fog_density, 0.f);
+	config_option(float, fog_density, 60.f);
 	config_option(float, fog_hdr_scale, 0.f);
-	config_option(int, fog_distance, 1000);
+	config_option(int, fog_distance, 1000); // fog end
+	config_option(int, fog_start, 0);
 	config_option(FloatColor, fog_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, fog_color_secondary, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
@@ -1511,6 +1518,8 @@ public:
 	ConVar* sv_maxusrcmdprocessticks;
 	ConVar* engine_no_focus_sleep;
 	ConVar* r_3dsky;
+	ConVar* fog_override, *fog_enable, *fog_start, *fog_end, *fog_maxdensity, *fog_color, *fog_hdrcolorscale;
+	ConVar* cl_csm_rot_override, *cl_csm_rot_x, *cl_csm_rot_y, *cl_csm_max_shadow_dist; // cascaded sun shadows // world fog, on every map
 
 	ConVar* host_limitlocal;
 
