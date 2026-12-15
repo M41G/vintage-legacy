@@ -483,6 +483,8 @@ namespace Hooked
 				if (g_Vars.misc.resolver_debug) {
 					const int expected = g_DoubleTap.checkTickbase + (acked + 1 - g_DoubleTap.checkCommand);
 					const int off = local->m_nTickBase() - expected;
+					DoubleTapLog("server answer: acked cmd %d (checking from %d), networked tickbase %d, expected %d, off %+d",
+						acked, g_DoubleTap.checkCommand, local->m_nTickBase(), expected, off);
 					char line[192];
 					const char* mode = g_DoubleTap.teleport ? "teleport" : "second-shot shift";
 					if (off == 0)

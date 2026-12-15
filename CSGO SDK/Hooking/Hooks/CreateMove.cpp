@@ -342,6 +342,8 @@ namespace Hooked
 		if (!DoubleTapActive(weapon)) {
 			// switched off while charged: hand the server its ticks back
 			if (g_DoubleTap.charged > 0) {
+				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
+					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
 				g_DoubleTap.shiftAmount = g_DoubleTap.charged;
 				g_DoubleTap.charged = 0;
 				g_DoubleTap.shotCommand = _cmd->command_number;
@@ -354,7 +356,19 @@ namespace Hooked
 			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
+			if (g_DoubleTap.charged == 0) {
+				g_DoubleTap.chargeStart = Interfaces::m_pGlobalVars->realtime;
+				g_DoubleTap.chargeStartTickbase = pLocal->m_nTickBase();
+				DoubleTapLog("charging (%s, weapon %d): cmd %d, tickbase %d, choked %d", g_DoubleTap.teleport ? "TP" : "DT",
+					weapon->m_iItemDefinitionIndex(), _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
+			}
+			g_DoubleTap.lastWait = nullptr;
 			++g_DoubleTap.charged;
+			DoubleTapLog("  charge %d/%d: cmd %d dropped (tick_count INT_MAX), tickbase %d, sent with %d choked", g_DoubleTap.charged,
+				DoubleTap_t::MAX_CHARGE, _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
+			if (g_DoubleTap.charged == DoubleTap_t::MAX_CHARGE)
+				DoubleTapLog("charged %d in %.0f ms (tickbase %d -> %d); holding until a shot", g_DoubleTap.charged,
+					(Interfaces::m_pGlobalVars->realtime - g_DoubleTap.chargeStart) * 1000.f, g_DoubleTap.chargeStartTickbase, pLocal->m_nTickBase());
 			_cmd->tick_count = INT_MAX;
 			_cmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_USE | IN_JUMP);
 			*bSendPacket = true;
@@ -363,6 +377,16 @@ namespace Hooked
 			return false;
 		}
 
+
+		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE) {
+			// not charging although not full: say why, once per reason
+			const char* wait = g_DoubleTap.shiftAmount ? "a shift is still waiting to be sent"
+				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
+				: "less than 0.2 s since the last shot";
+			if (wait != g_DoubleTap.lastWait)
+				DoubleTapLog("charge paused at %d: %s (cmd %d)", g_DoubleTap.charged, wait, _cmd->command_number);
+			g_DoubleTap.lastWait = wait;
+		}
 
 		g_Vars.globals.m_vecUnpredictedVel = pLocal->m_vecVelocity();
 
@@ -494,7 +518,16 @@ namespace Hooked
 				g_Vars.globals.WasShooting = true;
 
 				// double tap: spend the whole charge right behind this shot
+				if (g_DoubleTap.traceUntilCommand >= cmd->command_number)
+					DoubleTapLog("SECOND SHOT: cmd %d, %d commands after the charged shot, tickbase %d", cmd->command_number,
+						cmd->command_number - g_DoubleTap.traceShotCommand, pLocal->m_nTickBase());
 				if (g_DoubleTap.charged > 0) {
+					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
+						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
+						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
+						int(g_Vars.globals.m_bAimbotShot));
+					g_DoubleTap.traceShotCommand = cmd->command_number;
+					g_DoubleTap.traceUntilCommand = cmd->command_number + DoubleTap_t::MAX_NEW_COMMANDS;
 					g_DoubleTap.shiftAmount = g_DoubleTap.charged;
 					g_DoubleTap.charged = 0;
 					g_DoubleTap.shotCommand = cmd->command_number;
@@ -536,6 +569,13 @@ namespace Hooked
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)
 				*bSendPacket = true;
+
+			// every command right after a charged shot: is the gun ready again, does the second shot go
+			if (g_DoubleTap.traceUntilCommand >= cmd->command_number && cmd->command_number > g_DoubleTap.traceShotCommand)
+				DoubleTapLog("  +%d: cmd %d, tickbase %d (%.3f s), next attack %.3f s, can shoot %d, attack %d, send %d, charge %d",
+					cmd->command_number - g_DoubleTap.traceShotCommand, cmd->command_number, pLocal->m_nTickBase(),
+					TICKS_TO_TIME(pLocal->m_nTickBase()), weapon->m_flNextPrimaryAttack(), int(bCanShoot), int(bInAttack),
+					int(*bSendPacket), g_DoubleTap.charged);
 
 			UpdateInformation(cmd.Xor());
 

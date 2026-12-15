@@ -193,6 +193,13 @@ namespace menu
         /** When set, the card only shows while *selector == selectorValue (one weapon type at a time). */
         int*           selector = nullptr;
         int            selectorValue = 0;
+
+        /** A second condition of the same kind, both must hold (one condition's card, and only for one mode). */
+        int*           selector2 = nullptr;
+        int            selectorValue2 = 0;
+
+        /** 0 = left, 1 = right; -1 deals the card to the next column in turn. */
+        int            column = -1;
     };
 
     /**

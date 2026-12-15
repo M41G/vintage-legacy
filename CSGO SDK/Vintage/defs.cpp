@@ -41,6 +41,9 @@ namespace menu
 		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
 		const char* const YAW_OPTIONS[]         = { "Off", "180", "180z", "Jitter" };
 		const char* const JITTER_OPTIONS[]      = { "Random", "Center" };
+		const char* const AA_CONDITION_OPTIONS[] = { "Standing", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
+		constexpr int AA_CONDITION_COUNT = IM_ARRAYSIZE(AA_CONDITION_OPTIONS);
+		constexpr int YAW_JITTER = 3; // YAW_OPTIONS index of "Jitter"
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Static", "Default", "Freestand (exposed)" };
 		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic" };
 		const char* const MANUAL_OPTIONS[]      = { "Off", "Left", "Back", "Right" };
@@ -203,6 +206,40 @@ namespace menu
 			}
 		}
 
+		/* ---- per-condition anti-aim: one card per condition, plus its jitter card ---- */
+
+		int aaCondition = 0;
+
+		/* Standing keeps the old ids so old configs load; it has no override row since the others fall back to it. */
+		struct AntiAimCards
+		{
+			std::array<Control, 8> main;
+			int                    mainCount;
+			std::array<Control, 2> jitter;
+		};
+
+		AntiAimCards AntiAimControls(const char* prefix, CVariables::ANTIAIM_STATE& state, bool standing)
+		{
+			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
+			AntiAimCards cards{ { {
+				MakeToggle(id("Override"), "Use these settings (off: standing's)", state.override_stand),
+				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
+				MakeDropdown(id("Yaw"), "Yaw", state.base_yaw, YAW_OPTIONS),
+				MakeSlider(id("YawAddition"), "Yaw addition", state.yaw_addition, -180, 180, DEGREES),
+				MakeDropdown(id("FakeYaw"), "Fake yaw", state.fake_yaw, FAKE_YAW_OPTIONS),
+				MakeDropdown(id("BodyYaw"), "Body yaw", state.yaw, BODY_YAW_OPTIONS),
+				MakeSlider(id("Delta"), "Delta", state.break_delta, -179, 179, DEGREES),
+			} }, 7, { {
+				MakeDropdown(id("JitterMode"), "Jitter mode", state.jitter_mode, JITTER_OPTIONS),
+				MakeSlider(id("JitterAmount"), "Jitter amount", state.jitter_amount, -360, 360, DEGREES),
+			} } };
+			if (standing) {
+				std::copy(cards.main.begin() + 1, cards.main.begin() + 7, cards.main.begin());
+				cards.mainCount = 6;
+			}
+			return cards;
+		}
+
 		/* ---- per-weapon rage settings: one card per group ---- */
 
 		constexpr int WEAPON_AIMBOT_COUNT = 10;
@@ -343,20 +380,24 @@ namespace menu
 
 		/* ---- Anti-aim ---- */
 
-		auto& stand = g_Vars.antiaim_stand;
 		static Control antiAimMain[] = {
 			MakeToggle("antiAimEnabled", "Enabled", g_Vars.antiaim.enabled),
-			MakeDropdown("antiAimPitch", "Pitch", stand.pitch, PITCH_OPTIONS),
-			MakeDropdown("antiAimYaw", "Yaw", stand.base_yaw, YAW_OPTIONS),
-			MakeSlider("antiAimYawAddition", "Yaw addition", g_Vars.antiaim.yaw_addition, -180, 180, DEGREES),
-			MakeDropdown("antiAimJitterMode", "Jitter mode", stand.jitter_mode, JITTER_OPTIONS),
-			MakeSlider("antiAimJitterAmount", "Jitter amount", g_Vars.antiaim.random_jitter, -360, 360, DEGREES),
-			MakeDropdown("antiAimFakeYaw", "Fake yaw", stand.fake_yaw, FAKE_YAW_OPTIONS),
-			MakeDropdown("antiAimBodyYaw", "Body yaw", stand.yaw, BODY_YAW_OPTIONS),
-			MakeSlider("antiAimDelta", "Delta", g_Vars.antiaim.break_lby, -179, 179, DEGREES),
+			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS),
 			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
 			MakeToggle("annihilator", "Annihilator", g_Vars.antiaim.annihilator),
 		};
+		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
+			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
+		static AntiAimCards conditionCards[AA_CONDITION_COUNT] = {
+			AntiAimControls("antiAim", g_Vars.antiaim_stand, true),
+			AntiAimControls("antiAimMove", g_Vars.antiaim_move, false),
+			AntiAimControls("antiAimAir", g_Vars.antiaim_air, false),
+			AntiAimControls("antiAimFakeWalk", g_Vars.antiaim_fakewalk, false),
+			AntiAimControls("antiAimCrouch", g_Vars.antiaim_crouch, false),
+			AntiAimControls("antiAimAirCrouch", g_Vars.antiaim_air_crouch, false),
+		};
+		static const char* const CONDITION_TITLES[AA_CONDITION_COUNT] = { "STANDING", "MOVING", "IN AIR", "FAKE-WALKING",
+			"CROUCHING", "AIR CROUCH" };
 		static Control antiAimManual[] = {
 			MakeToggle("antiAimManual", "Manual", g_Vars.antiaim.manual),
 			BindColor("antiAimManualColor", "Manual colour", g_Vars.antiaim.manual_color),
@@ -385,13 +426,20 @@ namespace menu
 			MakeSlider("fakeLagAlternateLimit", "Alternate limit", g_Vars.fakelag.alternative_choke, 2, 14, " t"),
 			MakeSlider("fakeLagVariance", "Variance", g_Vars.fakelag.variance, 0.0f, 100.0f, 0, "%"),
 		};
-		static Group antiAim[] = {
-			{ "ANTI-AIM",   antiAimMain,       IM_ARRAYSIZE(antiAimMain) },
-			{ "MANUAL",     antiAimManual,     IM_ARRAYSIZE(antiAimManual) },
-			{ "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion) },
-			{ "FAKE-WALK",  antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk) },
-			{ "FAKE LAG",   antiAimFakeLag,    IM_ARRAYSIZE(antiAimFakeLag) },
-		};
+		/* Left: the condition picker, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: manual, fake-walk, distortion. */
+		constexpr int LEFT = 0, RIGHT = 1;
+		static Group antiAim[1 + AA_CONDITION_COUNT * 2 + 4];
+		int groupCount = 0;
+		antiAim[groupCount++] = { "ANTI-AIM", antiAimMain, IM_ARRAYSIZE(antiAimMain), nullptr, 0, nullptr, 0, LEFT };
+		for (int condition = 0; condition < AA_CONDITION_COUNT; ++condition) {
+			AntiAimCards& cards = conditionCards[condition];
+			antiAim[groupCount++] = { CONDITION_TITLES[condition], cards.main.data(), cards.mainCount, &aaCondition, condition, nullptr, 0, LEFT };
+			antiAim[groupCount++] = { "JITTER", cards.jitter.data(), 2, &aaCondition, condition, &conditionStates[condition]->base_yaw, YAW_JITTER, LEFT };
+		}
+		antiAim[groupCount++] = { "FAKE LAG",   antiAimFakeLag,    IM_ARRAYSIZE(antiAimFakeLag),    nullptr, 0, nullptr, 0, LEFT };
+		antiAim[groupCount++] = { "MANUAL",     antiAimManual,     IM_ARRAYSIZE(antiAimManual),     nullptr, 0, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "FAKE-WALK",  antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk),   nullptr, 0, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion), nullptr, 0, nullptr, 0, RIGHT };
 
 		/* ---- Players ---- */
 
@@ -399,6 +447,7 @@ namespace menu
 		ScanHitsounds();
 		static Control playersEsp[] = {
 			MakeToggle("espEnabled", "Enabled", esp.esp_enable),
+			MakeSlider("espScale", "Text scale", esp.esp_scale, 50, 300, "%"),
 			MakeToggle("espDormant", "Dormant", esp.fade_esp),
 			MakeToggle("espBox", "Box", esp.box),
 			BindColor("espBoxColor", "Box colour", esp.box_color),

@@ -122,6 +122,7 @@ Microsoft-licensed, so it isn't committed here. The DLL lands in `CSGO SDK\stabl
 - Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's
   FamilyHook handling.
 - FamilyHook's author: allowed his cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
+- [Pixel Operator](https://www.dafont.com/pixel-operator.font) by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
 
 ## License
 

@@ -7,8 +7,24 @@
 #include "../../Libraries/minhook-master/include/MinHook.h"
 #include "../../Hooking/Hooked.hpp"
 #include "../../SDK/Displacement.hpp"
+#include "../../Utils/LogSystem.hpp"
+#include <cstdarg>
 
 void* g_pLocal = nullptr;
+
+void DoubleTapLog(const char* format, ...) {
+	if (!g_Vars.misc.resolver_debug)
+		return;
+	char body[480];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(body, sizeof(body), format, args);
+	va_end(args);
+	char line[512];
+	snprintf(line, sizeof(line), "[doubletap] %s", body);
+	Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 210, 120), "%s\n", line);
+	ILogSystem::Get()->Log(XorStr(".doubletap"), "%s", line);
+}
 TickbaseSystem g_TickbaseController;
 
 TickbaseShift_t::TickbaseShift_t(int _cmdnum, int _tickbase) :

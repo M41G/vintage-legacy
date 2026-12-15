@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 /*
  * Both dropdowns. Dropdown drives an int index, MultiSelect drives the same int
@@ -15,8 +16,8 @@
  * Owns the bitmask convention: bit N is options[N], which is what lets
  * Settings::screenPanels, config.cpp and hotkeys.cpp all treat a MultiSelect
  * control as an ordinary int. Owns the summary rule on the closed button
- * (None, the one name, "All", or "N selected"), because the button is far too
- * narrow to list three.
+ * (None, "All", or the chosen names in order, cut with "..." where the button
+ * runs out of room).
  *
  * Both restore the layout cursor to the row's bottom-left before returning, so
  * Panel::DrawContent's GetCursorScreenPos gives it a row rectangle of the right
@@ -29,6 +30,23 @@
 namespace menu
 {
     using namespace menu::theme;
+
+    namespace
+    {
+        /* The text cut to `width` pixels, ending in "..." when it had to be cut. */
+        std::string FitText(const std::string& text, float width)
+        {
+            if (ImGui::CalcTextSize(text.c_str()).x <= width)
+                return text;
+            const float ellipsis = ImGui::CalcTextSize("...").x;
+            std::string cut = text;
+            while (!cut.empty() && ImGui::CalcTextSize(cut.c_str()).x + ellipsis > width)
+                cut.pop_back();
+            while (!cut.empty() && (cut.back() == ' ' || cut.back() == ','))
+                cut.pop_back();
+            return cut + "...";
+        }
+    }
 
     bool Dropdown(const char* label, int* selectedIndex, const char* const options[],
                   int optionCount)
@@ -94,7 +112,7 @@ namespace menu
             ImVec2(buttonTopLeft.x + Scaled(8.0f),
                    buttonTopLeft.y + ((buttonBottomRight.y - buttonTopLeft.y) -
                                       ImGui::GetFontSize()) * 0.5f),
-            TEXT_STRONG, options[*selectedIndex]);
+            TEXT_STRONG, FitText(options[*selectedIndex], buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f)).c_str());
         ImGui::PopClipRect();
 
         const float arrowCenterX = buttonBottomRight.x - Scaled(10.0f);
@@ -257,23 +275,21 @@ namespace menu
          * with an index, so the value only makes sense read as a mask: 0b01011
          * is three options chosen, not option 11.
          */
-        int chosenCount = 0, firstChosen = -1;
+        int chosenCount = 0;
         for (int i = 0; i < optionCount; ++i)
             if (*mask & (1 << i))
-            {
                 ++chosenCount;
-                if (firstChosen < 0) firstChosen = i;
-            }
 
-        char summary[48];
+        std::string summary;
         if (chosenCount == 0)
-            std::snprintf(summary, sizeof(summary), "None");
-        else if (chosenCount == 1)
-            std::snprintf(summary, sizeof(summary), "%s", options[firstChosen]);
-        else if (chosenCount == optionCount)
-            std::snprintf(summary, sizeof(summary), "All");
+            summary = "None";
+        else if (chosenCount == optionCount && optionCount > 1)
+            summary = "All";
         else
-            std::snprintf(summary, sizeof(summary), "%d selected", chosenCount);
+            for (int i = 0; i < optionCount; ++i)
+                if (*mask & (1 << i))
+                    summary += (summary.empty() ? "" : ", ") + std::string(options[i]);
+        summary = FitText(summary, buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f));
 
         ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(16.0f),
                                                   buttonBottomRight.y), true);
@@ -281,7 +297,7 @@ namespace menu
             ImVec2(buttonTopLeft.x + Scaled(8.0f),
                    buttonTopLeft.y + ((buttonBottomRight.y - buttonTopLeft.y) -
                                       ImGui::GetFontSize()) * 0.5f),
-            chosenCount ? TEXT_STRONG : TEXT_OFF, summary);
+            chosenCount ? TEXT_STRONG : TEXT_OFF, summary.c_str());
         ImGui::PopClipRect();
 
         const float arrowCenterX = buttonBottomRight.x - Scaled(10.0f);

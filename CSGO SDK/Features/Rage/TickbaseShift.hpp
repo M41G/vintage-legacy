@@ -79,5 +79,16 @@ struct DoubleTap_t {
 	bool checkPending = false;
 	int checkCommand = 0;
 	int checkTickbase = 0;
+
+	// trace state (Resolver debug log): when the charge began, why it last waited, and how long
+	// after a shot every command is still traced
+	float chargeStart = 0.f;
+	int chargeStartTickbase = 0;
+	const char* lastWait = nullptr;
+	int traceShotCommand = 0;
+	int traceUntilCommand = 0;
 };
 inline DoubleTap_t g_DoubleTap;
+
+// one [doubletap] trace line to the console and log.doubletap; only with Misc > Resolver debug log on
+void DoubleTapLog(const char* format, ...);

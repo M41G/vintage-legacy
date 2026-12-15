@@ -219,6 +219,11 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 
 					msg << XorStr("Hit ") << enemy_info.szName << XorStr(" in the ") << HitgroupToString(hitgroup).data() << XorStr(" for ") << dmg_to_health << " damage (" << remaining_health << " health remaining)";
 
+					// how long the server took to confirm our last ragebot shot at them
+					const float sinceShot = Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flRageShotTime[enemy_index];
+					if (enemy_index > 0 && enemy_index <= 64 && g_Vars.globals.m_flRageShotTime[enemy_index] > 0.f && sinceShot < 2.f)
+						msg << XorStr(" | confirmed ") << int(sinceShot * 1000.f) << XorStr(" ms after the shot");
+
 					ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(75, 255, 75), true, XorStr(""));
 				}
 

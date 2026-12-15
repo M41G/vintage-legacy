@@ -34,6 +34,8 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	int* newCommands = (int*)((uintptr_t)buffer - 0x2C);
 
 	const int realCommands = *newCommands;
+	const int requested = g_DoubleTap.shiftAmount;
+	const int backupBefore = *backupCommands;
 	const int shift = std::clamp(g_DoubleTap.shiftAmount, 0, DoubleTap_t::MAX_NEW_COMMANDS - realCommands);
 	g_DoubleTap.shiftAmount = 0;
 
@@ -63,6 +65,13 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	g_DoubleTap.checkPending = true;
 	g_DoubleTap.checkCommand = newestCommand + 1;
 	g_DoubleTap.checkTickbase = nextTickbase;
+
+	DoubleTapLog("SHIFT packet: %d real + %d extra commands (asked %d, cap %d), backup %d -> 0, newest cmd %d, extras %s; "
+		"pinned tickbase %d for cmd %d (shot tickbase %d on cmd %d)", realCommands, shift, requested, DoubleTap_t::MAX_NEW_COMMANDS,
+		backupBefore, newestCommand, g_DoubleTap.teleport ? "run (teleport, our movement)" : "tick_count in the future (counted, skipped)",
+		nextTickbase, newestCommand + 1, g_DoubleTap.shotTickbase, g_DoubleTap.shotCommand);
+	if (shift < requested)
+		DoubleTapLog("  %d of the charge lost: %d real commands left room for only %d extras", requested - shift, realCommands, shift);
 
 	// the extra commands: the newest one again, minus anything that acts
 	CUserCmd fromCmd = *newest;

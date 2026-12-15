@@ -390,6 +390,7 @@ public:
 
 		// the ragebot's current target, for the ESP's hit chance and lethal flags
 		int m_iRageTarget = -1;
+		float m_flRageShotTime[65] = { }; // realtime of our last ragebot shot at each player, for the hit log
 		float m_flRageTargetHitchance = 0.f;
 		float m_flRageTargetDamage = 0.f;
 		float m_flRageTargetTime = 0.f;
@@ -772,6 +773,10 @@ public:
 
 #pragma region Antiaim group
 	group_begin(ANTIAIM_STATE);
+	config_option(bool, override_stand, false); // this condition uses its own settings, not standing's
+	config_option(int, yaw_addition, 8);
+	config_option(int, jitter_amount, 15);
+	config_option(int, break_delta, 0);
 	config_option(int, pitch, 0);
 	config_option(int, yaw, 0);
 	config_option(int, base_yaw, 0);
@@ -912,6 +917,7 @@ public:
 	config_option(bool, draw_lby_bar, false);
 	config_option(bool, name, false);
 	config_option(bool, name_bold, false);
+	config_option(int, esp_scale, 100); // percent size of the ESP text
 	config_option(FloatColor, name_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, weapon_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, ammo_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -1387,8 +1393,11 @@ public:
 
 	add_child_group_ex(ANTIAIM, antiaim);
 	add_child_group_ex(ANTIAIM_STATE, antiaim_stand);
-	//add_child_group_ex( ANTIAIM_STATE, antiaim_move );
-	//add_child_group_ex( ANTIAIM_STATE, antiaim_air );
+	add_child_group_ex(ANTIAIM_STATE, antiaim_move);
+	add_child_group_ex(ANTIAIM_STATE, antiaim_air);
+	add_child_group_ex(ANTIAIM_STATE, antiaim_fakewalk);
+	add_child_group_ex(ANTIAIM_STATE, antiaim_crouch);
+	add_child_group_ex(ANTIAIM_STATE, antiaim_air_crouch);
 	add_child_group_ex(LEGIT_GENERAL, legit);
 	add_child_group_ex(FAKELAG, fakelag);
 	add_child_group_ex(ESP, esp);

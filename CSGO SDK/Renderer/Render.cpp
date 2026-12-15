@@ -10,6 +10,7 @@
 
 #include "Textures/titlebar.h"
 #include "Textures/weaponicons.h"
+#include "Textures/pixeloperator8.h"
 
 #pragma region DirectXRenderer
 
@@ -538,21 +539,41 @@ namespace Render::Engine {
 
 void Render::Engine::Initialise() {
 	LoadFontFromResource(weaponicons, sizeof(weaponicons));
+	LoadFontFromResource(pixeloperator8, sizeof(pixeloperator8));
 
-	esp = Font(XorStr("Verdana"), 12, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	esp_bold = Font(XorStr("Verdana"), 12, FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	segoe = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
+	ScaleEspFonts(100);
 	pixel = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
-	pixel_reg = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
 	console = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
 	hud = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
-	cs = Font(XorStr("WeaponIcons"), 14, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	cs_large = Font(XorStr("WeaponIcons"), 22, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	damage = Font(XorStr("Segoe UI"), 26, FW_THIN, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	indi = Font(XorStr("Verdana"), 26, FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	watermark = Font(XorStr("Verdana"), 12, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 
 	Interfaces::m_pEngine->GetScreenSize(m_width, m_height);
+}
+
+void Render::Engine::ScaleEspFonts(int percent) {
+	// the surface keeps every font ever made, so only remake them when the size really changes
+	static int applied = 0;
+	percent = std::clamp(percent, 50, 300);
+	if (percent == applied)
+		return;
+	applied = percent;
+
+	const auto scaled = [percent](int size) { return std::max(1, size * percent / 100); };
+	esp = Font(XorStr("Verdana"), scaled(12), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	esp_bold = Font(XorStr("Verdana"), scaled(12), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	// pixel text: Windows swaps Small Fonts for a smooth face above 8 px, so larger sizes use Pixel Operator 8,
+	// snapped to a whole multiple of its 8 px grid (the only sizes it stays crisp at)
+	const int pixelMultiple = std::max(1, (percent + 50) / 100);
+	const auto pixelFont = [pixelMultiple]() {
+		return pixelMultiple == 1 ? Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE)
+			: Font(XorStr("Pixel Operator 8"), 8 * pixelMultiple, FW_NORMAL, FONTFLAG_OUTLINE);
+	};
+	segoe = pixelFont();
+	pixel_reg = pixelFont();
+	cs = Font(XorStr("WeaponIcons"), scaled(14), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }
 
 bool Render::Engine::WorldToScreen(const Vector& world, Vector2D& screen) {

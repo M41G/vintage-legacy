@@ -1588,6 +1588,15 @@ namespace Interfaces
 								msg << XorStr("bt: ") << backtrackedticks << XorStr(" | ");
 								msg << XorStr("hc: ") << int(bestPoint->hitchance);
 
+								// timing: CPU spent on this tick, and how long the shot waited once a target was shootable
+								const float scanMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - m_rage_data->m_scanStart).count();
+								const int waited = m_rage_data->m_pCmd->command_number - m_rage_data->m_iReadyCommand;
+								char timing[160];
+								snprintf(timing, sizeof(timing), " | calc %.2f ms, waited %d ticks (%.0f ms): stopping %d, hit chance %d, gun %d",
+									scanMs, waited, waited * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
+									m_rage_data->m_iWaitSpeed, m_rage_data->m_iWaitHitchance, m_rage_data->m_iWaitGun);
+								msg << timing;
+
 
 								ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
 
@@ -1623,6 +1632,7 @@ namespace Interfaces
 							shot.recoilIndex = m_rage_data->m_pWeapon->m_flRecoilIndex();
 							{ const QAngle p = m_rage_data->m_pLocal->m_aimPunchAngle(); shot.punch = sqrtf(p.pitch * p.pitch + p.yaw * p.yaw) * g_Vars.weapon_recoil_scale->GetFloat(); }
 							shot.scanMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - m_rage_data->m_scanStart).count();
+							g_Vars.globals.m_flRageShotTime[bestPoint->target->player->EntIndex()] = Interfaces::m_pGlobalVars->realtime;
 							shot.scanPoints = m_rage_data->m_iScannedPoints;
 							shot.scanTargets = int(m_rage_data->m_aim_data.size());
 							shot.waitTicks = m_rage_data->m_pCmd->command_number - m_rage_data->m_iReadyCommand;

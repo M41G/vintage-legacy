@@ -1614,6 +1614,8 @@ namespace menu
                 pendingTabIndex = matches[rowIndex].tabIndex;
                 if (const Group* group = matches[rowIndex].group; group->selector)
                     *group->selector = group->selectorValue;
+                if (const Group* group = matches[rowIndex].group; group->selector2)
+                    *group->selector2 = group->selectorValue2;
                 highlightedControl = matches[rowIndex].control;
                 highlightSecondsLeft = HIGHLIGHT_SECONDS;
                 searchText[0] = '\0';
@@ -3156,7 +3158,10 @@ namespace menu
             const Group& group = tab.groups[groupIndex];
             if (group.selector && *group.selector != group.selectorValue)
                 continue;
-            if (++visibleIndex % columns != column)
+            if (group.selector2 && *group.selector2 != group.selectorValue2)
+                continue;
+            const int groupColumn = group.column >= 0 ? group.column % columns : ++visibleIndex % columns;
+            if (groupColumn != column)
                 continue;
             BeginCard(group.title);
             for (int controlIndex = 0; controlIndex < group.controlCount; ++controlIndex)

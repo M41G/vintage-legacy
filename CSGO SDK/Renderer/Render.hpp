@@ -158,6 +158,8 @@ namespace Render {
 		extern int m_height;
 
 		void Initialise();
+		// remakes the ESP fonts at `percent` of their normal size; does nothing while it is unchanged
+		void ScaleEspFonts(int percent);
 		bool WorldToScreen(const Vector& world, Vector2D& screen);
 		void Line(Vector2D v0, Vector2D v1, Color color);
 		void Polygon(int count, Vertex_t* vertices, const Color& col);
