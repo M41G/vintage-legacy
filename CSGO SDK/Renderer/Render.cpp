@@ -531,6 +531,8 @@ namespace Render::Engine {
 	Font damage;
 	Font icon;
 	Font indi;
+	Font indi_title;
+	Font indi_desc;
 	Font watermark;
 
 	int m_width;
@@ -548,6 +550,12 @@ void Render::Engine::Initialise() {
 	cs_large = Font(XorStr("WeaponIcons"), 22, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	damage = Font(XorStr("Segoe UI"), 26, FW_THIN, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	indi = Font(XorStr("Verdana"), 26, FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	// indicator panels are laid out for 1080 lines and scale with the screen height
+	int screenWidth, screenHeight;
+	Interfaces::m_pEngine->GetScreenSize(screenWidth, screenHeight);
+	const float indicatorScale = std::max(screenHeight / 1080.f, 1.f);
+	indi_title = Font(XorStr("Calibri"), int(32 * indicatorScale), FW_BOLD, FONTFLAG_ANTIALIAS);
+	indi_desc = Font(XorStr("Calibri"), int(16 * indicatorScale), FW_NORMAL, FONTFLAG_ANTIALIAS);
 	watermark = Font(XorStr("Verdana"), 12, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 
 	Interfaces::m_pEngine->GetScreenSize(m_width, m_height);

@@ -18,6 +18,8 @@
 #include "../../SDK/RayTracer.h"
 #include "../../SDK/displacement.hpp"
 #include "CChams.hpp"
+#include "GrenadePrediction.hpp"
+#include "NadeHelper.hpp"
 #include "../Rage/TickbaseShift.hpp"
 #include "ExtendedEsp.hpp"
 #include <sstream>
@@ -266,86 +268,149 @@ int fps() {
 }
 
 void CEsp::Indicators() {
+	auto pLocal = C_CSPlayer::GetLocalPlayer();
+	if (!pLocal)
+		return;
 
-	if (auto pLocal = C_CSPlayer::GetLocalPlayer(); pLocal) {
+	struct Indicator_t { const char* id; bool enabled; Color color; std::string title, desc; };
+	const Color white(220, 220, 220, 255), green(137, 255, 145, 255), red(248, 149, 140, 255), grey(140, 140, 140, 255);
+	std::vector<Indicator_t> list;
+	char buf[96];
 
-		struct Indicator_t { Color color; std::string text; };
-		std::vector< Indicator_t > indicators{ };
+	// bomb: while it's planted, then time to explode, its damage to us and any defuse
+	{
+		static const auto armedTime = Engine::PropManager::Instance()->GetOffset(XorStr("DT_WeaponC4"), XorStr("m_fArmedTime"));
+		static const auto startedArming = Engine::PropManager::Instance()->GetOffset(XorStr("DT_WeaponC4"), XorStr("m_bStartedArming"));
+		static const auto bombDefused = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_bBombDefused"));
+		static const auto bombDefuser = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_hBombDefuser"));
+		static const auto defuseCountDown = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_flDefuseCountDown"));
+		const float now = Interfaces::m_pGlobalVars->curtime;
 
+		Indicator_t bomb{ "bomb", false, white };
+		for (int i = 1; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); ++i) {
+			auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
+			if (!entity || entity->IsDormant() || !entity->GetClientClass())
+				continue;
+			const uintptr_t base = uintptr_t(entity);
 
-		Color ff15c27b{ 124, 195, 13, 255 };
-		Color ff0000ff{ 255,0,0,255 };
-
-		// LC
-		if (!(pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.esp.indicator_breaklc) {
-			Indicator_t ind{ };
-			ind.color = g_Vars.globals.bBrokeLC ? ff15c27b : ff0000ff;
-			ind.text = ("LC");
-
-			indicators.push_back(ind);
-		}
-
-		// get the absolute change between current lby and animated angle.
-		float change = std::abs(Math::AngleNormalize(g_Vars.globals.m_flBody - g_Vars.globals.RegularAngles.y));
-
-		if (g_Vars.esp.indicator_lby) {
-			Indicator_t ind{ };
-			ind.color = change > 35.f ? ff15c27b : ff0000ff;
-			ind.text = ("LBY");
-			indicators.push_back(ind);
-		}
-
-		if (g_Vars.rage.key_dmg_override.enabled && g_Vars.globals.OverridingMinDmg && g_Vars.esp.indicator_dmg) {
-			Indicator_t ind{ };
-			ind.color = Color(201, 201, 201, 255);
-			ind.text = ("DMG");
-			indicators.push_back(ind);
-		}
-
-		// DT (second shot) or TP (teleport after the shot, slow guns): green charged,
-		// yellow charging with the count, red empty, grey when not holding a gun
-		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits) {
-			Indicator_t ind{ };
-			const std::string mode = g_DoubleTap.idealTick ? XorStr("IT") : g_DoubleTap.teleport ? XorStr("TP") : XorStr("DT");
-			if (!g_DoubleTap.weaponOk) {
-				ind.color = Color(140, 140, 140, 255);
-				ind.text = XorStr("DT (weapon)");
+			if (entity->GetClientClass()->m_ClassID == ClassId_t::CC4 && *(bool*)(base + startedArming)) {
+				snprintf(buf, sizeof(buf), "Being planted, armed in %.1fs", std::max(*(float*)(base + armedTime) - now, 0.f));
+				bomb = { "bomb", true, white, "BOMB", buf };
 			}
-			else if (g_DoubleTap.charged >= DoubleTap_t::MAX_CHARGE) {
-				ind.color = ff15c27b;
-				ind.text = mode;
+			else if (entity->GetClientClass()->m_ClassID == ClassId_t::CPlantedC4 && !*(bool*)(base + bombDefused)) {
+				const float left = ((C_PlantedC4*)entity)->m_flC4Blow() - now;
+				if (left <= 0.f)
+					continue;
+
+				// the site whose centre is nearer the bomb
+				const Vector origin = entity->GetAbsOrigin();
+				auto resource = *Interfaces::m_pPlayerResource.Xor();
+				const char* site = resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
+				snprintf(buf, sizeof(buf), "BOMB %s: %.1fs", site, left);
+				bomb = { "bomb", true, white, buf };
+
+				// the game's blast: 500 damage falling off with a 1750 radius (sigma = radius / 3), then armor
+				const float distance = (origin - pLocal->WorldSpaceCenter()).Length();
+				constexpr float sigma = 1750.f / 3.f;
+				const int damage = int(CSGO_Armor(500.f * std::exp(-distance * distance / (2.f * sigma * sigma)), pLocal->m_ArmorValue()));
+				const bool lethal = !pLocal->IsDead() && damage >= pLocal->m_iHealth();
+				if (lethal)
+					bomb.color = red;
+
+				auto defuser = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntityFromHandle(*(CBaseHandle*)(base + bombDefuser));
+				if (defuser) {
+					const float defuse = *(float*)(base + defuseCountDown) - now;
+					snprintf(buf, sizeof(buf), defuse <= left ? "Being defused, done in %.1fs" : "Being defused, %.1fs: too late", defuse);
+					bomb.color = defuse <= left ? green : red;
+				}
+				else if (damage <= 0) {
+					snprintf(buf, sizeof(buf), "Out of the blast's reach");
+				}
+				else {
+					snprintf(buf, sizeof(buf), lethal ? "LETHAL: deals %d damage to you" : "Deals %d damage to you", damage);
+				}
+				bomb.desc = buf;
 			}
-			else if (g_DoubleTap.charged > 0) {
-				ind.color = Color(230, 200, 40, 255);
-				ind.text = mode + " " + std::to_string(g_DoubleTap.charged);
-			}
-			else {
-				ind.color = ff0000ff;
-				ind.text = mode;
-			}
-			indicators.push_back(ind);
 		}
+		bomb.enabled &= g_Vars.esp.indicator_bomb;
+		list.push_back(bomb);
+	}
 
-		if (g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim) {
-			Indicator_t ind{ };
-			ind.color = ff15c27b;
-			ind.text = XorStr("BAIM");
+	const bool brokeLC = g_Vars.globals.bBrokeLC;
+	list.push_back({ "lc", !(pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.esp.indicator_breaklc, brokeLC ? green : red, "LC",
+		brokeLC ? "You are currently breaking LC" : "You are not breaking LC" });
 
-			indicators.push_back(ind);
-		}
+	const float lbyDelta = std::abs(Math::AngleNormalize(g_Vars.globals.m_flBody - g_Vars.globals.RegularAngles.y));
+	const float untilUpdate = g_Vars.globals.m_flBodyPred - Interfaces::m_pGlobalVars->curtime;
+	snprintf(buf, sizeof(buf), "LBY will update in %.1fs", untilUpdate);
+	list.push_back({ "lby", g_Vars.esp.indicator_lby, lbyDelta > 35.f ? green : red, "LBY", untilUpdate > 0.f && untilUpdate < 2.f ? buf : "" });
 
+	static const char* sides[] = { "LEFT", "BACK", "RIGHT" };
+	const int side = g_Vars.globals.manual_aa;
+	list.push_back({ "side", g_Vars.esp.indicator_side && side >= 0 && side <= 2, white, side >= 0 && side <= 2 ? sides[side] : "",
+		std::string("Your anti-aim is currently facing ") + (side == 0 ? "left" : side == 2 ? "right" : "back") });
 
+	const int damage = g_Vars.globals.OverrideMinDmgAmount;
+	snprintf(buf, sizeof(buf), damage > 100 ? "DAMAGE: HP+%d" : "DAMAGE: %d", damage > 100 ? damage - 100 : damage);
+	list.push_back({ "dmg", g_Vars.rage.key_dmg_override.enabled && g_Vars.globals.OverridingMinDmg && g_Vars.esp.indicator_dmg, white, buf,
+		"You are currently overriding minimum damage" });
 
-		if (indicators.empty())
-			return;
+	// double tap, teleport (slow guns) or ideal tick (teleport back to the auto peek start)
+	const int charged = g_DoubleTap.charged;
+	snprintf(buf, sizeof(buf), !g_DoubleTap.weaponOk ? "Hold a gun to use it" : charged >= DoubleTap_t::MAX_CHARGE ? "You are shifting %d ticks"
+		: charged > 0 ? "Charging %d of %d ticks" : "Waiting to recharge", charged, DoubleTap_t::MAX_CHARGE);
+	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
+		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
+		g_DoubleTap.idealTick || g_DoubleTap.idealPending ? "IDEAL TICK" : g_DoubleTap.teleport ? "TELEPORT" : "DOUBLETAP", buf });
 
-		// iterate and draw indicators.
-		for (size_t i{ }; i < indicators.size(); ++i) {
-			auto& indicator = indicators[i];
+	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "Preferring body over head" });
 
-			Render::Engine::indi.string(12, Render::GetScreenSize().y - 64 - (30 * i), indicator.color, indicator.text);
-		}
+	{
+		std::string title, desc;
+		const bool onLineup = nade::Indicator(title, desc);
+		list.push_back({ "nade", onLineup, Color(77, 145, 255, 255), title, desc });
+	}
 
+	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
+		Color(175, 170, 255, 255), "DEATOMIZER", "Unleashing the power of deatomizer!" });
+
+	// panels in the style of Mikecool's primordial indicators: colour bar, fading backdrop, title sliding up into place
+	// panel fade per indicator; its small line fades and slides on its own timer, keeping its last text while it goes
+	static std::map<std::string, float> progress, descProgress;
+	static std::map<std::string, std::string> shownDesc;
+	const float step = Interfaces::m_pGlobalVars->absoluteframetime * 4.f;
+	const auto fade = [](Color c, float k) { return Color(c.r(), c.g(), c.b(), int(c.a() * k)); };
+	const float k = std::max(Render::GetScreenSize().y / 1080.f, 1.f); // same scale as the indicator fonts
+	const int x = int(30 * k);
+	float y = Render::GetScreenSize().y * 0.6778f - 250.f * k;
+
+	for (const auto& ind : list) {
+		float& p = progress[ind.id];
+		float& d = descProgress[ind.id];
+		std::string& desc = shownDesc[ind.id];
+		p = std::clamp(p + (ind.enabled ? step : -step), 0.f, 1.f);
+		if (!ind.desc.empty())
+			desc = ind.desc;
+		// double tap's line comes in at half speed until fully charged, as in the Lua it's from
+		const float descStep = std::string(ind.id) == "dt" && g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE ? step * 0.5f : step;
+		d = std::clamp(d + (ind.enabled && !ind.desc.empty() ? descStep : -step), 0.f, 1.f);
+		if (p <= 0.f)
+			continue;
+
+		// the panel grows from title-only to title and line as the line comes in
+		const int h = int((44.f + 16.f * d) * k);
+		Interfaces::m_pSurface->DrawSetColor(Color(0, 0, 0, 255));
+		Interfaces::m_pSurface->DrawFilledRectFade(x, int(y), x + int(310 * k), int(y) + h, int(100 * p), 0, true);
+		Render::Engine::RectFilled(x, int(y) - 1, int(4 * k), h + 2, fade(ind.color, p));
+
+		const float slide = 7.f * k * (1.f - p);
+		const float centred = y + (h - Render::Engine::indi_title.m_size.m_height) * 0.5f;
+		const int titleY = int(centred + (y + 6 * k - centred) * d + slide);
+		Render::Engine::indi_title.string(x + int(15 * k), titleY, fade(ind.color, p), ind.title);
+		if (d > 0.f)
+			Render::Engine::indi_desc.string(x + int(16 * k), int(y + (28.f + 8.f * d) * k + slide), Color(230, 230, 230, int(180 * d * p)), desc);
+
+		y += (h + 26 * k) * p;
 	}
 }
 
@@ -713,6 +778,121 @@ void CEsp::DrawZeusDistance() {
 	}
 }
 
+std::string GetWeaponIcon(const int id);
+
+// a burning molotov drawn from its real flames: a soft patch on each burning one (overlaps read hotter), an
+// outline around them all, and a badge with the molotov icon, a ring that drains as it burns out, and the time
+static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, float timeLeft) {
+	static const auto fireCount = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireCount"));
+	static const auto fireX = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireXDelta"));
+	static const auto fireY = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireYDelta"));
+	static const auto fireZ = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireZDelta"));
+	static const auto burning = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_bFireIsBurning"));
+	// shortcut: one flame's reach, from inferno_flame_spacing 42 leaving no gaps; tune if outlines look loose
+	constexpr float FLAME_RADIUS = 32.f;
+	constexpr int SEGMENTS = 16;
+
+	const uintptr_t base = uintptr_t(inferno);
+	const Vector origin = inferno->GetAbsOrigin();
+	const int count = std::clamp(*(int*)(base + fireCount), 0, 100);
+
+	std::vector<Vector> flames;
+	for (int i = 0; i < count; ++i) {
+		if (*(bool*)(base + burning + i))
+			flames.emplace_back(origin + Vector(float(*(int*)(base + fireX + i * 4)), float(*(int*)(base + fireY + i * 4)), float(*(int*)(base + fireZ + i * 4))));
+	}
+	if (flames.empty())
+		return;
+
+	const Color fill = harmful ? Color(255, 90, 30, 34) : Color(210, 210, 210, 18);
+	Color edge = harmful ? Color(255, 140, 60, 235) : Color(220, 220, 220, 160);
+	const Color hiddenEdge(edge.r(), edge.g(), edge.b(), 70);
+
+	auto local = C_CSPlayer::GetLocalPlayer();
+	const Vector eye = local ? local->GetEyePosition() : Vector();
+	// fire we can't see from here (round a corner, behind a wall) isn't painted over the wall
+	const auto visible = [&](const Vector& point) {
+		CTraceFilterWorldOnly filter;
+		CGameTrace trace;
+		Interfaces::m_pEngineTrace->TraceRay(Ray_t(eye, point + Vector(0.f, 0.f, 6.f)), MASK_SOLID_BRUSHONLY, &filter, &trace);
+		return trace.fraction > 0.97f;
+	};
+	// points right by the camera project far off the screen and streak across it
+	const auto project = [&](const Vector& world, Vector2D& screen) {
+		return (world - eye).Length() > 48.f && WorldToScreen(world, screen);
+	};
+
+	std::vector<Point2> rim;
+	std::vector<float> rimHeight;
+	Vector centre;
+	for (const auto& flame : flames) {
+		centre += flame;
+		Vector2D middle, previous;
+		const bool middleOk = visible(flame) && project(flame, middle);
+		bool previousOk = false;
+		for (int k = 0; k <= SEGMENTS; ++k) {
+			const float angle = DirectX::XM_2PI * k / SEGMENTS;
+			const Vector point = flame + Vector(std::cos(angle) * FLAME_RADIUS, std::sin(angle) * FLAME_RADIUS, 0.f);
+			if (k < SEGMENTS) {
+				rim.push_back({ point.x, point.y });
+				rimHeight.push_back(flame.z);
+			}
+			Vector2D current;
+			const bool currentOk = project(point, current);
+			if (middleOk && previousOk && currentOk)
+				Render::Engine::FilledTriangle(middle, previous, current, fill);
+			previous = current;
+			previousOk = currentOk;
+		}
+	}
+	centre /= float(flames.size());
+
+	// the outline: each corner at the height of the flame it came from, with a soft glow, faint where hidden
+	const auto hull = ConvexHull(rim);
+	std::vector<Vector> corners;
+	for (const auto& p : hull) {
+		size_t i = 0;
+		while (i + 1 < rim.size() && (rim[i].x != p.x || rim[i].y != p.y))
+			++i;
+		corners.emplace_back(p.x, p.y, rimHeight[i] + 2.f);
+	}
+	for (size_t i = 0; i < corners.size(); ++i) {
+		const Vector& a = corners[i];
+		const Vector& b = corners[(i + 1) % corners.size()];
+		Vector2D sa, sb;
+		if (!project(a, sa) || !project(b, sb))
+			continue;
+		Color line = visible(a) && visible(b) ? edge : hiddenEdge;
+		const Color glow(line.r(), line.g(), line.b(), line.a() / 4);
+		Render::Engine::Line(sa - Vector2D(0, 1), sb - Vector2D(0, 1), glow);
+		Render::Engine::Line(sa + Vector2D(0, 2), sb + Vector2D(0, 2), glow);
+		Render::Engine::Line(sa, sb, line);
+		Render::Engine::Line(sa + Vector2D(0, 1), sb + Vector2D(0, 1), line);
+	}
+
+	Vector2D badge;
+	if (!project(centre, badge))
+		return;
+	const std::string icon = GetWeaponIcon(incendiary ? WEAPON_FIREBOMB : WEAPON_MOLOTOV);
+	const auto iconSize = Render::Engine::cs.size(icon);
+	const float radius = std::max(iconSize.m_width, iconSize.m_height) * 0.5f + 5.f;
+	Render::Engine::CircleFilled(badge.x, badge.y, radius, 24, Color(26, 26, 30, 210));
+	const float share = std::clamp(timeLeft / C_Inferno::GetExpiryTime(), 0.f, 1.f);
+	const int arcSegments = std::max(1, int(32 * share));
+	for (int k = 0; k < arcSegments; ++k) {
+		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / arcSegments;
+		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / arcSegments;
+		for (float r : { radius + 1.f, radius + 2.f })
+			Render::Engine::Line(Vector2D(badge.x + std::cos(a0) * r, badge.y + std::sin(a0) * r),
+				Vector2D(badge.x + std::cos(a1) * r, badge.y + std::sin(a1) * r), edge);
+	}
+	Render::Engine::cs.string(badge.x, badge.y - iconSize.m_height * 0.5f, Color(255, 255, 255, 230), icon, Render::Engine::ALIGN_CENTER);
+
+	char label[16];
+	snprintf(label, sizeof(label), "%.1fs", timeLeft);
+	Render::Engine::segoe.string(badge.x, badge.y + radius + 4.f, Color(255, 255, 255, 220), label, Render::Engine::ALIGN_CENTER);
+}
+
 void CEsp::Main() {
 	Render::Engine::ScaleEspFonts(g_Vars.esp.esp_scale);
 	if (g_Vars.esp.spec_window_enabled)
@@ -813,103 +993,13 @@ void CEsp::Main() {
 
 		if (g_Vars.esp.nades) {
 			if (entity->GetClientClass()->m_ClassID == CInferno) {
-				C_Inferno* pInferno = reinterpret_cast<C_Inferno*>(entity);
-				C_CSPlayer* player = (C_CSPlayer*)entity->m_hOwnerEntity().Get();
-
-				if (player) {
-					FloatColor color = FloatColor(1.f, 0.f, 0.f, 0.8f);
-
-					if (player->m_iTeamNum() == m_LocalPlayer->m_iTeamNum() && player->EntIndex() != m_LocalPlayer->EntIndex()) {
-						if (g_Vars.mp_friendlyfire && g_Vars.mp_friendlyfire->GetInt() == 0) {
-							color = FloatColor(0, 0, 0, 0);
-						}
-					}
-
-					const Vector origin = pInferno->GetAbsOrigin();
-					Vector2D screen_origin = Vector2D();
-
-					if (WorldToScreen(origin, screen_origin)) {
-						struct s {
-							Vector2D a, b, c;
-						};
-						std::vector<int> excluded_ents;
-						std::vector<s> valid_molotovs;
-
-						const auto spawn_time = pInferno->m_flSpawnTime();
-						const auto time = ((spawn_time + C_Inferno::GetExpiryTime()) - Interfaces::m_pGlobalVars->curtime);
-
-						if (time > 0.05f) {
-							static const auto size = Vector2D(70.f, 4.f);
-
-							auto new_pos = Vector2D(screen_origin.x - size.x * 0.5, screen_origin.y - size.y * 0.5);
-
-							Vector min, max;
-							entity->GetClientRenderable()->GetRenderBounds(min, max);
-
-							auto radius = (max - min).Length2D() * 0.5f;
-							Vector boundOrigin = Vector((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f, min.z + 5) + origin;
-							const int accuracy = 25;
-							const float step = DirectX::XM_2PI / accuracy;
-							for (float a = 0.0f; a < DirectX::XM_2PI; a += step) {
-								float a_c, a_s, as_c, as_s;
-								DirectX::XMScalarSinCos(&a_s, &a_c, a);
-								DirectX::XMScalarSinCos(&as_s, &as_c, a + step);
-
-								Vector startPos = Vector(a_c * radius + boundOrigin.x, a_s * radius + boundOrigin.y, boundOrigin.z);
-								Vector endPos = Vector(as_c * radius + boundOrigin.x, as_s * radius + boundOrigin.y, boundOrigin.z);
-
-								Vector2D start2d, end2d, boundorigin2d;
-								if (!WorldToScreen(startPos, start2d) || !WorldToScreen(endPos, end2d) || !WorldToScreen(boundOrigin, boundorigin2d)) {
-									excluded_ents.push_back(i);
-									continue;
-								}
-
-								s n;
-								n.a = start2d;
-								n.b = end2d;
-								n.c = boundorigin2d;
-								valid_molotovs.push_back(n);
-							}
-
-							if (!excluded_ents.empty()) {
-								for (int v = 0; v < excluded_ents.size(); ++v) {
-									auto bbrr = excluded_ents[v];
-									if (bbrr == i)
-										continue;
-
-									if (!valid_molotovs.empty())
-										for (int m = 0; m < valid_molotovs.size(); ++m) {
-											auto ba = valid_molotovs[m];
-											Render::Engine::FilledTriangle(ba.c, ba.a, ba.b, color.ToRegularColor().OverrideAlpha(45));
-											Render::Engine::Line(ba.a, ba.b, color.ToRegularColor().OverrideAlpha(220));
-										}
-								}
-							}
-							else {
-								if (!valid_molotovs.empty())
-									for (int m = 0; m < valid_molotovs.size(); ++m) {
-										auto ba = valid_molotovs[m];
-										Render::Engine::FilledTriangle(ba.c, ba.a, ba.b, color.ToRegularColor().OverrideAlpha(45));
-										Render::Engine::Line(ba.a, ba.b, color.ToRegularColor().OverrideAlpha(220));
-									}
-							}
-
-							char buf[128] = { };
-							sprintf(buf, XorStr("FIRE : %.2fs"), time);
-							Render::Engine::RectFilled(Vector2D(new_pos.x - 2, new_pos.y - 15),
-								Vector2D(Render::Engine::segoe.size(buf).m_width + 4, Render::Engine::segoe.size(buf).m_height), Color(0, 0, 0, 200));
-
-							Render::Engine::segoe.string(new_pos.x + (Render::Engine::segoe.size(buf).m_width * 0.5f), new_pos.y - 15, Color(255, 0, 0, 220), buf, Render::Engine::ALIGN_CENTER);
-						}
-						else {
-							if (!valid_molotovs.empty())
-								valid_molotovs.erase(valid_molotovs.begin() + i);
-
-							if (!excluded_ents.empty())
-								excluded_ents.erase(excluded_ents.begin() + i);
-						}
-					}
-				}
+				auto thrower = (C_CSPlayer*)entity->m_hOwnerEntity().Get();
+				const float timeLeft = ((C_Inferno*)entity)->m_flSpawnTime() + C_Inferno::GetExpiryTime() - Interfaces::m_pGlobalVars->curtime;
+				// teammates' fire only burns us with friendly fire on; our own always can
+				const bool harmful = !thrower || thrower == m_LocalPlayer || !thrower->IsTeammate(m_LocalPlayer)
+					|| (g_Vars.mp_friendlyfire && g_Vars.mp_friendlyfire->GetInt() != 0);
+				if (timeLeft > 0.05f)
+					DrawInferno(entity, harmful, thrower && thrower->m_iTeamNum() == TEAM_CT, timeLeft);
 			}
 
 			C_SmokeGrenadeProjectile* pSmokeEffect = reinterpret_cast<C_SmokeGrenadeProjectile*>(entity);
@@ -1394,13 +1484,16 @@ void CEsp::RenderNades(C_WeaponCSBaseGun* nade) {
 	const float reach = item_definition == WEAPON_HEGRENADE ? 350.f
 		: (item_definition == WEAPON_MOLOTOV || item_definition == WEAPON_FIREBOMB) ? 250.f : 0.f;
 	const bool close = reach > 0.f && (nade->GetAbsOrigin() - m_LocalPlayer->WorldSpaceCenter()).Length() <= reach;
-	const std::string label = close ? XorStr("!") : Name;
-	const auto text = Render::Engine::pixel.size(label);
-	const float radius = std::max(text.m_width * 0.5f, float(text.m_height)) + 4.f;
+	// the nade's own icon; "!" while it can reach us
+	const std::string icon = GetWeaponIcon(item_definition);
+	auto& font = close || icon.empty() ? Render::Engine::pixel : Render::Engine::cs;
+	const std::string label = close ? XorStr("!") : icon.empty() ? Name : icon;
+	const auto text = font.size(label);
+	const float radius = std::max(text.m_width, text.m_height) * 0.5f + 5.f;
 
 	Render::Engine::CircleFilled(screen.x, screen.y, radius + 1.f, 24, Color(255, 255, 255, 220));
 	Render::Engine::CircleFilled(screen.x, screen.y, radius, 24, Color(26, 26, 30, 210));
-	Render::Engine::pixel.string(screen.x, screen.y - text.m_height * 0.5f, close ? Color(255, 60, 60, 255) : Color(255, 255, 255, 230),
+	font.string(screen.x, screen.y - text.m_height * 0.5f, close ? Color(255, 60, 60, 255) : Color(255, 255, 255, 230),
 		label, Render::Engine::ALIGN_CENTER);
 }
 

@@ -2,6 +2,7 @@
 #include "fonts.h"
 
 #include <windows.h>
+#include <cmath>
 #include <cstring>
 
 /*
@@ -148,6 +149,12 @@ namespace menu
         fonts.groupHeader = Load(atlas, "tahomabd.ttf", 10.0f * scale, 1.6f * scale);
         fonts.tabLabel    = Load(atlas, "tahomabd.ttf", 11.0f * scale, 1.1f * scale);
         fonts.title       = Load(atlas, "tahomabd.ttf", 14.0f * scale, 3.9f * scale);
+        /* the watermark sizes with the screen, like the cheat's indicator panels, not with the menu scale */
+        const float displayHeight = ImGui::GetIO().DisplaySize.y > 0.0f ? ImGui::GetIO().DisplaySize.y
+                                                                        : static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
+        const float screenScale = std::fmax(displayHeight / 1080.0f, 1.0f);
+        fonts.brand       = Load(atlas, "calibrib.ttf", 32.0f * screenScale, 0.0f);
+        fonts.brandLine   = Load(atlas, "calibri.ttf",  16.0f * screenScale, 0.0f);
 
         /*
          * A missing system font collapses onto body, and a missing body onto
@@ -169,6 +176,8 @@ namespace menu
         if (!fonts.groupHeader) fonts.groupHeader = fonts.body;
         if (!fonts.tabLabel)    fonts.tabLabel    = fonts.body;
         if (!fonts.title)       fonts.title       = fonts.body;
+        if (!fonts.brand)       fonts.brand       = fonts.title;
+        if (!fonts.brandLine)   fonts.brandLine   = fonts.body;
         if (!fonts.weaponIcons) fonts.weaponIcons = fonts.body;
 
         /*

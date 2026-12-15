@@ -74,12 +74,18 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 		}
 		Render::DirectX::end();
 
-		if (!vintage::host::IsReady()) {
-			D3DDEVICE_CREATION_PARAMETERS params{};
-			if (SUCCEEDED(pDevice->GetCreationParameters(&params)))
-				vintage::host::Init(pDevice, params.hFocusWindow);
+		// unloading: the menu lets go of its DirectX objects here, on the game's own render call
+		if (g_Vars.globals.hackUnload) {
+			vintage::host::Shutdown();
 		}
-		vintage::host::Frame();
+		else {
+			if (!vintage::host::IsReady()) {
+				D3DDEVICE_CREATION_PARAMETERS params{};
+				if (SUCCEEDED(pDevice->GetCreationParameters(&params)))
+					vintage::host::Init(pDevice, params.hFocusWindow);
+			}
+			vintage::host::Frame();
+		}
 
 		if (g_Vars.misc.instant_stop_key.key != VK_SHIFT) {
 			g_Vars.misc.instant_stop_key.key = VK_SHIFT;

@@ -11,6 +11,12 @@
 #include "SDK/displacement.hpp"
 #include "SDK/CVariables.hpp"
 #include "Utils/CrashHandler.hpp"
+#include "Vintage/host.hpp"
+
+// undone on unload, or the next exception would land in the freed DLL
+static PVOID faultLogger = nullptr;
+static LPTOP_LEVEL_EXCEPTION_FILTER previousFilter = nullptr;
+LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception );
 #include "Libraries/minhook-master/include/MinHook.h"
 #include <thread>
 
@@ -103,40 +109,34 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 			auto json = child->GetJson( );
 			g_Vars.m_json_default_cfg[ child->GetName( ) ] = ( json );
 		}
-
-
-#ifndef DEV
-		while( true ) {
-			std::this_thread::sleep_for( std::chrono::milliseconds( 50 ) );
-		}
-#endif // !DEV
+	}
+	else {
+		return FALSE;
 	}
 
-#ifdef DEV
-	while( !g_Vars.globals.hackUnload ) {
+	// unload (the menu's footer button): the menu lets go of DirectX on the game's next frames, the hooks come
+	// out, calls already inside them get time to return, and the DLL frees itself so it can be injected again
+	while( !g_Vars.globals.hackUnload )
 		Sleep( 100 );
-	}
+	for( int i = 0; i < 40 && !vintage::host::Released( ); ++i )
+		Sleep( 50 );
 
 	Interfaces::Destroy( );
-
 	Sleep( 500 );
 
 	Threading::FinishQueue( );
-
 	DispatchToAllThreads<decltype( FreeThreadIDWrapper ), FreeThreadIDWrapper>( nullptr );
-
 	Threading::EndThreads( );
 
-	fclose( ( FILE* )stdin );
-	fclose( ( FILE* )stdout );
-	FreeConsole( );
+	RemoveVectoredExceptionHandler( faultLogger );
+	// the game installs its own crash filter over ours; only put the old one back if ours is still on top
+	const LPTOP_LEVEL_EXCEPTION_FILTER current = SetUnhandledExceptionFilter( previousFilter );
+	if( current != CrashHandlerWrapper )
+		SetUnhandledExceptionFilter( current );
 
-	FreeLibraryAndExitThread( pArgs->hModule, EXIT_SUCCESS );
-
+	const HMODULE module = pArgs->hModule;
 	delete pArgs;
-#else
-	return FALSE;
-#endif
+	FreeLibraryAndExitThread( module, EXIT_SUCCESS );
 }
 
 LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception ) {
@@ -150,8 +150,8 @@ BOOL APIENTRY DllMain( HMODULE hModule, DWORD dwReason, LPVOID lpReserved ) {
 		args->hModule = hModule;
 		args->lpReserved = lpReserved;
 
-		SetUnhandledExceptionFilter( CrashHandlerWrapper );
-		//AddVectoredExceptionHandler( 1, CrashHandlerWrapper );
+		previousFilter = SetUnhandledExceptionFilter( CrashHandlerWrapper );
+		faultLogger = AddVectoredExceptionHandler( 1, FaultLogger );
 
 		auto thread = CreateThread( nullptr, NULL, LPTHREAD_START_ROUTINE( Entry ), args, NULL, nullptr );
 		if( thread ) {

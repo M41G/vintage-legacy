@@ -110,6 +110,6 @@ public:
 
 	__forceinline void DrawFilledRectFade( int x0, int y0, int x1, int y1, uint32_t alpha0, uint32_t alpha1, bool bSDKtal ) {
 		using Fn = void( __thiscall* )( decltype( this ), int, int, int, int, uint32_t, uint32_t, bool );
-		Memory::VCall<Fn>( this, 123 )( this, x0, y1, x1, y1, alpha0, alpha1, bSDKtal );
+		Memory::VCall<Fn>( this, 123 )( this, x0, y0, x1, y1, alpha0, alpha1, bSDKtal );
 	}
 };

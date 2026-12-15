@@ -14,3 +14,6 @@ protected:
 
    }
 };
+
+// first-chance fault logger (log.crash next to the game); registered before the game's own handler can take over
+long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info);

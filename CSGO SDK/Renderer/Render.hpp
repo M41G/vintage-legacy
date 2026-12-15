@@ -152,6 +152,8 @@ namespace Render {
 		extern Font damage;
 		extern Font icon;
 		extern Font indi;
+		extern Font indi_title;
+		extern Font indi_desc;
 		extern Font watermark;
 
 		extern int m_width;

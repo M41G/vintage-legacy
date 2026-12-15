@@ -150,3 +150,72 @@ long __stdcall CrashHandler::OnCrashProgramm( struct _EXCEPTION_POINTERS* Except
 
    return EXCEPTION_CONTINUE_SEARCH;
 }
+
+// A fault in our code, heap corruption or a stack overflow goes to log.crash in the game folder, with the offsets of
+// our functions found on the stack (read them against Vintage.map.live), then carries on as it would have. First
+// chance, because the game installs its own crash handler over ours. Stack buffers and plain file calls only: the
+// heap may be the thing that broke.
+long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
+	constexpr DWORD HEAP_CORRUPTION = 0xC0000374;
+	const DWORD code = info->ExceptionRecord->ExceptionCode;
+	if (code != EXCEPTION_ACCESS_VIOLATION && code != HEAP_CORRUPTION && code != EXCEPTION_STACK_OVERFLOW)
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	HMODULE self = nullptr;
+	GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+		reinterpret_cast<LPCWSTR>(&FaultLogger), &self);
+	const uintptr_t base = uintptr_t(self);
+	const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+	uintptr_t codeStart = base, codeEnd = base + nt->OptionalHeader.SizeOfImage;
+	const IMAGE_SECTION_HEADER* section = IMAGE_FIRST_SECTION(nt);
+	for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section)
+		if (section->Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+			codeStart = base + section->VirtualAddress;
+			codeEnd = codeStart + section->Misc.VirtualSize;
+			break;
+		}
+
+	// access violations elsewhere are the game's own business (it probes memory under SEH)
+	const uintptr_t at = uintptr_t(info->ExceptionRecord->ExceptionAddress);
+	const bool ours = at >= codeStart && at < codeEnd;
+	static volatile LONG logged = 0;
+	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours) || InterlockedExchange(&logged, 1))
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	char text[1536];
+	int length = 0;
+	const auto add = [&](const char* format, auto... args) {
+		if (length < int(sizeof(text)))
+			length += snprintf(text + length, sizeof(text) - length, format, args...);
+		length = std::min(length, int(sizeof(text)) - 1);
+	};
+	add("fault 0x%08lX at %s 0x%X, build %08lX, last hook %s\r\n", code, ours ? "Vintage+" : "outside, address",
+		unsigned(ours ? at - base : at), nt->FileHeader.TimeDateStamp, g_Vars.globals.szLastHookCalled.c_str());
+	if (code == EXCEPTION_ACCESS_VIOLATION)
+		add("  %s 0x%08X\r\n", info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read from",
+			unsigned(info->ExceptionRecord->ExceptionInformation[1]));
+	add("  our return addresses on the stack, innermost first:");
+	const auto tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+	int found = 0;
+	for (auto p = reinterpret_cast<const uintptr_t*>(info->ContextRecord->Esp); p < tib->StackBase && found < 40; ++p)
+		if (*p >= codeStart && *p < codeEnd) {
+			add(" +0x%X", unsigned(*p - base));
+			++found;
+		}
+	add("\r\n");
+
+	wchar_t path[MAX_PATH];
+	DWORD size = GetModuleFileNameW(nullptr, path, MAX_PATH);
+	while (size > 0 && path[size - 1] != L'\\')
+		--size;
+	if (size + 10 < MAX_PATH) {
+		wcscpy_s(path + size, MAX_PATH - size, L"log.crash");
+		const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file != INVALID_HANDLE_VALUE) {
+			DWORD written;
+			WriteFile(file, text, DWORD(length), &written, nullptr);
+			CloseHandle(file);
+		}
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}

@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/vintage-logo-dark.svg">
-    <img src="assets/vintage-logo.svg" alt="Vintage" width="420">
-  </picture>
+  <img src="assets/vintage-banner.svg" alt="Vintage" width="760">
 </p>
 
 <p align="center">
@@ -11,11 +8,11 @@
 </p>
 
 <p align="center">
-  <img alt="CS:GO 1.36.2.9" src="https://img.shields.io/badge/CS%3AGO-1.36.2.9%20(2018)-B5462E">
-  <img alt="C++" src="https://img.shields.io/badge/C%2B%2B-latest-2E2E2E?logo=cplusplus&logoColor=white">
-  <img alt="Windows x86" src="https://img.shields.io/badge/Windows-x86-B5462E?logo=windows&logoColor=white">
-  <img alt="Visual Studio 2022" src="https://img.shields.io/badge/Visual%20Studio-2022-2E2E2E?logo=visualstudio&logoColor=white">
-  <img alt="-insecure only" src="https://img.shields.io/badge/servers-%E2%80%91insecure%20only-B5462E">
+  <img alt="CS:GO 1.36.2.9" src="https://img.shields.io/badge/CS%3AGO-1.36.2.9%20(2018)-4D91FF">
+  <img alt="C++" src="https://img.shields.io/badge/C%2B%2B-latest-17181C?logo=cplusplus&logoColor=white">
+  <img alt="Windows x86" src="https://img.shields.io/badge/Windows-x86-4D91FF?logo=windows&logoColor=white">
+  <img alt="Visual Studio 2022" src="https://img.shields.io/badge/Visual%20Studio-2022-17181C?logo=visualstudio&logoColor=white">
+  <img alt="-insecure only" src="https://img.shields.io/badge/servers-%E2%80%91insecure%20only-4D91FF">
 </p>
 
 ---

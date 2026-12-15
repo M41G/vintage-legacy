@@ -72,6 +72,15 @@ namespace menu
      */
     void SetBranding(const char* name, const char* version);
 
+    /** True once the footer's unload button has been clicked; the host unloads itself on it. */
+    bool UnloadRequested();
+
+    /**
+     * The player name shown in the watermark and the footer profile. Copied,
+     * so any buffer will do; the host calls it whenever the name may change.
+     */
+    void SetUser(const char* name);
+
     /**
      * The menu itself: one window, a sidebar of tabs, and a grid of group
      * cards.

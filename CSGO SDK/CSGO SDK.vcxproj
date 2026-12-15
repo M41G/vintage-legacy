@@ -158,6 +158,7 @@
     <ClCompile Include="Hooking\Hooks\EmitSound.cpp" />
     <ClCompile Include="SDK\Classes\entity.cpp" />
     <ClCompile Include="Features\Visuals\ESP.cpp" />
+    <ClCompile Include="Features\Visuals\NadeHelper.cpp" />
     <ClCompile Include="Features\Visuals\EventLogger.cpp" />
     <ClCompile Include="Features\Rage\ExtendedBactrack.cpp" />
     <ClCompile Include="Features\Visuals\ExtendedEsp.cpp" />
@@ -384,6 +385,9 @@
     <ClInclude Include="Features\Visuals\Glow.hpp" />
     <ClInclude Include="SDK\Classes\GlowOutlineEffect.hpp" />
     <ClInclude Include="Features\Visuals\GrenadePrediction.hpp" />
+    <ClInclude Include="Features\Visuals\BlastMath.hpp" />
+    <ClInclude Include="Features\Visuals\NadeHelper.hpp" />
+    <ClInclude Include="Features\Visuals\NadeLineup.hpp" />
     <ClInclude Include="Features\Visuals\Hitmarker.hpp" />
     <ClInclude Include="Hooking\Hooked.hpp" />
     <ClInclude Include="Hooking\Hooker.hpp" />

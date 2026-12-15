@@ -194,8 +194,8 @@ namespace Menu {
 					if (settings->base_yaw == 0) {}
 
 					GUI::Controls::Checkbox(("Freestanding (hide head)"), &g_Vars.antiaim.freestand);
-					GUI::Controls::Checkbox(("Annihilator"), &g_Vars.antiaim.annihilator);
-					GUI::Controls::Hotkey(("Annihilator key"), &g_Vars.antiaim.annihilator_bind);
+					GUI::Controls::Checkbox(("Deatomizer"), &g_Vars.antiaim.annihilator);
+					GUI::Controls::Hotkey(("Deatomizer key"), &g_Vars.antiaim.annihilator_bind);
 					if (GUI::Controls::Checkbox(("Manual"), &g_Vars.antiaim.manual) || GUI::ctx->setup) {
 						GUI::Controls::ColorPicker(("Manual color"), &g_Vars.antiaim.manual_color);
 						GUI::Controls::Label(("Left"));

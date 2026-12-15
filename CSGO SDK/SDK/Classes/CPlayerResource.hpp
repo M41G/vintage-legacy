@@ -9,4 +9,5 @@ public:
   int GetPlayerAssists(int idx);
   int GetPlayerKills(int idx);
   int GetPlayerDeaths( int idx );
+  Vector GetBombsiteCenter( bool siteB );
 };

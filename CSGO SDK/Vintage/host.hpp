@@ -22,6 +22,11 @@ namespace vintage::host
 	bool WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, bool gameTyping);
 
 	bool IsReady();
+
+	// Per Present while unloading: the first call stops the menu taking input, a later one releases its
+	// DirectX objects and the ImGui context (a window message already inside it has returned by then).
+	void Shutdown();
+	bool Released();
 	bool IsOpen();
 	bool IsTyping();
 }

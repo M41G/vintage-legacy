@@ -55,6 +55,19 @@ namespace menu
      * that buffer instead, which is the one behaviour change in this API.
      */
     const char* brandVersion = "build 0.1.0";
+    char        brandUser[64] = "user";
+    bool        unloadRequested = false;
+
+    bool UnloadRequested()
+    {
+        return unloadRequested;
+    }
+
+    void SetUser(const char* name)
+    {
+        if (name && *name)
+            std::snprintf(brandUser, sizeof(brandUser), "%s", name);
+    }
 
     void SetBranding(const char* name, const char* version)
     {
@@ -975,7 +988,7 @@ namespace menu
          */
         float hudBottom = Scaled(10.0f) - Scaled(6.0f);
         if (settings.screenWatermark)
-            hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, "admin");
+            hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, brandUser);
 
         if (settings.screenKeybinds)
             hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f));
@@ -2916,7 +2929,7 @@ namespace menu
 
         const float infoX = avatarBottomRight.x + Scaled(12.0f);
         drawList->AddText(titleFont, titleFont->FontSize,
-                          ImVec2(infoX, cursorY + Scaled(2.0f)), TEXT_TITLE, "admin");
+                          ImVec2(infoX, cursorY + Scaled(2.0f)), TEXT_TITLE, brandUser);
         drawList->AddText(monoFont, monoFont->FontSize,
                           ImVec2(infoX, cursorY + Scaled(2.0f) + titleFont->FontSize + Scaled(6.0f)),
                           TEXT_DIM, "uid 84213 | joined mar 2024");
@@ -3638,7 +3651,7 @@ namespace menu
          * word on it would put back the button this replaced.
          */
         const float nameWidth = fonts.tabLabel->CalcTextSizeA(
-            fonts.tabLabel->FontSize, FLT_MAX, 0.0f, "admin").x;
+            fonts.tabLabel->FontSize, FLT_MAX, 0.0f, brandUser).x;
         const ImVec2 profileTopLeft(footerTopLeft.x + Scaled(5.0f),
                                     footerTopLeft.y + Scaled(4.0f));
         const ImVec2 profileBottomRight(chipTopLeft.x + chipSize + Scaled(9.0f) + nameWidth +
@@ -3662,7 +3675,7 @@ namespace menu
         drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize,
                           ImVec2(chipTopLeft.x + chipSize + Scaled(9.0f),
                                  footerTopLeft.y + (footerHeight - fonts.tabLabel->FontSize) * 0.5f),
-                          TEXT_STRONG, "admin");
+                          TEXT_STRONG, brandUser);
 
         /*
          * The cog, sitting immediately right of the profile block. Square
@@ -3725,6 +3738,9 @@ namespace menu
                              (unloadTopLeft.y + unloadBottomRight.y) * 0.5f),
                       Scaled(13.0f), DANGER_TEXT);
         if (ImGui::IsItemClicked())
+        {
             OnChanged("unload");
+            unloadRequested = true;
+        }
     }
 }

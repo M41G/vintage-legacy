@@ -4,8 +4,10 @@
 #include "hotkeys.h"
 #include "style.h"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 /*
@@ -290,11 +292,12 @@ namespace menu::hud
          * stays a hard edge at any scaling instead of spreading further from
          * the glyph the higher the DPI goes.
          */
-        void ShadowedText(ImDrawList* drawList, ImFont* font, ImVec2 position, const char* text)
+        void ShadowedText(ImDrawList* drawList, ImFont* font, ImVec2 position, const char* text,
+                          ImU32 color = LABEL)
         {
             drawList->AddText(font, font->FontSize, ImVec2(position.x + 1.0f, position.y + 1.0f),
                               LABEL_SHADOW, text);
-            drawList->AddText(font, font->FontSize, position, LABEL, text);
+            drawList->AddText(font, font->FontSize, position, color, text);
         }
 
         /**
@@ -348,91 +351,61 @@ namespace menu::hud
 
     float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand, const char* user)
     {
-        ImFont* font = fonts.body;
-        if (!font)
+        ImFont* big   = fonts.brand;
+        ImFont* small = fonts.brandLine;
+        if (!big || !small)
             return 0.0f;
+
+        /* the same panel as the cheat's indicators (ESP.cpp), mirrored into the top-right corner */
+        constexpr ImU32 TITLE = Hex(0xDCDCDC);
+        constexpr ImU32 LINE  = Hex(0xE6E6E6, 180);
 
         char clock[16];
         BuildClock(clock, static_cast<int>(sizeof(clock)));
 
-        /*
-         * Three runs of text with a dot between each pair, rather than one
-         * string with a separator character in it.
-         *
-         * The reference writes "onetap | user | time" and a '|' is an ordinary
-         * Latin glyph, but the dot wanted here is U+25CF, which is not: the
-         * font atlas this project builds carries the default Latin range only,
-         * so putting that character in the string draws the missing-glyph box.
-         * Widening the range would rebuild the shared atlas for every user of
-         * the framework to serve one character this file wants, so the dot is
-         * drawn as a filled circle instead. It is also crisper that way, being
-         * a real circle at any size rather than a glyph rasterised for one.
-         */
-        const char* segments[]   = { brand, user, clock };
-        const int   segmentCount = static_cast<int>(IM_ARRAYSIZE(segments));
+        /* the name up to its first dot in capitals as the title, any rest ("name.tld") small beside it */
+        const char* dot = std::strchr(brand, '.');
+        const int   wordLength = dot ? static_cast<int>(dot - brand) : static_cast<int>(std::strlen(brand));
+        char word[32];
+        std::snprintf(word, sizeof(word), "%.*s", wordLength, brand);
+        for (char* c = word; *c; ++c)
+            *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+        const char* rest   = dot ? dot : "";
+        const char* before = "beta - ";
+        char after[24];
+        std::snprintf(after, sizeof(after), " - %s", clock);
 
-        const float dotRadius = Scaled(DOT_RADIUS);
-        const float separator = Scaled(DOT_GAP) * 2.0f + dotRadius * 2.0f;
+        const auto width = [](ImFont* font, const char* text) {
+            return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text).x;
+        };
 
-        float segmentWidths[IM_ARRAYSIZE(segments)] = {};
-        float textWidth = separator * static_cast<float>(segmentCount - 1);
-        for (int i = 0; i < segmentCount; ++i)
-        {
-            segmentWidths[i] = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, segments[i]).x;
-            textWidth += segmentWidths[i];
-        }
+        const float s      = std::fmax(ImGui::GetIO().DisplaySize.y / 1080.0f, 1.0f); /* the indicators' scale */
+        const float right  = std::floor(ImGui::GetIO().DisplaySize.x - MARGIN * s);
+        const float top    = std::floor(MARGIN * s);
+        const float bottom = top + std::floor(60.0f * s);
+        const float left   = right - std::floor(310.0f * s);
+        const float textRight = right - std::floor(15.0f * s);
 
-        /*
-         * Every extent is floored to a whole pixel, and that is what makes the
-         * four sides of the outline match each other. The width comes from
-         * measured text and is therefore fractional, while the heights come
-         * from scaled constants and land close to integers, so without this the
-         * horizontal edges fall on pixel boundaries and the vertical ones fall
-         * between two columns.
-         */
-        const float width      = std::floor(textWidth + Scaled(PADDING));
-        const float barHeight  = std::floor(Scaled(BAR_HEIGHT));
-        const float bodyHeight = RowHeight(font);
-
-        /*
-         * DisplaySize, not the panel's own rect: these are pinned to the screen
-         * and know nothing about where the menu happens to be sitting.
-         */
-        const float  screenWidth = ImGui::GetIO().DisplaySize.x;
-        const ImVec2 topLeft(std::floor(screenWidth - Scaled(MARGIN) - width),
-                             std::floor(Scaled(MARGIN)));
-        const float  right     = topLeft.x + width;
-        const float  barBottom = topLeft.y + barHeight;
-        const float  bottom    = barBottom + bodyHeight;
-
-        /*
-         * The foreground list draws above every window, so these are not
-         * covered when the panel is dragged under them. It is ImGui's own list,
-         * borrowed for this frame: nothing here stores it and nothing frees it.
-         */
         ImDrawList* drawList = ImGui::GetForegroundDrawList();
-        Chrome(drawList, topLeft, right, bottom, barHeight, accentColor);
+        drawList->AddRectFilledMultiColor(ImVec2(left, top), ImVec2(right, bottom),
+                                          Hex(0x000000, 0), Hex(0x000000, 100), Hex(0x000000, 100), Hex(0x000000, 0));
+        drawList->AddRectFilled(ImVec2(right - std::floor(4.0f * s), top - 1.0f), ImVec2(right, bottom + 1.0f), accentColor);
 
-        const float textY   = barBottom + (bodyHeight - font->FontSize) * 0.5f;
-        const float dotY    = textY + font->FontSize * 0.5f;
-        float       cursorX = topLeft.x + (width - textWidth) * 0.5f;
+        const float titleY = top + 6.0f * s;
+        float x = textRight - width(small, rest);
+        ShadowedText(drawList, small, ImVec2(x, titleY + big->FontSize - small->FontSize - 3.0f * s), rest, LINE);
+        x -= width(big, word);
+        ShadowedText(drawList, big, ImVec2(x, titleY), word, TITLE);
 
-        for (int i = 0; i < segmentCount; ++i)
-        {
-            ShadowedText(drawList, font, ImVec2(cursorX, textY), segments[i]);
-            cursorX += segmentWidths[i];
+        const float lineY = top + 36.0f * s;
+        x = textRight - width(small, after);
+        ShadowedText(drawList, small, ImVec2(x, lineY), after, LINE);
+        x -= width(small, user);
+        ShadowedText(drawList, small, ImVec2(x, lineY), user, accentColor);
+        x -= width(small, before);
+        ShadowedText(drawList, small, ImVec2(x, lineY), before, LINE);
 
-            if (i + 1 < segmentCount)
-            {
-                const float dotX = cursorX + Scaled(DOT_GAP) + dotRadius;
-                drawList->AddCircleFilled(ImVec2(dotX + 1.0f, dotY + 1.0f), dotRadius,
-                                          LABEL_SHADOW);
-                drawList->AddCircleFilled(ImVec2(dotX, dotY), dotRadius, DOT);
-                cursorX += separator;
-            }
-        }
-
-        return bottom;
+        return bottom + Scaled(4.0f);
     }
 
     void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY)

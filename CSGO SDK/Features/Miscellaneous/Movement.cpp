@@ -17,6 +17,7 @@
 #include "../Game/SetupBones.hpp"
 #include "../../Utils/Threading/threading.h"
 #include "../Rage/TickbaseShift.hpp"
+#include "../Visuals/NadeHelper.hpp"
 #include "../Visuals/EventLogger.hpp"
 #include "../Rage/Ragebot.hpp"
 
@@ -332,7 +333,8 @@ namespace Interfaces
 		if (g_Vars.misc.autojump)
 			AutoJump();
 
-		if (g_Vars.misc.autostrafer)
+		// a jump-throw from the nade helper flies on the lineup's own input
+		if (g_Vars.misc.autostrafer && !nade::Busy())
 			AutoStrafe();
 
 		bool instant_stop = (g_Vars.misc.instant_stop && g_Vars.misc.instant_stop_key.enabled);
@@ -382,7 +384,8 @@ namespace Interfaces
 			C_WeaponCSBaseGun* Weapon = (C_WeaponCSBaseGun*)m_movement_data->m_pLocal->m_hActiveWeapon().Get();
 			if (Weapon) {
 				auto weaponInfo = Weapon->GetCSWeaponData();
-				if (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) {
+				// the nade helper walks and runs lineups at their own speed
+				if (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled && !nade::Busy()) {
 
 					if (Weapon) {
 						if (weaponInfo.IsValid()) {
@@ -397,7 +400,7 @@ namespace Interfaces
 						}
 					}
 				}
-				else if (g_Vars.misc.accurate_walk && m_movement_data->m_pCmd->buttons & IN_SPEED) {
+				else if (g_Vars.misc.accurate_walk && m_movement_data->m_pCmd->buttons & IN_SPEED && !nade::Busy()) {
 					if (Weapon) {
 						if (weaponInfo.IsValid()) {
 							float flMaxSpeed = m_movement_data->m_pLocal->m_bIsScoped() > 0 ? weaponInfo.Xor()->m_flMaxSpeed2 : weaponInfo.Xor()->m_flMaxSpeed;

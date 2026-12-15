@@ -125,7 +125,7 @@ already has the full physics (bounce, slide, detonation timing) and the HE damag
 - Grenades: velocity measured from position updates; every HE/molotov in flight drawn, coloured by threat.
 - Menu: Post processing removal, menu scale 100/125/150%.
 - Crashes: event-delay walk used a later build's CClientState layout (engine list overflow); fired shots held dangling snapshot iterators (silent access violations). Both fixed; stable build writes Vintage.map for crash offsets.
-- Anti-aim: Annihilator (held key) placed against our own resolver's guesses; flips side on hit, respawn and a 2.5-5 s timer.
+- Anti-aim: Deatomizer (held key) placed against our own resolver's guesses; flips side on hit, respawn and a 2.5-5 s timer.
 - ESP: onetap-js style health fade, bold name, LETHAL / hit chance / FAKE flags.
 - Logs: 3-4 line `[shot]` blocks with a verdict, `[doubletap]` OK/FAILED.
 

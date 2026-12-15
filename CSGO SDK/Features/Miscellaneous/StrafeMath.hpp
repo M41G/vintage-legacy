@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <initializer_list>
 
 // CS:GO air movement adds at most AIR_WISH_SPEED u/s along the wish direction (sv_air_max_wishspeed).
 // A wish direction perpendicular to the velocity gains the most speed and turns the velocity by
@@ -67,3 +68,115 @@ inline int PushTicksToReach(float distance, float speed, int ticks, float fricti
 	}
 	return ticks;
 }
+
+// One ground tick solved exactly: the wish vector (world x, y; its length is the wish speed) that makes the
+// velocity after friction and acceleration equal (tx, ty), or the most the game allows toward it.
+inline void WishForVelocity(float vx, float vy, float tx, float ty, float friction, float stopSpeed, float accelerate,
+	float surfaceFriction, float interval, float maxSpeed, float& wishX, float& wishY) {
+	const float speed = std::hypot(vx, vy);
+	const float kept = speed < 0.1f ? 0.f : std::fmax(speed - std::fmax(speed, stopSpeed) * friction * interval * surfaceFriction, 0.f) / speed;
+	const float fx = vx * kept, fy = vy * kept;
+	const float ex = tx - fx, ey = ty - fy, change = std::hypot(ex, ey);
+	wishX = wishY = 0.f;
+	if (change < 1e-4f)
+		return;
+	const float dx = ex / change, dy = ey / change;
+	const float along = fx * dx + fy * dy;          // speed already along the change
+	const float rate = accelerate * interval * surfaceFriction;
+	// the game adds min(rate * wish, wish - along): the smaller wish speed that still adds `change`
+	float wish = maxSpeed;
+	for (float candidate : { change / rate, change + along })
+		if (candidate > 0.f && std::fmin(rate * candidate, candidate - along) >= change - 1e-3f)
+			wish = std::fmin(wish, candidate);
+	wishX = dx * wish;
+	wishY = dy * wish;
+}
+
+// One ground tick as the game runs it: friction, then acceleration along the wish (its length is the wish speed).
+inline void StepGroundVelocity(float& vx, float& vy, float wishX, float wishY, float friction, float stopSpeed,
+	float accelerate, float surfaceFriction, float interval, float maxSpeed) {
+	const float speed = std::hypot(vx, vy);
+	const float kept = speed < 0.1f ? 0.f : std::fmax(speed - std::fmax(speed, stopSpeed) * friction * interval * surfaceFriction, 0.f) / speed;
+	vx *= kept;
+	vy *= kept;
+	float wish = std::hypot(wishX, wishY);
+	if (wish <= 0.f)
+		return;
+	const float dx = wishX / wish, dy = wishY / wish;
+	wish = std::fmin(wish, maxSpeed);
+	const float add = wish - (vx * dx + vy * dy);
+	if (add <= 0.f)
+		return;
+	const float step = std::fmin(accelerate * interval * wish * surfaceFriction, add);
+	vx += dx * step;
+	vy += dy * step;
+}
+
+// The velocity to have after this tick on the way to a spot (dx, dy) away: the braking curve
+// speed^2 = 2 * brake * distance, capped at max speed, and close in a fraction (`gain`) of what would land on
+// it next tick; less than all of it keeps a reading a few ticks old from swinging us across the spot.
+inline void ApproachVelocity(float dx, float dy, float brake, float gain, float maxSpeed, float interval, float& tx, float& ty) {
+	const float distance = std::hypot(dx, dy);
+	tx = ty = 0.f;
+	if (distance < 1e-4f)
+		return;
+	const float speed = std::fmin(std::fmin(maxSpeed, std::sqrt(2.f * brake * distance)), gain * distance / interval);
+	tx = dx / distance * speed;
+	ty = dy / distance * speed;
+}
+
+// Walks onto a spot from position and velocity readings that may trail the game by a few ticks (prediction
+// restored, choke): from how each reading follows its own past inputs it works out that lag, steps the reading
+// forward over the inputs not in it yet, then asks for the next tick's velocity. Set the physics fields each tick.
+struct SpotWalker {
+	static constexpr int MAX_LAG = 3;
+	float friction = 5.2f, stopSpeed = 80.f, accelerate = 5.5f, surfaceFriction = 1.f, interval = 1.f / 64.f, maxSpeed = 250.f;
+	float brake = 900.f, gain = 0.6f;
+	int lag = 2;
+
+	// reading: (dx, dy) from us to the spot and our velocity. Out: this tick's wish, and the present distance
+	// to the spot and speed once the lag is stepped over
+	void Next(float dx, float dy, float vx, float vy, float& wishX, float& wishY, float& distanceNow, float& speedNow) {
+		if (hasPrev) {
+			for (int k = 0; k <= MAX_LAG; ++k) {
+				float px = prevVx, py = prevVy;
+				Step(px, py, wish[MAX_LAG - k][0], wish[MAX_LAG - k][1]);
+				error[k] = error[k] * 0.8f + std::hypot(vx - px, vy - py);
+			}
+			for (int k = 0; k <= MAX_LAG; ++k)
+				if (error[k] < error[lag])
+					lag = k;
+		}
+		prevVx = vx;
+		prevVy = vy;
+		hasPrev = true;
+
+		for (int k = MAX_LAG - lag + 1; k <= MAX_LAG; ++k) {
+			Step(vx, vy, wish[k][0], wish[k][1]);
+			dx -= vx * interval;
+			dy -= vy * interval;
+		}
+		distanceNow = std::hypot(dx, dy);
+		speedNow = std::hypot(vx, vy);
+
+		float tx, ty;
+		ApproachVelocity(dx, dy, brake, gain, maxSpeed, interval, tx, ty);
+		WishForVelocity(vx, vy, tx, ty, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed, wishX, wishY);
+		for (int k = 0; k < MAX_LAG; ++k) {
+			wish[k][0] = wish[k + 1][0];
+			wish[k][1] = wish[k + 1][1];
+		}
+		wish[MAX_LAG][0] = wishX;
+		wish[MAX_LAG][1] = wishY;
+	}
+
+private:
+	float wish[MAX_LAG + 1][2] = {}; // inputs sent, newest last
+	float error[MAX_LAG + 1] = {};
+	float prevVx = 0.f, prevVy = 0.f;
+	bool hasPrev = false;
+
+	void Step(float& vx, float& vy, float wx, float wy) const {
+		StepGroundVelocity(vx, vy, wx, wy, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed);
+	}
+};

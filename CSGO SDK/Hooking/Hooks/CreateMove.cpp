@@ -22,6 +22,7 @@ extern Vector AutoPeekPos;
 #include "../../Features/Game/SetupBones.hpp"
 #include "../../Features/Visuals/Hitmarker.hpp"
 #include "../../Features/Rage/AntiAim.hpp"
+#include "../../Features/Visuals/NadeHelper.hpp"
 
 extern float fl_Override;
 extern bool g_Override;
@@ -375,6 +376,8 @@ namespace Hooked
 
 			return bRet;
 		}
+
+		nade::CreateMove(_cmd, pLocal, weapon);
 
 		if (!DoubleTapActive(weapon)) {
 			// switched off while charged: hand the server its ticks back

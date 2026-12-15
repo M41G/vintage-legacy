@@ -6,8 +6,13 @@
 #include "../../Renderer/Render.hpp"
 #include "../Rage/Autowall.h"
 #include "../../SDK/Displacement.hpp"
+#include <array>
 #include <cstring>
 #include <map>
+
+// HE field: rays out from the blast; walls stop the damage where they stop the ray
+constexpr int HE_RAYS = 48;
+using HeReach = std::array<float, HE_RAYS>;
 
 class CGrenadePrediction : public IGrenadePrediction {
 public:
@@ -46,6 +51,7 @@ private:
 		std::vector<Vector> path;
 		float timeLeft = 0.f;
 		int damage = 0;              // HE only, to the local player, after armor
+		HeReach reach{ };            // HE only: how far the blast gets along each ray
 		bool threat = false;         // can hurt us at all
 	};
 	std::map<int, Warning> warnings;  // threats to draw, by entity index
@@ -131,23 +137,81 @@ void CGrenadePrediction::View() {
 	}
 }
 
-inline float CSGO_Armor(float flDamage, int ArmorValue) {
-	float flArmorRatio = 0.5f;
-	float flArmorBonus = 0.5f;
-	if (ArmorValue > 0) {
-		float flNew = flDamage * flArmorRatio;
-		float flArmor = (flDamage - flNew) * flArmorBonus;
 
-		if (flArmor > static_cast<float>(ArmorValue)) {
-			flArmor = static_cast<float>(ArmorValue) * (1.f / flArmorBonus);
-			flNew = flDamage - flArmor;
-		}
 
-		flDamage = flNew;
+static HeReach TraceHeReach(const Vector& blast) {
+	HeReach reach;
+	CTraceFilterWorldOnly filter;
+	const float radius = HeRadiusFor(1.f);
+	const Vector start = blast + Vector(0.f, 0.f, 12.f);
+	for (int i = 0; i < HE_RAYS; ++i) {
+		const float angle = DirectX::XM_2PI * i / HE_RAYS;
+		CGameTrace trace;
+		Interfaces::m_pEngineTrace->TraceRay(Ray_t(start, start + Vector(std::cos(angle), std::sin(angle), 0.f) * radius),
+			MASK_SOLID_BRUSHONLY, &filter, &trace);
+		reach[i] = trace.fraction * radius;
 	}
-	return flDamage;
+	return reach;
 }
 
+std::string GetWeaponIcon(const int id);
+
+// points right by the camera project far off the screen and streak across it
+static bool ProjectAway(const Vector& world, Vector2D& screen) {
+	auto local = C_CSPlayer::GetLocalPlayer();
+	return (!local || (world - local->GetEyePosition()).Length() > 48.f) && WorldToScreen(world, screen);
+}
+
+// a soft filled disc on the ground with a glowing edge: where fire spreads or smoke blooms
+static void DrawArea(const Vector& centre, float radius, Color tint) {
+	constexpr int SEGMENTS = 48;
+	const Color fill(tint.r(), tint.g(), tint.b(), 28), edge(tint.r(), tint.g(), tint.b(), 220), glow(tint.r(), tint.g(), tint.b(), 60);
+	Vector2D middle, previous;
+	const bool middleOk = ProjectAway(centre, middle);
+	bool previousOk = false;
+	for (int k = 0; k <= SEGMENTS; ++k) {
+		const float angle = DirectX::XM_2PI * k / SEGMENTS;
+		Vector2D current;
+		const bool ok = ProjectAway(centre + Vector(std::cos(angle) * radius, std::sin(angle) * radius, 1.f), current);
+		if (ok && previousOk) {
+			if (middleOk)
+				Render::Engine::FilledTriangle(middle, previous, current, fill);
+			Render::Engine::Line(previous - Vector2D(0, 1), current - Vector2D(0, 1), glow);
+			Render::Engine::Line(previous + Vector2D(0, 1), current + Vector2D(0, 1), glow);
+			Render::Engine::Line(previous, current, edge);
+		}
+		previous = current;
+		previousOk = ok;
+	}
+}
+
+// the HE field as damage bands (1+, 20+, 50+ before armor), each cut off where a wall stops the blast
+static void DrawHeField(const Vector& blast, const HeReach& reach) {
+	Vector2D middle;
+	if (!ProjectAway(blast, middle))
+		return;
+
+	struct Band { float damage; Color fill; };
+	const Band bands[] = { { 1.f, Color(255, 210, 70, 35) }, { 20.f, Color(255, 140, 40, 45) }, { 50.f, Color(255, 60, 40, 60) } };
+	for (const auto& band : bands) {
+		const float radius = HeRadiusFor(band.damage);
+		Vector2D points[HE_RAYS];
+		bool valid[HE_RAYS];
+		for (int i = 0; i < HE_RAYS; ++i) {
+			const float angle = DirectX::XM_2PI * i / HE_RAYS;
+			const float r = std::min(reach[i], radius);
+			valid[i] = ProjectAway(blast + Vector(std::cos(angle) * r, std::sin(angle) * r, 0.f), points[i]);
+		}
+		for (int i = 0; i < HE_RAYS; ++i) {
+			const int j = (i + 1) % HE_RAYS;
+			if (!valid[i] || !valid[j])
+				continue;
+			Render::Engine::FilledTriangle(middle, points[i], points[j], band.fill);
+			if (band.damage == 1.f)
+				Render::Engine::Line(points[i], points[j], Color(255, 150, 60, 200));
+		}
+	}
+}
 
 void CGrenadePrediction::Paint() {
 	C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
@@ -234,65 +298,55 @@ void CGrenadePrediction::Paint() {
 			}
 		}
 
-		if (wpn_index == WEAPON_MOLOTOV || wpn_index == WEAPON_FIREBOMB || wpn_index == WEAPON_HEGRENADE || wpn_index == WEAPON_SMOKE) {
-			auto color = Color(255, 255, 255, 120);
+		const Vector landing = vecPath.back();
+		const bool lethal = target.second && target.first >= target.second->m_iHealth();
+		if (target.second)
+			g_Vars.globals.bReleaseGrenade = lethal;
 
-			if (target.second) {
-				if (target.first >= target.second->m_iHealth()) {
-					color = Color(173, 208, 37, 120);
-				}
+		// what it covers where it lands
+		if (wpn_index == WEAPON_HEGRENADE)
+			DrawHeField(landing, TraceHeReach(landing));
+		else if (wpn_index == WEAPON_MOLOTOV || wpn_index == WEAPON_FIREBOMB)
+			DrawArea(landing, 131.f, Color(255, 140, 50));
+		else if (wpn_index == WEAPON_SMOKE)
+			DrawArea(landing, 144.f, Color(200, 205, 220));
+
+		// the path: a shadow under a two-pixel line in the chosen colour
+		const Color pathColor = g_Vars.esp.nade_pred_color.ToRegularColor();
+		for (const auto& point : vecPath) {
+			if (ProjectAway(prev, ab) && ProjectAway(point, cd)) {
+				Render::Engine::Line(ab + Vector2D(1, 2), cd + Vector2D(1, 2), Color(0, 0, 0, 110));
+				Render::Engine::Line(ab, cd, pathColor);
+				Render::Engine::Line(ab + Vector2D(0, 1), cd + Vector2D(0, 1), pathColor);
 			}
-
-			Render::Engine::WorldCircle(*vecPath.rbegin(), 131.f, color, Color(0, 0, 0, 0));
+			prev = point;
 		}
 
-		// we have a target for damage.
-		if (target.second) {
-			Vector2D screen;
-
-			g_Vars.globals.bReleaseGrenade = target.first >= target.second->m_iHealth();
-
-			// replace the last bounce with green.
-			if (!vecBounces.empty())
-				vecBounces.back().second = { 0, 255, 0, 255 };
-
-			if (WorldToScreen(vecBounces.back().first, screen)) {
-				if (wpn_index == WEAPON_MOLOTOV || wpn_index == WEAPON_FIREBOMB) {
-					Render::Engine::segoe.string(screen.x, screen.y + 5,
-						Color(255, 255, 255, 180),
-						std::string(XorStr("Reach")), Render::Engine::ALIGN_CENTER);
-				}
-				else {
-					Render::Engine::segoe.string(screen.x, screen.y + 5,
-						target.first >= target.second->m_iHealth() ? Color(173, 208, 37, 180) : Color(255, 255, 255, 180),
-						std::string(XorStr("-") + std::to_string((int)target.first)), Render::Engine::ALIGN_CENTER);
-				}
+		// every bounce on the way
+		for (size_t i = 0; i + 1 < vecBounces.size(); ++i) {
+			Vector2D at;
+			if (ProjectAway(vecBounces[i].first, at)) {
+				Render::Engine::CircleFilled(at.x, at.y, 4.f, 12, Color(0, 0, 0, 150));
+				Render::Engine::CircleFilled(at.x, at.y, 2.5f, 12, pathColor);
 			}
 		}
 
-		// path.
-		for (auto it = vecPath.begin(), end = vecPath.end(); it != end; ++it) {
-			if (WorldToScreen(prev, ab) && WorldToScreen(*it, cd)) {
-				Render::Engine::Line(ab, cd, g_Vars.esp.nade_pred_color.ToRegularColor());
+		// where it lands: the nade's badge, with the damage or reach under it
+		Vector2D at;
+		if (ProjectAway(landing + Vector(0.f, 0.f, 20.f), at)) {
+			const std::string icon = GetWeaponIcon(wpn_index);
+			const auto size = Render::Engine::cs.size(icon);
+			const float radius = std::max(size.m_width, size.m_height) * 0.5f + 6.f;
+			Render::Engine::CircleFilled(at.x, at.y, radius + 2.f, 28, lethal ? Color(137, 255, 145) : pathColor);
+			Render::Engine::CircleFilled(at.x, at.y, radius, 28, Color(22, 22, 28, 225));
+			Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, 235), icon, Render::Engine::ALIGN_CENTER);
 
-				// hmm?
-				Render::Engine::Line(ab + Vector2D(1, 0), cd + Vector2D(1, 0), g_Vars.esp.nade_pred_color.ToRegularColor());
-			}
-
-			prev = *it;
-		}
-
-		Vector2D temp;
-		// bounces
-		/*for( auto it = vecBounces.begin( ), end = vecBounces.end( ); it != end; ++it ) {
-			if( WorldToScreen( it->first, temp ) ) {
-				Render::Engine::CircleFilled( temp_point.x, temp_point.y, 2, 4, it->second );
-			}
-		}*/
-
-		// last bounce
-		if (WorldToScreen(vecBounces.rbegin()->first, temp)) {
-			Render::Engine::CircleFilled(temp.x, temp.y, 2, 4, vecBounces.rbegin()->second);
+			std::string label;
+			if (target.second)
+				label = wpn_index == WEAPON_HEGRENADE ? "-" + std::to_string(int(target.first)) : "Reaches enemy";
+			if (!label.empty())
+				Render::Engine::segoe.string(at.x, at.y + radius + 4.f, lethal ? Color(137, 255, 145, 230) : Color(255, 255, 255, 220),
+					label, Render::Engine::ALIGN_CENTER);
 		}
 	}
 }
@@ -516,6 +570,7 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 				}
 			}
 			warning.threat = warning.damage > 0;
+			warning.reach = TraceHeReach(landing);
 		}
 		else {
 			// fire spreads past the impact point; anything landing this close can reach us
@@ -557,9 +612,11 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 				Render::Engine::Line(a, b, pathColor);
 		}
 
-		// landing area: HE damage reach, molotov fire
-		Render::Engine::WorldCircle(landing, warning.type == WEAPON_HEGRENADE ? 350.f : 131.f,
-			Color(red, green, blue, 140), Color(red, green, blue, 25));
+		// landing area: HE damage field, molotov fire
+		if (warning.type == WEAPON_HEGRENADE)
+			DrawHeField(landing, warning.reach);
+		else
+			Render::Engine::WorldCircle(landing, 131.f, Color(red, green, blue, 140), Color(red, green, blue, 25));
 
 		char label[48];
 		if (warning.type == WEAPON_HEGRENADE && !warning.threat)

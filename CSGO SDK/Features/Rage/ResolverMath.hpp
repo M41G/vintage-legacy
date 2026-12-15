@@ -2,9 +2,9 @@
 #include <cmath>
 
 namespace Engine {
-	// Vintage's Annihilator always sends a fake 55 degrees off the real head (AntiAim.cpp), so the real is
+	// Vintage's Deatomizer always sends a fake 55 degrees off the real head (AntiAim.cpp), so the real is
 	// the sent yaw +-55. Standing, that fake is also the LBY it flicks to, which is how we spot it
-	constexpr float ANNIHILATOR_FAKE_DELTA = 55.f;
+	constexpr float DEATOMIZER_FAKE_DELTA = 55.f;
 
 	// FamilyHook keeps a held LBY within 35 of its real head (40 with lby twist): the server would update it otherwise
 	constexpr float LBY_HELD_RANGE = 40.f;
@@ -60,7 +60,7 @@ namespace Engine {
 	// Standing brute-force yaw for the given miss count. Order: backwards from us (the usual 180 anti-aim
 	// facing us), their current LBY (no breaker), the common breaker deltas off it (+110, -110, +180),
 	// last-move LBY +-35 when known, then facing us. On a known LBY breaker the raw LBY is the broken
-	// angle by definition, so it is left out. A fake sent on the LBY (Annihilator) tries LBY +-55 first.
+	// angle by definition, so it is left out. A fake sent on the LBY (Deatomizer) tries LBY +-55 first.
 	// A held LBY (no update well past 1.1 s: FamilyHook maintain / lock / lby twist) keeps the head
 	// within about 40 of it, so LBY and LBY +-40 go next.
 	inline float StandBruteYaw(int misses, float awayYaw, float lby, bool hasLastMove, float lastMoveLby, bool lbyBroken = false, bool fakeOnLby = false, bool lbyHeld = false,
@@ -68,8 +68,8 @@ namespace Engine {
 		float raw[16];
 		int rawCount = 0;
 		if (fakeOnLby) {
-			raw[rawCount++] = lby + ANNIHILATOR_FAKE_DELTA;
-			raw[rawCount++] = lby - ANNIHILATOR_FAKE_DELTA;
+			raw[rawCount++] = lby + DEATOMIZER_FAKE_DELTA;
+			raw[rawCount++] = lby - DEATOMIZER_FAKE_DELTA;
 		}
 		if (lbyHeld) {
 			raw[rawCount++] = lby;
@@ -91,11 +91,11 @@ namespace Engine {
 	}
 
 	// Fake-walk yaw: behind the way they walk (the usual backwards real), facing away from us (FamilyHook
-	// fake-walks backwards from its target and sends a random yaw), Annihilator's sent +-55, either side
+	// fake-walks backwards from its target and sends a random yaw), Deatomizer's sent +-55, either side
 	// of the walk, then forward. towardUsYaw points from them to us.
 	inline float FakewalkYaw(int misses, float moveYaw, float sentYaw, float towardUsYaw, const RuledOutYaws* ruled = nullptr, int* index = nullptr) {
-		const float raw[] = { moveYaw + 180.f, towardUsYaw + 180.f, sentYaw + ANNIHILATOR_FAKE_DELTA,
-			sentYaw - ANNIHILATOR_FAKE_DELTA, moveYaw - 90.f, moveYaw + 90.f, moveYaw };
+		const float raw[] = { moveYaw + 180.f, towardUsYaw + 180.f, sentYaw + DEATOMIZER_FAKE_DELTA,
+			sentYaw - DEATOMIZER_FAKE_DELTA, moveYaw - 90.f, moveYaw + 90.f, moveYaw };
 		return PickYaw(misses, raw, 7, ruled, index);
 	}
 

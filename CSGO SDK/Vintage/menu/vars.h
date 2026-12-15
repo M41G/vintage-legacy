@@ -216,7 +216,7 @@ struct Settings
     bool  revealRanks      = true;
     bool  stripChatColors     = false;
     /* ---- Main / MENU ---- */
-    ColorValue accentColor  { { 0.60f, 0.77f, 0.15f, 1.00f } };
+    ColorValue accentColor  { { 0.30f, 0.57f, 1.00f, 1.00f } };
 
     /**
      * What the panel calls itself: the title-bar word and the watermark's

@@ -381,6 +381,7 @@ public:
 		float MouseOverrideYaw = 0.0f;
 		bool MouseOverrideEnabled = false;
 		bool OverridingMinDmg = false;
+		int OverrideMinDmgAmount = 0;
 		bool OverridingHitscan = false;
 		bool bInRagebot = false;
 		QAngle PreviousViewangles;
@@ -834,6 +835,7 @@ public:
 	config_option(bool, distort_lby_update, false);
 
 	config_option(bool, freestand, false);
+	// Deatomizer; the config keys keep its old name so saved configs still load
 	config_option(bool, annihilator, false);
 	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)
 	config_option(bool, freestand_invert, false);
@@ -1225,6 +1227,7 @@ public:
 	config_option(bool, indicator_breaklc, false);
 	config_option(bool, indicator_aimbot, false);
 	config_option(bool, indicator_fake_duck, false);
+	config_option(bool, indicator_bomb, false);
 	config_option(FloatColor, indicator_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, chams_on_death_enemy, false);
@@ -1341,6 +1344,10 @@ public:
 	config_option(bool, autopeek_visualise, false);
 	config_keybind(autopeek_bind);
 	config_option(FloatColor, autopeek_color, FloatColor(1.0f, 1.0f, 1.0f, 0.5f));
+	config_option(bool, nade_helper, false);
+	config_option(bool, nade_assist, false);
+	config_keybind(nade_assist_bind); // throws the lineup you stand on while held
+	config_option(bool, nade_record, false);
 
 	config_option(bool, skins_model, false);
 	config_option(int, ct_model_type, 0);

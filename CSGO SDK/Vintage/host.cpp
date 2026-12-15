@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_dx9.h"
 #include "backends/imgui_impl_win32.h"
+#include "../source.hpp"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -14,6 +15,7 @@ namespace vintage::host
 	namespace
 	{
 		bool ready = false;
+		bool released = false;
 		float appliedScale = 1.0f;
 
 		bool IsKeyboardMessage(UINT message)
@@ -66,6 +68,11 @@ namespace vintage::host
 		// the game hides the OS cursor in game, so ImGui draws its own while the panel is up
 		ImGui::GetIO().MouseDrawCursor = IsOpen();
 
+		// the watermark's user: our in-game name, kept after we leave the server
+		player_info_t info;
+		if (Interfaces::m_pEngine->IsInGame() && Interfaces::m_pEngine->GetPlayerInfo(Interfaces::m_pEngine->GetLocalPlayer(), &info))
+			menu::SetUser(info.szName);
+
 		menu::Panel::Get().Draw();
 		menu::SyncToCheat();
 		ImGui::Render();
@@ -111,6 +118,25 @@ namespace vintage::host
 	bool IsReady()
 	{
 		return ready;
+	}
+
+	void Shutdown()
+	{
+		if (ready) {
+			ready = false;
+			return;
+		}
+		if (released || !ImGui::GetCurrentContext())
+			return;
+		ImGui_ImplDX9_Shutdown();
+		ImGui_ImplWin32_Shutdown();
+		ImGui::DestroyContext();
+		released = true;
+	}
+
+	bool Released()
+	{
+		return released || !ImGui::GetCurrentContext();
 	}
 
 	bool IsOpen()

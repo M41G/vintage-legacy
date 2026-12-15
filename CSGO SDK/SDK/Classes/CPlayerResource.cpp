@@ -19,3 +19,9 @@ int CSPlayerResource::GetPlayerDeaths(int idx) {
 	static auto m_iDeaths = Engine::PropManager::Instance()->GetOffset(("DT_PlayerResource"), ("m_iDeaths"));
 	return *(int*)((uintptr_t)this + m_iDeaths + idx * 4);
 }
+
+Vector CSPlayerResource::GetBombsiteCenter(bool siteB) {
+	static auto m_bombsiteCenterA = Engine::PropManager::Instance()->GetOffset(("DT_CSPlayerResource"), ("m_bombsiteCenterA"));
+	static auto m_bombsiteCenterB = Engine::PropManager::Instance()->GetOffset(("DT_CSPlayerResource"), ("m_bombsiteCenterB"));
+	return *(Vector*)((uintptr_t)this + (siteB ? m_bombsiteCenterB : m_bombsiteCenterA));
+}

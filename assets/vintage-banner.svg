@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="190" viewBox="0 0 840 190">
+  <defs>
+    <linearGradient id="accent" x1="0" x2="1" y1="0" y2="0">
+      <stop offset="0" stop-color="#4D91FF"/>
+      <stop offset="0.6" stop-color="#7AB0FF"/>
+      <stop offset="1" stop-color="#4D91FF" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#17181C"/>
+      <stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+  </defs>
+  <!-- the menu's panel: near-black, a fine border, the accent line along the top -->
+  <rect x="0.5" y="0.5" width="839" height="189" rx="10" fill="url(#panel)" stroke="#2A2C31"/>
+  <rect x="10" y="0.5" width="820" height="2" fill="url(#accent)"/>
+  <!-- Rage tab's crosshair -->
+  <g fill="none" stroke="#4D91FF" stroke-width="4" stroke-linecap="round">
+    <circle cx="74" cy="82" r="22"/>
+    <line x1="74" y1="48" x2="74" y2="58"/>
+    <line x1="74" y1="106" x2="74" y2="116"/>
+    <line x1="40" y1="82" x2="50" y2="82"/>
+    <line x1="98" y1="82" x2="108" y2="82"/>
+  </g>
+  <!-- title, as the menu writes it: wide-tracked capitals with the version in the accent -->
+  <text x="138" y="98" font-family="Tahoma, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="700"
+    letter-spacing="13" fill="#EDEEF1">VINTAGE</text>
+  <text x="452" y="98" font-family="Consolas, Courier New, monospace" font-size="18" letter-spacing="3" fill="#4D91FF">0.1.0</text>
+  <rect x="0.5" y="132" width="839" height="1" fill="#24262B"/>
+  <!-- group headers: a blue square, then the caps -->
+  <g font-family="Tahoma, Segoe UI, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" letter-spacing="4" fill="#C9CBD1">
+    <rect x="40" y="153" width="9" height="9" fill="#4D91FF"/>
+    <text x="60" y="162">2018 LEGACY HVH</text>
+    <rect x="290" y="153" width="9" height="9" fill="#4D91FF"/>
+    <text x="310" y="162">CS:GO 1.36.2.9</text>
+    <rect x="520" y="153" width="9" height="9" fill="#4D91FF"/>
+    <text x="540" y="162">-INSECURE ONLY</text>
+  </g>
+</svg>

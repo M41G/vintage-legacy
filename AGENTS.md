@@ -82,7 +82,7 @@ the Vintage menu. Configs are `default.cfg` / `hvh.cfg` in the game folder.
 | Animation records | `Features/Rage/AnimationSystem.cpp` |
 | Lag compensation | `Features/Rage/LagCompensation.cpp` |
 | Shot tracking and logs | `Features/Rage/ShotInformation.cpp` |
-| Anti-aim (conditions, freestand, Annihilator) | `Features/Rage/AntiAim.cpp`, `AntiAimMath.hpp` |
+| Anti-aim (conditions, freestand, Deatomizer) | `Features/Rage/AntiAim.cpp`, `AntiAimMath.hpp` |
 | Movement, auto stop braking, strafer | `Features/Miscellaneous/Movement.cpp`, `StrafeMath.hpp` |
 | Double tap | `Hooking/Hooks/CreateMove.cpp` (charge/shot), `Hooking/Hooks/WriteUsercmdDeltaToBuffer.cpp` (shift packet), `Features/Rage/TickbaseShift.*`, check in `Hooking/Hooks/FrameStageNotify.cpp` |
 | ESP / fonts | `Features/Visuals/ESP.cpp`, `Renderer/Render.cpp` |
@@ -100,14 +100,14 @@ The short `[Vintage]` event lines always show calc time, ticks waited by reason,
 
 ## Where things stand (2026-12-15)
 
-**Committed earlier:** resolver work (Annihilator/FamilyHook handling, bullet-line
+**Committed earlier:** resolver work (Deatomizer/FamilyHook handling, bullet-line
 elimination, fresh-979 flick test, learn-from-hits), lag-comp wire-0 sim time fixes, accuracy fixes,
 lethal body/centre points, auto stop modes with friction-aware braking, the Vintage menu, `play.ps1`.
 
 **Committed 2026-12-15 (`47636e2`), built, untested in game:**
 - Anti-aim: per-condition settings (standing, moving, in air, fake-walking, crouching, air crouch; others
   fall back to standing unless overridden), pitch Off uses the view pitch (was returning garbage),
-  Annihilator rework (hidden real with twist, LBY flick kept behind us, fake spins/jitters and is kept
+  Deatomizer rework (hidden real with twist, LBY flick kept behind us, fake spins/jitters and is kept
   40° clear of real and LBY), freestanding tests two head distances and caps jitter at ±15°.
 - Menu: multi-selects list chosen names with `...`, jitter card only for Jitter yaw, per-card column
   placement, Distortion under Fake-walk, weapon type as an icon grid.

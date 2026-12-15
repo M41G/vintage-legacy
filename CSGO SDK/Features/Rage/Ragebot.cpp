@@ -484,6 +484,7 @@ namespace Interfaces
 		m_rage_data->m_pCmd = cmd;
 		m_rage_data->m_bEarlyStop = false;
 		g_Vars.globals.OverridingMinDmg = m_rage_data->rbot->min_damage_override && g_Vars.rage.key_dmg_override.enabled;
+		g_Vars.globals.OverrideMinDmgAmount = m_rage_data->rbot->min_damage_override_amount;
 
 
 		if (weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER) {

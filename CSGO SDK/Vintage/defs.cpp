@@ -9,12 +9,14 @@
 
 #include "defs.h"
 #include "vars.h"
+#include "menu.h"
 #include "imgui.h"
 #include "controls/controls.h"
 
 #include "bindings.hpp"
 #include "../SDK/CVariables.hpp"
 #include "../source.hpp"
+#include "../Features/Visuals/NadeHelper.hpp"
 
 #include <array>
 #include <deque>
@@ -69,7 +71,9 @@ namespace menu
 		const char* const PRIMARY_OPTIONS[]     = { "None", "SCAR-20 / G3SG1", "SSG-08", "AWP" };
 		const char* const SECONDARY_OPTIONS[]   = { "None", "Dualies", "Desert Eagle / R8 Revolver" };
 		const char* const UTILITY_OPTIONS[]     = { "Armor", "Flashbang", "HE grenade", "Molotov", "Smoke", "Decoy", "Taser", "Defuse kit" };
-		const char* const INDICATOR_OPTIONS[]   = { "Exploits", "Damage override", "Prefer baim", "LBY", "LC" };
+		const char* const NADE_CLICK_OPTIONS[]  = { "Left click", "Both (half throw)", "Right click" };
+		const char* const NADE_RUN_OPTIONS[]    = { "Forward", "Back", "Left", "Right" };
+		const char* const INDICATOR_OPTIONS[]   = { "Exploits", "Damage override", "Prefer baim", "LBY", "LC", "Manual direction", "Bomb" };
 		const char* const MENU_SCALE_OPTIONS[]  = { "100%", "125%", "150%", "175%", "200%" };
 		const char* const EVENT_OPTIONS[]       = { "Bomb", "Damage dealt", "Damage taken", "Purchases", "Misses" };
 
@@ -384,7 +388,7 @@ namespace menu
 			MakeToggle("antiAimEnabled", "Enabled", g_Vars.antiaim.enabled),
 			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS),
 			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
-			MakeToggle("annihilator", "Annihilator", g_Vars.antiaim.annihilator),
+			MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
 			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
@@ -655,7 +659,7 @@ namespace menu
 			MakeToggle("clanTag", "Clan tag", misc.clantag_changer),
 			MakeToggle("watermark", "Watermark", settings.screenWatermark),
 			BindFlags("indicators", "Indicators", { &esp.indicator_exploits, &esp.indicator_dmg, &esp.indicator_baim,
-				&esp.indicator_lby, &esp.indicator_breaklc }, INDICATOR_OPTIONS),
+				&esp.indicator_lby, &esp.indicator_breaklc, &esp.indicator_side, &esp.indicator_bomb }, INDICATOR_OPTIONS),
 			BindFlags("notifications", "Notifications", { &esp.event_bomb, &esp.event_dmg, &esp.event_harm,
 				&esp.event_buy, &esp.event_resolver }, EVENT_OPTIONS),
 			MakeToggle("overrideLogColor", "Override log colour", misc.print_color),
@@ -674,8 +678,29 @@ namespace menu
 			MakeDropdown("menuKey", "Panel key", settings.menuKey, MENU_KEY_OPTIONS),
 			MakeColor("accentColor", "Accent colour", settings.accentColor),
 		};
+		// the editor works on the lineup you stand on and aim nearest to
+		auto& nadeEditor = nade::GetEditor();
+		static Control miscNades[] = {
+			MakeToggle("nadeHelper", "Nade helper", misc.nade_helper),
+			MakeToggle("nadeAssist", "Auto throw", misc.nade_assist),
+			MakeToggle("nadeRecord", "Record throws", misc.nade_record),
+			MakeAction("nadeImport", "Import v3_helper.data", nade::ImportOtc),
+			MakeText("nadeName", "Name", nadeEditor.name),
+			MakeAction("nadeRename", "Rename this lineup", nade::RenameSelected),
+			MakeSlider("nadePitch", "Pitch", nadeEditor.pitch, -89.0f, 89.0f, 2),
+			MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2),
+			MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS),
+			MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 0, 64, " ticks"),
+			MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS),
+			MakeToggle("nadeJump", "Jump", nadeEditor.jump),
+			MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks"),
+			MakeToggle("nadeDuck", "Crouch", nadeEditor.duck),
+			MakeAction("nadeMoveHere", "Set to my spot and aim", nade::MoveSelectedHere),
+			MakeAction("nadeDelete", "Delete this lineup", nade::DeleteSelected),
+		};
 		static Group miscTab[] = {
 			{ "MOVEMENT", miscMovement, IM_ARRAYSIZE(miscMovement) },
+			{ "NADE HELPER", miscNades, IM_ARRAYSIZE(miscNades) },
 			{ "GENERAL",  miscGeneral,  IM_ARRAYSIZE(miscGeneral) },
 			{ "BUY BOT",  miscBuyBot,   IM_ARRAYSIZE(miscBuyBot) },
 			{ "MENU",     miscMenu,     IM_ARRAYSIZE(miscMenu) },
@@ -756,6 +781,8 @@ namespace menu
 
 	void SyncToCheat()
 	{
+		if (menu::UnloadRequested())
+			g_Vars.globals.hackUnload = true;
 		for (const ColorBinding& binding : colorBindings)
 			*binding.target = ToFloatColor(ResolveColor(binding.value));
 
@@ -773,6 +800,7 @@ namespace menu
 			{ &g_Vars.misc.third_person, &g_Vars.misc.third_person_bind },
 			{ &g_Vars.misc.move_exploit, &g_Vars.misc.move_exploit_key },
 			{ &g_Vars.misc.autopeek, &g_Vars.misc.autopeek_bind },
+			{ &g_Vars.misc.nade_assist, &g_Vars.misc.nade_assist_bind },
 			{ &g_Vars.misc.edgejump, &g_Vars.misc.edgejump_bind },
 		};
 		for (const auto& [feature, bind] : keyedFeatures)

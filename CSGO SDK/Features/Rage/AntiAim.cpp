@@ -14,6 +14,7 @@
 #include "../../Renderer/Render.hpp"
 #include "../Visuals/ESP.hpp"
 #include <random>
+#include "../Visuals/NadeHelper.hpp"
 
 namespace Interfaces
 {
@@ -53,12 +54,12 @@ namespace Interfaces
 		int    m_freestandPrevious = -1;
 		int    m_freestandNextTick = 0;
 
-		// Annihilator: real and LBY placed in the gaps between our own resolver's guesses
-		int    m_annihilatorSide = 1;
-		float  m_annihilatorNextFlip = 0.f;
-		int    m_annihilatorHealth = 0;
-		float  m_annihilatorLby = 0.f; // where the LBY flick goes, set by AnnihilatorYaw
-		float  AnnihilatorYaw(C_CSPlayer* local, float view);
+		// Deatomizer: real and LBY placed in the gaps between our own resolver's guesses
+		int    m_deatomizerSide = 1;
+		float  m_deatomizerNextFlip = 0.f;
+		int    m_deatomizerHealth = 0;
+		float  m_deatomizerLby = 0.f; // where the LBY flick goes, set by DeatomizerYaw
+		float  DeatomizerYaw(C_CSPlayer* local, float view);
 	};
 
 	namespace
@@ -174,6 +175,10 @@ namespace Interfaces
 		if (LocalPlayer->m_MoveType() == MOVETYPE_NOCLIP)
 			return false;
 
+		// the nade helper aims and throws: the server must get its angles
+		if (nade::Busy())
+			return false;
+
 		static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
 		if (g_GameRules && *(bool*)(*(uintptr_t*)g_GameRules + 0x20) || (LocalPlayer->m_fFlags() & (1 << 6)))
 			return false;
@@ -234,15 +239,15 @@ namespace Interfaces
 	}
 
 
-	// Annihilator geometry, explained at AnnihilatorYaw
-	static constexpr float ANNIHILATOR_REAL_OFFSET = 50.f; // real off straight back, toward one side
-	static constexpr float ANNIHILATOR_TWIST = 15.f;       // the real sways this far around it, staying behind us
-	static constexpr float ANNIHILATOR_TWIST_TIME = 0.7f;  // seconds per sway
-	static constexpr float ANNIHILATOR_LBY_OFFSET = 60.f;  // LBY off straight back on the other side: 95-125 from the real
-	static constexpr float ANNIHILATOR_GAP = 40.f;         // the fake never sits within this of the real or the LBY
-	static constexpr float ANNIHILATOR_SPIN = 45.f;        // the fake sweeps +- this ...
-	static constexpr float ANNIHILATOR_SPIN_TIME = 0.5f;   // ... once per this many seconds
-	static constexpr float ANNIHILATOR_JITTER = 35.f;      // plus a random kick of up to this
+	// Deatomizer geometry, explained at DeatomizerYaw
+	static constexpr float DEATOMIZER_REAL_OFFSET = 50.f; // real off straight back, toward one side
+	static constexpr float DEATOMIZER_TWIST = 15.f;       // the real sways this far around it, staying behind us
+	static constexpr float DEATOMIZER_TWIST_TIME = 0.7f;  // seconds per sway
+	static constexpr float DEATOMIZER_LBY_OFFSET = 60.f;  // LBY off straight back on the other side: 95-125 from the real
+	static constexpr float DEATOMIZER_GAP = 40.f;         // the fake never sits within this of the real or the LBY
+	static constexpr float DEATOMIZER_SPIN = 45.f;        // the fake sweeps +- this ...
+	static constexpr float DEATOMIZER_SPIN_TIME = 0.5f;   // ... once per this many seconds
+	static constexpr float DEATOMIZER_JITTER = 35.f;      // plus a random kick of up to this
 
 	void C_AntiAimbot::Main(bool* bSendPacket, bool* bFinalPacket, Encrypted_t<CUserCmd> cmd, bool ragebot) {
 		C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
@@ -336,9 +341,9 @@ namespace Interfaces
 		float flYaw = GetAntiAimY(settings, cmd);
 
 		// on its key only (held by default); manual anti-aim keys still win over it
-		const bool annihilate = g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1;
-		if (annihilate)
-			flYaw = AnnihilatorYaw(LocalPlayer, m_view);
+		const bool deatomize = g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1;
+		if (deatomize)
+			flYaw = DeatomizerYaw(LocalPlayer, m_view);
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		if (!*bSendPacket || !*bFinalPacket) {
@@ -350,13 +355,13 @@ namespace Interfaces
 			// ranging from -90 to 90 to make shit even fuckier 
 			std::uniform_int_distribution random(-90, 90);
 
-			// Annihilator's fake: facing the enemy, sweeping and kicked at random, never near the real or the LBY
-			switch (annihilate ? -1 : settings->fake_yaw) {
+			// Deatomizer's fake: facing the enemy, sweeping and kicked at random, never near the real or the LBY
+			switch (deatomize ? -1 : settings->fake_yaw) {
 			case -1: {
 				const float now = Interfaces::m_pGlobalVars->curtime;
-				const float spin = std::fmod(now, ANNIHILATOR_SPIN_TIME) / ANNIHILATOR_SPIN_TIME * 2.f * ANNIHILATOR_SPIN - ANNIHILATOR_SPIN;
-				std::uniform_real_distribution<float> kick(-ANNIHILATOR_JITTER, ANNIHILATOR_JITTER);
-				cmd->viewangles.y = SeparateYaw(m_view + spin + kick(generator), flYaw, m_annihilatorLby, ANNIHILATOR_GAP);
+				const float spin = std::fmod(now, DEATOMIZER_SPIN_TIME) / DEATOMIZER_SPIN_TIME * 2.f * DEATOMIZER_SPIN - DEATOMIZER_SPIN;
+				std::uniform_real_distribution<float> kick(-DEATOMIZER_JITTER, DEATOMIZER_JITTER);
+				cmd->viewangles.y = SeparateYaw(m_view + spin + kick(generator), flYaw, m_deatomizerLby, DEATOMIZER_GAP);
 				break;
 			}
 
@@ -384,9 +389,9 @@ namespace Interfaces
 			&& Interfaces::m_pGlobalVars->curtime >= g_Vars.globals.m_flBodyPred
 			&& (LocalPlayer->m_fFlags() & FL_ONGROUND) && !move) {
 			// lby.
-			switch (annihilate ? -1 : settings->yaw) {
-			case -1: // annihilator: the flick stays behind us, on the side away from the real
-				cmd->viewangles.y = m_annihilatorLby;
+			switch (deatomize ? -1 : settings->yaw) {
+			case -1: // deatomizer: the flick stays behind us, on the side away from the real
+				cmd->viewangles.y = m_deatomizerLby;
 				break;
 
 			case 1: // twist
@@ -408,7 +413,7 @@ namespace Interfaces
 				break;
 			}
 		}
-		if (!annihilate)
+		if (!deatomize)
 			Distort(cmd);
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
@@ -461,36 +466,36 @@ namespace Interfaces
 		}
 	}
 
-	// Annihilator keeps the real head hidden and never swings it toward the enemy. The real sits behind us:
+	// Deatomizer keeps the real head hidden and never swings it toward the enemy. The real sits behind us:
 	// freestanding's least exposed yaw when there is cover, else 50 off straight back, and sways +-15 so no
 	// fixed offset from anything a resolver reads holds. The LBY flick goes 60 off straight back on the other
 	// side, so even the flick tick keeps the head behind us, 95-125 from the real. The fake faces the enemy,
 	// spins +-45 and jitters +-35, but is pushed 40 clear of both the real and the LBY. Fake-walking and in the
 	// air the real goes to movement +-135. Without cover, damage, respawn and a 2.5-5 s timer flip the side.
 
-	float C_AntiAimbot::AnnihilatorYaw(C_CSPlayer* local, float view) {
+	float C_AntiAimbot::DeatomizerYaw(C_CSPlayer* local, float view) {
 		const float now = Interfaces::m_pGlobalVars->curtime;
 		const int health = local->m_iHealth();
-		if (health < m_annihilatorHealth || health > m_annihilatorHealth + 50 || now >= m_annihilatorNextFlip) {
-			m_annihilatorSide = -m_annihilatorSide;
-			m_annihilatorNextFlip = now + RandomFloat(2.5f, 5.f);
+		if (health < m_deatomizerHealth || health > m_deatomizerHealth + 50 || now >= m_deatomizerNextFlip) {
+			m_deatomizerSide = -m_deatomizerSide;
+			m_deatomizerNextFlip = now + RandomFloat(2.5f, 5.f);
 		}
-		m_annihilatorHealth = health;
+		m_deatomizerHealth = health;
 
 		const Vector velocity = local->m_vecVelocity();
 		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
 		if ((fakeWalking || !(local->m_fFlags() & FL_ONGROUND)) && velocity.Length2D() > 5.f)
-			return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_annihilatorSide * 135.f;
+			return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_deatomizerSide * 135.f;
 
 		const float back = view + 180.f;
-		float yaw = back + m_annihilatorSide * ANNIHILATOR_REAL_OFFSET;
+		float yaw = back + m_deatomizerSide * DEATOMIZER_REAL_OFFSET;
 		if (UpdateFreestand(local, view)) {
 			yaw = m_freestandReal;
-			m_annihilatorSide = Math::AngleNormalize(yaw - back) >= 0.f ? 1 : -1;
+			m_deatomizerSide = Math::AngleNormalize(yaw - back) >= 0.f ? 1 : -1;
 		}
-		m_annihilatorLby = Math::AngleNormalize(back - m_annihilatorSide * ANNIHILATOR_LBY_OFFSET);
+		m_deatomizerLby = Math::AngleNormalize(back - m_deatomizerSide * DEATOMIZER_LBY_OFFSET);
 
-		const float twist = std::sin(now * DirectX::XM_2PI / ANNIHILATOR_TWIST_TIME) * ANNIHILATOR_TWIST;
+		const float twist = std::sin(now * DirectX::XM_2PI / DEATOMIZER_TWIST_TIME) * DEATOMIZER_TWIST;
 		return Math::AngleNormalize(yaw + twist);
 	}
 

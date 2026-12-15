@@ -5,6 +5,7 @@
 #include "../../Renderer/Render.hpp"
 #include "../../Features/Visuals/ESP.hpp"
 #include "../../Features/Visuals/GrenadePrediction.hpp"
+#include "../../Features/Visuals/NadeHelper.hpp"
 #include "../../Features/Visuals/EventLogger.hpp"
 #include "../../Features/Visuals/ExtendedEsp.hpp"
 #include "../../Features/Miscellaneous/BulletBeamTracer.hpp"
@@ -65,6 +66,7 @@ namespace Hooked
 			IEsp::Get()->DrawAntiAimIndicator();
 
 			IGrenadePrediction::Get()->Paint();
+			nade::Paint();
 			IExtendedEsp::Get()->Start();
 
 			IEsp::Get()->Main();

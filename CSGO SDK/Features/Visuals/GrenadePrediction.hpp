@@ -1,5 +1,6 @@
 #pragma once
 #include "../../SDK/sdk.hpp"
+#include "BlastMath.hpp"
 
 class __declspec(novtable) IGrenadePrediction : public NonCopyable {
 public:

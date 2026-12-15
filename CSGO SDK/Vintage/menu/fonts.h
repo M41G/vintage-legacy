@@ -43,6 +43,10 @@ namespace menu
         /** Tahoma Bold, largest. The widest letter tracking in the UI. */
         ImFont* title       = nullptr;
 
+        /** Calibri Bold and Calibri. The watermark, drawn like the cheat's indicator panels. */
+        ImFont* brand       = nullptr;
+        ImFont* brandLine   = nullptr;
+
         /** The cheat's embedded CS:GO weapon icon font (the ESP's); 'W' is the AK-47. */
         ImFont* weaponIcons = nullptr;
     };
