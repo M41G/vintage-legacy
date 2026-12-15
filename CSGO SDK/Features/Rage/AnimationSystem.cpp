@@ -499,6 +499,7 @@ namespace Engine
 		// fix velocity
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/game/client/c_baseplayer.cpp#L659
 		const Vector vecOriginDelta = record->m_vecOrigin - previous_record->m_vecOrigin;
+		record->m_bInPlace = record->m_iChokeTicks > 1 && vecOriginDelta.Length2D() < 1.f;
 		if (record->m_iChokeTicks > 0 && record->m_iChokeTicks < 16 && pThis->m_AnimationRecord.size() >= 2) {
 			record->m_vecVelocity = vecOriginDelta * (1.f / record->m_flChokeTime);
 		}

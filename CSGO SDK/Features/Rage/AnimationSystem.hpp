@@ -47,6 +47,9 @@ namespace Engine
 		bool m_bNoFakeAngles;
 		bool m_bFakeWalking;
 		bool m_bFakeFlicking;
+		// choked several ticks yet the origin didn't move: standing (fake duck, in-place layers), whatever the
+		// velocity estimate says. Logs: "running, last update moved 0 units" targets missed via walk / LBY
+		bool m_bInPlace = false;
 
 		Vector m_vecOrigin;
 		Vector m_vecVelocity;

@@ -56,11 +56,11 @@ namespace Engine {
 
 		float speed = record->m_vecAnimationVelocity.Length();
 
-		if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking)
+		if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace)
 			record->m_iResolverMode = EResolverModes::RESOLVE_WALK;
 		else if ((record->m_fFlags & FL_ONGROUND) && record->m_bFakeWalking)
 			record->m_iResolverMode = EResolverModes::RESOLVE_FAKEWALK;
-		else if ((record->m_fFlags & FL_ONGROUND) && (speed <= 0.1f || record->m_bFakeWalking || record->m_bFakeFlicking))
+		else if ((record->m_fFlags & FL_ONGROUND) && (speed <= 0.1f || record->m_bFakeWalking || record->m_bFakeFlicking || record->m_bInPlace))
 			record->m_iResolverMode = EResolverModes::RESOLVE_STAND;
 		else
 			record->m_iResolverMode = EResolverModes::RESOLVE_AIR;
@@ -358,7 +358,7 @@ namespace Engine {
 		auto& data = g_ResolverData[player->EntIndex()];
 
 		// moving refreshes LBY every tick, so whatever we learned while they stood no longer holds
-		const bool moving = record->m_vecAnimationVelocity.Length() > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking;
+		const bool moving = record->m_vecAnimationVelocity.Length() > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace;
 		if (!(record->m_fFlags & FL_ONGROUND) || moving) {
 			data.m_bBreaksLby = false;
 			data.m_iBalanceAdjusts = 0;

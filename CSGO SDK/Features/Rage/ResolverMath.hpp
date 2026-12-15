@@ -90,13 +90,14 @@ namespace Engine {
 		return PickYaw(misses, raw, rawCount, ruled, index);
 	}
 
-	// Fake-walk yaw: behind the way they walk (the usual backwards real), facing away from us (FamilyHook
-	// fake-walks backwards from its target and sends a random yaw), Deatomizer's sent +-55, either side
-	// of the walk, then forward. towardUsYaw points from them to us.
+	// Fake-walk yaw: facing away from us first (Vintage and FamilyHook fake-walk with the real backwards from
+	// their target, not their walk: logs 0/3 starting from the walk), then the freestand sides, behind the
+	// way they walk, Deatomizer's sent +-55, either side of the walk, then forward. towardUsYaw points from
+	// them to us.
 	inline float FakewalkYaw(int misses, float moveYaw, float sentYaw, float towardUsYaw, const RuledOutYaws* ruled = nullptr, int* index = nullptr) {
-		const float raw[] = { moveYaw + 180.f, towardUsYaw + 180.f, sentYaw + DEATOMIZER_FAKE_DELTA,
-			sentYaw - DEATOMIZER_FAKE_DELTA, moveYaw - 90.f, moveYaw + 90.f, moveYaw };
-		return PickYaw(misses, raw, 7, ruled, index);
+		const float raw[] = { towardUsYaw + 180.f, towardUsYaw + 90.f, towardUsYaw - 90.f, moveYaw + 180.f,
+			sentYaw + DEATOMIZER_FAKE_DELTA, sentYaw - DEATOMIZER_FAKE_DELTA, moveYaw - 90.f, moveYaw + 90.f, moveYaw };
+		return PickYaw(misses, raw, 9, ruled, index);
 	}
 
 	// Air yaw: behind their movement, facing away from us (FamilyHook's default air yaw), either side of
