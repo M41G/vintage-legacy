@@ -146,7 +146,7 @@ namespace menu
          * Restores the control from `previousValue` if a key is still holding
          * it, then drops the slot. See the Find note about invalidation.
          */
-        void Remove(const Control* control);
+        void Remove(const Control* control, bool restore = true); // restore: put an engaged bind's row back first
 
         /** How many hotkeys are currently in the table. */
         int Count();

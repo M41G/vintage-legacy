@@ -1588,7 +1588,7 @@ namespace menu::config
                 {
                     for (int hotkeyIndex = hotkeys::Count() - 1; hotkeyIndex >= 0; --hotkeyIndex)
                         if (const Hotkey* hotkey = hotkeys::At(hotkeyIndex))
-                            hotkeys::Remove(hotkey->control);
+                            hotkeys::Remove(hotkey->control, false); // the file's settings, just loaded, win
                     wipedBinds = true;
                 }
                 section      = Section::Keybinds;

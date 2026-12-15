@@ -361,7 +361,7 @@ namespace menu::hotkeys
         return &hotkey;
     }
 
-    void Remove(const Control* control)
+    void Remove(const Control* control, bool restore)
     {
         for (int i = 0; i < hotkeyCount; ++i)
             if (hotkeyTable[i].control == control)
@@ -372,7 +372,7 @@ namespace menu::hotkeys
                  * a control unbound while its Hold key is down would stay stuck
                  * at the hotkey's value forever.
                  */
-                if (hotkeyTable[i].engaged && hotkeyTable[i].hasPreviousValue)
+                if (restore && hotkeyTable[i].engaged && hotkeyTable[i].hasPreviousValue)
                     WriteValue(*control, hotkeyTable[i].previousValue);
                 /*
                  * Disarm a capture aimed at the control being removed. Left
@@ -706,7 +706,14 @@ namespace menu::hotkeys
             }
             else if (!keyboardCaptured && ImGui::IsKeyPressed(key, false))
             {
-                if (!hotkey.engaged)
+                /*
+                 * Decided from the row, not the latch: the row can already sit at
+                 * the bound value (ticked by hand, or loaded from a config saved
+                 * while toggled on), and a latch-only toggle then wrote the value
+                 * the row already had on both presses, so the key did nothing.
+                 */
+                const float current = ReadValue(*hotkey.control);
+                if (std::fabs(current - hotkey.activeValue) > 0.001f)
                 {
                     /*
                      * Re-read on every engaging press, not only the first:
@@ -721,8 +728,16 @@ namespace menu::hotkeys
                 }
                 else
                 {
-                    if (hotkey.hasPreviousValue)
-                        WriteValue(*hotkey.control, hotkey.previousValue);
+                    // back to what it was before; with nothing remembered, a switch flips and a
+                    // dropdown goes to its first option ("Off")
+                    float back = current;
+                    if (hotkey.hasPreviousValue && std::fabs(hotkey.previousValue - current) > 0.001f)
+                        back = hotkey.previousValue;
+                    else if (hotkey.control->type == ControlType::Toggle)
+                        back = current >= 0.5f ? 0.0f : 1.0f;
+                    else if (hotkey.control->type == ControlType::Dropdown)
+                        back = 0.0f;
+                    WriteValue(*hotkey.control, back);
                     hotkey.engaged = false;
                     hotkey.hasPreviousValue = false;
                 }

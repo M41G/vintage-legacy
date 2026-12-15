@@ -805,6 +805,7 @@ namespace menu
 			{ &g_Vars.misc.autopeek, &g_Vars.misc.autopeek_bind },
 			{ &g_Vars.misc.nade_assist, &g_Vars.misc.nade_assist_bind },
 			{ &g_Vars.misc.edgejump, &g_Vars.misc.edgejump_bind },
+			{ &g_Vars.misc.instant_stop, &g_Vars.misc.instant_stop_key }, // its old key flag was never set any more
 		};
 		for (const auto& [feature, bind] : keyedFeatures)
 			bind->enabled = *feature;
