@@ -94,6 +94,8 @@ void C_GameEvent::Register() {
 	ADD_GAMEEVENT(grenade_thrown);
 	ADD_GAMEEVENT(buytime_ended);
 	ADD_GAMEEVENT(round_end);
+	ADD_GAMEEVENT(round_freeze_end); // handled below but never registered, so IsRoundFreeze never changed
+	ADD_GAMEEVENT(round_prestart);
 	ADD_GAMEEVENT(game_newmap);
 	ADD_GAMEEVENT(bomb_beep);
 	ADD_GAMEEVENT(bomb_defused);
@@ -151,6 +153,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 		Engine::LagCompensation::Get()->ClearLagData();
 		g_Vars.globals.m_bNewMap = true;
 		g_Vars.globals.BobmActivityIndex = -1;
+		break; // fell through into bullet_impact with entity 0 (the world) as the shooter
 	}
 	case hash_32_fnv1a_const("bullet_impact"):
 	{
@@ -286,24 +289,25 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 						if (!curfile.empty()) {
 							std::string dir = GetDocumentsDirectory().append(XorStr("\\ams\\")).append(curfile);
 
-							auto ReadWavFileIntoMemory = [&](std::string fname, BYTE** pb, DWORD* fsize) {
-								std::ifstream f(fname, std::ios::binary);
+							// one buffer, reused: PlaySound plays from it asynchronously, so stop the last sound before
+							// refilling it. It used to leak a whole wav per hit, and new BYTE[-1] crashed when the
+							// file had gone missing
+							static std::vector<BYTE> wavBytes;
+							PlaySoundA(nullptr, nullptr, 0);
+							wavBytes.clear();
+							{
+								std::ifstream f(dir, std::ios::binary | std::ios::ate);
+								const std::streamoff size = f ? static_cast<std::streamoff>(f.tellg()) : -1;
+								if (size > 8) {
+									wavBytes.resize(static_cast<size_t>(size));
+									f.seekg(0, std::ios::beg);
+									if (!f.read(reinterpret_cast<char*>(wavBytes.data()), size))
+										wavBytes.clear();
+								}
+							}
 
-								f.seekg(0, std::ios::end);
-								int lim = f.tellg();
-								*fsize = lim;
-
-								*pb = new BYTE[lim];
-								f.seekg(0, std::ios::beg);
-
-								f.read((char*)*pb, lim);
-
-								f.close();
-							};
-
-							DWORD dwFileSize;
-							BYTE* pFileBytes;
-							ReadWavFileIntoMemory(dir.data(), &pFileBytes, &dwFileSize);
+							DWORD dwFileSize = static_cast<DWORD>(wavBytes.size());
+							BYTE* pFileBytes = wavBytes.empty() ? nullptr : wavBytes.data();
 
 							// danke anarh1st47, ich liebe dich
 							// dieses code snippet hat mir so sehr geholfen https://i.imgur.com/ybWTY2o.png
@@ -591,7 +595,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 	{
 		int iUserID = Interfaces::m_pEngine->GetPlayerForUserID(pEvent->GetInt(XorStr("userid")));
 		int iAttacker = Interfaces::m_pEngine->GetPlayerForUserID(pEvent->GetInt(XorStr("attacker")));
-		auto iEnemyIndex = Interfaces::m_pEngine->GetPlayerForUserID(iUserID);
+		auto iEnemyIndex = iUserID; // already an entity index; looking it up as a userid again found the wrong player
 
 		C_CSPlayer* pAttacker = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntity(iAttacker);
 		if (pAttacker) {

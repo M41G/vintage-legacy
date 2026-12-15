@@ -255,7 +255,8 @@ namespace Engine
 	}
 
 	void C_AnimationData::Update() {
-		if (!this->player || this->m_AnimationRecord.size() < 1)
+		// every layer copy below moves 13: a player whose overlays aren't allocated yet would be written past
+		if (!this->player || this->m_AnimationRecord.size() < 1 || this->player->m_AnimOverlay().Count() < 13)
 			return;
 
 		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
@@ -420,7 +421,9 @@ namespace Engine
 			}
 		}
 
-		std::memcpy(record->m_serverAnimOverlays, pThis->player->m_AnimOverlay().Base(), sizeof(record->m_serverAnimOverlays));
+		// never read past the overlays the player actually has (a fresh player's may not be allocated yet)
+		std::memcpy(record->m_serverAnimOverlays, pThis->player->m_AnimOverlay().Base(),
+			std::min<int>(pThis->player->m_AnimOverlay().Count(), 13) * sizeof(C_AnimationLayer));
 
 		record->m_flFeetCycle = record->m_serverAnimOverlays[6].m_flCycle;
 		record->m_flFeetYawRate = record->m_serverAnimOverlays[6].m_flWeight;

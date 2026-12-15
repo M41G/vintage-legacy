@@ -20,11 +20,12 @@ void LogSystem::Log( const char* file_fmt, const char* fmt, ... ) {
    if ( !fmt ) return;
 
    va_list va_alist;
-   char logBuf[ 1024 ] = { 0 };
+   char logBuf[ 4096 ] = { 0 }; // [shot] blocks run to ~1600 chars; 1024 cut them off unterminated
 
    va_start( va_alist, fmt );
-   _vsnprintf( logBuf + strlen( logBuf ), sizeof( logBuf ) - strlen( logBuf ), fmt, va_alist );
+   _vsnprintf( logBuf, sizeof( logBuf ) - 1, fmt, va_alist );
    va_end( va_alist );
+   logBuf[ sizeof( logBuf ) - 1 ] = 0;
 
    std::ofstream file;
 

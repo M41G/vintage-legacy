@@ -5,10 +5,16 @@
 namespace Render { namespace DirectX { extern float scale; } }
 
 void c_sprite::invalidate() {
-	this->texture->Release();
-	delete this->texture;
-	this->sprite->Release();
-	delete this->sprite;
+	// Release frees D3D objects; deleting them afterwards freed them a second time (heap corruption on every
+	// device reset). Null-safe: a sprite that was never set up has nothing to release
+	if (this->texture) {
+		this->texture->Release();
+		this->texture = nullptr;
+	}
+	if (this->sprite) {
+		this->sprite->Release();
+		this->sprite = nullptr;
+	}
 }
 
 void c_sprite::Draw(Vector2D pos, Color c) {

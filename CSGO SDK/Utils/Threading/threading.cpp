@@ -64,6 +64,7 @@ void Threading::InitThreads( ) {
 
 int Threading::EndThreads( ) {
    int ret = 0;
+   bool allStopped = true;
 
    if ( !threads )
 	  return ret;
@@ -83,15 +84,24 @@ int Threading::EndThreads( ) {
 	  void* ret2 = nullptr;
 	  pthread_join( *( pthread_t* ) threads[ i ].handle, &ret2 );
    #else
-	  ResumeThread( *( HANDLE* ) threads[ i ].handle );
-	  if ( WaitForSingleObject( *( HANDLE* ) threads[ i ].handle, 100 ) == WAIT_TIMEOUT && threads[ i ].isRunning )
-		 ;
+	  HANDLE hThread = *( HANDLE* ) threads[ i ].handle;
+	  if ( hThread ) {
+		 ResumeThread( hThread );
+		 // still running after 2 s: leave its lock alive rather than free it under the thread
+		 const bool stopped = WaitForSingleObject( hThread, 2000 ) != WAIT_TIMEOUT;
+		 CloseHandle( hThread );
+		 if ( !stopped ) {
+			allStopped = false;
+			continue;
+		 }
+	  }
    #endif
 	  delete threads[ i ].jLock;
 	  threads[ i ].jLock = nullptr;
 	  free( threads[ i ].handle );
    }
-   free( threads );
+   if ( allStopped ) // a worker still running reads its slot in this array
+	  free( threads );
    threads = nullptr;
 
    return ret;
@@ -147,11 +157,16 @@ void Threading::UnbindThread( LList<struct Job>* jobsQueue ) {
 
 thread_t Threading::StartThread( threadFn start, void* arg, bool detached, thread_t* thread ) {
 #ifdef _WIN32
-   auto hThread = CreateThread( nullptr, 0, ( LPTHREAD_START_ROUTINE ) start, arg, 0, thread );
+   auto hThread = CreateThread( nullptr, 0, ( LPTHREAD_START_ROUTINE ) start, arg, 0, nullptr );
    SetThreadPriority( hThread, THREAD_PRIORITY_TIME_CRITICAL );
 
-   if( hThread )
-	   CloseHandle( hThread );
+   // hand back the HANDLE (same size as thread_t on x86) so EndThreads can wait on it; it used to get the
+   // thread id, so the wait failed at once and the worker's lock and state were freed while it still ran
+   if ( detached && hThread ) {
+	  CloseHandle( hThread );
+	  hThread = nullptr;
+   }
+   *thread = ( thread_t ) hThread;
 #else
    pthread_attr_t* attr = nullptr;
    pthread_attr_t tAttr;

@@ -97,8 +97,9 @@ void CLogger::PushEvent(std::string msg, FloatColor clr, bool visualise, std::st
 		Interfaces::m_pCvar->ConsoleColorPrintf(accent2, XorStr("[Vintage] "));
 
 	if (!prefix.empty()) {
-		Interfaces::m_pCvar->ConsoleColorPrintf(g_Vars.menu.ascent.ToRegularColor(), std::string(XorStr("")).append(prefix.data()).append(XorStr("")).data());
+		Interfaces::m_pCvar->ConsoleColorPrintf(g_Vars.menu.ascent.ToRegularColor(), "%s", prefix.data());
 	}
 
-	Interfaces::m_pCvar->ConsoleColorPrintf(clr.ToRegularColor(), std::string(msg + XorStr("\n")).c_str());
+	// player names go in here: never as the format string (a name like %s%n crashed the game)
+	Interfaces::m_pCvar->ConsoleColorPrintf(clr.ToRegularColor(), "%s\n", msg.c_str());
 }

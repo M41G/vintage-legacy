@@ -450,7 +450,9 @@ void Render::DirectX::circle_gradient(Vector2D center, float radius, int rotate,
 }
 
 void Render::DirectX::begin() {
-	device->CreateStateBlock(D3DSBT_PIXELSTATE, &state_block);
+	state_block = nullptr;
+	if (FAILED(device->CreateStateBlock(D3DSBT_PIXELSTATE, &state_block)) || !state_block)
+		return;
 
 	state_block->Capture();
 	device->GetVertexDeclaration(&vert_dec);
@@ -460,11 +462,21 @@ void Render::DirectX::begin() {
 }
 
 void Render::DirectX::end() {
+	if (!state_block)
+		return;
 	state_block->Apply();
 	state_block->Release();
+	state_block = nullptr;
 
 	device->SetVertexDeclaration(vert_dec);
 	device->SetVertexShader(vert_shader);
+	// the Get calls in begin() added a reference each; dropping them stops a leak every frame
+	if (vert_dec)
+		vert_dec->Release();
+	if (vert_shader)
+		vert_shader->Release();
+	vert_dec = nullptr;
+	vert_shader = nullptr;
 }
 #pragma endregion
 
@@ -608,7 +620,9 @@ bool Render::Engine::WorldToScreen(const Vector& world, Vector2D& screen) {
 
 	screen /= w;
 
-	// calculate screen position.
+	// calculate screen position. Read the size here, not once at injection: a resolution change or window
+	// resize put every ESP box, arrow and indicator in the wrong place
+	Interfaces::m_pEngine->GetScreenSize(m_width, m_height);
 	screen.x = (m_width / 2) + (screen.x * m_width) / 2;
 	screen.y = (m_height / 2) - (screen.y * m_height) / 2;
 
@@ -719,5 +733,6 @@ void Render::Engine::Gradient(int x, int y, int w, int h, Color color, Color col
 #pragma endregion
 
 Vector2D Render::GetScreenSize() {
+	Interfaces::m_pEngine->GetScreenSize(Render::Engine::m_width, Render::Engine::m_height);
 	return Vector2D(Render::Engine::m_width, Render::Engine::m_height);
 }

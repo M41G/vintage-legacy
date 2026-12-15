@@ -24,6 +24,7 @@ void Hitmarkers::AddWorldHitmarker(float flPosX, float flPosY, float flPosZ) {
 	info.m_flPosZ = flPosZ;
 	info.m_flTime = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime;
 
+	std::lock_guard<std::mutex> guard(m_hitmarkerLock);
 	m_vecWorldHitmarkers.push_back(info);
 }
 
@@ -31,6 +32,7 @@ void Hitmarkers::RenderWorldHitmarkers() {
 	if (!Interfaces::m_pPrediction->GetUnpredictedGlobals())
 		return;
 
+	std::lock_guard<std::mutex> guard(m_hitmarkerLock);
 	if (!Hitmarkers::m_vecWorldHitmarkers.size()) {
 		return;
 	}

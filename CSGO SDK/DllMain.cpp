@@ -70,10 +70,22 @@ struct DllArguments {
 	LPVOID lpReserved;
 };
 
+LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception );
+
+// before the DLL frees itself: a handler left registered would point the game's next exception into unmapped code
+static void RemoveCrashHandlers( ) {
+	RemoveVectoredExceptionHandler( faultLogger );
+	// the game installs its own crash filter over ours; only put the old one back if ours is still on top
+	const LPTOP_LEVEL_EXCEPTION_FILTER current = SetUnhandledExceptionFilter( previousFilter );
+	if( current != CrashHandlerWrapper )
+		SetUnhandledExceptionFilter( current );
+}
+
 DWORD WINAPI Entry( DllArguments* pArgs ) {
 	// VINTAGE_INSECURE_GUARD (see Utils/InsecureGuard.hpp and CLAUDE.md): insecure, HvH servers only
 	if( !LaunchedInsecure( ) ) {
 		MessageBoxA( nullptr, "Launch CS:GO with -insecure.", "Vintage", MB_ICONERROR );
+		RemoveCrashHandlers( );
 		FreeLibraryAndExitThread( pArgs->hModule, EXIT_FAILURE );
 	}
 
@@ -128,11 +140,7 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 	DispatchToAllThreads<decltype( FreeThreadIDWrapper ), FreeThreadIDWrapper>( nullptr );
 	Threading::EndThreads( );
 
-	RemoveVectoredExceptionHandler( faultLogger );
-	// the game installs its own crash filter over ours; only put the old one back if ours is still on top
-	const LPTOP_LEVEL_EXCEPTION_FILTER current = SetUnhandledExceptionFilter( previousFilter );
-	if( current != CrashHandlerWrapper )
-		SetUnhandledExceptionFilter( current );
+	RemoveCrashHandlers( );
 
 	const HMODULE module = pArgs->hModule;
 	delete pArgs;

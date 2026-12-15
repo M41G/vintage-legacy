@@ -202,7 +202,8 @@ public:
 		va_end(list);
 		buf[sizeof(buf) - 1] = 0;
 
-		Memory::VCall<OriginalFn>(this, 25)(this, clr, buf, list);
+		// already formatted: hand it over as data, never as a format string (a '%' in a player name crashed the game)
+		Memory::VCall<OriginalFn>(this, 25)(this, clr, "%s", buf);
 	}
 };
 

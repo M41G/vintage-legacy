@@ -96,7 +96,15 @@ namespace nade {
 			nlohmann::json all = nlohmann::json::array();
 			for (const auto& l : lineups)
 				all.push_back(ToJson(l));
-			std::ofstream(MapFile()) << all.dump(1, '\t');
+			// write a temp file and swap it in, so a crash mid-write can't leave a half file that loads empty
+			const std::wstring file = MapFile(), temp = file + L".tmp";
+			{
+				std::ofstream out(temp);
+				out << all.dump(1, '\t');
+				if (!out)
+					return;
+			}
+			MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
 		}
 
 		bool SameLineup(const Lineup& a, const Lineup& b) {
@@ -112,7 +120,9 @@ namespace nade {
 			int added = 0;
 			std::string line;
 			while (std::getline(in, line)) {
-				auto parsed = ParseOtcV3(line);
+				std::optional<std::pair<std::string, Lineup>> parsed;
+				try { parsed = ParseOtcV3(line); }
+				catch (...) { continue; } // a malformed line is skipped, not a crash in CreateMove
 				if (!parsed || parsed->first != mapName)
 					continue;
 				bool known = false;
@@ -138,10 +148,20 @@ namespace nade {
 				std::stringstream text;
 				text << in.rdbuf();
 				const auto all = nlohmann::json::parse(text.str(), nullptr, false);
-				if (all.is_array())
-					for (const auto& entry : all)
-						if (auto l = FromJson(entry))
-							lineups.push_back(*l);
+				if (!all.is_array()) {
+					// unreadable: set it aside so the next save can't overwrite the lineups in it
+					in.close();
+					MoveFileExW(MapFile().c_str(), (MapFile() + L".broken").c_str(), MOVEFILE_REPLACE_EXISTING);
+					Print("couldn't read " + map + ".json; kept it as " + map + ".json.broken");
+				}
+				else
+					for (const auto& entry : all) {
+						try {
+							if (auto l = FromJson(entry))
+								lineups.push_back(*l);
+						}
+						catch (...) {} // one bad entry (wrong type) is skipped, not a crash
+					}
 			}
 			else if (ImportOtcFile() > 0) {
 				Save();

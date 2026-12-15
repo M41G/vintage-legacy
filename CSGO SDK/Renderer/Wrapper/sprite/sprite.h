@@ -7,11 +7,11 @@ class Vector2D;
 class Color;
 class c_sprite {
 private:
-	LPDIRECT3DTEXTURE9 texture;
+	LPDIRECT3DTEXTURE9 texture = nullptr;
 	bool began;
 	int w, h;
 public:
-	LPD3DXSPRITE sprite;
+	LPD3DXSPRITE sprite = nullptr;
 	template <typename t>
 	void setup(IDirect3DDevice9* device, t texture_bytes, int size, int width, int height) {
 		this->w = width;

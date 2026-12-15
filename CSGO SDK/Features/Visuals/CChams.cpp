@@ -244,7 +244,7 @@ namespace Interfaces
 
 		auto& hit = m_Hitmatrix.emplace_back();
 
-		std::memcpy(hit.pBoneToWorld, bones, player->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
+		std::memcpy(hit.pBoneToWorld, bones, std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
 		hit.time = Interfaces::m_pGlobalVars->realtime + g_Vars.esp.hitmatrix_time;
 
 		static int m_nSkin = SDK::Memory::FindInDataMap(player->GetPredDescMap(), XorStr("m_nSkin"));
@@ -457,8 +457,11 @@ namespace Interfaces
 				}
 
 				C_BaseEntity* owner = nullptr;
-				if (client_class->m_ClassID == ClassId_t::CBaseWeaponWorldModel)
-					owner = (C_CSPlayer*)(((C_CSPlayer*)entity->m_hCombatWeaponParent().Get())->m_hOwnerEntity().Get());
+				if (client_class->m_ClassID == ClassId_t::CBaseWeaponWorldModel) {
+					// a valid handle can still resolve to nothing (stale serial): check before reading its owner
+					auto parent = (C_CSPlayer*)entity->m_hCombatWeaponParent().Get();
+					owner = parent ? (C_CSPlayer*)parent->m_hOwnerEntity().Get() : nullptr;
+				}
 				else
 					owner = (C_CSPlayer*)entity->moveparent().Get();
 
@@ -719,11 +722,15 @@ namespace Interfaces
 				const auto NextOrigin = LastInvalid->m_vecOrigin;
 				const auto curtime = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime;
 
-				auto flDelta = 1.f - (curtime - LastInvalid->m_flInterpolateTime) / (LastInvalid->m_flSimulationTime - FirstInvalid->m_flSimulationTime);
+				const float span = LastInvalid->m_flSimulationTime - FirstInvalid->m_flSimulationTime;
+				if (span <= 0.f)
+					return false; // equal simtimes: dividing by it made every bone NaN
+
+				auto flDelta = 1.f - (curtime - LastInvalid->m_flInterpolateTime) / span;
 				if (flDelta < 0.f || flDelta > 1.f)
 					LastInvalid->m_flInterpolateTime = curtime;
 
-				flDelta = 1.f - (curtime - LastInvalid->m_flInterpolateTime) / (LastInvalid->m_flSimulationTime - FirstInvalid->m_flSimulationTime);
+				flDelta = 1.f - (curtime - LastInvalid->m_flInterpolateTime) / span;
 
 				const auto lerp = Math::Interpolate(NextOrigin, FirstInvalid->m_vecOrigin, std::clamp(flDelta, 0.f, 1.f));
 
@@ -739,6 +746,7 @@ namespace Interfaces
 				return true;
 			}
 		}
+		return false; // no record pair crossed the limit (short history): fell off the end, drawing garbage bones
 	}
 }
 

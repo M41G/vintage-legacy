@@ -1,5 +1,6 @@
 #pragma once
 #include "../../SDK/sdk.hpp"
+#include <mutex>
 
 namespace Hitmarkers {
 	// for world hitmarkers
@@ -18,6 +19,8 @@ namespace Hitmarkers {
 		float m_flPosZ = std::numeric_limits<float>::min();
 	};
 	extern std::vector<Hitmarkers_t> m_vecWorldHitmarkers;
+	// Present draws (and erases) on the render thread while hits are added on the main thread
+	inline std::mutex m_hitmarkerLock;
 
 
 	inline std::pair<Color, int> m_nLastDamageData;
