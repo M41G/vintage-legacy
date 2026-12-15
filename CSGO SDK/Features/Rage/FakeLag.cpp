@@ -185,8 +185,11 @@ namespace Interfaces
 			case 0: // max
 				break;
 			case 1: // dyn
-				fakelag_amount = std::min< int >(static_cast<int>(std::ceilf(64 / extrapolated_speed)), static_cast<int>(fakelag_amount));
-				fakelag_amount = std::clamp(fakelag_amount, 2, fakelagData->m_iMaxChoke);
+				// ticks to cover 64 units (break LC); standing still that's never, so keep the planned amount
+				// (64 / 0 was cast to an int, and clamp(x, 2, 1) when standing chokes at most 1)
+				if (extrapolated_speed > 0.f)
+					fakelag_amount = std::min< int >(static_cast<int>(std::ceilf(64.f / extrapolated_speed)), fakelag_amount);
+				fakelag_amount = std::clamp(fakelag_amount, std::min(2, fakelagData->m_iMaxChoke), fakelagData->m_iMaxChoke);
 				break;
 			case 2: // fluc
 				if (cmd->tick_count % 40 < 20) {

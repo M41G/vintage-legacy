@@ -472,6 +472,17 @@ namespace Interfaces
 				*m_movement_data->m_pSendPacket = true;
 			}
 
+		// a held double tap charge and choked commands share the server's 16-command budget: send before the
+		// choke eats the room the shift needs, and so does a releasing charge (CreateMove). Decided BEFORE the
+		// anti-aim, which puts the fake on sent ticks and the real on choked ones: forcing the send after it
+		// sent the real yaw on every packet while a charge was held
+		const int held = g_DoubleTap.charged + g_DoubleTap.shiftAmount;
+		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && held > 0
+			&& Interfaces::m_pClientState->m_nChokedCommands() >= DoubleTap_t::MAX_NEW_COMMANDS - 1 - held)
+			*m_movement_data->m_pSendPacket = true;
+		if (g_DoubleTap.shiftAmount > 0)
+			*m_movement_data->m_pSendPacket = true;
+
 		Interfaces::AntiAimbot::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pFinalPacket, m_movement_data->m_pCmd, g_Vars.globals.bInRagebot);
 
 		g_Vars.globals.m_StoredAngle = m_movement_data->m_pCmd->viewangles;
@@ -479,12 +490,6 @@ namespace Interfaces
 		Interfaces::KnifeBot::Get()->Main(m_movement_data->m_pCmd, m_movement_data->m_pSendPacket);
 		Interfaces::ZeusBot::Get()->Main(m_movement_data->m_pCmd, m_movement_data->m_pSendPacket);
 
-		// a held double tap charge and choked commands share the server's 16-command budget:
-		// send before the choke eats the room the shift needs
-		const int held = g_DoubleTap.charged + g_DoubleTap.shiftAmount;
-		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && held > 0
-			&& Interfaces::m_pClientState->m_nChokedCommands() >= DoubleTap_t::MAX_NEW_COMMANDS - 1 - held)
-			*m_movement_data->m_pSendPacket = true;
 		g_Vars.globals.m_bInCreateMove = false;
 	}
 
