@@ -7,6 +7,7 @@
 #include "../../Features/Visuals/ESP.hpp"
 #include "../../SDK/Classes/entity.hpp"
 #include "../../SDK/Classes/player.hpp"
+#include "../../Vintage/host.hpp"
 
 HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSourceRect, const RECT* pDestRect, HWND hDestWindowOverride, const RGNDATA* pDirtyRegion) {
 	g_Vars.globals.szLastHookCalled = XorStr("27");
@@ -24,9 +25,7 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 		// gay idc
 		InputHelper::Update();
 
-		if (InputSys::Get()->WasKeyPressed(g_Vars.menu.key.key)) {
-			g_Vars.globals.menuOpen = !g_Vars.globals.menuOpen;
-		}
+		g_Vars.globals.menuOpen = vintage::host::IsOpen();
 
 		Render::DirectX::begin();
 		{
@@ -72,12 +71,15 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 
 			Hitmarkers::RenderHitmarkers();
 
-			static const float kMenuScales[] = { 1.f, 1.25f, 1.5f };
-			Render::DirectX::set_menu_scale(kMenuScales[std::clamp(g_Vars.misc.menu_scale, 0, 2)]);
-			Menu::Draw();
-			Render::DirectX::scale = 1.f;
 		}
 		Render::DirectX::end();
+
+		if (!vintage::host::IsReady()) {
+			D3DDEVICE_CREATION_PARAMETERS params{};
+			if (SUCCEEDED(pDevice->GetCreationParameters(&params)))
+				vintage::host::Init(pDevice, params.hFocusWindow);
+		}
+		vintage::host::Frame();
 
 		if (g_Vars.misc.instant_stop_key.key != VK_SHIFT) {
 			g_Vars.misc.instant_stop_key.key = VK_SHIFT;
@@ -113,6 +115,9 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 
 
 			for (auto& keybind : g_keybinds) {
+				if (vintage::host::IsReady())
+					break;
+
 				if (keybind == &g_Vars.misc.third_person_bind)
 					continue;
 
@@ -141,7 +146,7 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 
 		// handle thirdperson keybinds just for destiny
 		// #STFU!
-		if (!Interfaces::m_pClient->IsChatRaised() && !Interfaces::m_pEngine->Con_IsVisible()) {
+		if (!vintage::host::IsReady() && !Interfaces::m_pClient->IsChatRaised() && !Interfaces::m_pEngine->Con_IsVisible()) {
 			// hold
 			if (g_Vars.misc.third_person_bind.cond == KeyBindType::HOLD) {
 				g_Vars.misc.third_person_bind.enabled = InputHelper::Down(g_Vars.misc.third_person_bind.key);

@@ -1,0 +1,27 @@
+#pragma once
+#include <d3d9.h>
+#include <windows.h>
+
+// The DX9 host seam for the Vintage menu framework: the game-hook counterpart of
+// vintage-menu's renderer.cpp. The game owns the device, the window and Present;
+// this only drives ImGui around Panel::Draw against them.
+namespace vintage::host
+{
+	// Once, from the first Present: ImGui context, Win32 + DX9 backends, Panel::Init.
+	void Init(IDirect3DDevice9* device, HWND window);
+
+	// Per Present, after the game's own drawing: one full ImGui frame with the panel.
+	void Frame();
+
+	// Around IDirect3DDevice9::Reset: drop and rebuild the DX9 backend's device objects.
+	void BeforeReset();
+	void AfterReset();
+
+	// From the game's window procedure. True when the message belongs to the menu
+	// and must not reach the game. gameTyping: game chat or console is open.
+	bool WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, bool gameTyping);
+
+	bool IsReady();
+	bool IsOpen();
+	bool IsTyping();
+}

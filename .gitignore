@@ -366,7 +366,5 @@ FodyWeavers.xsd
 # Vintage
 # D3DX is Microsoft-licensed and not redistributable here: scripts/get-d3dx.ps1 fetches it
 CSGO SDK/Libraries/d3dx/
-# unused port of the Vintage menu framework, kept locally only
-CSGO SDK/Vintage/
 # injector staging copies
 *.live

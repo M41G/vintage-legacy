@@ -1,0 +1,3725 @@
+#include "menu.h"
+#include "style.h"
+#include "config.h"
+#include "defs.h"
+#include "controls/controls.h"
+#include "hotkeys.h"
+#include "hud.h"
+#include "imgui_internal.h"
+
+#include <windows.h>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+/*
+ * The panel shell, and the largest file in the tree.
+ *
+ * Owns the frame step order in Panel::Draw and every rule that hangs off it:
+ * the config flush that has to sit above the hidden early return, the promotion
+ * of the pending selections, hotkeys::Apply, the once-per-frame accent and
+ * placement, and the overlay windows submitted after the panel's End(). Also
+ * owns the demo fixtures, the flat tab constants, the search matcher, the
+ * hand-drawn magnifier and keyboard glyphs, DropShadow, and the shared modal
+ * chrome BeginModal, ModalHeader, EndModal and DetailRow.
+ *
+ * Owns no widget: every control row in DrawContent is one call into
+ * controls/controls.h, every keycap and capture is hotkeys::, every gradient
+ * and carve is theme::. The control tables are defs.cpp, so nothing here
+ * declares a setting, and OnChanged is a printf stub rather than a dispatch
+ * table.
+ */
+
+namespace menu
+{
+    /*
+     * Pulls every name from menu::theme into scope unqualified, which is why
+     * Scaled, Hex, accent and the colour constants below appear bare rather
+     * than as theme::Scaled and so on. It is the nearest thing C++ has to a
+     * static import in Java, and it applies to the rest of this namespace
+     * block only.
+     */
+    using namespace menu::theme;
+
+    /*
+     * The small word beside the title. A borrowed pointer, not a copy, so
+     * whatever is passed to SetBranding has to outlive the menu: a string
+     * literal always does, a std::string that goes out of scope does not.
+     * Defaulted so a caller that never sets it still gets a titled panel.
+     *
+     * The NAME no longer lives here. It is Settings::menuName, a buffer rather
+     * than a pointer, because the Style tab now edits it and the .cfg file
+     * persists it: a control has to point at storage the user can type into,
+     * and a `const char*` to a literal is not that. SetBranding copies into
+     * that buffer instead, which is the one behaviour change in this API.
+     */
+    const char* brandVersion = "build 0.1.0";
+
+    void SetBranding(const char* name, const char* version)
+    {
+        /*
+         * Copied, not borrowed, unlike `version` beside it. Ordering matters
+         * for exactly one caller: Panel::Init loads the active config, and a
+         * config carrying a menuName overwrites whatever was set before it. Set
+         * the branding AFTER Init and it wins; set it before and the saved name
+         * does. The old pointer-swap had no such interaction because nothing
+         * else could write it.
+         */
+        if (name)
+        {
+            Settings& settings = Panel::Get().GetSettings();
+            std::snprintf(settings.menuName, sizeof(settings.menuName), "%s", name);
+        }
+        if (version) brandVersion = version;
+    }
+
+    /*
+     * An anonymous namespace. Everything declared inside it is private to this
+     * one .cpp file and invisible to the rest of the program, the way a
+     * top-level value in a JavaScript module is private until it is exported.
+     * Two files can both define a helper called Ease this way without either
+     * knowing about the other.
+     */
+    namespace
+    {
+        /*
+         * Fixtures standing in for real data, so the panes that show them stay
+         * honest about their layout without inventing content per frame.
+         *
+         * demoScripts is the exception to that: its `loaded` flags are live
+         * state. The LOAD/UNLOAD button flips them and config.cpp reads and
+         * writes them through ScriptLoaded, keyed by filename, so the array
+         * cannot become constexpr like its neighbours without breaking both.
+         * Adding a row also grows the directory card in DrawScriptDirectory,
+         * which pushes the group column below it down, and widens the set of
+         * names the .cfg scripts block matches against.
+         */
+        struct ScriptFile { const char* name; const char* meta; bool loaded; };
+        ScriptFile demoScripts[] = {
+            { "peek_assist.lua",   "6.2 kb - 12 aug",  true  },
+            { "legit_helper.lua",  "11.8 kb - 09 aug", true  },
+            { "skin_animator.lua", "3.4 kb - 02 aug",  false },
+            { "trashtalk.lua",     "1.9 kb - 28 jul",  false },
+            { "indicators_v2.lua", "8.1 kb - 26 jul",  false },
+            { "auto_buy.lua",      "2.7 kb - 19 jul",  true  },
+            { "hit_logger.lua",    "4.5 kb - 11 jul",  false },
+        };
+
+        struct Player { const char* name; const char* team; int ping; };
+        constexpr Player DEMO_PLAYERS[] = {
+            { "sk8rboi",    "CT", 24 }, { "lowkey.",   "CT", 41 },
+            { "GABEN",      "CT", 18 }, { "m1ru",      "T",  63 },
+            { "not_a_bot",  "T",  37 }, { "quietstorm","T",  29 },
+            { "ohnepixel",  "T",  55 }, { "admin",     "CT", 12 },
+        };
+
+        struct Stat { const char* label; const char* value; };
+        constexpr Stat DEMO_STATS[] = {
+            { "SESSIONS", "412" }, { "HOURS", "689" },
+            { "CONFIGS", "5" },    { "INVITES", "2" },
+        };
+
+        /**
+         * The two tabs that get a fixture pane instead of a plain group grid
+         * are recognised by their icon, not by position: TabIcon::Braces is
+         * the script directory and TabIcon::List the player list. A host is
+         * then free to declare as many tabs as it likes, in any order, and
+         * only the tab that asks for a pane by its icon gets one.
+         */
+        bool IsScriptsTab(const Tab& tab)    { return tab.icon == TabIcon::Braces; }
+        bool IsPlayerListTab(const Tab& tab) { return tab.icon == TabIcon::List; }
+
+        /**
+         * The values activeModal takes. Named here rather than spelled as
+         * numbers at the twelve sites that read it.
+         */
+        constexpr int MODAL_NONE    = 0;
+        constexpr int MODAL_CONFIGS = 1;
+        constexpr int MODAL_PROFILE = 2;
+        constexpr int MODAL_HOTKEYS   = 3;
+
+        /** How long a search result stays outlined after you jump to it. */
+        constexpr float HIGHLIGHT_SECONDS = 2.0f;
+
+        /**
+         * How long the panel waits after the last change before it writes the
+         * config by itself.
+         *
+         * Long enough that a drag, a click-through of a dropdown or a run down
+         * a row of toggles settles into one write, short enough that a crash
+         * costs a few seconds of fiddling rather than the whole session. It is
+         * a re-armed countdown and never a sum: see Panel::OnChanged.
+         */
+        constexpr float AUTOSAVE_DELAY_SECONDS = 3.0f;
+
+        /**
+         * Most suggestions shown at once. Beyond this the list stops being a
+         * shortlist and starts being a second menu.
+         */
+        constexpr int MAX_SEARCH_RESULTS = 8;
+
+        /**
+         * The resting end of every hover fill in this file: HOVER_BG with its
+         * alpha taken out, so a row at rest paints nothing at all.
+         *
+         * Deliberately the same RGB as HOVER_BG rather than a plain transparent
+         * black, for the reason RULE_FADE in style.h gives: Mix interpolates
+         * straight, not premultiplied, channels, so fading up from a
+         * transparent black drags the middle of the ramp toward black and a row
+         * reads as a dirty smear before it reads as lit.
+         */
+        constexpr ImU32 HOVER_BG_FADE = HOVER_BG & 0x00FFFFFFu;
+
+        /**
+         * The sidebar tab icon: its box in design pixels, and the gap between
+         * it and the name.
+         *
+         * Square, and drawn inside that box on a 0 to 1 grid, so every glyph
+         * lines up with every other one however different their shapes are.
+         */
+        constexpr float TAB_ICON_SIZE = 18.0f;
+        constexpr float TAB_LABEL_GAP = 4.0f;
+        constexpr float TAB_TILE_MAX_HEIGHT = 54.0f;
+
+        /**
+         * The footer's two glyphs, drawn the same way the tab icons are: from
+         * primitives on a box, so they stay crisp at every DPI and the project
+         * still needs no icon font.
+         *
+         * Kept apart from DrawTabIcon rather than folded into TabIcon, because
+         * a tab icon is chosen from the table in defs.h by whoever declares a
+         * tab. These two are chrome: nothing declares them and nothing may
+         * choose them.
+         */
+        void DrawCogGlyph(ImDrawList* drawList, ImVec2 centre, float size, ImU32 color)
+        {
+            const float stroke    = size * 0.10f;
+            const float thickness = stroke < 1.0f ? 1.0f : stroke;
+            const float ring      = size * 0.30f;
+
+            drawList->AddCircle(centre, ring, color, 0, thickness);
+
+            /*
+             * Eight teeth rather than the six or twelve a real cog has: at
+             * thirteen pixels, six reads as a flower and twelve closes into a
+             * solid ring.
+             */
+            constexpr int TEETH = 8;
+            constexpr float TWO_PI = 6.2831853f;
+            for (int tooth = 0; tooth < TEETH; ++tooth)
+            {
+                const float angle = TWO_PI * (static_cast<float>(tooth) / TEETH);
+                const float cosA  = std::cos(angle);
+                const float sinA  = std::sin(angle);
+                drawList->AddLine(ImVec2(centre.x + cosA * ring, centre.y + sinA * ring),
+                                  ImVec2(centre.x + cosA * size * 0.50f,
+                                         centre.y + sinA * size * 0.50f),
+                                  color, thickness);
+            }
+        }
+
+        /**
+         * The exit glyph: a bracket open on the right with an arrow leaving
+         * through it.
+         *
+         * A power symbol was the first attempt and said the wrong thing. This
+         * button unloads the menu from its host, it does not switch anything
+         * off, and the difference matters when the host is a game somebody is
+         * still playing.
+         */
+        void DrawExitGlyph(ImDrawList* drawList, ImVec2 centre, float size, ImU32 color)
+        {
+            const float stroke    = size * 0.11f;
+            const float thickness = stroke < 1.0f ? 1.0f : stroke;
+
+            /* Three sides of a box, the fourth left open for the arrow. */
+            const float left  = centre.x - size * 0.46f;
+            const float mid   = centre.x - size * 0.02f;
+            const float top   = centre.y - size * 0.40f;
+            const float base  = centre.y + size * 0.40f;
+            drawList->AddLine(ImVec2(mid, top), ImVec2(left, top), color, thickness);
+            drawList->AddLine(ImVec2(left, top), ImVec2(left, base), color, thickness);
+            drawList->AddLine(ImVec2(left, base), ImVec2(mid, base), color, thickness);
+
+            /* The arrow, leaving to the right. */
+            const float tip = centre.x + size * 0.46f;
+            drawList->AddLine(ImVec2(centre.x - size * 0.06f, centre.y), ImVec2(tip, centre.y),
+                              color, thickness);
+            drawList->AddLine(ImVec2(tip - size * 0.20f, centre.y - size * 0.18f),
+                              ImVec2(tip, centre.y), color, thickness);
+            drawList->AddLine(ImVec2(tip - size * 0.20f, centre.y + size * 0.18f),
+                              ImVec2(tip, centre.y), color, thickness);
+        }
+
+        /**
+         * Draws one tab glyph inside a square box, from lines and circles.
+         *
+         * No icon font and no image: at 13 design pixels a font would need
+         * hinting to survive, and an image would need a second copy for every
+         * DPI the menu can run at. Everything below is described on a 0 to 1
+         * grid and multiplied up, so the same code is correct at 100% and at
+         * 200% scaling.
+         *
+         * @param drawList  the list to paint into
+         * @param icon      which glyph, from the table in defs.h
+         * @param topLeft   the box origin, in screen pixels
+         * @param size      the box width and height, already scaled
+         * @param color     fully resolved, alpha included
+         */
+        void DrawTabIcon(ImDrawList* drawList, TabIcon icon, ImVec2 topLeft, float size,
+                         ImU32 color)
+        {
+            /* Everything below is written as a fraction of the box. */
+            const auto point = [&](float fx, float fy) {
+                return ImVec2(topLeft.x + size * fx, topLeft.y + size * fy);
+            };
+                        const float stroke = size * 0.09f;
+            const float thickness = stroke < 1.0f ? 1.0f : stroke;
+            const ImVec2 centre = point(0.5f, 0.5f);
+
+            switch (icon)
+            {
+            case TabIcon::Crosshair:
+                drawList->AddCircle(centre, size * 0.32f, color, 0, thickness);
+                drawList->AddLine(point(0.5f, 0.02f), point(0.5f, 0.20f), color, thickness);
+                drawList->AddLine(point(0.5f, 0.80f), point(0.5f, 0.98f), color, thickness);
+                drawList->AddLine(point(0.02f, 0.5f), point(0.20f, 0.5f), color, thickness);
+                drawList->AddLine(point(0.80f, 0.5f), point(0.98f, 0.5f), color, thickness);
+                break;
+
+            case TabIcon::Scope:
+                drawList->AddCircle(centre, size * 0.40f, color, 0, thickness);
+                drawList->AddCircleFilled(centre, size * 0.11f, color);
+                break;
+
+            case TabIcon::Compass:
+                drawList->AddCircle(centre, size * 0.42f, color, 0, thickness);
+                drawList->AddLine(point(0.30f, 0.70f), point(0.70f, 0.30f), color, thickness);
+                drawList->AddTriangleFilled(point(0.72f, 0.28f), point(0.55f, 0.30f),
+                                            point(0.70f, 0.45f), color);
+                break;
+
+            case TabIcon::Globe:
+                drawList->AddCircle(centre, size * 0.42f, color, 0, thickness);
+                drawList->AddLine(point(0.10f, 0.5f), point(0.90f, 0.5f), color, thickness);
+                /*
+                 * The meridian, as two beziers bulging opposite ways. There is
+                 * no ellipse in ImDrawList, and a second circle here would read
+                 * as another globe rather than as a line wrapping round this
+                 * one.
+                 */
+                drawList->PathLineTo(point(0.5f, 0.08f));
+                drawList->PathBezierCubicCurveTo(point(0.26f, 0.28f), point(0.26f, 0.72f),
+                                                 point(0.5f, 0.92f), 12);
+                drawList->PathStroke(color, 0, thickness);
+                drawList->PathLineTo(point(0.5f, 0.08f));
+                drawList->PathBezierCubicCurveTo(point(0.74f, 0.28f), point(0.74f, 0.72f),
+                                                 point(0.5f, 0.92f), 12);
+                drawList->PathStroke(color, 0, thickness);
+                break;
+
+            case TabIcon::Person:
+                drawList->AddCircle(point(0.5f, 0.26f), size * 0.20f, color, 0, thickness);
+                /* Shoulders: a curve rather than a box, so it reads as a body. */
+                drawList->PathLineTo(point(0.12f, 0.94f));
+                drawList->PathBezierCubicCurveTo(point(0.16f, 0.58f), point(0.84f, 0.58f),
+                                                 point(0.88f, 0.94f), 14);
+                drawList->PathStroke(color, 0, thickness);
+                break;
+
+            case TabIcon::Crate:
+                drawList->AddRect(point(0.08f, 0.16f), point(0.92f, 0.90f), color, size * 0.10f,
+                                  0, thickness);
+                drawList->AddLine(point(0.08f, 0.40f), point(0.92f, 0.40f), color, thickness);
+                drawList->AddLine(point(0.42f, 0.40f), point(0.42f, 0.90f), color, thickness);
+                break;
+
+            case TabIcon::Sliders:
+                drawList->AddLine(point(0.06f, 0.32f), point(0.94f, 0.32f), color, thickness);
+                drawList->AddCircleFilled(point(0.68f, 0.32f), size * 0.15f, color);
+                drawList->AddLine(point(0.06f, 0.70f), point(0.94f, 0.70f), color, thickness);
+                drawList->AddCircleFilled(point(0.34f, 0.70f), size * 0.15f, color);
+                break;
+
+            case TabIcon::Braces:
+                /*
+                 * Evenly spaced, because at 13 pixels a slash sitting too close
+                 * to the left chevron merges with it into one unreadable blob.
+                 */
+                drawList->AddLine(point(0.30f, 0.26f), point(0.13f, 0.50f), color, thickness);
+                drawList->AddLine(point(0.13f, 0.50f), point(0.30f, 0.74f), color, thickness);
+                drawList->AddLine(point(0.59f, 0.14f), point(0.41f, 0.86f), color, thickness);
+                drawList->AddLine(point(0.70f, 0.26f), point(0.87f, 0.50f), color, thickness);
+                drawList->AddLine(point(0.87f, 0.50f), point(0.70f, 0.74f), color, thickness);
+                break;
+
+            case TabIcon::Droplet:
+                /*
+                 * One closed outline and nothing inside it, which is what
+                 * keeps it legible at 13 pixels: a brush would need a handle,
+                 * a ferrule and a head within four pixels of each other, and
+                 * they merge into the same blob the Scripts glyph had to be
+                 * respaced to avoid. The two curves start and end on the same
+                 * two points, the apex and the base, so the seams land where
+                 * the shape is already pointed.
+                 */
+                drawList->PathLineTo(point(0.5f, 0.06f));
+                drawList->PathBezierCubicCurveTo(point(0.90f, 0.46f), point(0.86f, 0.92f),
+                                                 point(0.5f, 0.94f), 14);
+                drawList->PathStroke(color, 0, thickness);
+                drawList->PathLineTo(point(0.5f, 0.06f));
+                drawList->PathBezierCubicCurveTo(point(0.10f, 0.46f), point(0.14f, 0.92f),
+                                                 point(0.5f, 0.94f), 14);
+                drawList->PathStroke(color, 0, thickness);
+                break;
+
+            case TabIcon::List:
+                for (int row = 0; row < 3; ++row)
+                {
+                    const float rowY = 0.22f + 0.28f * static_cast<float>(row);
+                    drawList->AddCircleFilled(point(0.12f, rowY), size * 0.09f, color);
+                    drawList->AddLine(point(0.34f, rowY), point(0.94f, rowY), color, thickness);
+                }
+                break;
+
+            case TabIcon::Rifle:
+            {
+                /* A font glyph, not a drawing: wider than it is tall, so centred on the box. */
+                ImFont*      font  = Panel::GetFonts().weaponIcons;
+                const float  pixels = size * 1.1f;
+                const ImVec2 glyph = font->CalcTextSizeA(pixels, FLT_MAX, 0.0f, "W");
+                drawList->AddText(font, pixels,
+                                  ImVec2(std::floor(centre.x - glyph.x * 0.5f), std::floor(centre.y - glyph.y * 0.5f)),
+                                  color, "W");
+                break;
+            }
+            }
+        }
+
+        /**
+         * One search hit: the control, the tab it lives on, and the trail of
+         * names shown beneath it so an unfamiliar result is still placeable.
+         *
+         * Every member is a borrowed pointer into the static defs tables. The
+         * struct copies cheaply because of that, and it stores no text of its
+         * own.
+         */
+        struct Match
+        {
+            const Control* control;
+            int         tabIndex;
+            const char* categoryName;
+            const char* tabName;
+            const char* groupTitle;
+            const Group* group;
+            int         score;
+        };
+
+        /**
+         * Lower-cases `text` into `out` and folds "colour" to "color", so the
+         * matcher treats the two spellings as one word whichever the labels
+         * and the user happen to use. ASCII only, which is all the labels are.
+         */
+        void NormaliseForSearch(const char* text, char* out, size_t size)
+        {
+            size_t length = 0;
+            for (; text && *text && length + 1 < size; ++text)
+            {
+                const char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(*text)));
+                out[length++] = (lower == '-' || lower == '_') ? ' ' : lower;
+            }
+            out[length] = '\0';
+
+            for (char* found = std::strstr(out, "colour"); found; found = std::strstr(found, "colour"))
+                std::memmove(found + 4, found + 5, std::strlen(found + 5) + 1);
+        }
+
+        bool IsWordStart(const char* text, const char* at)
+        {
+            return at == text || !std::isalnum(static_cast<unsigned char>(at[-1]));
+        }
+
+        /**
+         * How well one control answers the query; 0 means not at all.
+         *
+         * Every word of the query has to appear in the control's label, its
+         * group title or its tab name, in any order. The score then rewards
+         * where each word landed in the LABEL: at its start, at the start of a
+         * word, anywhere, and only a single point for a word found solely in
+         * the group or tab. With a few hundred controls that ordering is what
+         * keeps the shortlist to controls that are about the query, instead of
+         * every row of a card whose title happened to match.
+         */
+        /* The same text with its spaces taken out, so "hitchance" finds "Hit chance". */
+        void Compact(const char* text, char* out, size_t size)
+        {
+            size_t length = 0;
+            for (; *text && length + 1 < size; ++text)
+                if (*text != ' ')
+                    out[length++] = *text;
+            out[length] = '\0';
+        }
+
+        /* Short names HvH players type for settings whose labels spell them out. */
+        const char* ExpandAlias(const char* word)
+        {
+            static const char* const ALIASES[][2] = {
+                { "dt", "double tap" }, { "hs", "hide shots" }, { "fd", "fake duck" }, { "aa", "anti aim" },
+                { "bhop", "auto jump" }, { "dmg", "damage" }, { "hc", "hit chance" }, { "fl", "fake lag" },
+                { "slowwalk", "fake walk" },
+            };
+            for (const auto& alias : ALIASES)
+                if (std::strcmp(word, alias[0]) == 0)
+                    return alias[1];
+            return word;
+        }
+
+        int SearchScore(const char* query, const Control& control, const char* groupTitle,
+                        const char* tabName)
+        {
+            char normalisedQuery[64], expandedQuery[160] = "";
+            NormaliseForSearch(query, normalisedQuery, sizeof(normalisedQuery));
+            char* context = nullptr;
+            for (char* word = strtok_s(normalisedQuery, " ", &context); word;
+                 word = strtok_s(nullptr, " ", &context))
+            {
+                strcat_s(expandedQuery, ExpandAlias(word));
+                strcat_s(expandedQuery, " ");
+            }
+
+            char normalisedLabel[96], compactLabel[96], normalisedGroup[64], normalisedTab[64];
+            NormaliseForSearch(control.label, normalisedLabel, sizeof(normalisedLabel));
+            Compact(normalisedLabel, compactLabel, sizeof(compactLabel));
+            NormaliseForSearch(groupTitle, normalisedGroup, sizeof(normalisedGroup));
+            NormaliseForSearch(tabName, normalisedTab, sizeof(normalisedTab));
+
+            const auto inOptions = [&](const char* word) {
+                char option[96];
+                for (int index = 0; control.options && index < control.optionCount; ++index)
+                {
+                    NormaliseForSearch(control.options[index], option, sizeof(option));
+                    if (std::strstr(option, word))
+                        return true;
+                }
+                return false;
+            };
+
+            int score = 0;
+            int words = 0;
+            context = nullptr;
+            for (char* word = strtok_s(expandedQuery, " ", &context); word;
+                 word = strtok_s(nullptr, " ", &context), ++words)
+            {
+                const char* hit = std::strstr(normalisedLabel, word);
+                if (hit == normalisedLabel)
+                    score += 4;
+                else if (hit && IsWordStart(normalisedLabel, hit))
+                    score += 3;
+                else if (hit || std::strstr(compactLabel, word))
+                    score += 2;
+                else if (std::strstr(normalisedGroup, word) || std::strstr(normalisedTab, word) || inOptions(word))
+                    score += 1;
+                else
+                    return 0;
+            }
+            return words > 0 ? score : 0;
+        }
+
+        /**
+         * Magnifier centred on its own bounding box rather than on the lens.
+         *
+         * The handle runs down and right from the circle, so a glyph centred on
+         * the circle reads as sitting low and right inside its box. The box
+         * spans [center - radius, center + 1.6 * radius], so its middle is
+         * center + 0.3 * radius; offsetting the circle by that much puts the
+         * whole mark in the middle.
+         */
+        void Magnifier(ImDrawList* drawList, ImVec2 center, float radius, ImU32 color,
+                       float thickness)
+        {
+            const ImVec2 lensCenter(center.x - radius * 0.3f, center.y - radius * 0.3f);
+            drawList->AddCircle(lensCenter, radius, color, 16, thickness);
+            drawList->AddLine(
+                ImVec2(lensCenter.x + radius * 0.7f, lensCenter.y + radius * 0.7f),
+                ImVec2(lensCenter.x + radius * 1.6f, lensCenter.y + radius * 1.6f),
+                color, thickness);
+        }
+
+        /** Smoothstep. Linear motion reads as mechanical; this eases both ends. */
+        float Ease(float fraction)
+        {
+            fraction = fraction < 0.0f ? 0.0f : (fraction > 1.0f ? 1.0f : fraction);
+            return fraction * fraction * (3.0f - 2.0f * fraction);
+        }
+
+        /**
+         * The reference stacks two shadows:
+         *
+         *   0 26px 60px -18px #000        a large, soft, downward cast
+         *   0 0 0 4px rgba(0,0,0,.55)     a tight opaque halo
+         *
+         * Only the soft cast is drawn here. On the reference's own dark backdrop
+         * the halo vanishes into the shadow, but over the light grey host it
+         * reads as a hard border rather than a shadow, so the cast carries the
+         * depth alone and the 1px outline reads against it.
+         *
+         * A real gaussian would need a blur pass. Stacked translucent rects
+         * approximate one, provided two things hold:
+         *
+         *   - enough layers that each step is around a pixel, otherwise the
+         *     steps read as concentric bands rather than a blur;
+         *   - each layer's corner radius grows with its inset, so the arcs stay
+         *     concentric. With a fixed radius the outer layers are relatively
+         *     squarer than the inner ones and the banding shows up at the
+         *     corners long before it shows along the straight edges.
+         *
+         * Drawn on the BACKGROUND list, not the panel's own. A window's draw
+         * list is clipped to that window's rectangle, so a shadow drawn there is
+         * discarded in its entirety: every pixel of it lies outside.
+         */
+        void DropShadow(ImVec2 topLeft, ImVec2 bottomRight)
+        {
+            ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+
+            /*
+             * The count is fixed while the size is not, so the "each step is
+             * around a pixel" condition above only holds near the shipped 48.
+             * Wound well past that, each layer is several pixels thick and the
+             * concentric banding this is written to avoid comes back.
+             */
+            constexpr int SHADOW_LAYERS = 72;
+            const float   spread  = Scaled(shadowSpread);
+            const float   radius  = Scaled(panelRadius);
+
+            /*
+             * All the ink in the stack, as one number: the alpha units every
+             * layer contributes added together, at full strength over an opaque
+             * colour. Tuned by eye, and the only figure here worth tuning.
+             *
+             * The peak below is derived from it rather than written down, which
+             * is what makes the accumulated darkness hold as the layer count
+             * changes: more layers, thinner each. The sum of (1-t)^2 over N
+             * layers is about N/3, so a peak of 3 * total / N leaves the total
+             * where it was. Write the peak as a literal instead and doubling
+             * SHADOW_LAYERS to smooth a wide shadow doubles the darkness of the
+             * pool with it.
+             */
+            constexpr float SHADOW_TOTAL_ALPHA = 172.8f;
+            constexpr float SHADOW_PEAK_ALPHA  =
+                3.0f * SHADOW_TOTAL_ALPHA / SHADOW_LAYERS;
+
+            /*
+             * The colour's own alpha multiplies the strength instead of being
+             * carried onto each layer. The stack builds its falloff out of the
+             * peak, so an alpha applied per layer would be composited in twice
+             * and the pool would go darker as the picker was made more
+             * transparent. Folded into the peak, dragging the picker's alpha
+             * slider fades the shadow out, which is the only thing a user
+             * expects it to do.
+             */
+            const float colorAlpha =
+                static_cast<float>((shadowColor >> 24) & 0xFFu) / 255.0f;
+            const float peakAlpha = SHADOW_PEAK_ALPHA * shadowStrength * colorAlpha;
+
+            /*
+             * A size of zero means no shadow at all. Left to the loop, every
+             * layer would collapse onto the panel rect and stack into one hard
+             * dark rectangle hugging the edge, which reads as a black border
+             * rather than as an absent shadow. The rim below is not part of the
+             * cast, so it is deliberately outside this guard.
+             *
+             * No vertical offset. The reference's shadow is "0 26px 60px", cast
+             * downward as if lit from above, but that is what makes the bottom
+             * read heavier than the top. Centred instead, so the panel sits in
+             * an even pool rather than appearing to hang.
+             */
+            if (spread > 0.0f)
+            {
+                /*
+                 * Error diffusion down the stack. Alpha is a byte and the alpha
+                 * a layer wants is usually a fraction of one, so what a layer
+                 * cannot spend is carried into the next one rather than thrown
+                 * away: add the exact value to the accumulator, spend the whole
+                 * part, keep the remainder.
+                 *
+                 * Rounding each layer on its own is what this replaces, and it
+                 * kills the Shadow strength slider at the low end. The peak is
+                 * about 7 at full strength, so at 7% and under no layer's exact
+                 * alpha ever reaches 0.5, every one of them rounds to zero, and
+                 * the shadow is not faint but gone: seven dead steps at the
+                 * bottom of the slider and coarse jumps above them. Carried, the
+                 * same ink lands on a sparse subset of layers instead of on
+                 * none, so a low strength casts a thin but real shadow.
+                 */
+                float carry = 0.0f;
+
+                for (int layer = SHADOW_LAYERS; layer >= 1; --layer)
+                {
+                    const float fraction = static_cast<float>(layer) / SHADOW_LAYERS;
+                    const float outset   = spread * fraction;
+                    const float fade     = (1.0f - fraction) * (1.0f - fraction);
+
+                    carry += peakAlpha * fade;
+
+                    const auto alpha = static_cast<unsigned>(carry);
+                    carry -= static_cast<float>(alpha);
+
+                    /*
+                     * Skipped only AFTER the carry has taken its share: this
+                     * layer's ink is not lost, it is owed to a later one.
+                     */
+                    if (alpha == 0)
+                        continue;
+
+                    drawList->AddRectFilled(
+                        ImVec2(topLeft.x - outset, topLeft.y - outset),
+                        ImVec2(bottomRight.x + outset, bottomRight.y + outset),
+                        (shadowColor & 0x00FFFFFFu) | (alpha << 24), radius + outset);
+                }
+            }
+
+
+            /*
+             * The innermost ring, and the whole point of the edge: the accent at
+             * 16% over #2f2f38, not flat grey. This is what gives the panel a
+             * faintly coloured rim instead of a lifeless one. It lies outside
+             * the window rect, so it belongs on this list too.
+             *
+             * Thickness is deliberately NOT scaled by DPI: this wants to be a
+             * one-pixel hairline at any scale, and Scaled(1.0f) would fatten it
+             * to two on a 150% display.
+             *
+             * The tint runs past the reference's .16 as well. That value is
+             * computed against the reference's own dark backdrop; over the light
+             * grey host it reads almost black, so the rim needs more accent in
+             * it to come across as coloured at all.
+             */
+            drawList->AddRect(ImVec2(topLeft.x - 1.0f, topLeft.y - 1.0f),
+                              ImVec2(bottomRight.x + 1.0f, bottomRight.y + 1.0f),
+                              Tinted(PANEL_RING, 0.42f), Scaled(panelRadius), 0, 1.0f);
+        }
+    }
+
+    int ScriptCount() { return IM_ARRAYSIZE(demoScripts); }
+
+    const char* ScriptName(int index)
+    {
+        return (index >= 0 && index < IM_ARRAYSIZE(demoScripts)) ? demoScripts[index].name : "";
+    }
+
+    bool* ScriptLoaded(int index)
+    {
+        return (index >= 0 && index < IM_ARRAYSIZE(demoScripts)) ? &demoScripts[index].loaded : nullptr;
+    }
+
+    Panel& Panel::Get()
+    {
+        /*
+         * static inside a function means one instance shared by every call, not
+         * a fresh local: it is built the first time control reaches this line
+         * and lives until the program ends. The closest Java equivalent is a
+         * private static field, lazily initialised.
+         */
+        static Panel instance;
+        return instance;
+    }
+
+    const Fonts& Panel::GetFonts()
+    {
+        return Get().fonts;
+    }
+
+    void Panel::Init(float dpiScale)
+    {
+        fonts = LoadFonts(dpiScale);
+        Apply(dpiScale);
+        /*
+         * BuildControls before config::Load, always: Load walks the defs tables
+         * to find the address each saved value belongs at. Against empty tables
+         * it finds nothing, drops every value and reports no parse error, so the
+         * menu comes up on compiled-in defaults looking perfectly healthy.
+         */
+        BuildControls(settings);
+        config::Load(configName);
+    }
+
+    void Panel::Rescale(float dpiScale)
+    {
+        fonts = LoadFonts(dpiScale);
+        Apply(dpiScale);
+    }
+
+    void Panel::ToggleVisibility()
+    {
+        isOpen = !isOpen;
+        if (isOpen)
+            return;
+
+        /*
+         * A drag or a half-typed search must not survive being hidden, or the
+         * panel jumps the moment it comes back. Clearing the text is also what
+         * lets the collapse test in Draw fire at all, since that test wants an
+         * empty field.
+         *
+         * searchExpanded, searchOpenAmount and searchHasFocus are deliberately
+         * left alone: reopening then shows the field mid-collapse for a frame or
+         * two, which is cheaper than special-casing the tween here.
+         */
+        dragging = false;
+        searchText[0] = '\0';
+
+        /*
+         * Only the flag. The write happens at the top of the next Draw, which is
+         * a frame where the panel is already hidden, which is why that flush
+         * sits above the !isOpen early return.
+         *
+         * Only when something is actually pending. OnChanged already raises the
+         * flag for every real change, so an unconditional raise here writes the
+         * whole file every time the menu is hidden, even when nothing was
+         * touched.
+         */
+        if (autosaveSeconds > 0.0f)
+        {
+            configDirty      = true;
+            hideFlushPending = true;
+        }
+
+        /*
+         * A name field left open behind a hidden panel never gets another frame
+         * to close itself, so it would still be open on reopen with its focus
+         * grace already spent, looking stuck, and would hold the autosave paused
+         * the whole time.
+         */
+        configNewOpen = false;
+    }
+
+    void Panel::OnChanged(const char* controlId)
+    {
+        /*
+         * A stub, and the one sink every control and every button routes
+         * through, so real behaviour can be hung here without touching a draw
+         * site. Whatever replaces this has to be cheap: it fires on every frame
+         * a slider is being dragged, inside the frame.
+         */
+        /*
+         * Edge triggered, not per frame. The arming below runs on every frame of
+         * a drag, but the report only fires when the countdown was at rest, so a
+         * two second drag prints once instead of a hundred and twenty times. A
+         * console on Windows flushes per line, so an unconditional print here is
+         * a real per-frame cost inside the frame, which is exactly what the
+         * paragraph above warns against.
+         */
+        if (Get().autosaveSeconds <= 0.0f)
+            std::printf("[menu] %s changed\n", controlId);
+
+        /*
+         * Arming the autosave, and the reason this is an assignment and not a
+         * +=. This runs on EVERY frame of a drag, so accumulating would push
+         * the deadline three seconds further away sixty times a second and the
+         * write would never arrive; a plain assignment RE-ARMS instead, so the
+         * countdown restarts on each frame of the drag and expires once, three
+         * seconds after the mouse settles. One write per gesture, not one per
+         * frame.
+         *
+         * static means this function has no `this`, so the singleton is fetched
+         * by hand. Get() hands back the one Panel, and a static member function
+         * is still inside the class, so the private fields below are reachable.
+         */
+        Panel& panel = Get();
+        panel.autosaveSeconds = AUTOSAVE_DELAY_SECONDS;
+        panel.configDirty     = true;
+    }
+
+    bool Panel::SaveActiveConfig()
+    {
+        const bool saved = config::Save(configName);
+        OnChanged("config saved");
+
+        /*
+         * Only a write that actually landed counts as clean. config::Save
+         * returns false when the name is refused, the temporary file will not
+         * open, or the move into place fails, and clearing the flags on that
+         * path would throw the session away with nothing on screen to say so.
+         * Leaving them set means the OnChanged above has already re-armed the
+         * countdown, so the next expiry retries.
+         *
+         * After the OnChanged call, never before it: OnChanged raises the flag
+         * again, and a save is precisely the thing it was asking for. Clear them
+         * the other way round and every write schedules the next one forever.
+         *
+         * The result is handed back rather than swallowed, for the one caller
+         * that is about to destroy what this was protecting: see the flush in
+         * the config manager's LOAD.
+         */
+        if (!saved)
+            return false;
+
+        configDirty     = false;
+        autosaveSeconds = 0.0f;
+        return true;
+    }
+
+    /*
+     * One frame, in a fixed order. Roughly: flush the config, read the toggle
+     * key, promote last frame's clicks, apply hotkeys, settle the accent and the
+     * panel position, emit the window and its regions, then the overlays. Nearly
+     * every step below is where it is for a reason spelled out beside it.
+     */
+    void Panel::Draw()
+    {
+        /*
+         * Above the !isOpen return on purpose. ToggleVisibility only raises the
+         * flag, so the frame that does the writing is one where the panel is
+         * already hidden. Move this down and hiding the menu never saves: the
+         * write waits for the next time the panel is opened, and an unload or a
+         * crash in between loses the session silently.
+         *
+         * The !isOpen half is what keeps this the write-on-HIDE flush now that
+         * OnChanged also raises configDirty. Without it every control change
+         * would be written by the very next frame, which is a full file write
+         * per frame for the whole length of a slider drag, and the countdown
+         * below would never get to expire at all.
+         *
+         * EDGE triggered on hideFlushPending, and never on configDirty, which
+         * is a level: the flag is cleared here rather than by the write, so one
+         * hide buys exactly one attempt. Test configDirty instead and a refused
+         * write leaves it standing, the same condition holds next frame, and
+         * the panel writes the whole file every frame for as long as it stays
+         * hidden. Clearing configDirty after the call to stop that storm is the
+         * other half of the same trap: it discards the refusal and the re-armed
+         * countdown with it, so a transient lock on the file loses the session
+         * with nothing on screen saying so. Neither flag is touched here on
+         * failure, so the countdown below still retries.
+         */
+        if (hideFlushPending && !isOpen)
+        {
+            hideFlushPending = false;
+            SaveActiveConfig();
+        }
+
+        /*
+         * The autosave, so a session reaches disk while the menu is still open
+         * rather than only when it is hidden.
+         *
+         * Held while the config manager has its NEW name field open: that field
+         * is mid-edit state, and a write landing between two keystrokes races a
+         * half-typed name. The countdown is paused rather than cancelled, so the
+         * change is still written once the field closes.
+         */
+        if (autosaveSeconds > 0.0f && !configNewOpen && !ImGui::IsAnyItemActive())
+        {
+            autosaveSeconds -= ImGui::GetIO().DeltaTime;
+            if (autosaveSeconds <= 0.0f)
+            {
+                autosaveSeconds = 0.0f;
+                if (configDirty)
+                    SaveActiveConfig();
+            }
+        }
+
+        /*
+         * The "Panel key" combo on the Main tab is the single source of truth
+         * for the toggle; MENU_TOGGLE_KEYS is positionally parallel to
+         * MENU_KEY_OPTIONS in vars.h, which is what that combo indexes. Extend
+         * one list without the other and the menu binds to a key the combo does
+         * not name: the range guard below stops the bad read, not the mismatch.
+         */
+        static constexpr ImGuiKey MENU_TOGGLE_KEYS[] = { ImGuiKey_Insert, ImGuiKey_Delete,
+                                                    ImGuiKey_F1, ImGuiKey_Home };
+        const int keyIndex = (settings.menuKey >= 0 && settings.menuKey < IM_ARRAYSIZE(MENU_TOGGLE_KEYS))
+                                  ? settings.menuKey : 0;
+        /*
+         * Gated on keyboard capture. Two of the four choices are Delete and
+         * Home, both ordinary text-editing keys, and the two-argument
+         * IsKeyPressed asks with ImGuiKeyOwner_Any, which skips the guard that
+         * would otherwise keep an active InputText's keys to itself. Ungated,
+         * pressing Delete to fix a typo in the search box or in the config
+         * manager's NEW field hides the whole menu instead.
+         */
+        if (!ImGui::GetIO().WantTextInput &&
+            ImGui::IsKeyPressed(MENU_TOGGLE_KEYS[keyIndex], false))
+            ToggleVisibility();
+
+        /*
+         * Above the early return, like the toggle key: in a game the panel is
+         * shut nearly all the time, and that is exactly when binds have to
+         * work. Still ahead of every control, so a key pressed this frame is
+         * already reflected in what the user sees rather than a frame late, and
+         * a Hold hotkey wins against a drag on the same control. Also ahead of
+         * the keybind HUD below, so the strip shows this frame's state.
+         */
+        hotkeys::Apply();
+
+        /*
+         * Above the early return, because a watermark that disappeared with the
+         * menu would not be a watermark: the whole point of it is the frames
+         * where the panel is shut.
+         *
+         * That position is also why the accent is resolved here and handed over
+         * rather than left to theme::accent. SetAccent does not run until below
+         * this line, so on a hidden frame the global still holds the colour
+         * from whenever the menu was last open, and a Pulse accent would sit
+         * frozen for exactly as long as the watermark is the only thing drawn.
+         *
+         * The user name is the same demo string the footer's profile shows. A
+         * host embedding this passes its own; nothing here reads it from
+         * anywhere, which is what keeps this file free of an account system.
+         */
+        const ImU32 hudAccent = ResolveColor(settings.accentColor);
+
+        /*
+         * The two strips stack: Watermark hands back its own bottom edge and
+         * the keybind list starts a gap below it, so neither has to know the
+         * other's height and turning the watermark off simply moves the list up.
+         */
+        float hudBottom = Scaled(10.0f) - Scaled(6.0f);
+        if (settings.screenWatermark)
+            hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, "admin");
+
+        if (settings.screenKeybinds)
+            hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f));
+
+        if (!isOpen)
+            return;
+
+        /*
+         * Clicks recorded last frame take effect here, before anything is drawn,
+         * so the sidebar, the content and any list all flip together. No click
+         * site anywhere writes these three; each writes its pending twin and
+         * waits for this line. Write a live field from a click handler and the
+         * rows already submitted this frame keep the old selection while the
+         * rows after it take the new one, so two light at once.
+         */
+        tabIndex = pendingTabIndex;
+        scriptIndex = pendingScriptIndex;
+        playerIndex = pendingPlayerIndex;
+
+        /*
+         * Settled once, here, so the global theme::accent every draw site reads
+         * is the same colour for the whole frame. Called mid-frame instead, the
+         * surfaces already emitted keep the old accent and the panel wears two
+         * at once. The price of the fixed position is that editing the accent
+         * control takes visible effect on the following frame.
+         */
+        SetAccent(ResolveColor(settings.accentColor));
+
+        /*
+         * The Style tab's values are published here, in the same place and for
+         * exactly the same reason as the accent above: a radius that changed
+         * halfway through a frame rounds the header to one value and the footer
+         * to another, and the panel visibly comes apart while a slider is being
+         * dragged.
+         *
+         * The percentages become plain fractions on the way through, so no draw
+         * site downstream has to remember which of these is a percent and which
+         * is a design pixel.
+         *
+         * ALL NINE of them, sidebar included. A draw site that reaches into
+         * `settings` for its own value is reading a number that may already have
+         * moved, and it is the one number on screen that will disagree with the
+         * rest of the frame.
+         */
+        theme::panelRadius     = static_cast<float>(settings.stylePanelRadius);
+        theme::cardRadius      = static_cast<float>(settings.styleCardRadius);
+        theme::buttonRadius    = static_cast<float>(settings.styleButtonRadius);
+        theme::shadowSpread    = static_cast<float>(settings.styleShadowSize);
+        theme::shadowStrength  = settings.styleShadowStrength / 100.0f;
+        theme::shadowColor     = ResolveColor(settings.styleShadowColor);
+        theme::tabPillOpacity  = settings.styleTabPillOpacity / 100.0f;
+        theme::tabPillRadius   = static_cast<float>(settings.styleTabPillRadius);
+        theme::iconOpacity     = settings.styleIconOpacity / 100.0f;
+
+        /*
+         * ImGui keeps its own rounding, set once in theme::Apply from the same
+         * radii and then multiplied by ScaleAllSizes. It will not follow a live
+         * change, so without this the panel background keeps its old corners
+         * while our painted caps take the new ones, and the darker window fill
+         * shows past them as a wedge in each corner.
+         *
+         * These are the only radii in the project that are pre-multiplied
+         * rather than passed through Scaled() at the point of use, so the
+         * multiply has to happen here, and it has to land on the same number
+         * Apply would have produced: ScaleAllSizes wraps every field in
+         * ImTrunc, hence the truncation. Assign Scaled() alone and at 125% a
+         * 6px panel radius is 7.5 here against the 7 Apply left, which is the
+         * same wedge back again, just a sliver of it.
+         */
+        ImGuiStyle& imguiStyle    = ImGui::GetStyle();
+        imguiStyle.WindowRounding = std::trunc(Scaled(theme::panelRadius));
+        imguiStyle.ChildRounding  = std::trunc(Scaled(theme::cardRadius));
+        imguiStyle.FrameRounding  = imguiStyle.ChildRounding;
+        imguiStyle.PopupRounding  = imguiStyle.ChildRounding;
+
+        /*
+         * Paired with the PopFont after the modals, at the very bottom. The
+         * !isOpen return above is deliberately on the other side of this push:
+         * any return added between the two leaves the font stack unbalanced,
+         * which asserts inside ImGui::Render and takes the frame with it.
+         */
+        ImGui::PushFont(fonts.body);
+
+        const ImGuiIO& io = ImGui::GetIO();
+        if (highlightSecondsLeft > 0.0f)
+            highlightSecondsLeft -= io.DeltaTime;
+        /*
+         * Gated on keyboard capture, exactly like the panel toggle key above,
+         * and for the same reason: the two-argument IsKeyPressed asks with
+         * ImGuiKeyOwner_Any, which walks past the guard an active InputText
+         * would otherwise get. Ungated, Ctrl+F pressed while typing in the
+         * config manager's NEW field yanks focus out to the search box sitting
+         * behind the modal, so the keystrokes after it land somewhere the user
+         * cannot even see.
+         */
+        if (!io.WantTextInput && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+        {
+            searchExpanded = true;
+            wantSearchFocus = true;
+            searchGraceFrames = 4;
+        }
+
+        /*
+         * Folds back once it has lost focus and holds no text.
+         *
+         * The grace window is load-bearing. SetKeyboardFocusHere only takes
+         * effect on the FOLLOWING frame, so between the request and the arrival
+         * there is a frame where the field is neither pending nor focused, and
+         * without this it would collapse the instant it opened.
+         *
+         * The counter is worth two frames at minimum, and the two ways of
+         * opening the field do not get the same number: Ctrl+F is handled just
+         * above, so its 4 is decremented in the same frame and buys 3, while the
+         * collapsed-button click inside DrawSearch happens after this line and
+         * keeps all 4.
+         */
+        if (searchGraceFrames > 0)
+            --searchGraceFrames;
+        if (searchExpanded && searchGraceFrames == 0 && !wantSearchFocus && !searchHasFocus &&
+            searchText[0] == '\0')
+            searchExpanded = false;
+
+        searchOpenAmount += (searchExpanded ? 1.0f : -1.0f) * io.DeltaTime * 7.0f;
+        searchOpenAmount = searchOpenAmount < 0.0f ? 0.0f : (searchOpenAmount > 1.0f ? 1.0f : searchOpenAmount);
+        const float panelWidth  = Scaled(layout.windowWidth);
+        const float panelHeight = Scaled(layout.windowHeight);
+
+        /*
+         * Placement is resolved here, before a single rect is emitted. Moving
+         * the window part-way through a frame would leave everything drawn up to
+         * that point at the old origin and everything after it at the new one,
+         * which is what makes a panel visibly tear apart under the cursor.
+         */
+        if (viewportSize.x != io.DisplaySize.x || viewportSize.y != io.DisplaySize.y)
+        {
+            viewportSize = io.DisplaySize;
+            position = ImVec2((io.DisplaySize.x - panelWidth) * 0.5f,
+                              (io.DisplaySize.y - panelHeight) * 0.5f);
+        }
+        if (dragging)
+        {
+            position.x += io.MouseDelta.x;
+            position.y += io.MouseDelta.y;
+
+            /*
+             * Clamped the instant it is accumulated, because the only surface
+             * that can move the panel is the title bar. Let the accumulation
+             * run free and a fast upward drag puts the header above the top of
+             * the client area, where there is nothing left to grab: the panel
+             * is stranded off screen for good, and the only way back is
+             * deleting the .cfg the position was saved into. The same happens
+             * sideways, since a panel dragged past an edge leaves only its body
+             * showing and the body does not drag.
+             *
+             * A header's worth of bar is what is kept reachable, not a whole
+             * panel: the y floor is 0 so the bar can never go above the top,
+             * and the x range runs from header - panelWidth (bar just inside
+             * the right edge) to DisplaySize.x - header (bar just inside the
+             * left edge).
+             */
+            const float header = Scaled(layout.headerHeight);
+            const float maxY   = io.DisplaySize.y - header;
+            /*
+         * Derived from the DRAG SURFACE, not the panel. The drag button spans
+         * only as far as the search field, so clamping to the panel's right
+         * edge would leave a sliver on screen containing the search box and the
+         * hotkey button, neither of which moves the panel: visible and still
+         * stranded.
+         */
+        const float dragWidth = panelWidth - Scaled(60.0f);
+        const float minX   = header - dragWidth;
+            const float maxX   = io.DisplaySize.x - header;
+            position.x = position.x < minX ? minX : (position.x > maxX ? maxX : position.x);
+            position.y = position.y < 0.0f ? 0.0f : (position.y > maxY ? maxY : position.y);
+        }
+
+        /*
+         * Whole pixels keep the 1px borders and the text raster crisp. The three
+         * modals floor the same position to rebuild this rect rather than reading
+         * GetWindowPos back; drop either floor and the dim rectangle lands half
+         * a pixel off the panel, leaving a bright seam down one edge.
+         */
+        ImGui::SetNextWindowSize(ImVec2(panelWidth, panelHeight), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(ImVec2(std::floor(position.x), std::floor(position.y)), ImGuiCond_Always);
+
+        ImGui::Begin("VINTAGE", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoMove);
+
+        ImDrawList*  drawList = ImGui::GetWindowDrawList();
+        const ImVec2 panelTopLeft = ImGui::GetWindowPos();
+        const ImVec2 panelBottomRight = ImVec2(panelTopLeft.x + panelWidth,
+                                               panelTopLeft.y + panelHeight);
+
+        /*
+         * First of the frame, so the panel's own surfaces cover the innermost
+         * layers. It lands on the background list, not on drawList.
+         */
+        DropShadow(panelTopLeft, panelBottomRight);
+
+        DrawTitleBar(panelWidth);
+
+        const float bodyHeight = panelHeight - Scaled(layout.headerHeight) - Scaled(layout.footerHeight);
+        drawList->AddRectFilled(
+            ImVec2(panelTopLeft.x + Scaled(layout.sidebarWidth),
+                   panelTopLeft.y + Scaled(layout.headerHeight)),
+            ImVec2(panelBottomRight.x, panelTopLeft.y + Scaled(layout.headerHeight) + bodyHeight),
+            CONTENT_BG);
+
+        DrawSidebar(bodyHeight);
+
+        ImGui::SetCursorPos(ImVec2(Scaled(layout.sidebarWidth) + Scaled(layout.padding), Scaled(layout.headerHeight) + Scaled(layout.padding)));
+        ImGui::BeginChild("##content",
+                          ImVec2(panelWidth - Scaled(layout.sidebarWidth) - Scaled(layout.padding) * 2.0f, bodyHeight - Scaled(layout.padding) * 2.0f));
+        DrawContent();
+        ImGui::EndChild();
+
+        DrawFooter(panelWidth);
+
+        /*
+         * The reference's z-index 60 overlay, emitting no items of its own.
+         * It reaches less far than the reference's does: this is the PANEL
+         * window's draw list, and ImGui appends each child window's list after
+         * its parent's, so the sheen lies over the header, sidebar, backing fill
+         * and footer but under everything drawn inside ##content. Widening the
+         * content child to touch the panel edge would make the gap obvious.
+         */
+        Sheen(drawList, panelTopLeft, panelBottomRight, Scaled(panelRadius));
+
+        /*
+         * Stroked last, after the header, sidebar, content fill and footer
+         * rects. Stroke it before them and they cover it exactly, so the border
+         * never appears at all.
+         */
+        drawList->AddRect(panelTopLeft, panelBottomRight, OUTLINE, Scaled(panelRadius));
+
+        ImGui::End();
+
+        /*
+         * Submitted after the panel's End(), so all of these become later
+         * top-level windows. Inside the panel they would lose twice over: the
+         * content child's draw list paints over them whatever the call order,
+         * and the panel's own items win the hit test.
+         */
+        DrawSuggestions();
+        hotkeys::DrawEditor();
+
+        /*
+         * Unconditional, once a frame, and after DrawEditor has had its chance
+         * to raise the request: the take clears the flag, so guarding it behind
+         * an activeModal test eats the MANAGE ALL click and the button looks
+         * dead. ManagerRequestControl has to be read in this same frame, since
+         * the take does not clear it and later it names whichever control used
+         * MANAGE ALL last, which after a Remove may hold no hotkey at all.
+         */
+        if (hotkeys::TakeManagerRequest())
+        {
+            activeModal = MODAL_HOTKEYS;
+            selectedHotkeyControl = hotkeys::ManagerRequestControl();
+        }
+        if (activeModal == MODAL_CONFIGS)      DrawConfigManager();
+        else if (activeModal == MODAL_PROFILE) DrawProfile();
+        else if (activeModal == MODAL_HOTKEYS)   DrawHotkeyManager();
+        ImGui::PopFont();
+    }
+
+    void Panel::DrawTitleBar(float width)
+    {
+        ImDrawList*  drawList = ImGui::GetWindowDrawList();
+        const ImVec2 barTopLeft  = ImGui::GetWindowPos();
+        const float  barHeight = Scaled(layout.headerHeight);
+        const ImVec2 barBottomRight = ImVec2(barTopLeft.x + width, barTopLeft.y + barHeight);
+
+        /*
+         * linear-gradient(180deg, tintHead, transparent) over
+         * linear-gradient(180deg, #1f1f26, #121216), then the inset highlights.
+         */
+        VerticalGradient(drawList, barTopLeft, barBottomRight, HEADER_TOP, HEADER_BOTTOM,
+                         Scaled(panelRadius), ImDrawFlags_RoundCornersTop);
+        TintWash(drawList, barTopLeft, barBottomRight, 0.11f, 1.0f, false, Scaled(panelRadius),
+                 ImDrawFlags_RoundCornersTop);
+        /* The reference's inset 0 1px 0 #fff .06 highlight along the top edge. */
+        drawList->AddLine(ImVec2(barTopLeft.x + Scaled(panelRadius), barTopLeft.y),
+                          ImVec2(barBottomRight.x - Scaled(panelRadius), barTopLeft.y),
+                          Hex(0xFFFFFF, 15));
+        drawList->AddLine(ImVec2(barTopLeft.x, barBottomRight.y - 1),
+                          ImVec2(barBottomRight.x, barBottomRight.y - 1), OUTLINE);
+
+        /*
+         * Two-pixel blue-purple-lime line along the top edge. It is the panel's
+         * rounded outline, clipped to the corner height, so it bends into the
+         * corners whatever the Style tab sets them to; its inner pixel is darker.
+         */
+        const ImU32  blue = Hex(0x37B1DA), purple = Hex(0xCA46CD), lime = Hex(0xCCE335);
+        const float  radius     = Scaled(panelRadius);
+        const float  lineHeight = Scaled(2.0f);
+        const float  clipHeight = radius > lineHeight ? radius : lineHeight;
+        const float  midX       = barTopLeft.x + width * 0.5f;
+        const ImVec2 outlineTopLeft(barTopLeft.x + lineHeight * 0.5f, barTopLeft.y + lineHeight * 0.5f);
+        const ImVec2 outlineBottomRight(barTopLeft.x + width - lineHeight * 0.5f, barTopLeft.y + clipHeight * 2.0f);
+        const auto colourLine = [&](float left, float right, ImU32 from, ImU32 to) {
+            drawList->PushClipRect(ImVec2(left, barTopLeft.y), ImVec2(right, barTopLeft.y + clipHeight), true);
+            const int firstVertex = drawList->VtxBuffer.Size;
+            drawList->AddRect(outlineTopLeft, outlineBottomRight, IM_COL32_WHITE, radius,
+                              ImDrawFlags_RoundCornersTop, lineHeight);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
+                                                          ImVec2(left, 0.0f), ImVec2(right, 0.0f), from, to);
+            drawList->PopClipRect();
+        };
+        colourLine(barTopLeft.x, midX, blue, purple);
+        colourLine(midX, barTopLeft.x + width, purple, lime);
+        drawList->PushClipRect(barTopLeft, ImVec2(barTopLeft.x + width, barTopLeft.y + clipHeight), true);
+        drawList->AddRect(ImVec2(outlineTopLeft.x + 1.0f, outlineTopLeft.y + 1.0f),
+                          ImVec2(outlineBottomRight.x - 1.0f, outlineBottomRight.y),
+                          Hex(0x000000, 100), radius > 1.0f ? radius - 1.0f : 0.0f, ImDrawFlags_RoundCornersTop);
+        drawList->PopClipRect();
+
+        /*
+         * Search field, right-aligned. Collapsed it is a square button, expanded
+         * a full field; the width is animated, so the two are one control at two
+         * sizes.
+         *
+         * It is submitted before the drag surface because the drag's width is
+         * derived from searchFieldTopLeft, which does not exist until the field
+         * has been laid out. The two never overlap in any frame of the
+         * animation, which is what actually keeps the drag from swallowing its
+         * clicks.
+         */
+        const float fieldHeight    = Scaled(22.0f);
+        const float collapsedWidth = fieldHeight;
+        const float expandedWidth  = Scaled(190.0f);
+        const float fieldWidth     = collapsedWidth +
+                                     (expandedWidth - collapsedWidth) * Ease(searchOpenAmount);
+
+        /*
+         * The hotkey button sits hard right; the search field grows leftward
+         * from beside it, so the icon never moves as the field opens and closes.
+         */
+        const ImVec2 keysTopLeft(barBottomRight.x - Scaled(10.0f) - fieldHeight,
+                                 barTopLeft.y + (barHeight - fieldHeight) * 0.5f);
+        const ImVec2 keysBottomRight(keysTopLeft.x + fieldHeight, keysTopLeft.y + fieldHeight);
+
+        /*
+         * Cached for DrawSuggestions, which runs after the panel's End() and
+         * hangs its list off this rect. DrawTitleBar has to run first in the
+         * same frame, or the popup trails a frame behind the field and slides
+         * for the whole open and close animation.
+         */
+        searchFieldTopLeft = ImVec2(keysTopLeft.x - Scaled(6.0f) - fieldWidth, keysTopLeft.y);
+        searchFieldBottomRight = ImVec2(searchFieldTopLeft.x + fieldWidth,
+                                        searchFieldTopLeft.y + fieldHeight);
+        DrawSearch(searchFieldTopLeft, searchFieldBottomRight);
+        DrawHotkeysButton(keysTopLeft, keysBottomRight);
+
+        /*
+         * Drag surface covers the rest of the bar. The grab is only recorded
+         * here; the move is applied at the top of the next frame, before any
+         * geometry is read.
+         */
+        ImGui::SetCursorPos(ImVec2(0.0f, 0.0f));
+        ImGui::InvisibleButton("##drag", ImVec2(searchFieldTopLeft.x - barTopLeft.x, barHeight));
+        dragging = ImGui::IsItemActive();
+
+        ImFont* titleFont = fonts.title;
+        drawList->AddText(titleFont, titleFont->FontSize,
+                          ImVec2(barTopLeft.x + Scaled(10.0f),
+                                 barTopLeft.y + (barHeight - titleFont->FontSize) * 0.5f),
+                          TEXT_TITLE, settings.menuName);
+        const float titleWidth =
+            titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, settings.menuName).x;
+
+        ImFont* monoFont = fonts.monospace;
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(barTopLeft.x + Scaled(10.0f) + titleWidth + Scaled(8.0f),
+                                 barTopLeft.y + (barHeight + titleFont->FontSize) * 0.5f -
+                                     monoFont->FontSize),
+                          accent, brandVersion);
+
+    }
+
+    void Panel::DrawHotkeysButton(ImVec2 topLeft, ImVec2 bottomRight)
+    {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+        ImGui::SetCursorScreenPos(topLeft);
+        ImGui::InvisibleButton("##binds", ImVec2(bottomRight.x - topLeft.x,
+                                                 bottomRight.y - topLeft.y));
+        if (ImGui::IsItemClicked())
+            activeModal = (activeModal == MODAL_HOTKEYS) ? MODAL_NONE : MODAL_HOTKEYS;
+        const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+
+        const bool managerOpen = (activeModal == MODAL_HOTKEYS);
+        FramedRect(drawList, topLeft, bottomRight, managerOpen ? HOVER_BG : SUNKEN_BG, INPUT_RING);
+
+        /*
+         * A keyboard: an outer shell, two rows of keys, and a wider bar for the
+         * space key. Drawn rather than pulled from an icon font, like the
+         * magnifier beside it. No badge: the glyph simply brightens once
+         * anything is bound.
+         *
+         * Only the pointer's own brightening is eased. The open state lands on
+         * TEXT_GROUP outright, because it answers "is the dialog up" and not
+         * "where is the pointer": ramping it too would make the button look a
+         * tenth of a second late to a click it already handled.
+         */
+        const ImU32 restingTint = hotkeys::Count() > 0 ? TEXT_LABEL : TEXT_DIM;
+        const ImU32 glyphTint   = managerOpen
+                                      ? TEXT_GROUP
+                                      : Mix(restingTint, TEXT_GROUP, hoverAmount);
+
+        const ImVec2 shellTopLeft(topLeft.x + Scaled(4.0f), topLeft.y + Scaled(6.0f));
+        const ImVec2 shellBottomRight(bottomRight.x - Scaled(4.0f), bottomRight.y - Scaled(6.0f));
+        drawList->AddRect(shellTopLeft, shellBottomRight, glyphTint, Scaled(1.0f), 0, Scaled(1.0f));
+
+        const float keyWidth = (shellBottomRight.x - shellTopLeft.x - Scaled(2.0f) * 5.0f) / 4.0f;
+        const float keyHeight = Scaled(1.6f);
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 4; ++col)
+            {
+                const float keyX = shellTopLeft.x + Scaled(2.0f) + col * (keyWidth + Scaled(2.0f));
+                const float keyY = shellTopLeft.y + Scaled(2.5f) + row * (keyHeight + Scaled(2.0f));
+                drawList->AddRectFilled(ImVec2(keyX, keyY),
+                                        ImVec2(keyX + keyWidth, keyY + keyHeight), glyphTint);
+            }
+        drawList->AddRectFilled(
+            ImVec2(shellTopLeft.x + Scaled(4.0f), shellBottomRight.y - Scaled(4.0f)),
+            ImVec2(shellBottomRight.x - Scaled(4.0f), shellBottomRight.y - Scaled(4.0f) + keyHeight),
+            glyphTint);
+
+    }
+
+    void Panel::DrawSearch(ImVec2 fieldTopLeft, ImVec2 fieldBottomRight)
+    {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        const float height   = fieldBottomRight.y - fieldTopLeft.y;
+
+        /*
+         * Which widget gets submitted switches on the logical flag, never on
+         * searchOpenAmount. Driven off the tween, the frame that takes keyboard
+         * focus would be one where the field is still a few pixels wide, and the
+         * first keystrokes would go into an InputText with no room for them.
+         */
+        const bool  expanded = searchExpanded;
+
+        FramedRect(drawList, fieldTopLeft, fieldBottomRight, SUNKEN_BG, INPUT_RING);
+
+        /*
+         * Magnifier, drawn rather than pulled from an icon font. Dead centre of
+         * the box while collapsed, sliding to the left inset as it expands.
+         */
+        const float centredX = (fieldTopLeft.x + fieldBottomRight.x) * 0.5f;
+        const float dockedX  = fieldTopLeft.x + Scaled(11.0f);
+        const ImVec2 lens(centredX + (dockedX - centredX) * Ease(searchOpenAmount),
+                          (fieldTopLeft.y + fieldBottomRight.y) * 0.5f);
+        Magnifier(drawList, lens, Scaled(4.0f), expanded ? TEXT_DIM : TEXT_GROUP, Scaled(1.2f));
+
+        /* Collapsed, the whole thing is one button that opens the field. */
+        if (!expanded)
+        {
+            ImGui::SetCursorScreenPos(fieldTopLeft);
+            ImGui::InvisibleButton("##search_open",
+                                   ImVec2(fieldBottomRight.x - fieldTopLeft.x, height));
+            if (ImGui::IsItemClicked())
+            {
+                searchExpanded = true;
+                wantSearchFocus = true;
+                searchGraceFrames = 4;
+            }
+            return;
+        }
+
+        /*
+         * Zero frame padding means InputText draws its text exactly at the
+         * cursor, so the live text lands on the same baseline as the "search"
+         * placeholder instead of a few pixels off it.
+         */
+        const float textX = fieldTopLeft.x + Scaled(22.0f);
+        const float textY = fieldTopLeft.y + (height - ImGui::GetFontSize()) * 0.5f;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+        ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
+
+        /*
+         * Clamped, because while the field is still growing this is negative,
+         * and ImGui reads a negative next-item width as "the content region's
+         * right edge, minus this much" rather than as "no width". The field
+         * would stretch away to the panel edge for the first frames of the open
+         * instead of growing out of the button.
+         */
+        const float textWidth = fieldBottomRight.x - textX - Scaled(6.0f);
+        ImGui::SetCursorScreenPos(ImVec2(textX, textY));
+        ImGui::SetNextItemWidth(textWidth > 1.0f ? textWidth : 1.0f);
+        /*
+         * Keep asking until focus actually lands. Clearing the request on the
+         * frame it is made drops any keystroke typed before ImGui grants it,
+         * which is the frame after.
+         */
+        if (wantSearchFocus)
+            ImGui::SetKeyboardFocusHere();
+        ImGui::InputText("##search", searchText, sizeof(searchText));
+        /*
+         * Reassigned every frame this branch runs, not just when it turns true:
+         * a stale true would keep the field logically open forever, since the
+         * collapse test in Draw requires !searchHasFocus.
+         */
+        searchHasFocus = ImGui::IsItemActive();
+        if (searchHasFocus)
+            wantSearchFocus = false;
+
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar();
+
+        if (searchText[0] == '\0' && !searchHasFocus)
+            drawList->AddText(ImVec2(textX, textY), TEXT_DIM, "search");
+    }
+
+    /*
+     * A window of its own, opened after the panel's End().
+     *
+     * Drawing this on the panel's draw list cannot work at any call order: ImGui
+     * appends each child window's draw list after its parent's, so the content
+     * child would paint over the list regardless. A separate top-level window is
+     * both drawn last and hit-tested first.
+     */
+    void Panel::DrawSuggestions()
+    {
+        if (searchText[0] == '\0')
+            return;
+
+        ImFont* monoFont = fonts.monospace;
+
+        /*
+         * Fixed storage on the stack, so searching costs no allocation. There is
+         * no garbage collector and no heap involved: this array ceases to exist
+         * at the closing brace of this function, so nothing may keep a pointer
+         * into it past the end of the frame. What it holds is safe to copy
+         * around because every field is an address into the static defs tables.
+         */
+        Match matches[MAX_SEARCH_RESULTS];
+        int   matchCount = 0;
+
+        /*
+         * Category, tab, group, control: the whole table, every time, keeping
+         * the best-scoring MAX_SEARCH_RESULTS. Walking all of it rather than
+         * stopping at the first few hits is what lets a strong label match in
+         * the last tab beat a weak one in the first. Ties keep table order,
+         * because a newcomer only displaces a strictly lower score. flatTabIndex
+         * counts tabs across category boundaries so a hit carries the index
+         * pendingTabIndex wants, exactly as DrawSidebar counts them.
+         */
+        int categoryCount = 0;
+        const Category* categories = Categories(categoryCount);
+        int flatTabIndex = 0;
+        for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
+            for (int tabSlot = 0; tabSlot < categories[categoryIndex].tabCount;
+                 ++tabSlot, ++flatTabIndex)
+            {
+                const Tab& tab = categories[categoryIndex].tabs[tabSlot];
+                for (int groupIndex = 0; groupIndex < tab.groupCount; ++groupIndex)
+                    for (int controlIndex = 0; controlIndex < tab.groups[groupIndex].controlCount;
+                         ++controlIndex)
+                    {
+                        const Control& control = tab.groups[groupIndex].controls[controlIndex];
+                        const int score = SearchScore(searchText, control,
+                                                      tab.groups[groupIndex].title, tab.name);
+                        if (score == 0)
+                            continue;
+
+                        /* Insertion into a short list kept sorted best-first. */
+                        int slot = matchCount;
+                        while (slot > 0 && matches[slot - 1].score < score)
+                            --slot;
+                        if (slot >= MAX_SEARCH_RESULTS)
+                            continue;
+
+                        if (matchCount < MAX_SEARCH_RESULTS)
+                            ++matchCount;
+                        for (int move = matchCount - 1; move > slot; --move)
+                            matches[move] = matches[move - 1];
+                        matches[slot] = { &control, flatTabIndex, categories[categoryIndex].name,
+                                          tab.name, tab.groups[groupIndex].title,
+                                          &tab.groups[groupIndex], score };
+                    }
+            }
+
+        if (matchCount == 0)
+            return;
+
+        /* Suggestion list, hanging below the field like a browser's. */
+        const float  rowHeight = ImGui::GetFontSize() + monoFont->FontSize + Scaled(11.0f);
+        const ImVec2 listTopLeft(searchFieldTopLeft.x, searchFieldBottomRight.y + Scaled(4.0f));
+        const ImVec2 listBottomRight(searchFieldBottomRight.x,
+                                     listTopLeft.y + rowHeight * matchCount);
+
+        ImGui::SetNextWindowPos(listTopLeft);
+        ImGui::SetNextWindowSize(ImVec2(listBottomRight.x - listTopLeft.x,
+                                        listBottomRight.y - listTopLeft.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        const bool visible = ImGui::Begin("##suggestions", nullptr,
+                                          ImGuiWindowFlags_NoDecoration |
+                                          ImGuiWindowFlags_NoMove |
+                                          ImGuiWindowFlags_NoBackground |
+                                          ImGuiWindowFlags_NoSavedSettings |
+                                          ImGuiWindowFlags_NoFocusOnAppearing |
+                                          ImGuiWindowFlags_NoNav);
+        if (!visible)
+        {
+            ImGui::End();
+            ImGui::PopStyleVar();
+            return;
+        }
+
+        /*
+         * Clicking the panel raises it, and a raised panel would cover this list
+         * on every later search. Raise the list each frame instead, without
+         * taking focus, so the search field keeps the keyboard.
+         */
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        FramedRect(drawList, listTopLeft, listBottomRight, POPUP_BG, POPUP_RING);
+
+        for (int rowIndex = 0; rowIndex < matchCount; ++rowIndex)
+        {
+            const ImVec2 rowTopLeft(listTopLeft.x + 1.0f, listTopLeft.y + rowHeight * rowIndex);
+            const ImVec2 rowBottomRight(listBottomRight.x - 1.0f, rowTopLeft.y + rowHeight);
+
+            ImGui::SetCursorScreenPos(rowTopLeft);
+            ImGui::PushID(rowIndex);
+            ImGui::InvisibleButton("##hit", ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
+            const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            if (ImGui::IsItemClicked())
+            {
+                pendingTabIndex = matches[rowIndex].tabIndex;
+                if (const Group* group = matches[rowIndex].group; group->selector)
+                    *group->selector = group->selectorValue;
+                highlightedControl = matches[rowIndex].control;
+                highlightSecondsLeft = HIGHLIGHT_SECONDS;
+                searchText[0] = '\0';
+                OnChanged(matches[rowIndex].control->id);
+            }
+            ImGui::PopID();
+
+            drawList->AddRectFilled(rowTopLeft, rowBottomRight,
+                                    Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+            drawList->AddRectFilled(rowTopLeft,
+                                    ImVec2(rowTopLeft.x + Scaled(2.0f), rowBottomRight.y),
+                                    Mix(TEXT_FAINT, accent, hoverAmount));
+
+            drawList->AddText(ImVec2(rowTopLeft.x + Scaled(10.0f), rowTopLeft.y + Scaled(5.0f)),
+                              TEXT_ON, matches[rowIndex].control->label);
+
+            /* The path, so a hit in an unfamiliar tab is still findable. */
+            char path[96];
+            std::snprintf(path, sizeof(path), "%s / %s / %s", matches[rowIndex].categoryName,
+                          matches[rowIndex].tabName, matches[rowIndex].groupTitle);
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(10.0f),
+                                     rowTopLeft.y + Scaled(5.0f) + ImGui::GetFontSize()),
+                              TEXT_DIM, path);
+        }
+
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+
+    namespace
+    {
+        /**
+         * Opens a window covering the whole panel, dims it, and centres a dialog
+         * of the given size on it.
+         *
+         * One window rather than two so the dim, the dialog and its controls
+         * share a draw list and their order is simply the order they are written
+         * in.
+         *
+         * The WindowPadding push here is released by EndModal, so every exit
+         * path out of a modal has to reach one or the other: the false path
+         * below, EndModal at the bottom of each dialog, and the no-selection
+         * early return in DrawHotkeyManager. Miss one and every window submitted
+         * afterwards inherits the wrong padding, until the stack assert fires at
+         * end of frame and names somewhere else entirely.
+         *
+         * The two trailing & parameters are how C++ returns more than one value:
+         * they are not copies, they name the caller's own ImVec2 variables, so
+         * assigning to them here writes straight into the caller. A caller that
+         * declares them and passes them in gets them filled by the time this
+         * returns true.
+         *
+         * @param dialogSize      the dialog's size in device pixels
+         * @param outTopLeft      set to the dialog's top-left corner
+         * @param outBottomRight  set to the dialog's bottom-right corner
+         * @return                false when ImGui declined to open the window,
+         *                        in which case nothing has been drawn and the
+         *                        caller must return immediately
+         */
+        bool BeginModal(const char* id, ImVec2 panelTopLeft, ImVec2 panelBottomRight,
+                        ImVec2 dialogSize, ImVec2& outTopLeft, ImVec2& outBottomRight)
+        {
+            ImGui::SetNextWindowPos(panelTopLeft);
+            ImGui::SetNextWindowSize(ImVec2(panelBottomRight.x - panelTopLeft.x,
+                                            panelBottomRight.y - panelTopLeft.y));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+            /*
+             * NoBackground matters: NoDecoration does not imply it, so without
+             * it the window paints an opaque fill under the dim and the panel
+             * behind vanishes instead of showing through.
+             */
+            if (!ImGui::Begin(id, nullptr,
+                              ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                              ImGuiWindowFlags_NoBackground |
+                              ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav))
+            {
+                ImGui::End();
+                ImGui::PopStyleVar();
+                return false;
+            }
+
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+            /*
+             * Every rounding in this function is the LIVE panel radius, not a
+             * literal, because the caps drawn over these rects are: ModalHeader
+             * rounds its gradient with Scaled(panelRadius) and the hotkey
+             * manager's footer does the same. A body left on a fixed 3 while the
+             * Style tab winds the panel out to 16 has the cap arc cutting about
+             * twelve pixels inside the body's own corner, so each modal wears
+             * four wedges of body colour at the top and the outline strokes
+             * straight across the cap instead of following it.
+             *
+             * The dim is on the same number for the same reason: it is the panel
+             * rect, so it has to end where the panel ends or it lays square
+             * corners over the panel's rounded ones.
+             */
+            drawList->AddRectFilled(panelTopLeft, panelBottomRight, Hex(0x040406, 200),
+                                    Scaled(panelRadius));
+
+            outTopLeft = ImVec2((panelTopLeft.x + panelBottomRight.x - dialogSize.x) * 0.5f,
+                                (panelTopLeft.y + panelBottomRight.y - dialogSize.y) * 0.5f);
+            outBottomRight = ImVec2(outTopLeft.x + dialogSize.x, outTopLeft.y + dialogSize.y);
+
+            /*
+             * The dialog body colour, and the same value lives in two other
+             * places that have to paint back over it: DrawProfile carves the
+             * avatar's corners with a literal 0x101013, and DrawHotkeyManager
+             * hands the hero keycap theme::MODAL_BODY_BG as the colour it paints
+             * outside its own rounded corners. Change it here alone and both
+             * show the old colour as a visible notch.
+             */
+            drawList->AddRectFilled(outTopLeft, outBottomRight, Hex(0x101013),
+                                    Scaled(panelRadius));
+            drawList->AddRect(ImVec2(outTopLeft.x - 1, outTopLeft.y - 1),
+                              ImVec2(outBottomRight.x + 1, outBottomRight.y + 1),
+                              POPUP_RING, Scaled(panelRadius));
+            drawList->AddRect(outTopLeft, outBottomRight, OUTLINE, Scaled(panelRadius));
+            return true;
+        }
+
+        /**
+         * Dialog title bar with a hand-drawn X.
+         *
+         * @return true on the click and nothing more: what closing means is the
+         *         caller's business, and the hotkey manager reads it as "cancel
+         *         the capture" while one is armed.
+         */
+        bool ModalHeader(ImVec2 topLeft, ImVec2 bottomRight, const char* caption)
+        {
+            ImDrawList*  drawList = ImGui::GetWindowDrawList();
+            const float  headerHeight = Scaled(32.0f);
+            const ImVec2 headerBottomRight(bottomRight.x, topLeft.y + headerHeight);
+
+            /*
+             * The modals ramp #1f1f26 to #141418 and carry no tint layer, unlike
+             * the panel title bar. Rounded-capped rather than carved: outside
+             * the arc is the translucent dim over unknown content, not a flat
+             * colour.
+             */
+            VerticalGradient(drawList, topLeft, headerBottomRight, HEADER_TOP,
+                             GROUP_HEADER_BOTTOM, Scaled(panelRadius),
+                             ImDrawFlags_RoundCornersTop);
+            drawList->AddLine(ImVec2(topLeft.x, headerBottomRight.y - 1),
+                              ImVec2(bottomRight.x, headerBottomRight.y - 1), accent);
+
+            ImFont* capsFont = Panel::GetFonts().groupHeader;
+            drawList->AddText(capsFont, capsFont->FontSize,
+                              ImVec2(topLeft.x + Scaled(10.0f),
+                                     topLeft.y + (headerHeight - capsFont->FontSize) * 0.5f),
+                              TEXT_DIALOG_TITLE, caption);
+
+            const float  chipSize = Scaled(14.0f);
+            const ImVec2 glyphTopLeft(bottomRight.x - Scaled(10.0f) - chipSize,
+                                      topLeft.y + (headerHeight - chipSize) * 0.5f);
+            const ImVec2 glyphBottomRight(glyphTopLeft.x + chipSize, glyphTopLeft.y + chipSize);
+            ImGui::SetCursorScreenPos(glyphTopLeft);
+            ImGui::InvisibleButton("##close", ImVec2(chipSize, chipSize));
+            const bool clicked = ImGui::IsItemClicked();
+            /* The reference gives the X no hover state. */
+            const ImU32 glyphTint = TEXT_CLOSE;
+            drawList->AddLine(ImVec2(glyphTopLeft.x + Scaled(3.0f), glyphTopLeft.y + Scaled(3.0f)),
+                              ImVec2(glyphBottomRight.x - Scaled(3.0f),
+                                     glyphBottomRight.y - Scaled(3.0f)),
+                              glyphTint, Scaled(1.4f));
+            drawList->AddLine(ImVec2(glyphBottomRight.x - Scaled(3.0f),
+                                     glyphTopLeft.y + Scaled(3.0f)),
+                              ImVec2(glyphTopLeft.x + Scaled(3.0f),
+                                     glyphBottomRight.y - Scaled(3.0f)),
+                              glyphTint, Scaled(1.4f));
+            return clicked;
+        }
+
+        /** End, plus the PopStyleVar that pairs with BeginModal's padding push. */
+        void EndModal()
+        {
+            ImGui::End();
+            ImGui::PopStyleVar();
+        }
+
+        /**
+         * A label on the left and a monospace value on the right, the pairing
+         * the reference uses for every key/value row in all three modals.
+         *
+         * The value's y drops the smaller mono face by the difference in font
+         * size so the two baselines meet; without that correction every value in
+         * every dialog sits a few pixels above its own label.
+         *
+         * @param topLeft where the label starts, in absolute screen pixels
+         *                already through Scaled()
+         * @param width   the row's width, also absolute screen pixels, since the
+         *                value is right-aligned against it
+         */
+        void DetailRow(ImDrawList* drawList, ImVec2 topLeft, float width, const char* key,
+                       const char* value)
+        {
+            ImFont* monoFont = Panel::GetFonts().monospace;
+            drawList->AddText(topLeft, TEXT_KEY, key);
+            const float valueWidth =
+                monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, value).x;
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(topLeft.x + width - valueWidth,
+                                     topLeft.y + ImGui::GetFontSize() - monoFont->FontSize),
+                              TEXT_VALUE, value);
+        }
+
+        /**
+         * Most configs the manager will show. Beyond this config::List drops
+         * the oldest, so the newest MAX_LISTED_CONFIGS are always the ones on
+         * screen and the list can never be written past.
+         */
+        constexpr int MAX_LISTED_CONFIGS = 64;
+
+        /**
+         * What is on disk, as of the last refresh, and never as of this frame.
+         *
+         * config::List opens the config directory and stats every file in it,
+         * which is a filesystem round trip happening inside the frame the GPU
+         * is waiting on. So it runs when the dialog opens and after anything
+         * that changes what is on disk, and the rows in between are drawn from
+         * this copy.
+         *
+         * File-local rather than Panel members because nothing outside the
+         * config manager reads them, and keeping config::Entry out of menu.h
+         * keeps config.h out of every file that includes menu.h.
+         */
+        config::Entry configList[MAX_LISTED_CONFIGS];
+        int           configListCount = 0;
+
+        /**
+         * The counts shown in the detail pane, and the name they were taken
+         * for.
+         *
+         * config::Describe reads and parses a whole file, so it is called when
+         * the selected name changes and not once a frame. Keyed on the NAME and
+         * not on the selected index: List returns newest first, so saving any
+         * config can reorder the rows under a fixed index while the file behind
+         * it stays the same.
+         *
+         * describedOk false means that read failed, which the pane says out
+         * loud rather than drawing the previous config's numbers as if they
+         * belonged to this one.
+         */
+        char            describedName[config::MAX_CONFIG_NAME] = "";
+        config::Summary describedSummary{};
+        bool            describedOk = false;
+
+        /**
+         * Re-reads the directory and drops the description cache.
+         *
+         * The cache has to go with it: a name that survives a refresh can mean
+         * a file of a different size, and one that does not is stale outright.
+         */
+        void RefreshConfigList()
+        {
+            configListCount  = config::List(configList, MAX_LISTED_CONFIGS);
+            describedName[0] = '\0';
+            describedOk      = false;
+        }
+
+        /**
+         * Moves the selection onto the row holding `name`, or leaves it alone
+         * when nothing matches.
+         *
+         * Every action that writes to disk has to call this after refreshing,
+         * because config::List is newest-first: saving a config moves it to the
+         * top and shifts every row that was above it, so an index kept across a
+         * refresh silently names a different config. That is how a SAVE
+         * followed by a DELETE destroys a config the user never selected.
+         *
+         * Compared case-insensitively because Windows filenames are: a config
+         * spelled "Default" on disk and "default" in the panel is one config,
+         * and treating them as two lets DELETE remove the active one.
+         */
+        void SelectConfigByName(const char* name, int& selection)
+        {
+            for (int index = 0; index < configListCount; ++index)
+                if (_stricmp(configList[index].name, name) == 0)
+                {
+                    selection = index;
+                    return;
+                }
+        }
+
+        /** Clamps to [low, high]. std::clamp would want <algorithm> for this. */
+        float Clamp(float value, float low, float high)
+        {
+            return value < low ? low : (value > high ? high : value);
+        }
+    }
+
+    void Panel::DrawConfigManager()
+    {
+        /*
+         * Last frame's row click, applied before anything is measured or drawn,
+         * so the list and the detail pane flip to the new selection together.
+         * This is the same deferral the sidebar uses, and it is here for the
+         * same reason: a selection written mid-frame is seen by whatever is
+         * drawn after it and not by whatever was drawn before.
+         */
+        if (pendingConfigIndex >= 0)
+        {
+            selectedConfigIndex = pendingConfigIndex;
+            pendingConfigIndex  = -1;
+            configStatus[0]     = '\0';
+        }
+
+        /*
+         * The panel rect is rebuilt from position with the same floor
+         * SetNextWindowPos applies, not read back with GetWindowPos: the modal
+         * is a separate window, and half a pixel of disagreement leaves the dim
+         * short of one panel edge as a bright seam.
+         */
+        const ImVec2 panelTopLeft(std::floor(position.x), std::floor(position.y));
+        const ImVec2 panelBottomRight(panelTopLeft.x + Scaled(layout.windowWidth),
+                                      panelTopLeft.y + Scaled(layout.windowHeight));
+
+        ImVec2 dialogTopLeft, dialogBottomRight;
+        if (!BeginModal("##configs", panelTopLeft, panelBottomRight,
+                        ImVec2(Scaled(520.0f), Scaled(322.0f)), dialogTopLeft, dialogBottomRight))
+            return;
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        if (ModalHeader(dialogTopLeft, dialogBottomRight, "CONFIG MANAGER"))
+        {
+            /*
+             * The NEW field is dropped with the dialog, and not merely hidden
+             * with it. Draw pauses the autosave while it is open, so a field
+             * left logically open behind a closed dialog would hold every
+             * later change off disk with nothing on screen to explain it.
+             */
+            activeModal   = MODAL_NONE;
+            configNewOpen = false;
+        }
+
+        const float headerHeight = Scaled(32.0f);
+        const float listWidth = Scaled(200.0f);
+        const ImVec2 listTopLeft(dialogTopLeft.x, dialogTopLeft.y + headerHeight);
+        const ImVec2 listBottomRight(dialogTopLeft.x + listWidth, dialogBottomRight.y);
+        drawList->AddRectFilled(listTopLeft, listBottomRight, Hex(0x0D0D10));
+        drawList->AddLine(ImVec2(listBottomRight.x, listTopLeft.y),
+                          ImVec2(listBottomRight.x, listBottomRight.y), OUTLINE);
+
+        ImFont* monoFont = fonts.monospace;
+        ImFont* boldFont = fonts.tabLabel;
+        const float rowHeight = ImGui::GetFontSize() + monoFont->FontSize + Scaled(14.0f);
+
+        /*
+         * The scroll, resolved before a row is emitted.
+         *
+         * Hand-rolled rather than an ImGui child's own scrolling, because the
+         * rows below are placed at absolute screen positions: a child scrolls by
+         * moving its cursor, so rows put down with SetCursorScreenPos ignore the
+         * offset entirely while the wheel still grows the child's ContentSize.
+         * The list then looks scrollable, scrolls nothing, and the rows past the
+         * bottom edge stay unreachable. The hotkey manager's list uses the same
+         * hand-rolled offset for the same reason.
+         *
+         * The wheel is read outside the clip rect pushed below, so the test is
+         * against the list rectangle and nothing else.
+         */
+        const float listHeight   = listBottomRight.y - listTopLeft.y;
+        const float contentHeight = rowHeight * configListCount;
+        const float maxScroll    = contentHeight > listHeight ? contentHeight - listHeight : 0.0f;
+        if (ImGui::IsMouseHoveringRect(listTopLeft, listBottomRight))
+            configScroll -= ImGui::GetIO().MouseWheel * rowHeight;
+        configScroll = Clamp(configScroll, 0.0f, maxScroll);
+
+        /*
+         * Clips the drawing AND the hit testing. ImGui::PushClipRect narrows the
+         * window's own clip rectangle, not merely the draw list's, so a row
+         * scrolled past the top or bottom edge is culled by ItemAdd and cannot
+         * be clicked through the dialog body. A bare draw-list clip would hide
+         * those rows while leaving them clickable.
+         */
+        ImGui::PushClipRect(listTopLeft, listBottomRight, true);
+
+        /*
+         * The click is recorded and promoted after the loop, never written here.
+         * Writing selectedConfigIndex mid-loop leaves every row already emitted
+         * painted from the old value and every row after it from the new one, so
+         * the frame of the click shows two rows selected at once.
+         */
+        int clickedRow = -1;
+
+        /*
+         * Resolved BEFORE the loop, not after it. The clamp used to run below,
+         * so the first frame after a DELETE shortened the list drew every row
+         * against an index that no longer existed and nothing was highlighted.
+         *
+         * selectedIndex is -1 when there is nothing on disk at all, which every
+         * read below is guarded on: an empty directory is a normal state on a
+         * first run, not an error.
+         */
+        const int selectedIndex =
+            (configListCount > 0)
+                ? (selectedConfigIndex < configListCount ? selectedConfigIndex
+                                                         : configListCount - 1)
+                : -1;
+        selectedConfigIndex = selectedIndex < 0 ? 0 : selectedIndex;
+
+        for (int rowIndex = 0; rowIndex < configListCount; ++rowIndex)
+        {
+            const ImVec2 rowTopLeft(listTopLeft.x,
+                                    listTopLeft.y + rowHeight * rowIndex - configScroll);
+            const ImVec2 rowBottomRight(listBottomRight.x - 1.0f, rowTopLeft.y + rowHeight);
+            if (rowBottomRight.y < listTopLeft.y || rowTopLeft.y > listBottomRight.y)
+                continue;
+
+            ImGui::SetCursorScreenPos(rowTopLeft);
+            ImGui::PushID(rowIndex);
+            ImGui::InvisibleButton("##cfg", ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
+            const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            if (ImGui::IsItemClicked())
+                clickedRow = rowIndex;
+            ImGui::PopID();
+
+            const bool selected = (selectedIndex == rowIndex);
+            if (selected)
+            {
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight, SELECTED_BG);
+                drawList->AddRectFilled(rowTopLeft,
+                                        ImVec2(rowTopLeft.x + Scaled(3.0f), rowBottomRight.y),
+                                        accent);
+            }
+            else
+            {
+                /*
+                 * The selected branch stays instant: a selection answers which
+                 * config is armed, and easing it would leave the list with no
+                 * highlighted row for the length of the ramp.
+                 */
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight,
+                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+            }
+
+            drawList->AddText(boldFont, boldFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(10.0f), rowTopLeft.y + Scaled(7.0f)),
+                              selected ? TEXT_ROW_SELECTED : TEXT_GROUP,
+                              configList[rowIndex].name);
+
+            char rowMeta[48];
+            std::snprintf(rowMeta, sizeof(rowMeta), "%.1f kb - %s",
+                          static_cast<double>(configList[rowIndex].bytes) / 1024.0,
+                          configList[rowIndex].modified);
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(10.0f),
+                                     rowTopLeft.y + Scaled(7.0f) + ImGui::GetFontSize() +
+                                         Scaled(2.0f)),
+                              TEXT_META, rowMeta);
+
+            /*
+             * Which config the panel is actually holding, as an accent dot on
+             * the name line. Selection and active are different questions and
+             * the answer to each has to be readable while the other is true,
+             * which is why this is a mark of its own and not the row's text
+             * colour: the selected row already spends that.
+             */
+            if (_stricmp(configList[rowIndex].name, configName) == 0)
+                drawList->AddCircleFilled(
+                    ImVec2(rowBottomRight.x - Scaled(9.0f),
+                           rowTopLeft.y + Scaled(7.0f) + boldFont->FontSize * 0.5f),
+                    Scaled(3.0f), accent, 12);
+
+            drawList->AddLine(ImVec2(rowTopLeft.x, rowBottomRight.y),
+                              ImVec2(rowBottomRight.x, rowBottomRight.y), ROW_RULE);
+        }
+
+        ImGui::PopClipRect();
+
+        /*
+         * The click lands in a pending slot and is promoted at the top of the
+         * next frame, the same rule the sidebar and the search list follow.
+         * Applying it here instead would leave the rows above already drawn
+         * against the old selection while the detail pane below drew against
+         * the new one, so the list and the pane would disagree for a frame.
+         *
+         * A one-shot: -1 means nothing is waiting, so the actions that move the
+         * selection by NAME after a save are not overwritten by a stale click.
+         */
+        if (clickedRow >= 0)
+            pendingConfigIndex = clickedRow;
+
+        /* Detail pane. */
+
+        /*
+         * One Describe per selected NAME, not one per frame: it opens and parses
+         * the whole file, and doing that sixty times a second for a pane that
+         * cannot change between frames is a file read per frame for as long as
+         * the dialog is up.
+         */
+        if (selectedIndex >= 0 &&
+            std::strcmp(describedName, configList[selectedIndex].name) != 0)
+        {
+            describedOk = config::Describe(configList[selectedIndex].name, describedSummary);
+            std::snprintf(describedName, sizeof(describedName), "%s",
+                          configList[selectedIndex].name);
+        }
+
+        const float padding = Scaled(14.0f);
+        const float detailX = listBottomRight.x + padding;
+        const float detailWidth = dialogBottomRight.x - detailX - padding;
+        float       detailY = listTopLeft.y + padding;
+
+        ImFont* titleFont = fonts.title;
+        if (configNewOpen)
+        {
+            /*
+             * NEW takes over the title slot rather than opening a dialog of its
+             * own: the name being typed is what the title will read once it
+             * exists, so it is typed where it will end up.
+             */
+            const ImVec2 fieldTopLeft(detailX, detailY);
+            const ImVec2 fieldBottomRight(detailX + detailWidth,
+                                          detailY + titleFont->FontSize + Scaled(4.0f));
+            FramedRect(drawList, fieldTopLeft, fieldBottomRight, SUNKEN_BG, INPUT_RING);
+
+            ImGui::SetCursorScreenPos(
+                ImVec2(fieldTopLeft.x + Scaled(6.0f),
+                       fieldTopLeft.y + (fieldBottomRight.y - fieldTopLeft.y -
+                                         ImGui::GetFontSize()) * 0.5f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+            ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
+            ImGui::SetNextItemWidth(detailWidth - Scaled(12.0f));
+
+            /*
+             * SetKeyboardFocusHere grants focus on the FOLLOWING frame, so the
+             * request is repeated for a couple of frames rather than issued
+             * once. Issued once, on the frame the field appears, the first
+             * characters typed land nowhere. The same counter re-arms after a
+             * rejected name below, since EnterReturnsTrue has deactivated the
+             * field by then and the user is about to fix the name.
+             */
+            if (configNewFocusFrames > 0)
+            {
+                ImGui::SetKeyboardFocusHere();
+                --configNewFocusFrames;
+            }
+            const bool submitted =
+                ImGui::InputText("##newconfig", configNewName, sizeof(configNewName),
+                                 ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::PopStyleColor(2);
+            ImGui::PopStyleVar();
+
+            if (submitted)
+            {
+                /*
+                 * Every refusal says which one it was. A create that silently
+                 * does nothing reads as a broken button, and the two reasons a
+                 * name is refused are things only the user can fix.
+                 */
+                if (configNewName[0] == '\0')
+                    std::snprintf(configStatus, sizeof(configStatus), "name cannot be empty");
+                else if (config::Exists(configNewName))
+                    std::snprintf(configStatus, sizeof(configStatus),
+                                  "\"%s\" already exists", configNewName);
+                else if (!config::Save(configNewName))
+                    std::snprintf(configStatus, sizeof(configStatus),
+                                  "\"%s\" was refused as a name", configNewName);
+                else
+                {
+                    RefreshConfigList();
+                    SelectConfigByName(configNewName, selectedConfigIndex);
+                    configNewOpen   = false;
+                    configStatus[0] = '\0';
+                }
+                if (configNewOpen)
+                    configNewFocusFrames = 2;
+            }
+
+            /* Escape backs out, leaving the list and the selection alone. */
+            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            {
+                configNewOpen   = false;
+                configStatus[0] = '\0';
+            }
+        }
+        else
+        {
+            drawList->AddText(titleFont, titleFont->FontSize * 0.85f, ImVec2(detailX, detailY),
+                              TEXT_TITLE,
+                              selectedIndex >= 0 ? configList[selectedIndex].name : "no configs");
+        }
+        detailY += titleFont->FontSize + Scaled(6.0f);
+
+        char detailMeta[48] = "";
+        if (configNewOpen)
+            std::snprintf(detailMeta, sizeof(detailMeta), "enter to create, escape to cancel");
+        else if (selectedIndex >= 0)
+            std::snprintf(detailMeta, sizeof(detailMeta), "%.1f kb - %s",
+                          static_cast<double>(configList[selectedIndex].bytes) / 1024.0,
+                          configList[selectedIndex].modified);
+        drawList->AddText(monoFont, monoFont->FontSize, ImVec2(detailX, detailY), TEXT_DIM,
+                          detailMeta);
+        detailY += monoFont->FontSize + Scaled(12.0f);
+        drawList->AddLine(ImVec2(detailX, detailY), ImVec2(detailX + detailWidth, detailY),
+                          DETAIL_RULE);
+        detailY += Scaled(10.0f);
+
+        if (selectedIndex < 0)
+        {
+            drawList->AddText(ImVec2(detailX, detailY), TEXT_KEY, "nothing saved yet");
+        }
+        else if (!describedOk)
+        {
+            /*
+             * Said out loud, because the alternative is three rows of the
+             * previously described config's numbers under this config's name.
+             */
+            drawList->AddText(ImVec2(detailX, detailY), DANGER_TEXT, "could not be read");
+        }
+        else
+        {
+            char settingsText[16];
+            char hotkeysText[16];
+            char scriptsText[24];
+            std::snprintf(settingsText, sizeof(settingsText), "%d", describedSummary.settings);
+            std::snprintf(hotkeysText, sizeof(hotkeysText), "%d", describedSummary.hotkeys);
+            std::snprintf(scriptsText, sizeof(scriptsText), "%d of %d", describedSummary.loaded,
+                          describedSummary.scripts);
+
+            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Controls saved",
+                      settingsText);
+            detailY += ImGui::GetFontSize() + Scaled(6.0f);
+            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Keybinds", hotkeysText);
+            detailY += ImGui::GetFontSize() + Scaled(6.0f);
+            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Scripts loaded",
+                      scriptsText);
+        }
+
+        /*
+         * Actions, pinned to the bottom as in the reference.
+         *
+         * All four act on the SELECTED config, which is the row the list is
+         * showing and not configName, the one the panel currently holds. The two
+         * are the same only until the user clicks another row.
+         */
+        const float buttonHeight = Scaled(26.0f);
+        const float buttonY = dialogBottomRight.y - padding - buttonHeight;
+        float       buttonX = detailX;
+
+        /* Whatever the last action refused to do, in the gap above the row. */
+        if (configStatus[0] != '\0')
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(detailX, buttonY - monoFont->FontSize - Scaled(7.0f)),
+                              DANGER_TEXT, configStatus);
+
+        /*
+         * The name every button acts on, borrowed straight out of the list
+         * rather than copied, and so only valid until the next
+         * RefreshConfigList: each branch below finishes with it before it
+         * refreshes.
+         *
+         * The `&& pickedName` on three of the four buttons guards the ACTION,
+         * not the drawing: && evaluates left to right, so the button is always
+         * submitted and only the body is skipped when the list is empty and
+         * there is no row to act on.
+         */
+        const char* pickedName = (selectedIndex >= 0) ? configList[selectedIndex].name : nullptr;
+
+        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
+        if (AccentButton("LOAD", ImVec2(Scaled(72.0f), buttonHeight)) && pickedName)
+        {
+            /*
+             * The active name moves only on an Ok. On a NotFound or an
+             * Unreadable nothing was read and nothing was changed, so pointing
+             * configName at that config would leave the panel claiming to hold
+             * settings it never got, and the next autosave would write the
+             * settings still on screen over a file the user did not choose.
+             */
+            /*
+             * Flush first, against the OLD name, which is still the right one
+             * at this point. An edit made inside the three second countdown is
+             * still only in memory, and config::Load is about to overwrite
+             * every live setting: without this the edit is destroyed and never
+             * reaches any file.
+             *
+             * And the load is REFUSED when that flush is refused, because the
+             * flush only matters if it landed. Ignore the result and the load
+             * runs anyway, overwriting the live settings with the picked file,
+             * which destroys the pending edit exactly as if the flush had never
+             * been written at all: the one path this guard exists to close.
+             * Reported through configStatus like the two load failures below,
+             * so a LOAD that does nothing is never mistaken for a dead button.
+             */
+            const bool flushed = !configDirty || SaveActiveConfig();
+            if (!flushed)
+            {
+                std::snprintf(configStatus, sizeof(configStatus),
+                              "unsaved changes could not be written");
+            }
+            else
+            {
+                const config::LoadResult result = config::Load(pickedName);
+                if (result == config::LoadResult::Ok)
+                {
+                    std::snprintf(configName, sizeof(configName), "%s", pickedName);
+                    configStatus[0] = '\0';
+
+                    /*
+                     * Deliberately NOT routed through OnChanged. A load is the
+                     * one event that makes memory match the file, so it is the
+                     * opposite of a change: arming the countdown here would
+                     * write the live settings back over the config three
+                     * seconds later, with the user having touched nothing.
+                     */
+                    configDirty     = false;
+                    autosaveSeconds = 0.0f;
+                    std::printf("[menu] config loaded\n");
+                }
+                else
+                {
+                    std::snprintf(configStatus, sizeof(configStatus), "%s",
+                                  result == config::LoadResult::NotFound ? "no longer on disk"
+                                                                         : "could not be read");
+                    RefreshConfigList();
+                }
+            }
+        }
+        buttonX += Scaled(72.0f) + Scaled(5.0f);
+
+        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
+        if (Button("SAVE", ImVec2(Scaled(66.0f), buttonHeight)) && pickedName)
+        {
+            /*
+             * Writes the LIVE settings into the selected name, so this doubles
+             * as "copy what is on screen into that config". The refresh is what
+             * updates the size and the date the row and the pane are showing.
+             */
+            /*
+             * Copied, not borrowed. pickedName points into configList, and
+             * RefreshConfigList overwrites that array in place, so reading it
+             * afterwards would name whatever config landed at the old slot.
+             */
+            char savedName[config::MAX_CONFIG_NAME];
+            std::snprintf(savedName, sizeof(savedName), "%s", pickedName);
+
+            if (config::Save(savedName))
+            {
+                RefreshConfigList();
+                configStatus[0] = '\0';
+
+                /*
+                 * The write moved this config to the top of a newest-first
+                 * list, so the old index now names a different one. Follow the
+                 * name rather than the row: leave the index alone and the very
+                 * next DELETE destroys a config the user never selected.
+                 */
+                SelectConfigByName(savedName, selectedConfigIndex);
+            }
+            else
+            {
+                std::snprintf(configStatus, sizeof(configStatus), "save failed");
+            }
+        }
+        buttonX += Scaled(66.0f) + Scaled(5.0f);
+
+        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
+        if (Button("NEW", ImVec2(Scaled(72.0f), buttonHeight)))
+        {
+            configNewOpen        = true;
+            configNewName[0]     = '\0';
+            configStatus[0]      = '\0';
+            configNewFocusFrames = 2;
+        }
+        buttonX += Scaled(72.0f) + Scaled(5.0f);
+
+        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
+        if (DangerButton("DELETE", ImVec2(Scaled(72.0f), buttonHeight)) && pickedName)
+        {
+            /*
+             * The active config is refused, out loud. config::Remove would do it
+             * happily, and what it would leave behind is a panel holding
+             * settings with no file under them: the next autosave would recreate
+             * the config the user just asked to be rid of.
+             */
+            if (_stricmp(pickedName, configName) == 0)
+                std::snprintf(configStatus, sizeof(configStatus),
+                              "\"%s\" is the active config", pickedName);
+            else if (!config::Remove(pickedName))
+                std::snprintf(configStatus, sizeof(configStatus), "delete failed");
+            else
+            {
+                RefreshConfigList();
+                configStatus[0] = '\0';
+            }
+        }
+
+        /*
+         * Clicking the dimmed area outside the dialog dismisses it. Tested
+         * against the dialog rect rather than by hover, because the dim is not
+         * an item and has nothing to hover.
+         */
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+        {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (mouse.x < dialogTopLeft.x || mouse.x > dialogBottomRight.x ||
+                mouse.y < dialogTopLeft.y || mouse.y > dialogBottomRight.y)
+            {
+                /* Same reason as the X above: the field cannot outlive the dialog. */
+                activeModal   = MODAL_NONE;
+                configNewOpen = false;
+            }
+        }
+
+        EndModal();
+    }
+
+    void Panel::DrawHotkeyManager()
+    {
+        /* Floored from position for the same reason as in DrawConfigManager. */
+        const ImVec2 panelTopLeft(std::floor(position.x), std::floor(position.y));
+        const ImVec2 panelBottomRight(panelTopLeft.x + Scaled(layout.windowWidth),
+                                      panelTopLeft.y + Scaled(layout.windowHeight));
+
+        ImVec2 dialogTopLeft, dialogBottomRight;
+        if (!BeginModal("##binds", panelTopLeft, panelBottomRight,
+                        ImVec2(Scaled(520.0f), Scaled(322.0f)), dialogTopLeft, dialogBottomRight))
+            return;
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+        /*
+         * While a capture is armed the X and the outside-click swallow into
+         * cancelling it, never into closing the dialog: the Escape that backs
+         * out of a capture must not take the window with it.
+         */
+        const bool capturing = hotkeys::IsCapturing();
+        if (ModalHeader(dialogTopLeft, dialogBottomRight, "KEYBINDS"))
+        {
+            if (capturing) hotkeys::CancelCapture();
+            else           activeModal = MODAL_NONE;
+        }
+
+        const float    headerHeight = Scaled(32.0f);
+        const float    listWidth    = Scaled(200.0f);
+        const float    footerHeight = Scaled(26.0f);
+        const ImVec2   listTopLeft(dialogTopLeft.x, dialogTopLeft.y + headerHeight);
+        const ImVec2   listBottomRight(dialogTopLeft.x + listWidth,
+                                       dialogBottomRight.y - footerHeight);
+        /*
+         * ConflictMask rescans the whole table from scratch, so it is taken once
+         * here and indexed with 1u << i for the row loop and again for the
+         * footer tally. Called per row it would run an O(n^2) scan on top of the
+         * one hotkeys::Keycap already makes for each cap. The mask being 32 bits
+         * is also what pins the "%d of 32 bound" wording below to hotkeys'
+         * HOTKEY_CAPACITY: raise that past 32 and the shift overflows while the
+         * footer starts lying.
+         */
+        const unsigned conflicts   = hotkeys::ConflictMask();
+        const int      hotkeyCount = hotkeys::Count();
+
+        drawList->AddRectFilled(listTopLeft, ImVec2(listBottomRight.x, dialogBottomRight.y),
+                                LIST_WELL_BG, Scaled(panelRadius),
+                                ImDrawFlags_RoundCornersBottomLeft);
+        drawList->AddLine(ImVec2(listBottomRight.x, listTopLeft.y),
+                          ImVec2(listBottomRight.x, dialogBottomRight.y), OUTLINE);
+        drawList->AddLine(ImVec2(listBottomRight.x - 1, listTopLeft.y),
+                          ImVec2(listBottomRight.x - 1, dialogBottomRight.y), CARD_RING);
+
+        ImFont*     monoFont = fonts.monospace;
+        ImFont*     boldFont = fonts.tabLabel;
+        ImFont*     capsFont = fonts.groupHeader;
+        const float rowHeight = ImGui::GetFontSize() + monoFont->FontSize + Scaled(14.0f);
+
+        /*
+         * The selection is held as selectedHotkeyControl, a pointer to the
+         * CONTROL, and never as an index: hotkeys::Remove compacts the table by
+         * moving the tail entry into the hole, so a stored index quietly
+         * repoints at a different hotkey and no clamp can catch it.
+         *
+         * Resolved to an index once, here, and not re-resolved afterwards. A row
+         * click below writes selectedHotkeyControl, and re-resolving mid-loop
+         * would flip the highlight halfway down the list for a frame.
+         */
+        int selectedRow = -1;
+        for (int i = 0; i < hotkeyCount; ++i)
+            if (const Hotkey* hotkey = hotkeys::At(i))
+                if (hotkey->control == selectedHotkeyControl)
+                    selectedRow = i;
+        if (selectedRow < 0 && hotkeyCount > 0)
+        {
+            selectedRow = 0;
+            selectedHotkeyControl = hotkeys::At(0)->control;
+        }
+
+        if (hotkeyCount == 0)
+        {
+            drawList->AddText(capsFont, capsFont->FontSize,
+                              ImVec2(listTopLeft.x + Scaled(10.0f), listTopLeft.y + Scaled(12.0f)),
+                              TEXT_FAINT, "NOTHING BOUND");
+        }
+        else
+        {
+            /*
+             * The scroll, hand-rolled exactly as in DrawConfigManager and for
+             * the same reason: the rows are placed at absolute screen positions,
+             * so a child's own scrolling would never move them. The child below
+             * only clips, and its own wheel handling is switched off so the two
+             * never fight over the same notch.
+             */
+            const float listHeight    = listBottomRight.y - listTopLeft.y;
+            const float contentHeight = rowHeight * hotkeyCount;
+            const float maxScroll     = contentHeight > listHeight ? contentHeight - listHeight : 0.0f;
+            if (ImGui::IsMouseHoveringRect(listTopLeft, listBottomRight))
+                hotkeyScroll -= ImGui::GetIO().MouseWheel * rowHeight;
+            hotkeyScroll = Clamp(hotkeyScroll, 0.0f, maxScroll);
+
+            /*
+             * A child, not a PushClipRect: a clip rect clips drawing only, so
+             * rows past the bottom edge would stay clickable and a stray click
+             * would select a hotkey nobody can see.
+             */
+            ImGui::SetCursorScreenPos(listTopLeft);
+            ImGui::BeginChild("##bindrows",
+                              ImVec2(listWidth, listHeight), false,
+                              ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                                  ImGuiWindowFlags_NoScrollWithMouse);
+            ImDrawList* rowDrawList = ImGui::GetWindowDrawList();
+
+            for (int i = 0; i < hotkeyCount; ++i)
+            {
+                const Hotkey* hotkey = hotkeys::At(i);
+                if (!hotkey || !hotkey->control)
+                    continue;
+
+                /*
+                 * Absolute screen space, off the list's own origin, shifted by
+                 * hotkeyScroll. Rows wholly outside the list are skipped rather
+                 * than submitted under the clip.
+                 */
+                const ImVec2 rowTopLeft(listTopLeft.x, listTopLeft.y + rowHeight * i - hotkeyScroll);
+                const ImVec2 rowBottomRight(rowTopLeft.x + Scaled(193.0f),
+                                            rowTopLeft.y + rowHeight);
+                if (rowBottomRight.y < listTopLeft.y || rowTopLeft.y > listBottomRight.y)
+                    continue;
+
+                ImGui::SetCursorScreenPos(rowTopLeft);
+                ImGui::PushID(i);
+                /*
+                 * The row button covers the cap submitted further down, and an
+                 * ordinary item refuses to yield to anything submitted after
+                 * it: without this the caps never take hover and never become
+                 * active, so every one of them is dead to the mouse and the
+                 * list is the one place a bind cannot be re-captured.
+                 */
+                ImGui::SetNextItemAllowOverlap();
+                ImGui::InvisibleButton("##row",
+                                       ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
+                const float hoverAmount =
+                    HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+                if (ImGui::IsItemClicked())
+                    selectedHotkeyControl = hotkey->control;
+
+                const bool isSelected = (selectedRow == i);
+                if (isSelected)
+                {
+                    rowDrawList->AddRectFilled(rowTopLeft, rowBottomRight, SELECTED_BG);
+                    rowDrawList->AddRectFilled(
+                        rowTopLeft, ImVec2(rowTopLeft.x + Scaled(3.0f), rowBottomRight.y), accent);
+                }
+                else
+                {
+                    rowDrawList->AddRectFilled(rowTopLeft, rowBottomRight,
+                                               Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                }
+
+                /*
+                 * A translucent ramp rather than Tinted: Tinted returns an
+                 * opaque blend and would have to know whether it sits over
+                 * SELECTED_BG, HOVER_BG or bare LIST_WELL_BG. Alpha composites
+                 * over all three identically.
+                 */
+                if (hotkey->pressGlow > 0.01f)
+                {
+                    const ImU32 litColor = (accent & 0x00FFFFFFu) |
+                                           (static_cast<unsigned>(56.0f * hotkey->pressGlow) << 24);
+                    const ImU32 fadedColor = accent & 0x00FFFFFFu;
+                    rowDrawList->AddRectFilledMultiColor(
+                        ImVec2(rowTopLeft.x + Scaled(3.0f), rowTopLeft.y), rowBottomRight,
+                        litColor, fadedColor, fadedColor, litColor);
+                }
+
+                /* Fixed cap width: a variable one leaves the column ragged. */
+                const ImVec2 capTopLeft(rowBottomRight.x - Scaled(10.0f) - Scaled(52.0f),
+                                        std::floor(rowTopLeft.y + Scaled(10.5f)));
+                const ImVec2 capBottomRight(capTopLeft.x + Scaled(52.0f),
+                                            capTopLeft.y + Scaled(16.0f));
+                hotkeys::Keycap("##cap", hotkey->control, capTopLeft, capBottomRight, false);
+
+                /*
+                 * Popped here, AFTER the cap, not straight after the row
+                 * button. Every cap is submitted under the literal id "##cap",
+                 * so outside this scope all of them hash to one single id: they
+                 * share hover and active state, and ImGui sees the same item
+                 * declared several times in a frame. Inside the row's scope the
+                 * id is mixed with i and each cap gets its own.
+                 */
+                ImGui::PopID();
+
+                rowDrawList->AddText(boldFont, boldFont->FontSize,
+                                     ImVec2(rowTopLeft.x + Scaled(10.0f),
+                                            rowTopLeft.y + Scaled(7.0f)),
+                                     (isSelected || hotkey->engaged) ? TEXT_ROW_SELECTED
+                                                                     : TEXT_GROUP,
+                                     hotkey->control->label,
+                                     nullptr, 0.0f,
+                                     nullptr);
+
+                char meta[80];
+                char valueText[48];
+                hotkeys::DescribeValue(*hotkey, valueText, sizeof(valueText));
+                std::snprintf(meta, sizeof(meta), "%s - set %s",
+                              hotkey->mode == HotkeyMode::Hold ? "hold" : "toggle", valueText);
+                rowDrawList->AddText(monoFont, monoFont->FontSize,
+                                     ImVec2(rowTopLeft.x + Scaled(10.0f),
+                                            rowTopLeft.y + Scaled(7.0f) + ImGui::GetFontSize() +
+                                                Scaled(2.0f)),
+                                     (conflicts & (1u << i)) ? DANGER_TEXT : TEXT_ROW_META, meta);
+
+                rowDrawList->AddLine(ImVec2(rowTopLeft.x, rowBottomRight.y),
+                                     ImVec2(rowBottomRight.x, rowBottomRight.y), ROW_RULE);
+            }
+            ImGui::EndChild();
+        }
+
+        /* ---- list footer ---- */
+        const ImVec2 footerTopLeft(dialogTopLeft.x, dialogBottomRight.y - footerHeight);
+        const ImVec2 footerBottomRight(listBottomRight.x, dialogBottomRight.y);
+        VerticalGradient(drawList, footerTopLeft, footerBottomRight, FOOTER_TOP, FOOTER_BOTTOM,
+                         Scaled(panelRadius), ImDrawFlags_RoundCornersBottomLeft);
+        drawList->AddLine(footerTopLeft, ImVec2(footerBottomRight.x, footerTopLeft.y), OUTLINE);
+
+        char tally[32];
+        std::snprintf(tally, sizeof(tally), "%d of 32 bound", hotkeyCount);
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(footerTopLeft.x + Scaled(10.0f),
+                                 footerTopLeft.y + (footerHeight - monoFont->FontSize) * 0.5f),
+                          TEXT_META, tally);
+
+        if (conflicts)
+        {
+            int clashes = 0;
+            for (int i = 0; i < hotkeyCount; ++i)
+                if (conflicts & (1u << i)) ++clashes;
+            char warn[32];
+            std::snprintf(warn, sizeof(warn), "%d conflict", clashes);
+            const float warnWidth =
+                monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, warn).x;
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(footerBottomRight.x - Scaled(10.0f) - warnWidth,
+                                     footerTopLeft.y +
+                                         (footerHeight - monoFont->FontSize) * 0.5f),
+                              DANGER_TEXT, warn);
+        }
+
+        /* ---- detail pane ---- */
+        const float detailX     = dialogTopLeft.x + Scaled(214.0f);
+        const float detailWidth = Scaled(292.0f);
+        float       detailY     = dialogTopLeft.y + Scaled(46.0f);
+
+        const Hotkey* picked = (selectedRow >= 0) ? hotkeys::At(selectedRow) : nullptr;
+        if (!picked || !picked->control)
+        {
+            const ImVec2 emptyCapTopLeft(detailX, dialogTopLeft.y + Scaled(101.0f));
+            const ImVec2 emptyCapBottomRight(emptyCapTopLeft.x + Scaled(92.0f),
+                                             emptyCapTopLeft.y + Scaled(44.0f));
+            FramedRect(drawList, emptyCapTopLeft, emptyCapBottomRight, SUNKEN_BG, SUNKEN_RING,
+                       Scaled(cardRadius));
+            const ImVec2 dashSize = capsFont->CalcTextSizeA(capsFont->FontSize, FLT_MAX, 0.0f, "-");
+            drawList->AddText(capsFont, capsFont->FontSize,
+                              ImVec2((emptyCapTopLeft.x + emptyCapBottomRight.x - dashSize.x) * 0.5f,
+                                     (emptyCapTopLeft.y + emptyCapBottomRight.y - dashSize.y) * 0.5f),
+                              TEXT_FAINT, "-");
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(detailX, emptyCapBottomRight.y + Scaled(14.0f)),
+                              TEXT_ROW_META, "Right-click any control to bind it.");
+            EndModal();
+            return;
+        }
+
+        const Control& control = *picked->control;
+
+        ImFont* titleFont = fonts.title;
+        drawList->AddText(titleFont, titleFont->FontSize * 0.85f, ImVec2(detailX, detailY),
+                          TEXT_TITLE, control.label);
+        detailY = dialogTopLeft.y + Scaled(66.0f);
+
+        /*
+         * Where the control lives, walked from the same tables the search uses:
+         * a hotkey is no use if you cannot find the control it drives.
+         */
+        int categoryCount = 0;
+        const Category* categories = Categories(categoryCount);
+        char trail[128] = "";
+        for (int categoryIndex = 0; categoryIndex < categoryCount && trail[0] == 0; ++categoryIndex)
+            for (int tabSlot = 0;
+                 tabSlot < categories[categoryIndex].tabCount && trail[0] == 0; ++tabSlot)
+                for (int groupIndex = 0;
+                     groupIndex < categories[categoryIndex].tabs[tabSlot].groupCount && trail[0] == 0;
+                     ++groupIndex)
+                    for (int controlIndex = 0;
+                         controlIndex <
+                         categories[categoryIndex].tabs[tabSlot].groups[groupIndex].controlCount;
+                         ++controlIndex)
+                        if (&categories[categoryIndex].tabs[tabSlot].groups[groupIndex]
+                                 .controls[controlIndex] == &control)
+                        {
+                            std::snprintf(trail, sizeof(trail), "%s / %s / %s",
+                                          categories[categoryIndex].name,
+                                          categories[categoryIndex].tabs[tabSlot].name,
+                                          categories[categoryIndex].tabs[tabSlot]
+                                              .groups[groupIndex].title);
+                            break;
+                        }
+        drawList->AddText(monoFont, monoFont->FontSize, ImVec2(detailX, detailY), TEXT_DIM, trail);
+
+        detailY = dialogTopLeft.y + Scaled(89.0f);
+        drawList->AddLine(ImVec2(detailX, detailY), ImVec2(detailX + detailWidth, detailY),
+                          DETAIL_RULE);
+
+        /*
+         * ---- hero cap and right column ----
+         *
+         * MODAL_BODY_BG is handed to the cap as the colour it paints back over
+         * its own bottom corners with, so it has to stay the dialog body colour
+         * that BeginModal fills.
+         */
+        const float heroY = dialogTopLeft.y + Scaled(101.0f);
+        hotkeys::Keycap("##hero", &control, ImVec2(detailX, heroY),
+                        ImVec2(detailX + Scaled(92.0f), heroY + Scaled(44.0f)), true);
+
+        const float columnX     = detailX + Scaled(104.0f);
+        const float columnWidth = Scaled(188.0f);
+        const float labelWidth  = Scaled(46.0f);
+
+        drawList->AddText(
+            ImVec2(columnX, heroY + (Scaled(22.0f) - ImGui::GetFontSize()) * 0.5f), TEXT_LABEL,
+            "Mode");
+        hotkeys::ModeChips(&control, ImVec2(columnX + labelWidth, heroY),
+                           ImVec2(columnX + columnWidth, heroY + Scaled(22.0f)));
+
+        /*
+         * Everything except a Colour and an Action. Both halves are here on
+         * purpose: this test is a MIRROR of the row gate in DrawContent that
+         * decides what may be bound at all, and the two are meant to be read
+         * side by side. A slider used to be excluded here too, so its bind
+         * could be neither seen nor aimed from the manager.
+         *
+         * The Action half is unreachable today. The DrawContent gate refuses a
+         * button before OpenEditor is ever called, so nothing can put one in
+         * the hotkey table and no row in this pane can name one. Do not delete
+         * it as dead: it is the half that keeps the mirror complete, and a
+         * mirror that has quietly stopped matching its original is worse than
+         * no mirror. Should an Action ever reach this pane, the term is also
+         * what stops ValuePicker being handed a control whose value is null.
+         */
+        const bool hasValue = (control.type != ControlType::Color &&
+                               control.type != ControlType::Action);
+        if (hasValue)
+        {
+            const float valueY = heroY + Scaled(25.0f);
+            drawList->AddText(
+                ImVec2(columnX, valueY + (Scaled(22.0f) - ImGui::GetFontSize()) * 0.5f),
+                TEXT_LABEL, "Set to");
+            hotkeys::ValuePicker(&control, ImVec2(columnX + labelWidth, valueY),
+                                 ImVec2(columnX + columnWidth, valueY + Scaled(22.0f)));
+        }
+
+        /* ---- caption ---- */
+        const char* caption = "click the cap to rebind";
+        ImU32       captionTint = TEXT_DIM;
+        if (hotkeys::CapturingControl() == &control)
+        {
+            caption = "press any key  -  esc cancels";
+            captionTint = accent;
+        }
+        else if (picked->engaged)
+        {
+            caption = (picked->mode == HotkeyMode::Hold) ? "held" : "latched";
+            captionTint = accent;
+        }
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(detailX, dialogTopLeft.y + Scaled(154.0f)), captionTint, caption);
+
+        detailY = dialogTopLeft.y + Scaled(174.0f);
+        drawList->AddLine(ImVec2(detailX, detailY), ImVec2(detailX + detailWidth, detailY),
+                          DETAIL_RULE);
+
+        char liveValue[48];
+        hotkeys::DescribeCurrentValue(control, liveValue, sizeof(liveValue));
+        DetailRow(drawList, ImVec2(detailX, dialogTopLeft.y + Scaled(184.0f)), detailWidth,
+                  "Right now", liveValue);
+        DetailRow(drawList, ImVec2(detailX, dialogTopLeft.y + Scaled(202.0f)), detailWidth,
+                  "On release",
+                  picked->mode == HotkeyMode::Hold ? "restores previous"
+                                                   : "stays until pressed again");
+
+        /*
+         * The one fact no other surface can show, and the reason this dialog is
+         * 520 wide rather than a popup.
+         */
+        if (const Control* partner = hotkeys::ConflictPartner(selectedRow))
+        {
+            const float conflictY = dialogTopLeft.y + Scaled(220.0f);
+            drawList->AddText(ImVec2(detailX, conflictY), TEXT_KEY, "Conflict");
+            char clash[96];
+            std::snprintf(clash, sizeof(clash), "also bound: %s", partner->label);
+            const float clashWidth =
+                monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, clash).x;
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(detailX + detailWidth - clashWidth,
+                                     conflictY + ImGui::GetFontSize() - monoFont->FontSize),
+                              DANGER_TEXT, clash);
+        }
+
+        /*
+         * ---- actions ----
+         *
+         * Everything past this point may only touch `control`, which is a
+         * reference into the static defs tables. `picked` points into the
+         * hotkey table and is good for this frame only: the moment Remove runs
+         * it names a different control, or a slot past the live count.
+         */
+        const float buttonY = dialogBottomRight.y - Scaled(14.0f) - Scaled(26.0f);
+        ImGui::SetCursorScreenPos(ImVec2(detailX, buttonY));
+        if (DangerButton("REMOVE", ImVec2(Scaled(78.0f), Scaled(26.0f))))
+        {
+            hotkeys::Remove(&control);
+            const Hotkey* next = hotkeys::At(selectedRow > 0 ? selectedRow - 1 : 0);
+            selectedHotkeyControl = next ? next->control : nullptr;
+        }
+
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+        {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (mouse.x < dialogTopLeft.x || mouse.x > dialogBottomRight.x ||
+                mouse.y < dialogTopLeft.y || mouse.y > dialogBottomRight.y)
+            {
+                if (hotkeys::IsCapturing()) hotkeys::CancelCapture();
+                else                    activeModal = MODAL_NONE;
+            }
+        }
+
+        EndModal();
+    }
+    void Panel::DrawProfile()
+    {
+        /* Floored from position for the same reason as in DrawConfigManager. */
+        const ImVec2 panelTopLeft(std::floor(position.x), std::floor(position.y));
+        const ImVec2 panelBottomRight(panelTopLeft.x + Scaled(layout.windowWidth),
+                                      panelTopLeft.y + Scaled(layout.windowHeight));
+
+        ImVec2 dialogTopLeft, dialogBottomRight;
+        if (!BeginModal("##profile", panelTopLeft, panelBottomRight,
+                        ImVec2(Scaled(390.0f), Scaled(300.0f)), dialogTopLeft, dialogBottomRight))
+            return;
+
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        if (ModalHeader(dialogTopLeft, dialogBottomRight, "PROFILE"))
+            activeModal = MODAL_NONE;
+
+        ImFont* monoFont  = fonts.monospace;
+        ImFont* titleFont = fonts.title;
+        ImFont* capsFont  = fonts.groupHeader;
+
+        const float padding   = Scaled(15.0f);
+        const float bodyX     = dialogTopLeft.x + padding;
+        const float bodyWidth = dialogBottomRight.x - dialogTopLeft.x - padding * 2.0f;
+        float       cursorY   = dialogTopLeft.y + Scaled(32.0f) + padding;
+
+        /* Avatar, name, badge. */
+        const ImVec2 avatarTopLeft(bodyX, cursorY);
+        const ImVec2 avatarBottomRight(bodyX + Scaled(54.0f), cursorY + Scaled(54.0f));
+        /*
+         * linear-gradient(135deg,#31313a,#141419). On a square rect, setting the
+         * off-axis corners to the midpoint makes bilinear interpolation exactly
+         * a 135 degree ramp.
+         */
+        drawList->AddRectFilledMultiColor(avatarTopLeft, avatarBottomRight, Hex(0x31313A),
+                                          Hex(0x23232A), Hex(0x141419), Hex(0x23232A));
+        FramedRect(drawList, avatarTopLeft, avatarBottomRight, 0, BUTTON_RING,
+                   Scaled(panelRadius));
+        /*
+         * The carve colour has to be whatever BeginModal filled the dialog body
+         * with, or the four corners show as notches of the wrong grey.
+         */
+        CarveCorners(drawList, avatarTopLeft, avatarBottomRight, Scaled(panelRadius),
+                     Hex(0x101013));
+        const ImVec2 avatarTextSize =
+            monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, "AVATAR");
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2((avatarTopLeft.x + avatarBottomRight.x - avatarTextSize.x) * 0.5f,
+                                 (avatarTopLeft.y + avatarBottomRight.y - avatarTextSize.y) * 0.5f),
+                          TEXT_DIM, "AVATAR");
+
+        const float infoX = avatarBottomRight.x + Scaled(12.0f);
+        drawList->AddText(titleFont, titleFont->FontSize,
+                          ImVec2(infoX, cursorY + Scaled(2.0f)), TEXT_TITLE, "admin");
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(infoX, cursorY + Scaled(2.0f) + titleFont->FontSize + Scaled(6.0f)),
+                          TEXT_DIM, "uid 84213 | joined mar 2024");
+
+        const ImVec2 badgeTopLeft(infoX, avatarBottomRight.y - Scaled(15.0f));
+        const ImVec2 badgeBottomRight(badgeTopLeft.x + Scaled(62.0f),
+                                      badgeTopLeft.y + Scaled(15.0f));
+        drawList->AddRectFilled(badgeTopLeft, badgeBottomRight, accent);
+        drawList->AddRect(badgeTopLeft, badgeBottomRight, OUTLINE);
+        const ImVec2 badgeTextSize =
+            capsFont->CalcTextSizeA(capsFont->FontSize, FLT_MAX, 0.0f, "PREMIUM");
+        drawList->AddText(capsFont, capsFont->FontSize,
+                          ImVec2((badgeTopLeft.x + badgeBottomRight.x - badgeTextSize.x) * 0.5f,
+                                 (badgeTopLeft.y + badgeBottomRight.y - badgeTextSize.y) * 0.5f),
+                          TEXT_ON_ACCENT, "PREMIUM");
+
+        /* Stats. */
+        cursorY = avatarBottomRight.y + padding;
+        const float cellWidth = (bodyWidth - Scaled(6.0f) * 3.0f) / 4.0f;
+        const float cellHeight = Scaled(44.0f);
+        for (int statIndex = 0; statIndex < IM_ARRAYSIZE(DEMO_STATS); ++statIndex)
+        {
+            const ImVec2 cellTopLeft(bodyX + (cellWidth + Scaled(6.0f)) * statIndex, cursorY);
+            const ImVec2 cellBottomRight(cellTopLeft.x + cellWidth, cursorY + cellHeight);
+            FramedRect(drawList, cellTopLeft, cellBottomRight, Hex(0x0D0D10), CARD_RING);
+            drawList->AddText(monoFont, monoFont->FontSize * 1.3f,
+                              ImVec2(cellTopLeft.x + Scaled(8.0f), cellTopLeft.y + Scaled(8.0f)),
+                              TEXT_STAT, DEMO_STATS[statIndex].value);
+            drawList->AddText(capsFont, capsFont->FontSize,
+                              ImVec2(cellTopLeft.x + Scaled(8.0f),
+                                     cellBottomRight.y - Scaled(14.0f)),
+                              TEXT_META, DEMO_STATS[statIndex].label);
+        }
+
+        /* Account details. */
+        cursorY += cellHeight + Scaled(12.0f);
+        const float cardHeight = Scaled(74.0f);
+        FramedRect(drawList, ImVec2(bodyX, cursorY),
+                   ImVec2(bodyX + bodyWidth, cursorY + cardHeight), Hex(0x0D0D10), CARD_RING);
+        float rowY = cursorY + Scaled(11.0f);
+        DetailRow(drawList, ImVec2(bodyX + Scaled(11.0f), rowY), bodyWidth - Scaled(22.0f),
+                  "Subscription", "214 days left");
+        rowY += ImGui::GetFontSize() + Scaled(8.0f);
+        DetailRow(drawList, ImVec2(bodyX + Scaled(11.0f), rowY), bodyWidth - Scaled(22.0f),
+                  "HWID", "4F2A-91C7-BE03-77D1");
+        rowY += ImGui::GetFontSize() + Scaled(8.0f);
+        DetailRow(drawList, ImVec2(bodyX + Scaled(11.0f), rowY), bodyWidth - Scaled(22.0f),
+                  "Last login", "today 19:04 | de");
+
+        /* Actions. */
+        cursorY += cardHeight + Scaled(12.0f);
+        const float buttonWidth = (bodyWidth - Scaled(5.0f)) * 0.5f;
+        ImGui::SetCursorScreenPos(ImVec2(bodyX, cursorY));
+        if (Button("RESET HWID", ImVec2(buttonWidth, Scaled(26.0f))))
+            OnChanged("reset hwid");
+        ImGui::SetCursorScreenPos(ImVec2(bodyX + buttonWidth + Scaled(5.0f), cursorY));
+        if (DangerButton("LOG OUT", ImVec2(buttonWidth, Scaled(26.0f))))
+            OnChanged("log out");
+
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
+        {
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            if (mouse.x < dialogTopLeft.x || mouse.x > dialogBottomRight.x ||
+                mouse.y < dialogTopLeft.y || mouse.y > dialogBottomRight.y)
+                activeModal = MODAL_NONE;
+        }
+
+        EndModal();
+    }
+
+    void Panel::DrawSidebar(float height)
+    {
+        ImDrawList*  drawList = ImGui::GetWindowDrawList();
+        const ImVec2 windowTopLeft = ImGui::GetWindowPos();
+        const float  sidebarWidth = Scaled(layout.sidebarWidth);
+        const ImVec2 sidebarTopLeft = ImVec2(windowTopLeft.x,
+                                             windowTopLeft.y + Scaled(layout.headerHeight));
+        const ImVec2 sidebarBottomRight = ImVec2(sidebarTopLeft.x + sidebarWidth,
+                                                 sidebarTopLeft.y + height);
+
+        /* linear-gradient(180deg, tintCard, transparent 55%) over #111114. */
+        drawList->AddRectFilled(sidebarTopLeft, sidebarBottomRight, SIDEBAR_BG);
+        TintWash(drawList, sidebarTopLeft, sidebarBottomRight, 0.045f, 0.55f);
+        /* The reference's inset -1px 0 0 rule, just inside the outline. */
+        drawList->AddLine(ImVec2(sidebarBottomRight.x - 2, sidebarTopLeft.y),
+                          ImVec2(sidebarBottomRight.x - 2, sidebarBottomRight.y), CARD_RING);
+        drawList->AddLine(ImVec2(sidebarBottomRight.x - 1, sidebarTopLeft.y),
+                          ImVec2(sidebarBottomRight.x - 1, sidebarBottomRight.y), OUTLINE);
+
+        int categoryCount = 0;
+        const Category* categories = Categories(categoryCount);
+
+        int totalTabs = 0;
+        for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
+            totalTabs += categories[categoryIndex].tabCount;
+        if (totalTabs == 0)
+            return;
+
+        /* One tile per tab, icon on top and name under it, splitting the column evenly. */
+        const float evenSplit  = height / totalTabs;
+        const float tileHeight = evenSplit < Scaled(TAB_TILE_MAX_HEIGHT) ? evenSplit : Scaled(TAB_TILE_MAX_HEIGHT);
+        const float iconSize   = Scaled(TAB_ICON_SIZE);
+        ImFont*     labelFont  = fonts.tabLabel;
+        float       y          = sidebarTopLeft.y;
+        int         flatTabIndex = 0;
+        for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
+        {
+            for (int tabSlot = 0; tabSlot < categories[categoryIndex].tabCount;
+                 ++tabSlot, ++flatTabIndex, y += tileHeight)
+            {
+                const Tab&   tab = categories[categoryIndex].tabs[tabSlot];
+                const ImVec2 tileTopLeft = ImVec2(sidebarTopLeft.x, y);
+                const ImVec2 tileBottomRight = ImVec2(sidebarBottomRight.x, y + tileHeight);
+
+                ImGui::SetCursorScreenPos(tileTopLeft);
+                ImGui::PushID(flatTabIndex);
+                ImGui::InvisibleButton("##tab", ImVec2(sidebarWidth, tileHeight));
+                if (ImGui::IsItemClicked())
+                {
+                    pendingTabIndex = flatTabIndex;
+                    OnChanged(tab.name);
+                }
+                const float hoverAmount =
+                    HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+                ImGui::PopID();
+
+                /* The selected tile opens into the page: page colour, ruled top and bottom, no right edge. */
+                const bool selected = (tabIndex == flatTabIndex);
+                if (selected)
+                {
+                    drawList->AddRectFilled(tileTopLeft, tileBottomRight, CONTENT_BG);
+                    drawList->AddLine(tileTopLeft, ImVec2(tileBottomRight.x, tileTopLeft.y), OUTLINE);
+                    drawList->AddLine(ImVec2(tileTopLeft.x, tileTopLeft.y + 1),
+                                      ImVec2(tileBottomRight.x, tileTopLeft.y + 1), CARD_RING);
+                    drawList->AddLine(ImVec2(tileTopLeft.x, tileBottomRight.y - 2),
+                                      ImVec2(tileBottomRight.x, tileBottomRight.y - 2), CARD_RING);
+                    drawList->AddLine(ImVec2(tileTopLeft.x, tileBottomRight.y - 1),
+                                      ImVec2(tileBottomRight.x, tileBottomRight.y - 1), OUTLINE);
+                }
+
+                const ImU32 tint = selected ? TEXT_TAB_ACTIVE
+                                            : Mix(TEXT_TAB_INACTIVE, TEXT_TAB_HOVER, hoverAmount);
+                const ImVec2 labelSize = labelFont->CalcTextSizeA(labelFont->FontSize, FLT_MAX, 0.0f, tab.name);
+                const float  blockHeight = iconSize + Scaled(TAB_LABEL_GAP) + labelSize.y;
+                const float  blockTop = y + (tileHeight - blockHeight) * 0.5f;
+                const float  centreX = (tileTopLeft.x + tileBottomRight.x) * 0.5f;
+
+                const ImU32 iconTint = (tint & 0x00FFFFFFu) |
+                                       (static_cast<unsigned>(255.0f * iconOpacity) << 24);
+                DrawTabIcon(drawList, tab.icon, ImVec2(centreX - iconSize * 0.5f, blockTop), iconSize,
+                            selected ? accent : iconTint);
+                drawList->AddText(labelFont, labelFont->FontSize,
+                                  ImVec2(std::floor(centreX - labelSize.x * 0.5f),
+                                         blockTop + iconSize + Scaled(TAB_LABEL_GAP)),
+                                  tint, tab.name);
+            }
+        }
+    }
+
+    void Panel::DrawContent()
+    {
+        int tabCount = 0;
+        const Tab* tabs = Tabs(tabCount);
+        /*
+         * A table-consistency guard, not a runtime repair. tabIndex indexes the
+         * flat tabs[] array in defs.cpp, but every value it can take is counted
+         * out by DrawSidebar walking the categories[] slices, and those slices
+         * are hand-maintained offsets and counts that nothing derives from
+         * tabs[] and nothing asserts about. Widen a slice past the end of
+         * tabs[] and the sidebar hands out a flat index the array does not
+         * have, and the read below is out of bounds: C++ does not check, so
+         * release simply renders whatever memory follows the table.
+         *
+         * It cannot fire while the two agree, and today they do. It is not a
+         * repair because the assignment does not stick: tabIndex is overwritten
+         * from pendingTabIndex at the top of every frame, so a pendingTabIndex
+         * that went out of range comes back next frame and this runs again.
+         * DrawSidebar has already compared tabIndex == flatTabIndex by then, so
+         * the symptom is a sidebar with no row lit while the content renders
+         * tab 0, which is the point: the mismatch stays visible rather than
+         * being silently papered over.
+         */
+        if (tabIndex < 0 || tabIndex >= tabCount)
+            tabIndex = 0;
+        const Tab& tab = tabs[tabIndex];
+
+        /*
+         * Playerlist and Scripts get a dedicated pane above a single column;
+         * every other tab is a two-column grid.
+         */
+        const bool hasFixturePane = IsScriptsTab(tab) || IsPlayerListTab(tab);
+
+        if (IsScriptsTab(tab))
+            DrawScriptDirectory();
+
+        if (IsPlayerListTab(tab))
+        {
+            DrawPlayerList();
+            ImGui::SameLine(0.0f, Scaled(layout.padding));
+            ImGui::BeginChild("##plbody", ImVec2(0.0f, 0.0f));
+
+            /*
+             * Selected player heading, as in the reference: name in the UI face,
+             * identity in the monospace face beside it.
+             */
+            ImDrawList*  drawList = ImGui::GetWindowDrawList();
+            const Player& player = DEMO_PLAYERS[playerIndex];
+            const ImVec2 headingPos = ImGui::GetCursorScreenPos();
+            drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize, headingPos, TEXT_TITLE, player.name);
+
+            char identity[64];
+            std::snprintf(identity, sizeof(identity), "%s - %d ms - steam_0:1:4821%d",
+                          player.team, player.ping, playerIndex);
+            const float nameWidth =
+                fonts.tabLabel->CalcTextSizeA(fonts.tabLabel->FontSize, FLT_MAX, 0.0f, player.name).x;
+            drawList->AddText(fonts.monospace, fonts.monospace->FontSize,
+                              ImVec2(headingPos.x + nameWidth + Scaled(8.0f),
+                                     headingPos.y + fonts.tabLabel->FontSize - fonts.monospace->FontSize),
+                              TEXT_DIM, identity);
+
+            ImGui::Dummy(ImVec2(0.0f, fonts.tabLabel->FontSize + Scaled(6.0f)));
+        }
+
+        /*
+         * Groups are dealt round-robin across the columns, as the reference
+         * does, so a column is filled by striding rather than by splitting.
+         */
+        const int columns = hasFixturePane ? 1 : 2;
+        BeginGrid(columns);
+        for (int column = 0; column < columns; ++column)
+        {
+            if (column > 0)
+                NextGridColumn();
+
+            /* Hidden cards (another weapon type) take no column slot. */
+            int visibleIndex = -1;
+            for (int groupIndex = 0; groupIndex < tab.groupCount; ++groupIndex)
+            {
+            const Group& group = tab.groups[groupIndex];
+            if (group.selector && *group.selector != group.selectorValue)
+                continue;
+            if (++visibleIndex % columns != column)
+                continue;
+            BeginCard(group.title);
+            for (int controlIndex = 0; controlIndex < group.controlCount; ++controlIndex)
+            {
+                /*
+                 * A const reference, which borrows the table entry rather than
+                 * copying it: free to pass around and impossible to modify
+                 * through. Control::value below is a void*, C++ for "an address
+                 * with its type erased", and Control::type is the only record of
+                 * what actually sits there. The switch is what Java would write
+                 * as an Object field plus instanceof, except nothing here
+                 * verifies the pairing: a wrong static_cast reinterprets the
+                 * bytes and compiles without complaint.
+                 */
+                const Control& control = group.controls[controlIndex];
+
+                /*
+                 * The row's screen rect, captured before the widget and closed
+                 * after it. Three things downstream need it and none of them can
+                 * ask the widget: the right-click hotkey gate, the bound-row
+                 * marker and the search highlight.
+                 */
+                const ImVec2 rowTopLeft = ImGui::GetCursorScreenPos();
+                const float  rowWidth   = ImGui::CalcItemWidth();
+
+                bool changed = false;
+                switch (control.type)
+                {
+                case ControlType::Toggle:
+                    changed = Checkbox(control.label, static_cast<bool*>(control.value));
+                    break;
+                case ControlType::SliderInt:
+                    changed = Slider(control.label, static_cast<int*>(control.value),
+                                            static_cast<int>(control.minValue),
+                                            static_cast<int>(control.maxValue),
+                                            control.unit);
+                    break;
+                case ControlType::SliderFloat:
+                    changed = Slider(control.label, static_cast<float*>(control.value),
+                                              control.minValue, control.maxValue, control.decimals,
+                                              control.unit);
+                    break;
+                case ControlType::Dropdown:
+                    if (std::strcmp(control.id, "weaponType") == 0)
+                    {
+                        // one weapon icon font glyph per WEAPON_TYPE_OPTIONS entry in defs.cpp, same order
+                        constexpr char WEAPON_TYPE_GLYPHS[] = "jDAWZaYPfe";
+                        changed = IconPicker(control.label, static_cast<int*>(control.value),
+                                             control.options, WEAPON_TYPE_GLYPHS, control.optionCount);
+                        break;
+                    }
+                    changed = Dropdown(control.label, static_cast<int*>(control.value),
+                                        control.options, control.optionCount);
+                    break;
+                case ControlType::MultiSelect:
+                    changed = MultiSelect(control.label, static_cast<int*>(control.value),
+                                              control.options, control.optionCount);
+                    break;
+                case ControlType::Color:
+                    changed = ColorSwatch(control.label,
+                                          static_cast<ColorValue*>(control.value));
+                    break;
+                case ControlType::Text:
+                    changed = TextBox(control.label, static_cast<char*>(control.value),
+                                      control.capacity);
+                    break;
+                case ControlType::Action:
+                    /*
+                     * The one case with no static_cast in it, because there is
+                     * nothing to cast: an Action's `value` is null by design,
+                     * and every branch above would dereference it. What runs is
+                     * Control::action instead, and it is called through its own
+                     * field for the reason defs.h gives, that a function
+                     * pointer laundered through a void* is not a round trip the
+                     * standard promises.
+                     *
+                     * Full width, so it reads as a button belonging to the card
+                     * rather than as a value sitting in a row's right-hand
+                     * column. rowWidth is the card's inner width, the same
+                     * number PushItemWidth handed every control above, so this
+                     * lines up with their tracks without measuring anything of
+                     * its own. A zero height leaves Chrome to measure it, which
+                     * is what keeps the button the same 24 tall as the footer's.
+                     *
+                     * Button and not DangerButton. Red is what this tree spends
+                     * on REMOVE and on Delete, actions that destroy something
+                     * there is no other copy of; this one rewrites nine style
+                     * numbers the user can wind straight back by hand, and
+                     * touches no config, script or bind. A standing red bar at
+                     * the foot of the Style tab would be a warning about
+                     * nothing, and would spend the colour that has to still
+                     * mean danger three tabs later.
+                     *
+                     * Button() is on the LEFT of the && so it is submitted on
+                     * every frame whatever `action` holds: short-circuiting
+                     * would skip the draw call and the row would be blank. The
+                     * null test is not decoration either, since `action`
+                     * defaults to nullptr, so an Action brace-initialised by
+                     * hand rather than through MakeAction arrives here with
+                     * nothing to call, and a call through a null function
+                     * pointer takes the process down.
+                     */
+                    if (Button(control.label, ImVec2(rowWidth, 0.0f)) && control.action)
+                    {
+                        control.action();
+                        /*
+                         * Routed through OnChanged like every value control, or
+                         * the reset would show on screen and never reach the
+                         * .cfg: the autosave is armed by that call and by
+                         * nothing else, so the extreme combination this button
+                         * exists to escape would come back on the next launch.
+                         */
+                        changed = true;
+                    }
+                    break;
+                }
+                if (changed)
+                    OnChanged(control.id);
+
+                const ImVec2 rowBottomRight(rowTopLeft.x + rowWidth,
+                                            ImGui::GetCursorScreenPos().y);
+
+                /*
+                 * Right-click anywhere on the row opens its hotkey editor.
+                 * Hit-tested against the rect rather than the widgets: a row is
+                 * several ImGui items, and the ones that swallow left-clicks
+                 * would swallow this too, leaving most of the row dead.
+                 *
+                 * Colour rows are excluded because a Hotkey carries a single
+                 * float and cannot express a ColorValue. hotkeys.h points at
+                 * this test as the place that gate lives.
+                 *
+                 * Action rows are excluded for the harder version of the same
+                 * reason. A Colour at least has a value the editor could aim
+                 * at; a button has none, and a hotkey works only by reading a
+                 * control's value and writing another one back. Let one
+                 * through and hotkeys::ReadValue falls into its `default`
+                 * branch, which dereferences control.value as an int, and an
+                 * Action's value is null: the right-click crashes the process
+                 * rather than opening anything.
+                 */
+                /*
+                 * Gated on the window being the hovered one as well, because
+                 * neither test below knows about stacking: IsMouseHoveringRect
+                 * compares screen coordinates and IsMouseClicked reports a
+                 * button edge, so both stay true for a row lying UNDER a modal
+                 * or a popup. Without this, right-clicking anywhere over the
+                 * config manager opens the bind editor for whichever row is
+                 * hidden beneath that spot. ChildWindows because these rows
+                 * live inside the content child, not in the panel window
+                 * itself, and the bare flag would never match.
+                 */
+                if (control.type != ControlType::Color &&
+                    control.type != ControlType::Action &&
+                    control.type != ControlType::Text &&
+                    ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
+                                       ImGuiHoveredFlags_NoPopupHierarchy) &&
+                    ImGui::IsMouseHoveringRect(rowTopLeft, rowBottomRight) &&
+                    ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                {
+                    hotkeys::OpenEditor(&control);
+                }
+
+                /*
+                 * A bound row wears a marker down its left edge, lit while the
+                 * hotkey is engaged, so the panel shows what a key is doing
+                 * without the overview being open.
+                 */
+                if (const Hotkey* hotkey = hotkeys::Find(&control))
+                {
+                    const float markerWidth = Scaled(2.0f);
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(rowTopLeft.x - Scaled(layout.groupPadding) + Scaled(1.0f),
+                               rowTopLeft.y),
+                        ImVec2(rowTopLeft.x - Scaled(layout.groupPadding) + Scaled(1.0f) +
+                                   markerWidth,
+                               rowBottomRight.y),
+                        hotkey->engaged ? accent : Tinted(TEXT_FAINT, 0.45f));
+                }
+
+                /*
+                 * Fades out, so the eye is led to the row without it becoming
+                 * permanent furniture.
+                 */
+                if (&control == highlightedControl && highlightSecondsLeft > 0.0f)
+                {
+                    const float fade = highlightSecondsLeft / HIGHLIGHT_SECONDS;
+                    const unsigned alpha = static_cast<unsigned>(220.0f * fade);
+                    ImGui::GetWindowDrawList()->AddRect(
+                        ImVec2(rowTopLeft.x - Scaled(4.0f), rowTopLeft.y - Scaled(2.0f)),
+                        ImVec2(rowTopLeft.x + rowWidth + Scaled(4.0f),
+                               ImGui::GetCursorScreenPos().y - Scaled(1.0f)),
+                        (accent & 0x00FFFFFFu) | (alpha << 24), 2.0f);
+                }
+            }
+            EndCard();
+            }
+        }
+        EndGrid();
+
+        if (IsPlayerListTab(tab))
+            ImGui::EndChild();
+    }
+
+    void Panel::DrawScriptDirectory()
+    {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        ImFont*     monoFont = fonts.monospace;
+        ImFont*     capsFont = fonts.groupHeader;
+
+        const float  width = ImGui::GetContentRegionAvail().x;
+        const float  rowHeight = monoFont->FontSize + Scaled(10.0f);
+        const float  headerHeight = Scaled(layout.groupHeaderHeight);
+        const ImVec2 cardTopLeft = ImGui::GetCursorScreenPos();
+        const float  cardHeight = headerHeight + rowHeight * IM_ARRAYSIZE(demoScripts) +
+                                  Scaled(34.0f);
+        const ImVec2 cardBottomRight = ImVec2(cardTopLeft.x + width, cardTopLeft.y + cardHeight);
+
+        FramedRect(drawList, cardTopLeft, cardBottomRight, CARD_BG, CARD_RING);
+        TintWashDiagonal(drawList, cardTopLeft, cardBottomRight, 0.045f, 0.60f);
+        VerticalGradient(drawList, cardTopLeft,
+                         ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
+                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM);
+        TintWash(drawList, cardTopLeft, ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
+                 0.11f);
+        drawList->AddLine(ImVec2(cardTopLeft.x, cardTopLeft.y + headerHeight),
+                          ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight), OUTLINE);
+        drawList->AddRectFilled(
+            ImVec2(cardTopLeft.x + Scaled(8.0f),
+                   cardTopLeft.y + (headerHeight - Scaled(5.0f)) * 0.5f),
+            ImVec2(cardTopLeft.x + Scaled(13.0f),
+                   cardTopLeft.y + (headerHeight + Scaled(5.0f)) * 0.5f), accent);
+        drawList->AddText(capsFont, capsFont->FontSize,
+                          ImVec2(cardTopLeft.x + Scaled(19.0f),
+                                 cardTopLeft.y + (headerHeight - capsFont->FontSize) * 0.5f),
+                          TEXT_GROUP, "DIRECTORY");
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(cardTopLeft.x + Scaled(90.0f),
+                                 cardTopLeft.y + (headerHeight - monoFont->FontSize) * 0.5f),
+                          TEXT_DIM, "/vintage/scripts");
+
+        float y = cardTopLeft.y + headerHeight;
+        for (int rowIndex = 0; rowIndex < IM_ARRAYSIZE(demoScripts); ++rowIndex)
+        {
+            const ImVec2 rowTopLeft = ImVec2(cardTopLeft.x + 1, y);
+            const ImVec2 rowBottomRight = ImVec2(cardBottomRight.x - 1, y + rowHeight);
+
+            ImGui::SetCursorScreenPos(rowTopLeft);
+            ImGui::PushID(rowIndex);
+            ImGui::InvisibleButton("##file",
+                                   ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
+            if (ImGui::IsItemClicked())
+                pendingScriptIndex = rowIndex;
+            const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            ImGui::PopID();
+
+            const bool selected = (scriptIndex == rowIndex);
+            if (selected)
+            {
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight, SELECTED_BG);
+                drawList->AddRectFilled(rowTopLeft,
+                                        ImVec2(rowTopLeft.x + Scaled(2.0f), rowBottomRight.y),
+                                        accent);
+            }
+            else
+            {
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight,
+                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+            }
+
+            drawList->AddRectFilled(
+                ImVec2(rowTopLeft.x + Scaled(9.0f), y + (rowHeight - Scaled(5.0f)) * 0.5f),
+                ImVec2(rowTopLeft.x + Scaled(14.0f), y + (rowHeight + Scaled(5.0f)) * 0.5f),
+                demoScripts[rowIndex].loaded ? accent : TEXT_FAINT);
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(22.0f),
+                                     y + (rowHeight - monoFont->FontSize) * 0.5f),
+                              selected ? TEXT_ROW_SELECTED : TEXT_GROUP,
+                              demoScripts[rowIndex].name);
+
+            /*
+             * Both trailing columns are right-aligned off the same edge, so a
+             * long file size can never run into the state label.
+             */
+            const char* state = demoScripts[rowIndex].loaded ? "LOADED" : "IDLE";
+            const float stateWidth =
+                capsFont->CalcTextSizeA(capsFont->FontSize, FLT_MAX, 0.0f, state).x;
+            const float stateX = rowBottomRight.x - Scaled(9.0f) - stateWidth;
+            drawList->AddText(capsFont, capsFont->FontSize,
+                              ImVec2(stateX, y + (rowHeight - capsFont->FontSize) * 0.5f),
+                              TEXT_META, state);
+
+            const float metaWidth = monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f,
+                                                            demoScripts[rowIndex].meta).x;
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(stateX - Scaled(12.0f) - metaWidth,
+                                     y + (rowHeight - monoFont->FontSize) * 0.5f),
+                              TEXT_ROW_META, demoScripts[rowIndex].meta);
+            drawList->AddLine(ImVec2(rowTopLeft.x, rowBottomRight.y),
+                              ImVec2(rowBottomRight.x, rowBottomRight.y), Hex(0x17171C));
+            y += rowHeight;
+        }
+
+        /* Action row. */
+        const float buttonHeight = Scaled(24.0f);
+        const float buttonY      = y + (Scaled(34.0f) - buttonHeight) * 0.5f;
+        drawList->AddText(monoFont, monoFont->FontSize,
+                          ImVec2(cardTopLeft.x + Scaled(9.0f),
+                                 buttonY + (buttonHeight - monoFont->FontSize) * 0.5f),
+                          TEXT_SCRIPT_NAME, demoScripts[scriptIndex].name);
+
+        ImGui::SetCursorScreenPos(
+            ImVec2(cardBottomRight.x - Scaled(9.0f) - Scaled(76.0f), buttonY));
+        if (AccentButton(demoScripts[scriptIndex].loaded ? "UNLOAD" : "LOAD",
+                             ImVec2(Scaled(76.0f), buttonHeight)))
+        {
+            demoScripts[scriptIndex].loaded = !demoScripts[scriptIndex].loaded;
+            OnChanged(demoScripts[scriptIndex].name);
+        }
+        ImGui::SetCursorScreenPos(
+            ImVec2(cardBottomRight.x - Scaled(9.0f) - Scaled(76.0f) - Scaled(5.0f) - Scaled(70.0f),
+                   buttonY));
+        if (Button("REFRESH", ImVec2(Scaled(70.0f), buttonHeight)))
+            OnChanged("refresh scripts");
+
+        /* Header and action strip are both square; the card is rounded 2. */
+        CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
+        drawList->AddRect(cardTopLeft, cardBottomRight, OUTLINE, Scaled(cardRadius));
+
+        /*
+         * Every row above was placed with SetCursorScreenPos, which leaves
+         * ImGui's own cursor wherever the last one landed. Parking it below the
+         * card is what keeps the group column that follows from starting inside
+         * the directory.
+         */
+        ImGui::SetCursorScreenPos(ImVec2(cardTopLeft.x, cardBottomRight.y + Scaled(layout.padding)));
+    }
+
+    void Panel::DrawPlayerList()
+    {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        ImFont*     monoFont = fonts.monospace;
+        ImFont*     capsFont = fonts.groupHeader;
+
+        const float  width  = Scaled(158.0f);
+        const float  headerHeight = Scaled(layout.groupHeaderHeight);
+        const float  rowHeight = ImGui::GetFontSize() + monoFont->FontSize + Scaled(13.0f);
+        const ImVec2 cardTopLeft = ImGui::GetCursorScreenPos();
+        const ImVec2 cardBottomRight = ImVec2(
+            cardTopLeft.x + width,
+            cardTopLeft.y + headerHeight + rowHeight * IM_ARRAYSIZE(DEMO_PLAYERS));
+
+        FramedRect(drawList, cardTopLeft, cardBottomRight, CARD_BG, CARD_RING);
+        TintWashDiagonal(drawList, cardTopLeft, cardBottomRight, 0.045f, 0.60f);
+        VerticalGradient(drawList, cardTopLeft,
+                         ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
+                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM);
+        TintWash(drawList, cardTopLeft, ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
+                 0.11f);
+        drawList->AddLine(ImVec2(cardTopLeft.x, cardTopLeft.y + headerHeight),
+                          ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight), OUTLINE);
+        drawList->AddRectFilled(
+            ImVec2(cardTopLeft.x + Scaled(8.0f),
+                   cardTopLeft.y + (headerHeight - Scaled(5.0f)) * 0.5f),
+            ImVec2(cardTopLeft.x + Scaled(13.0f),
+                   cardTopLeft.y + (headerHeight + Scaled(5.0f)) * 0.5f), accent);
+        drawList->AddText(capsFont, capsFont->FontSize,
+                          ImVec2(cardTopLeft.x + Scaled(19.0f),
+                                 cardTopLeft.y + (headerHeight - capsFont->FontSize) * 0.5f),
+                          TEXT_GROUP, "PLAYERS");
+
+        float y = cardTopLeft.y + headerHeight;
+        for (int rowIndex = 0; rowIndex < IM_ARRAYSIZE(DEMO_PLAYERS); ++rowIndex)
+        {
+            const ImVec2 rowTopLeft = ImVec2(cardTopLeft.x + 1, y);
+            const ImVec2 rowBottomRight = ImVec2(cardBottomRight.x - 1, y + rowHeight);
+
+            ImGui::SetCursorScreenPos(rowTopLeft);
+            ImGui::PushID(rowIndex);
+            ImGui::InvisibleButton("##player",
+                                   ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
+            if (ImGui::IsItemClicked())
+                pendingPlayerIndex = rowIndex;
+            const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            ImGui::PopID();
+
+            const bool selected = (playerIndex == rowIndex);
+            if (selected)
+            {
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight, SELECTED_BG);
+                drawList->AddRectFilled(rowTopLeft,
+                                        ImVec2(rowTopLeft.x + Scaled(2.0f), rowBottomRight.y),
+                                        accent);
+            }
+            else
+            {
+                drawList->AddRectFilled(rowTopLeft, rowBottomRight,
+                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+            }
+
+            const bool counterTerrorist = (DEMO_PLAYERS[rowIndex].team[0] == 'C');
+            drawList->AddRectFilled(
+                ImVec2(rowTopLeft.x + Scaled(9.0f), y + Scaled(8.0f)),
+                ImVec2(rowTopLeft.x + Scaled(14.0f), y + Scaled(13.0f)),
+                counterTerrorist ? Hex(0x6EA8DC) : Hex(0xD8A761));
+            drawList->AddText(ImVec2(rowTopLeft.x + Scaled(20.0f), y + Scaled(6.0f)),
+                              selected ? TEXT_ROW_SELECTED : TEXT_GROUP,
+                              DEMO_PLAYERS[rowIndex].name);
+
+            char meta[32];
+            std::snprintf(meta, sizeof(meta), "%s - %d ms", DEMO_PLAYERS[rowIndex].team,
+                          DEMO_PLAYERS[rowIndex].ping);
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(20.0f),
+                                     y + Scaled(6.0f) + ImGui::GetFontSize() + Scaled(2.0f)),
+                              TEXT_ROW_META, meta);
+            drawList->AddLine(ImVec2(rowTopLeft.x, rowBottomRight.y),
+                              ImVec2(rowBottomRight.x, rowBottomRight.y), Hex(0x17171C));
+            y += rowHeight;
+        }
+
+        /*
+         * The last row reaches the card edge, so its selection fill and accent
+         * marker would square off the rounded bottom corners.
+         */
+        CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
+        drawList->AddRect(cardTopLeft, cardBottomRight, OUTLINE, Scaled(cardRadius));
+
+        /*
+         * Rewind to the card's own origin and claim its full size. The card was
+         * drawn entirely through absolute positions, so ImGui's layout has no
+         * idea it exists; without the Dummy the SameLine that follows puts the
+         * detail child straight on top of it.
+         */
+        ImGui::SetCursorScreenPos(ImVec2(cardTopLeft.x, cardTopLeft.y));
+        ImGui::Dummy(ImVec2(width, cardBottomRight.y - cardTopLeft.y));
+    }
+
+    void Panel::DrawFooter(float width)
+    {
+        ImDrawList*  drawList = ImGui::GetWindowDrawList();
+        const ImVec2 windowTopLeft = ImGui::GetWindowPos();
+        const float  footerHeight = Scaled(layout.footerHeight);
+        const ImVec2 footerTopLeft = ImVec2(
+            windowTopLeft.x, windowTopLeft.y + Scaled(layout.windowHeight) - footerHeight);
+        const ImVec2 footerBottomRight = ImVec2(windowTopLeft.x + width,
+                                                footerTopLeft.y + footerHeight);
+
+        /*
+         * linear-gradient(0deg, tintHead, transparent) runs upward, over
+         * linear-gradient(180deg, #151519, #0e0e11).
+         */
+        VerticalGradient(drawList, footerTopLeft, footerBottomRight, FOOTER_TOP, FOOTER_BOTTOM,
+                         Scaled(panelRadius), ImDrawFlags_RoundCornersBottom);
+        TintWash(drawList, footerTopLeft, footerBottomRight, 0.11f, 1.0f, true,
+                 Scaled(panelRadius), ImDrawFlags_RoundCornersBottom);
+        drawList->AddLine(footerTopLeft, ImVec2(footerBottomRight.x, footerTopLeft.y), OUTLINE);
+        /* The reference's inset 0 1px 0 highlight, just under the top rule. */
+        drawList->AddLine(ImVec2(footerTopLeft.x, footerTopLeft.y + 1),
+                          ImVec2(footerBottomRight.x, footerTopLeft.y + 1), SUNKEN_RING);
+
+        const float  chipSize = Scaled(20.0f);
+        const ImVec2 chipTopLeft = ImVec2(footerTopLeft.x + Scaled(9.0f),
+                                          footerTopLeft.y + (footerHeight - chipSize) * 0.5f);
+        const ImVec2 chipBottomRight(chipTopLeft.x + chipSize, chipTopLeft.y + chipSize);
+
+        /*
+         * The avatar and the name together ARE the profile button. Submitted
+         * before either is painted, so the hover fill below can read the state
+         * on the same frame rather than a frame late.
+         *
+         * There is no label saying so, which is the trade: an avatar that opens
+         * a profile is a convention strong enough to carry it, and spending a
+         * word on it would put back the button this replaced.
+         */
+        const float nameWidth = fonts.tabLabel->CalcTextSizeA(
+            fonts.tabLabel->FontSize, FLT_MAX, 0.0f, "admin").x;
+        const ImVec2 profileTopLeft(footerTopLeft.x + Scaled(5.0f),
+                                    footerTopLeft.y + Scaled(4.0f));
+        const ImVec2 profileBottomRight(chipTopLeft.x + chipSize + Scaled(9.0f) + nameWidth +
+                                            Scaled(8.0f),
+                                        footerBottomRight.y - Scaled(4.0f));
+        ImGui::SetCursorScreenPos(profileTopLeft);
+        ImGui::InvisibleButton("##profile",
+                               ImVec2(profileBottomRight.x - profileTopLeft.x,
+                                      profileBottomRight.y - profileTopLeft.y));
+        const float profileHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+        if (ImGui::IsItemClicked())
+            activeModal = MODAL_PROFILE;
+        drawList->AddRectFilled(profileTopLeft, profileBottomRight,
+                                Mix(HOVER_BG_FADE, HOVER_BG, profileHover),
+                                Scaled(cardRadius));
+
+        /* linear-gradient(135deg,#33333c,#16161b), same midpoint trick. */
+        drawList->AddRectFilledMultiColor(chipTopLeft, chipBottomRight, Hex(0x33333C),
+                                          Hex(0x25252C), Hex(0x16161B), Hex(0x25252C));
+        FramedRect(drawList, chipTopLeft, chipBottomRight, 0, BUTTON_RING);
+        drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize,
+                          ImVec2(chipTopLeft.x + chipSize + Scaled(9.0f),
+                                 footerTopLeft.y + (footerHeight - fonts.tabLabel->FontSize) * 0.5f),
+                          TEXT_STRONG, "admin");
+
+        /*
+         * The cog, sitting immediately right of the profile block. Square
+         * rather than the old labelled button: the two chrome actions down here
+         * are now an avatar and an icon, and a word between them would read as
+         * a third, different kind of thing.
+         */
+        const float  cogSize = Scaled(24.0f);
+        const ImVec2 cogTopLeft(profileBottomRight.x + Scaled(4.0f),
+                                footerTopLeft.y + (footerHeight - cogSize) * 0.5f);
+        const ImVec2 cogBottomRight(cogTopLeft.x + cogSize, cogTopLeft.y + cogSize);
+        ImGui::SetCursorScreenPos(cogTopLeft);
+        ImGui::InvisibleButton("##configs", ImVec2(cogSize, cogSize));
+        const float cogHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+        FramedRect(drawList, cogTopLeft, cogBottomRight,
+                   Mix(BUTTON_FACE, BUTTON_FACE_HOVER, cogHover), BUTTON_RING,
+                   Scaled(buttonRadius));
+        DrawCogGlyph(drawList,
+                     ImVec2((cogTopLeft.x + cogBottomRight.x) * 0.5f,
+                            (cogTopLeft.y + cogBottomRight.y) * 0.5f),
+                     Scaled(13.0f), Mix(BUTTON_TEXT, TEXT_TITLE, cogHover));
+        if (ImGui::IsItemClicked())
+        {
+            /*
+             * The one place the directory is read on a user action rather than
+             * after a write. Reading it here and not inside DrawConfigManager is
+             * what keeps config::List out of the frame loop: the dialog draws
+             * every frame it is up, and List opens the directory and stats every
+             * file in it.
+             */
+            activeModal = MODAL_CONFIGS;
+            RefreshConfigList();
+            configScroll    = 0.0f;
+            configStatus[0] = '\0';
+            configNewOpen   = false;
+        }
+
+        /*
+         * Unload stays hard right where the reference put it, and now wears the
+         * cog's shape rather than a filled accent block: the two are the same
+         * kind of thing, a square icon button, and only the colour says one of
+         * them ends the session.
+         *
+         * DANGER_FACE and DANGER_RING are the palette's own desaturated red,
+         * already used by the CLEAR button in the keybind editor, so the menu
+         * has one red rather than two that nearly match.
+         */
+        const float  unloadSize = Scaled(24.0f);
+        const ImVec2 unloadTopLeft(footerBottomRight.x - Scaled(9.0f) - unloadSize,
+                                   footerTopLeft.y + (footerHeight - unloadSize) * 0.5f);
+        const ImVec2 unloadBottomRight(unloadTopLeft.x + unloadSize, unloadTopLeft.y + unloadSize);
+        ImGui::SetCursorScreenPos(unloadTopLeft);
+        ImGui::InvisibleButton("##unload", ImVec2(unloadSize, unloadSize));
+        const float unloadHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+        FramedRect(drawList, unloadTopLeft, unloadBottomRight,
+                   Mix(DANGER_FACE, Hex(0x2A1A1E), unloadHover), DANGER_RING,
+                   Scaled(buttonRadius));
+        DrawExitGlyph(drawList,
+                      ImVec2((unloadTopLeft.x + unloadBottomRight.x) * 0.5f,
+                             (unloadTopLeft.y + unloadBottomRight.y) * 0.5f),
+                      Scaled(13.0f), DANGER_TEXT);
+        if (ImGui::IsItemClicked())
+            OnChanged("unload");
+    }
+}

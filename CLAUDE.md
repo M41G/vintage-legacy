@@ -57,6 +57,8 @@ and does not move.
 Usable (released by their own authors; strip the evasion bits listed above before porting anything):
 csgo-legacy, Pastedora, supremacy-reborn, Haskihook, Vader.tech, Mutiny, Panguins/OneTap (v1),
 emilyinure/solace-csgo.
+VeryElusive/game-hack (2023 CS:GO, so concepts only, re-verified against the 2018 client; credit it
+in README.md as soon as anything from it lands).
 
 Not usable:
 - The leaked 2018 Valve engine source (taken from Valve, not released).
@@ -89,8 +91,9 @@ Command line:
 - **Build both configs** (`stable` and `Debug`) after every change; 0 errors before handing back.
 - **The owner tests in game, Claude doesn't.** Ask for the logs below instead of guessing; never claim
   an in-game result that wasn't reported.
-- **Menu:** Pastedora's own menu (`Menu/Elements.cpp`). New settings get controls there. The earlier
-  port to the owner's separate "Vintage menu" framework was reverted at their request.
+- **Menu:** the Vintage menu framework, vendored in `CSGO SDK/Vintage/` (from `C:\Users\you\vintage-menu`,
+  restyled here for the cheat; the public framework is untouched). Options live in `Vintage/defs.cpp`; new
+  settings get controls there. Pastedora's old menu (`Menu/`) still compiles but is no longer drawn.
 
 ## Diagnostics
 

@@ -224,6 +224,11 @@
     <ClCompile Include="Features\Game\SimulationContext.cpp" />
     <ClCompile Include="Features\Miscellaneous\SkinChanger.cpp" />
     <ClCompile Include="source.cpp" />
+    <!-- Vintage menu framework (vendored from vintage-menu) and Dear ImGui -->
+    <ClCompile Include="Vintage\*.cpp;Vintage\menu\*.cpp;Vintage\menu\controls\*.cpp;Vintage\imgui\*.cpp;Vintage\imgui\backends\*.cpp">
+      <AdditionalIncludeDirectories>Vintage\menu;Vintage\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ObjectFileName>$(IntDir)vintage_%(Filename).obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="SDK\Utils\Print.cpp" />
     <ClCompile Include="Features\Rage\TickbaseShift.cpp" />
     <ClCompile Include="Utils\Threading\atomic_lock.cpp" />

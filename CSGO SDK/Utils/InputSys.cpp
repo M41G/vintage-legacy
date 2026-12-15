@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include "InputSys.hpp"
+#include "../Vintage/host.hpp"
 #include "../source.hpp"
 
 #include "../SDK/CVariables.hpp"
@@ -98,7 +99,11 @@ void Win32InputSys::Destroy( ) {
 
 LRESULT __stdcall Win32InputSys::WndProc( HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam ) {
 	auto win32input = static_cast< Win32InputSys* >( Get( ).Xor( ) );
-	if( !Interfaces::m_pClient->IsChatRaised( ) && !Interfaces::m_pEngine->Con_IsVisible( ) ) {
+	const bool gameTyping = Interfaces::m_pClient->IsChatRaised( ) || Interfaces::m_pEngine->Con_IsVisible( );
+	if( vintage::host::WndProc( hWnd, msg, wParam, lParam, gameTyping ) )
+		return true;
+
+	if( !gameTyping ) {
 		win32input->ProcessMessage( msg, wParam, lParam );
 	}
 
