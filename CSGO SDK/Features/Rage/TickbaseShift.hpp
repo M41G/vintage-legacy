@@ -64,6 +64,8 @@ struct DoubleTap_t {
 	bool weaponOk = false; // held gun can use the charge (for the indicator)
 	bool teleport = false; // slow gun: the charge moves us after the shot instead of a second shot
 	bool idealTick = false; // teleport goes toward auto peek start instead of current movement
+	bool airJump = false;   // the extras run our movement and press jump every other one: land and jump again
+	bool handBack = false;  // double tap switched off while charged: the extras run with no input, so the server just catches up
 	int idealPushTicks = 0; // ideal tick: extras that push toward the spot; the rest coast so we stop on it
 	bool idealPending = false;  // ideal tick: shot fired, charge held until auto peek has us running back
 	int idealPendingSince = 0;  // command of that shot
@@ -82,6 +84,8 @@ struct DoubleTap_t {
 
 	// debug check: the tickbase the server should network once it has processed the shift
 	bool checkPending = false;
+	bool checkAirJump = false; // the shift being checked was an air jump
+	bool checkRan = false;     // its extras ran (teleport, ideal tick, air jump); the weapon may have changed since
 	int checkCommand = 0;
 	int checkTickbase = 0;
 

@@ -78,8 +78,10 @@ void CBulletBeamTracer::DrawBeam() {
 	if (!bulletImpactInfo.empty()) {
 		for (auto& it : bulletImpactInfo) {
 			float delta = time - it.m_flExpTime;
-			Color col = it.m_nIndex == LocalPlayer->EntIndex() ? Color::HSBtoRGB(delta, 1.0f, 1.0f) : Color(255, 15, 46);
-			col.SetAlpha((1.0f - delta) * 255); // fades over the beam's second (was 1, then wrapped)
+			Color col = it.m_nIndex == LocalPlayer->EntIndex()
+				? g_Vars.esp.beam_color.ToRegularColor()
+				: Color(255, 15, 46);
+			col.SetAlpha(static_cast<int>(col.a() * std::max(0.f, 1.0f - delta)));
 			Vector2D w2s_start, w2s_end;
 			bool a = WorldToScreen(it.m_vecStartPos, w2s_start);
 			bool b = WorldToScreen(it.m_vecHitPos, w2s_end);

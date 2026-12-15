@@ -128,7 +128,7 @@ namespace Engine
 	// Returns true when the result is exact (taken from the layers), false when it is still an estimate.
 	bool RefineVelocity(Vector& vecVelocity, int& nChokeTicks, const Vector& vecOriginDelta,
 		const C_AnimationLayer* curLayers, const C_AnimationLayer* prevLayers,
-		bool bOnGround, bool bWasOnGround, bool bCanUseAliveLoop, float flMaxSpeed, float flInterval) {
+		bool bOnGround, bool bWasOnGround, bool bCanUseAliveLoop, float flDuckAmount, float flMaxSpeed, float flInterval) {
 		constexpr int MAX_CHOKED_TICKS = 64;
 
 		// nobody runs faster than max speed on the ground: more ticks passed than we counted
@@ -156,7 +156,7 @@ namespace Engine
 
 		vecVelocity.z = 0.0f;
 		const float flSpeed = vecVelocity.Length();
-		if (flSpeed <= 0.0f || !bCanUseAliveLoop)
+		if (flSpeed <= 0.0f || flMaxSpeed <= 0.0f)
 			return false;
 
 		// alive-loop weight (layer 11) = remap(speed / max speed, 0.55..0.9 -> 1..0), so invert it for the exact speed
@@ -164,11 +164,33 @@ namespace Engine
 		const auto& prevAliveLoop = prevLayers[11];
 		const bool bSteadyAliveLoop = curAliveLoop.m_nSequence == prevAliveLoop.m_nSequence
 			&& curAliveLoop.m_flPlaybackRate == prevAliveLoop.m_flPlaybackRate;
-		if (!bSteadyAliveLoop || curAliveLoop.m_flWeight <= 0.0f || curAliveLoop.m_flWeight >= 1.0f)
+		if (bCanUseAliveLoop && bSteadyAliveLoop && curAliveLoop.m_flWeight > 0.0f && curAliveLoop.m_flWeight < 1.0f) {
+			const float flSpeedAsPortionOfTopSpeed = 0.55f + (1.0f - curAliveLoop.m_flWeight) * 0.35f;
+			const float flScale = flSpeedAsPortionOfTopSpeed * flMaxSpeed / flSpeed;
+			vecVelocity.x *= flScale;
+			vecVelocity.y *= flScale;
+			return true;
+		}
+
+		// slower (slow walk, crouch walk): move-layer (6) weight = speed / Lerp(duck, 52%, 34% of max speed),
+		// damped by the land layer (5) (solace). It eases down when slowing, so only a steady weight is exact
+		const float flMoveLayerWeight = curLayers[6].m_flWeight;
+		if (flMoveLayerWeight != prevLayers[6].m_flWeight || flMoveLayerWeight <= 0.0f)
 			return false;
 
-		const float flSpeedAsPortionOfTopSpeed = 0.55f + (1.0f - curAliveLoop.m_flWeight) * 0.35f;
-		const float flScale = flSpeedAsPortionOfTopSpeed * flMaxSpeed / flSpeed;
+		const float flMoveWeight = flMoveLayerWeight / std::max(1.0f - curLayers[5].m_flWeight, 0.55f);
+		if (flMoveWeight >= 1.0f)
+			return false;
+
+		const float flWalkTop = flMaxSpeed * 0.52f, flCrouchTop = flMaxSpeed * 0.34f;
+		const float flWeightPerUnit = 1.0f / flWalkTop + (1.0f / flCrouchTop - 1.0f / flWalkTop) * flDuckAmount;
+		const float flLayerSpeed = flMoveWeight / flWeightPerUnit;
+
+		// shortcut: formula not checked in the 1.36.2.9 server.dll, so a reading 50% off the origin delta is distrusted; drop once verified
+		if (std::abs(flLayerSpeed - flSpeed) > flSpeed * 0.5f)
+			return false;
+
+		const float flScale = flLayerSpeed / flSpeed;
 		vecVelocity.x *= flScale;
 		vecVelocity.y *= flScale;
 		return true;
@@ -521,7 +543,7 @@ namespace Engine
 		const bool bAccurateVelocity = RefineVelocity(record->m_vecVelocity, record->m_iChokeTicks, vecOriginDelta,
 			record->m_serverAnimOverlays, previous_record->m_serverAnimOverlays,
 			bRecordOnGround, previous_record->m_fFlags & FL_ONGROUND, record->m_flDuckAmount == 0.0f && !bWalking,
-			player->GetMaxSpeed(), Interfaces::m_pGlobalVars->interval_per_tick);
+			record->m_flDuckAmount, player->GetMaxSpeed(), Interfaces::m_pGlobalVars->interval_per_tick);
 		record->m_flChokeTime = TICKS_TO_TIME(record->m_iChokeTicks);
 
 		// fix CGameMovement::FinishGravity

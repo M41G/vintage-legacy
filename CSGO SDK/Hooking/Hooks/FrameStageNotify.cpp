@@ -541,9 +541,15 @@ namespace Hooked
 					DoubleTapLog("server answer: acked cmd %d (checking from %d), networked tickbase %d, expected %d, off %+d",
 						acked, g_DoubleTap.checkCommand, local->m_nTickBase(), expected, off);
 					char line[192];
-					const char* mode = g_DoubleTap.teleport ? "teleport" : "second-shot shift";
+					const char* mode = g_DoubleTap.checkRan ? "teleport" : "skipped-extras shift";
+					// air jump: did the server land us and send us back up (rising = it jumped)
+					if (g_DoubleTap.checkAirJump)
+						snprintf(line, sizeof(line), "[doubletap] air jump: server moved us %.0f units across, %+.0f up, now %s at %+.0f u/s vertical",
+							(local->m_vecOrigin() - g_DoubleTap.shotOrigin).Length2D(), local->m_vecOrigin().z - g_DoubleTap.shotOrigin.z,
+							local->m_vecVelocity().z > 100.f ? "JUMPED, rising" : (local->m_fFlags() & FL_ONGROUND) ? "on the ground (no jump)" : "falling (never landed)",
+							local->m_vecVelocity().z);
 					// teleport is judged by distance: the server clock-corrects its tickbase either way
-					if (g_DoubleTap.teleport)
+					else if (g_DoubleTap.checkRan)
 						snprintf(line, sizeof(line), "[doubletap] teleport: server moved us %.0f units from where we shot (tickbase off %+d is the server's clock correction)",
 							(local->m_vecOrigin() - g_DoubleTap.shotOrigin).Length2D(), off);
 					else if (off == 0)

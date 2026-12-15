@@ -22,7 +22,7 @@ namespace nade {
 		constexpr float SELECT_RANGE = 80.f;   // how near a spot counts as standing on it
 		constexpr float DRAW_RANGE = 1500.f;
 		constexpr int AIM_STEP = 30;           // degrees the assist turns us per tick
-		constexpr float BRAKE = 900.f;         // walk-on braking curve: speed^2 = 2 * BRAKE * distance
+		constexpr float BRAKE = 1400.f;        // walk-on braking curve: speed^2 = 2 * BRAKE * distance (friction + one tick's push back can do ~1700)
 
 		std::string mapName;
 		std::vector<Lineup> lineups;
@@ -42,6 +42,7 @@ namespace nade {
 		Vector throwStart, throwJump; // where the auto throw really began and left the ground
 		bool throwJumped = false;
 		SpotWalker walker; // walks us onto the spot, minding how old the game's readings are
+		int blockedTicks = 0; // pushing hard yet standing still near the spot: a wall is in the way
 
 		// where lining up spends its ticks, printed at the release
 		struct {
@@ -493,6 +494,7 @@ namespace nade {
 				approachTicks = 0;
 				timing = {};
 				walker = {};
+				blockedTicks = 0;
 			}
 			if (target >= int(lineups.size()) || lineups[target].kind != kind) {
 				stage = Stage::Done;
@@ -533,14 +535,19 @@ namespace nade {
 				walker.interval = Interfaces::m_pGlobalVars->interval_per_tick;
 				walker.maxSpeed = local->GetMaxSpeed();
 				walker.brake = BRAKE;
+				walker.arrive = 0.3f; // inside the 0.4 on-spot bar
 				const Vector delta = ToVector(l.pos) - local->m_vecOrigin();
 				const Vector velocity = local->m_vecVelocity();
 				float wishX, wishY, distance, speed;
 				walker.Next(delta.x, delta.y, velocity.x, velocity.y, wishX, wishY, distance, speed);
 				MoveToward(cmd, Vector(wishX, wishY, 0.f), view.y);
 
+				// a saved spot a hair inside a wall or prop can't be reached: 4 ticks pushing hard without moving,
+				// within 3 units, counts as there (logs: 165 ticks pushing 245 u/s at 0.81 units off)
+				blockedTicks = distance < 3.f && speed < 1.f && std::hypot(wishX, wishY) > 50.f ? blockedTicks + 1 : 0;
+
 				// crouch lineups crouch once on the spot, so the walk in isn't slowed; the throw waits for a full crouch
-				const bool onSpot = distance < 0.4f && speed < 3.f;
+				const bool onSpot = (distance < 0.4f && speed < 3.f) || blockedTicks >= 4;
 				if (l.duck && onSpot)
 					cmd->buttons |= IN_DUCK;
 				const bool crouched = !l.duck || local->m_flDuckAmount() >= 1.f;

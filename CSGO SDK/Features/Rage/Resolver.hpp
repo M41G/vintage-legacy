@@ -60,6 +60,7 @@ namespace Engine {
 		void ResolveFakewalk(C_CSPlayer* player, C_AnimationRecord* record);
 		bool ShouldUseFreestand(C_CSPlayer* player, C_AnimationRecord* record);
 		bool Freestand(C_CSPlayer* player, C_AnimationRecord* record);
+		bool CoverYaw(C_CSPlayer* player, float& yaw);
 		bool bFacingright;
 		bool bFacingleft;
 	public:

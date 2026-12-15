@@ -22,6 +22,7 @@
 #include "../Visuals/EventLogger.hpp"
 #include "ShotInformation.hpp"
 #include "TickbaseShift.hpp"
+#include "SafePointMath.hpp"
 #include "../Game/SimulationContext.hpp"
 #include "../Visuals/ESP.hpp"
 #include "Resolver.hpp"
@@ -175,6 +176,7 @@ namespace Interfaces
 		bool isBody = false;
 		bool is_should_baim = false;
 		bool is_should_headaim = false;
+		bool safe = false; // still hits with the model turned SAFE_POINT_YAW either way
 
 		C_AimTarget* target = nullptr;
 		Engine::C_LagRecord* record = nullptr;
@@ -768,6 +770,39 @@ namespace Interfaces
 		return reinterpret_cast <int(__fastcall*)(const Ray_t&, mstudiobbox_t*, matrix3x4_t&, CGameTrace&)> (fn)(ray, hitbox, matrix, trace);
 	}
 
+	// Safe point (solace): the ray through this point still clips its hitbox with the model turned
+	// SAFE_POINT_YAW either way about its origin, so it hits whichever nearby yaw turns out real.
+	// shortcut: turns the resolved bones rigidly instead of re-animating each yaw (pose and feet differ a little); re-animate if logs show safe points missing
+	static bool IsSafePoint(Engine::C_LagRecord* record, mstudiobbox_t* hitbox, const Vector& eye, const Vector& point, float range) {
+		switch (record->m_iResolverMode) {
+		case Engine::RESOLVE_NONE:       // no fake: the sent angles are real
+		case Engine::RESOLVE_WALK:       // moving: LBY is the real yaw
+		case Engine::RESOLVE_LBY_UPDATE: // flicked: LBY is the real yaw
+		case Engine::RESOLVE_SHOT:
+			return true;
+		default:
+			break;
+		}
+
+		matrix3x4_t* bones = record->GetBoneMatrix();
+		if (!bones || !hitbox)
+			return false;
+
+		const Vector origin = record->m_vecOrigin;
+		const Vector end = eye + (point - eye).Normalized() * range;
+		for (float turn : { Engine::SAFE_POINT_YAW, -Engine::SAFE_POINT_YAW }) {
+			Vector start = eye, stop = end;
+			Engine::RotateAboutYaw(start.x, start.y, origin.x, origin.y, -turn);
+			Engine::RotateAboutYaw(stop.x, stop.y, origin.x, origin.y, -turn);
+			Ray_t ray;
+			ray.Init(start, stop);
+			CGameTrace trace;
+			if (ClipRayToHitbox(ray, hitbox, bones[hitbox->bone], trace) < 0)
+				return false;
+		}
+		return true;
+	}
+
 	bool C_Ragebot::Hitchance(C_AimPoint* pPoint, const Vector& vecStart, float flChance) {
 		if (flChance <= 0.0f)
 			return true;
@@ -811,7 +846,7 @@ namespace Interfaces
 		if (!pMatrix)
 			return false;
 
-		const auto maxTraces = 128;
+		const auto maxTraces = 256; // the server draws its seed from all 256 entries
 		auto hits = 0;
 		CGameTrace tr;
 		for (int i = 0; i < maxTraces; ++i) {
@@ -1028,20 +1063,16 @@ namespace Interfaces
 		else {
 			float r = hitbox->m_flRadius * pointScale;
 
+			// side points across our line of sight, so they sit on the edges we can see (solace)
+			const Vector toTarget = centerTrans - m_rage_data->m_vecEyePos;
+			const Vector viewRight = toTarget.Cross(Vector(0.f, 0.f, 1.f)).Normalized();
+			const auto addSides = [&](const Vector& base, float offset) {
+				AddPoint(player, record, side, points, base + viewRight * offset, hitbox, hitboxSet, true);
+				AddPoint(player, record, side, points, base - viewRight * offset, hitbox, hitboxSet, true);
+			};
+
 			if (hitboxIndex == HITBOX_HEAD && !m_rage_data->m_bDelayedHeadAim) {
-
-				// always adding these (they suck)
-				Vector right{ hitbox->bbmax.x, hitbox->bbmax.y, hitbox->bbmax.z + (hitbox->m_flRadius * 0.5f) };
-				AddPoint(player, record, side, points,
-					right.Transform(boneMatrix[hitbox->bone]),
-					hitbox, hitboxSet, true
-				);
-
-				Vector left{ hitbox->bbmax.x, hitbox->bbmax.y, hitbox->bbmax.z - (hitbox->m_flRadius * 0.5f) };
-				AddPoint(player, record, side, points,
-					left.Transform(boneMatrix[hitbox->bone]),
-					hitbox, hitboxSet, true
-				);
+				addSides(hitbox->bbmax.Transform(boneMatrix[hitbox->bone]), r);
 
 				//Interfaces::m_pDebugOverlay->AddTextOverlay( front.Transform( boneMatrix[ hitbox->bone ] ), Interfaces::m_pGlobalVars->interval_per_tick * 2, "front" );
 
@@ -1081,17 +1112,7 @@ namespace Interfaces
 						hitbox, hitboxSet, true
 					);
 
-					Vector right{ hitbox->bbmax.x, hitbox->bbmax.y, hitbox->bbmax.z + (hitbox->m_flRadius * 0.5f) };
-					AddPoint(player, record, side, points,
-						right.Transform(boneMatrix[hitbox->bone]),
-						hitbox, hitboxSet, true
-					);
-
-					Vector left{ hitbox->bbmax.x, hitbox->bbmax.y, hitbox->bbmax.z - (hitbox->m_flRadius * 0.5f) };
-					AddPoint(player, record, side, points,
-						left.Transform(boneMatrix[hitbox->bone]),
-						hitbox, hitboxSet, true
-					);
+					addSides(centerTrans, r);
 				}
 			}
 
@@ -1102,6 +1123,7 @@ namespace Interfaces
 						back.Transform(boneMatrix[hitbox->bone]),
 						hitbox, hitboxSet, true
 					);
+					addSides(centerTrans, r);
 				}
 			}
 			else if (hitboxIndex == HITBOX_RIGHT_THIGH || hitboxIndex == HITBOX_LEFT_THIGH) {
@@ -1346,13 +1368,22 @@ namespace Interfaces
 
 
 		C_AimPoint* bestPoint = nullptr;
+		const bool forceSafe = g_Vars.rage.force_safe_point.enabled;
+		const bool preferSafe = g_Vars.rage.prefer_safe.enabled;
 		for (auto& p : m_rage_data->m_aim_points) {
-			if (p.damage < 1.f)
+			if (p.damage < 1.f || (forceSafe && !p.safe))
 				continue;
 
 			// if we got no bestPoint yet, we should always take the first point
 			if (!bestPoint) {
 				bestPoint = &p;
+				continue;
+			}
+
+			// prefer safe: a safe point beats an unsafe one, whatever the head/body logic below would pick
+			if (preferSafe && p.safe != bestPoint->safe) {
+				if (p.safe)
+					bestPoint = &p;
 				continue;
 			}
 
@@ -1367,11 +1398,9 @@ namespace Interfaces
 					continue; // go to next point
 				}
 
-				// safe point: a body hitbox center sits near the yaw axis, so it hits whichever way the resolver guessed
-				// only body centres count: an arm, calf or foot centre is far off the yaw axis
-				const bool pSafe = p.center && p.isBody, bestSafe = bestPoint->center && bestPoint->isBody;
-				const bool safer = pSafe && !bestSafe;
-				const bool sameSafety = pSafe == bestSafe;
+				// a lethal shot that hits whichever way the resolver guessed beats a bigger one that might not
+				const bool safer = p.safe && !bestPoint->safe;
+				const bool sameSafety = p.safe == bestPoint->safe;
 				if (!bestPoint->isLethal || safer || (sameSafety && p.damage > bestPoint->damage))
 					bestPoint = &p;
 
@@ -1445,7 +1474,8 @@ namespace Interfaces
 		}
 
 
-		int hp = std::clamp(bestPoint->target->player->m_iHealth(), 0, 100);
+		// no point left (force safe can skip them all): nothing to shoot this tick
+		int hp = bestPoint ? std::clamp(bestPoint->target->player->m_iHealth(), 0, 100) : 0;
 
 
 		const float mindmg = MinDamage(hp);
@@ -1574,6 +1604,7 @@ namespace Interfaces
 								msg << int(bestPoint->damage) << " damage, ";
 
 								msg << XorStr("flick: ") << int(bestPoint->target->record->m_iResolverMode == 7) << XorStr(" | ");
+								msg << XorStr("safe: ") << int(bestPoint->safe) << XorStr(" | ");
 								msg << XorStr("bt: ") << backtrackedticks << XorStr(" | ");
 								msg << XorStr("hc: ") << int(bestPoint->hitchance);
 
@@ -1668,7 +1699,7 @@ namespace Interfaces
 			target.backup.Apply(target.player);
 		}
 
-		return { result, *bestPoint };
+		return { result, bestPoint ? *bestPoint : C_AimPoint() };
 	}
 
 	bool C_Ragebot::OverrideHitscan(C_CSPlayer* player, Engine::C_LagRecord* record) {
@@ -1746,6 +1777,7 @@ namespace Interfaces
 			auto hitbox = hitboxSet->pHitbox(pPoint->hitboxIndex);
 
 			pPoint->isHead = pPoint->hitboxIndex == HITBOX_HEAD;
+			pPoint->safe = IsSafePoint(pPoint->record, hitbox, m_rage_data->m_vecEyePos, pPoint->position, m_rage_data->m_pWeaponInfo->m_flWeaponRange);
 			body = pPoint->hitboxIndex == HITBOX_CHEST || pPoint->hitboxIndex == HITBOX_LOWER_CHEST || pPoint->hitboxIndex == HITBOX_PELVIS || pPoint->hitboxIndex == HITBOX_STOMACH;
 			pPoint->isBody = body;
 

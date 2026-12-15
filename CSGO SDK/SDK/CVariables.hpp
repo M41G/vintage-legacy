@@ -1100,6 +1100,7 @@ public:
 
 	config_option(bool, beam_enabled, false);
 	config_option(int, beam_type, 1); // Line / Beam: 2 was past the list
+	config_option(FloatColor, beam_color, FloatColor(0.3f, 0.56f, 1.0f, 1.0f));
 
 	config_option(bool, offscren_enabled, false);
 	config_option(float, offscren_size, 16);
@@ -1276,6 +1277,8 @@ public:
 	config_option(bool, minijump, false);
 	config_option(bool, edgejump, false);
 	config_keybind(edgejump_bind);
+	config_option(bool, air_jump, false);
+	config_keybind(air_jump_bind);
 	config_option(bool, duckjump, false);
 	config_option(bool, quickstop, false);
 	config_option(bool, accurate_walk, false);

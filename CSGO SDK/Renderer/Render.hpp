@@ -141,7 +141,8 @@ namespace Render {
 		};
 
 		extern Font esp;
-		extern Font esp_bold;
+		extern Font name;
+		extern Font name_bold;
 		extern Font pixel;
 		extern Font pixel_reg;
 		extern Font console;

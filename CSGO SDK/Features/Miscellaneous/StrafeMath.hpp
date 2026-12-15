@@ -26,8 +26,17 @@ inline float StrafeWishYaw(float velocityYaw, float speed, float targetYaw, bool
 	return velocityYaw + side * 90.f;
 }
 
+// CS:GO's ground acceleration: each tick adds min(accelerate * interval * maxSpeed * surfaceFriction,
+// wish - speed along the wish), whatever the wish speed is (Quake scaled it by the wish). Logs: from 7.9 u/s
+// a 77 u/s wish pushed back 21.05 u/s (5.5 * 245 / 64), to -13.1.
+inline float GroundAccel(float accelerate, float interval, float maxSpeed, float surfaceFriction) {
+	return accelerate * interval * maxSpeed * surfaceFriction;
+}
+
 // One ground tick as the game runs it: friction first, then acceleration against the velocity.
 // Returns the wish speed to push straight back so the tick ends at targetSpeed (0 = full stop).
+// Pushing back adds min(accel, wish + speed), so a push smaller than one tick's accel can't stop on a
+// speed above 0: it stops (ends at -wish), which is what a brake wants.
 inline float BrakeWishSpeed(float speed, float targetSpeed, float friction, float stopSpeed,
 	float accelerate, float surfaceFriction, float interval, float maxSpeed) {
 	const float control = std::fmax(speed, stopSpeed);
@@ -35,7 +44,7 @@ inline float BrakeWishSpeed(float speed, float targetSpeed, float friction, floa
 	const float excess = afterFriction - targetSpeed;
 	if (excess <= 0.f)
 		return 0.f;
-	return std::fmin(excess / (accelerate * interval * surfaceFriction), maxSpeed);
+	return excess >= GroundAccel(accelerate, interval, maxSpeed, surfaceFriction) ? maxSpeed : 0.1f;
 }
 
 // Ideal tick: of `ticks` ground ticks that run back toward a spot `distance` ahead (starting at `speed`
@@ -82,12 +91,11 @@ inline void WishForVelocity(float vx, float vy, float tx, float ty, float fricti
 		return;
 	const float dx = ex / change, dy = ey / change;
 	const float along = fx * dx + fy * dy;          // speed already along the change
-	const float rate = accelerate * interval * surfaceFriction;
-	// the game adds min(rate * wish, wish - along): the smaller wish speed that still adds `change`
+	// the game adds min(accel, wish - along): within one tick's accel, wish = change + along adds exactly
+	// `change`; past it, push all out. A wish can't be negative, so a smaller change than -along is out of reach
 	float wish = maxSpeed;
-	for (float candidate : { change / rate, change + along })
-		if (candidate > 0.f && std::fmin(rate * candidate, candidate - along) >= change - 1e-3f)
-			wish = std::fmin(wish, candidate);
+	if (change <= GroundAccel(accelerate, interval, maxSpeed, surfaceFriction))
+		wish = std::fmin(std::fmax(change + along, 0.1f), maxSpeed);
 	wishX = dx * wish;
 	wishY = dy * wish;
 }
@@ -107,7 +115,7 @@ inline void StepGroundVelocity(float& vx, float& vy, float wishX, float wishY, f
 	const float add = wish - (vx * dx + vy * dy);
 	if (add <= 0.f)
 		return;
-	const float step = std::fmin(accelerate * interval * wish * surfaceFriction, add);
+	const float step = std::fmin(GroundAccel(accelerate, interval, maxSpeed, surfaceFriction), add);
 	vx += dx * step;
 	vy += dy * step;
 }
@@ -131,7 +139,8 @@ inline void ApproachVelocity(float dx, float dy, float brake, float gain, float 
 struct SpotWalker {
 	static constexpr int MAX_LAG = 3;
 	float friction = 5.2f, stopSpeed = 80.f, accelerate = 5.5f, surfaceFriction = 1.f, interval = 1.f / 64.f, maxSpeed = 250.f;
-	float brake = 900.f, gain = 0.6f;
+	float brake = 1400.f, gain = 0.6f;
+	float arrive = 0.f; // this close, ask to stand still: a nudge toward the spot under friction's 6.5 u/s floor never settles
 	int lag = 2;
 
 	// reading: (dx, dy) from us to the spot and our velocity. Out: this tick's wish, and the present distance
@@ -159,8 +168,9 @@ struct SpotWalker {
 		distanceNow = std::hypot(dx, dy);
 		speedNow = std::hypot(vx, vy);
 
-		float tx, ty;
-		ApproachVelocity(dx, dy, brake, gain, maxSpeed, interval, tx, ty);
+		float tx = 0.f, ty = 0.f;
+		if (distanceNow >= arrive)
+			ApproachVelocity(dx, dy, brake, gain, maxSpeed, interval, tx, ty);
 		WishForVelocity(vx, vy, tx, ty, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed, wishX, wishY);
 		for (int k = 0; k < MAX_LAG; ++k) {
 			wish[k][0] = wish[k + 1][0];

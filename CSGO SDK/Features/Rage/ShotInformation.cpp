@@ -67,33 +67,41 @@ namespace Engine
 		}
 	}
 
-	// bullet-line elimination: turn the head about their origin through every yaw; wherever this bullet
-	// would have gone through it, that yaw is wrong. Returns how many yaws it newly ruled out
-	int RuleOutCrossedYaws(C_LagRecord* pRecord, const Vector& vecEyePos, const Vector& vecEnd, RuledOutYaws& ruled) {
+	// bullet-line elimination: turn the aimed hitbox about their origin through every yaw; wherever this
+	// bullet would have gone through it, that yaw is wrong. Returns how many yaws it newly ruled out
+	int RuleOutCrossedYaws(C_LagRecord* pRecord, const Vector& vecEyePos, const Vector& vecEnd, int hitboxIndex, RuledOutYaws& ruled) {
 		constexpr int YAW_STEP = 15;
 		auto hdr = *(studiohdr_t**)pRecord->player->m_pStudioHdr();
 		if (!hdr)
 			return 0;
 		auto pHitboxSet = hdr->pHitboxSet(pRecord->player->m_nHitboxSet());
-		auto pHitbox = pHitboxSet ? pHitboxSet->pHitbox(HITBOX_HEAD) : nullptr;
-		if (!pHitbox || pHitbox->m_flRadius == -1.0f)
+		auto pHitbox = pHitboxSet ? pHitboxSet->pHitbox(hitboxIndex) : nullptr;
+		if (!pHitbox || pHitbox->m_flRadius <= 0.0f)
 			return 0;
 
 		matrix3x4_t* pBone = pRecord->GetBoneMatrix();
 		const Vector origin = pRecord->m_vecOrigin;
-		const Vector headMin = pHitbox->bbmin.Transform(pBone[pHitbox->bone]) - origin;
-		const Vector headMax = pHitbox->bbmax.Transform(pBone[pHitbox->bone]) - origin;
+		const Vector boxMin = pHitbox->bbmin.Transform(pBone[pHitbox->bone]) - origin;
+		const Vector boxMax = pHitbox->bbmax.Transform(pBone[pHitbox->bone]) - origin;
 		auto rotate = [&](const Vector& v, float radians) {
 			const float c = std::cos(radians), s = std::sin(radians);
 			return origin + Vector(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
 		};
 
-		const int before = ruled.count;
+		float crossed[360 / YAW_STEP];
+		int crossedCount = 0;
 		for (int yaw = -180; yaw < 180; yaw += YAW_STEP) {
 			const float turn = DEG2RAD(Math::AngleNormalize(float(yaw) - pRecord->m_flEyeYaw));
-			if (Math::IntersectSegmentToSegment(vecEyePos, vecEnd, rotate(headMin, turn), rotate(headMax, turn), pHitbox->m_flRadius))
-				ruled.Add(float(yaw));
+			if (Math::IntersectSegmentToSegment(vecEyePos, vecEnd, rotate(boxMin, turn), rotate(boxMax, turn), pHitbox->m_flRadius))
+				crossed[crossedCount++] = float(yaw);
 		}
+		// crossed at every yaw (a box near their origin, like the pelvis): the miss says nothing about yaw
+		if (crossedCount == 360 / YAW_STEP)
+			return 0;
+
+		const int before = ruled.count;
+		for (int i = 0; i < crossedCount; ++i)
+			ruled.Add(crossed[i]);
 		return ruled.count - before;
 	}
 
@@ -401,10 +409,10 @@ namespace Engine
 						}
 						LogShotDebug(XorStr("MISS, resolver"));
 
-						// a head shot's bullet line proves every yaw that would have put the head on it wrong
+						// the bullet line proves every yaw that would have put the aimed hitbox on it wrong
 						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType);
-						if (ruled && it->snapshot->Hitbox == HITBOX_HEAD) {
-							const int added = RuleOutCrossedYaws(&it->snapshot->resolve_record, it->snapshot->eye_pos, last_impact, *ruled);
+						if (ruled) {
+							const int added = RuleOutCrossedYaws(&it->snapshot->resolve_record, it->snapshot->eye_pos, last_impact, it->snapshot->Hitbox, *ruled);
 							if (g_Vars.misc.resolver_debug) {
 								char line[160];
 								snprintf(line, sizeof(line), "   ruled out: %d yaw(s) this bullet crossed, %d in total for this player", added, ruled->count);

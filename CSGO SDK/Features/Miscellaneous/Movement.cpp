@@ -349,11 +349,14 @@ namespace Interfaces
 		// give up walking back after 1.5 s: a spot behind a ledge or a wall we can't reach kept us running into it
 		// with our own keys overridden until the bind was released
 		static float walkBackSince = -1.f;
+		static SpotWalker peekWalker; // the nade helper's exact walk: lands on the spot instead of braking 11 units out
 		const float now = Interfaces::m_pGlobalVars->curtime;
 		if (!g_Vars.globals.WasShootingInPeek)
 			walkBackSince = -1.f;
-		else if (walkBackSince < 0.f || walkBackSince > now)
+		else if (walkBackSince < 0.f || walkBackSince > now) {
 			walkBackSince = now;
+			peekWalker = {};
+		}
 		else if (now - walkBackSince > 1.5f) {
 			g_Vars.globals.WasShootingInPeek = false;
 			walkBackSince = -1.f;
@@ -362,23 +365,28 @@ namespace Interfaces
 		if (g_Vars.misc.autopeek && g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero()) {
 			cmd->buttons &= ~IN_JUMP;
 
-			auto delta = AutoPeekPos - m_movement_data->m_pLocal->GetAbsOrigin();
-			m_movement_data->m_angMovementAngle = delta.ToEulerAngles();
+			static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+			static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+			static int surfaceFrictionOffset = SDK::Memory::FindInDataMap(m_movement_data->m_pLocal->GetPredDescMap(), XorStr("m_surfaceFriction"));
+			peekWalker.friction = sv_friction->GetFloat();
+			peekWalker.stopSpeed = sv_stopspeed->GetFloat();
+			peekWalker.accelerate = g_Vars.sv_accelerate->GetFloat();
+			peekWalker.surfaceFriction = *(float*)(uintptr_t(m_movement_data->m_pLocal) + surfaceFrictionOffset);
+			peekWalker.interval = Interfaces::m_pGlobalVars->interval_per_tick;
+			peekWalker.maxSpeed = m_movement_data->m_pLocal->GetMaxSpeed();
+
+			const Vector delta = AutoPeekPos - m_movement_data->m_pLocal->GetAbsOrigin();
+			const Vector velocity = m_movement_data->m_pLocal->m_vecVelocity();
+			float wishX, wishY, distance, speed;
+			peekWalker.Next(delta.x, delta.y, velocity.x, velocity.y, wishX, wishY, distance, speed);
 
 			peek = false;
-
-			m_movement_data->m_pCmd->forwardmove = g_Vars.cl_forwardspeed->GetFloat();
+			m_movement_data->m_angMovementAngle = QAngle(0.f, RAD2DEG(std::atan2(wishY, wishX)), 0.f);
+			m_movement_data->m_pCmd->forwardmove = std::hypot(wishX, wishY);
 			m_movement_data->m_pCmd->sidemove = 0.0f;
 
-			if (delta.Length2D() <= std::fmaxf(11.f, m_movement_data->m_pLocal->m_vecVelocity().Length2D() * Interfaces::m_pGlobalVars->interval_per_tick)) {
-				float maxSpeed = m_movement_data->m_pLocal->GetMaxSpeed();
-				static int playerSurfaceFrictionOffset = SDK::Memory::FindInDataMap(m_movement_data->m_pLocal->GetPredDescMap(), XorStr("m_surfaceFriction"));
-				float playerSurfaceFriction = *(float*)(uintptr_t(m_movement_data->m_pLocal) + playerSurfaceFrictionOffset);
-				float max_accelspeed = g_Vars.sv_accelerate->GetFloat() * Interfaces::m_pGlobalVars->interval_per_tick * maxSpeed * playerSurfaceFriction;
-
-				m_movement_data->m_bStopPlayer = int(m_movement_data->m_pLocal->m_vecVelocity().Length2D() / max_accelspeed) - 1;
-				m_movement_data->m_bMinimalSpeed = false;
-
+			// back on the spot and nearly still: hand the keys back
+			if (distance < 1.f && speed < 5.f) {
 				peek = true;
 				g_Vars.globals.WasShootingInPeek = false;
 			}
@@ -674,13 +682,15 @@ namespace Interfaces
 		if (m_movement_data->m_pLocal->m_MoveType() != MOVETYPE_WALK)
 			return;
 
-		// no movement key held: leave the jump alone (a standing jump-scout goes straight up, it doesn't drift)
-		const int keys = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
-		if (!(m_movement_data->m_pCmd->buttons & keys) && m_movement_data->m_pCmd->forwardmove == 0.0f && m_movement_data->m_pCmd->sidemove == 0.0f)
-			return;
-
 		const Vector velocity = m_movement_data->m_pLocal->m_vecVelocity();
 		const float speed = velocity.Length2D();
+
+		// no movement key held and nearly still: leave the jump alone (a standing jump-scout goes straight up,
+		// it doesn't drift). Already moving: keep strafing toward where we look
+		const int keys = IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT;
+		if (!(m_movement_data->m_pCmd->buttons & keys) && m_movement_data->m_pCmd->forwardmove == 0.0f && m_movement_data->m_pCmd->sidemove == 0.0f
+			&& speed < 80.f)
+			return;
 
 		if (g_Vars.misc.autostrafer_wasd && (m_movement_data->m_pCmd->forwardmove != 0.0f || m_movement_data->m_pCmd->sidemove != 0.0f)) {
 			// took this idea from exon, thank u !!!!

@@ -62,9 +62,10 @@ namespace Engine {
 	// last-move LBY +-35 when known, then facing us. On a known LBY breaker the raw LBY is the broken
 	// angle by definition, so it is left out. A fake sent on the LBY (Deatomizer) tries LBY +-55 first.
 	// A held LBY (no update well past 1.1 s: FamilyHook maintain / lock / lby twist) keeps the head
-	// within about 40 of it, so LBY and LBY +-40 go next.
+	// within about 40 of it, so LBY and LBY +-40 go next. The side with the most cover (freestand) follows
+	// backwards when a trace found one, so it stays in the rotation after freestand mode gives up.
 	inline float StandBruteYaw(int misses, float awayYaw, float lby, bool hasLastMove, float lastMoveLby, bool lbyBroken = false, bool fakeOnLby = false, bool lbyHeld = false,
-		const RuledOutYaws* ruled = nullptr, int* index = nullptr) {
+		const RuledOutYaws* ruled = nullptr, int* index = nullptr, bool hasCover = false, float coverYaw = 0.f) {
 		float raw[16];
 		int rawCount = 0;
 		if (fakeOnLby) {
@@ -77,6 +78,8 @@ namespace Engine {
 			raw[rawCount++] = lby - LBY_HELD_RANGE;
 		}
 		raw[rawCount++] = awayYaw + 180.f;
+		if (hasCover)
+			raw[rawCount++] = coverYaw;
 		if (!lbyBroken)
 			raw[rawCount++] = lby;
 		raw[rawCount++] = lby + 110.f;

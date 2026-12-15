@@ -642,6 +642,10 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 }
 
 int CGrenadePrediction::Step(Vector& vecSrc, Vector& vecThrow, int tick, float interval) {
+	// the game's smoke/decoy rest check sees the velocity the last collision left; checking it after this tick's
+	// gravity read 5 u/s forever, so a resting smoke never went off and ran all 2048 ticks of traces every frame
+	const Vector vecRestVelocity = vecThrow;
+
 	// Apply gravity
 	Vector move;
 	AddGravityMove(move, vecThrow, interval, false);
@@ -652,7 +656,7 @@ int CGrenadePrediction::Step(Vector& vecSrc, Vector& vecThrow, int tick, float i
 
 	int result = 0;
 	// Check ending conditions
-	if (CheckDetonate(vecThrow, tr, tick, interval)) {
+	if (CheckDetonate(vecRestVelocity, tr, tick, interval)) {
 		result |= 1;
 	}
 

@@ -333,6 +333,8 @@ namespace menu
 			MakeToggle("extendedBacktrack", "Extended backtrack", g_Vars.misc.extended_backtrack),
 			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 1.0f, 2, " s"),
 			MakeToggle("forceBodyAim", "Force body aim", g_Vars.rage.prefer_body.enabled),
+			MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
+			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
 			MakeToggle("overrideResolver", "Override resolver", g_Vars.rage.override_reoslver.enabled),
 			MakeToggle("overrideResolverFlicks", "Override LBY flicks", g_Vars.rage.override_resolver_flicks),
 		};
@@ -471,6 +473,9 @@ namespace menu
 			BindColor("espHealthColor", "Health colour", esp.health_color),
 			MakeToggle("espSkeleton", "Skeleton", esp.skeleton),
 			BindColor("espSkeletonColor", "Skeleton colour", esp.skeleton_color),
+			MakeToggle("espHitSkeleton", "On-shot skeleton", esp.hitskeleton),
+			BindColor("espHitSkeletonColor", "On-shot skeleton colour", esp.hitskeleton_color),
+			MakeSlider("espHitSkeletonTime", "On-shot skeleton duration", esp.hitskeleton_time, 0.5f, 10.0f, 1, "s"),
 			MakeToggle("espAmmo", "Ammo", esp.draw_ammo_bar),
 			BindColor("espAmmoColor", "Ammo colour", esp.ammo_color),
 			MakeToggle("espLbyTimer", "LBY timer", esp.draw_lby_bar),
@@ -624,6 +629,7 @@ namespace menu
 			MakeDropdown("scopeEffectType", "Scope effect type", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
 			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
 			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
+			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
 			MakeToggle("ambientLighting", "Ambient lighting", esp.ambient_ligtning),
 			BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color),
 			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
@@ -668,6 +674,7 @@ namespace menu
 			BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),
 			MakeToggle("edgeJump", "Edge jump", misc.edgejump),
+			MakeToggle("airJump", "Air jump (needs double tap)", misc.air_jump),
 			MakeToggle("fastStop", "Fast stop", misc.quickstop),
 			MakeToggle("accurateWalk", "Accurate walk", misc.accurate_walk),
 			MakeToggle("slideWalk", "Slide walk", misc.slide_walk),
@@ -823,6 +830,7 @@ namespace menu
 			{ &g_Vars.misc.autopeek, &g_Vars.misc.autopeek_bind },
 			{ &g_Vars.misc.nade_assist, &g_Vars.misc.nade_assist_bind },
 			{ &g_Vars.misc.edgejump, &g_Vars.misc.edgejump_bind },
+			{ &g_Vars.misc.air_jump, &g_Vars.misc.air_jump_bind },
 			{ &g_Vars.misc.instant_stop, &g_Vars.misc.instant_stop_key }, // its old key flag was never set any more
 		};
 		for (const auto& [feature, bind] : keyedFeatures)

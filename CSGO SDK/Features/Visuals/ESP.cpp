@@ -362,7 +362,7 @@ void CEsp::Indicators() {
 		: charged > 0 ? "Charging %d of %d ticks" : "Waiting to recharge", charged, DoubleTap_t::MAX_CHARGE);
 	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
-		g_DoubleTap.idealTick || g_DoubleTap.idealPending ? "IDEAL TICK" : g_DoubleTap.teleport ? "TELEPORT" : "DOUBLETAP", buf });
+		g_DoubleTap.idealTick || g_DoubleTap.idealPending ? "IDEAL TICK" : g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled ? "AIR JUMP" : g_DoubleTap.teleport ? "TELEPORT" : "DOUBLETAP", buf });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "Preferring body over head" });
 
@@ -992,8 +992,8 @@ void CEsp::Main() {
 	Vector2D center;
 
 
-	//if( g_Vars.esp.hitskeleton )
-	//	DrawHitSkeleton( );
+	if (g_Vars.esp.hitskeleton)
+		DrawHitSkeleton();
 
 	for (int i = 0; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); ++i) {
 		auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
@@ -1792,7 +1792,7 @@ void CEsp::DrawName(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	Color clr = g_Vars.esp.name_color.ToRegularColor().OverrideAlpha(180, true);
 	clr.RGBA[3] *= m_flAlpha[player->EntIndex()];
 
-	auto& font = PixelEsp() ? Render::Engine::segoe : g_Vars.esp.name_bold ? Render::Engine::esp_bold : Render::Engine::esp;
+	auto& font = PixelEsp() ? Render::Engine::segoe : g_Vars.esp.name_bold ? Render::Engine::name_bold : Render::Engine::name;
 	// its own height, not the flag font's: the two differ, and at larger ESP scales the name sat on the box
 	font.string(bbox.x + bbox.w / 2, bbox.y - font.m_size.m_height - 1, clr, name, Render::Engine::ALIGN_CENTER);
 

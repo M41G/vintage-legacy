@@ -142,28 +142,15 @@ namespace Engine {
 			return false;
 	}
 
-	bool CResolver::Freestand(C_CSPlayer* player, C_AnimationRecord* record)
+	// the yaw with the most cover between us and their head (supremacy-style trace); false when nothing blocks
+	bool CResolver::CoverYaw(C_CSPlayer* player, float& yaw)
 	{
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
 		if (!pLocal)
 			return false;
 
-		// don't resolve if no fake
-		bool fake = record->m_iChokeTicks > 1;
-		if (!fake)
-			return false;
-
-		// constants
 		constexpr float STEP{ 4.f };
 		constexpr float RANGE{ 32.f };
-
-		auto lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
-		if (!lag_data.IsValid())
-			return false;
-
-		// three freestand misses: hand over to bruteforce, which skips ruled-out yaws and learns
-		if (lag_data->m_iMissedShotsFreestand >= 3)
-			return false;
 
 		// best target.
 		Vector enemypos = player->GetEyePosition();
@@ -258,8 +245,33 @@ namespace Engine {
 
 			});
 
-		// the best angle should be at the front now.
-		AdaptiveAngle* best = &angles.front();
+		yaw = angles.front().m_yaw;
+		return true;
+	}
+
+	bool CResolver::Freestand(C_CSPlayer* player, C_AnimationRecord* record)
+	{
+		auto pLocal = C_CSPlayer::GetLocalPlayer();
+		if (!pLocal)
+			return false;
+
+		// don't resolve if no fake
+		bool fake = record->m_iChokeTicks > 1;
+		if (!fake)
+			return false;
+
+		auto lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
+		if (!lag_data.IsValid())
+			return false;
+
+		// three freestand misses: hand over to bruteforce, which skips ruled-out yaws and learns
+		if (lag_data->m_iMissedShotsFreestand >= 3)
+			return false;
+
+		float bestYaw;
+		if (!CoverYaw(player, bestYaw))
+			return false;
+
 
 		// set mode.
 		record->m_iResolverMode = EResolverModes::RESOLVE_FREESTAND;
@@ -268,15 +280,15 @@ namespace Engine {
 
 		// set angles.
 		if (lag_data->m_iMissedShotsFreestand < 1)
-			record->m_angEyeAngles.y = best->m_yaw;
+			record->m_angEyeAngles.y = bestYaw;
 		else if (bFacingright && lag_data->m_iMissedShotsFreestand < 2)
-			record->m_angEyeAngles.y = best->m_yaw + 90.f;
+			record->m_angEyeAngles.y = bestYaw + 90.f;
 		else if (bFacingleft && lag_data->m_iMissedShotsFreestand < 2)
-			record->m_angEyeAngles.y = best->m_yaw - 90.f;
+			record->m_angEyeAngles.y = bestYaw - 90.f;
 		else if (lag_data->m_iMissedShotsFreestand == 2 || lag_data->m_iMissedShotsFreestand == 4)
-			record->m_angEyeAngles.y = best->m_yaw + 180.f;
+			record->m_angEyeAngles.y = bestYaw + 180.f;
 		else
-			record->m_angEyeAngles.y = best->m_yaw;
+			record->m_angEyeAngles.y = bestYaw;
 		return true;
 	}
 
@@ -339,9 +351,11 @@ namespace Engine {
 				record->m_resolver_mode = XorStr("bruteforce");
 				record->m_resolver_mode2 = XorStr("BRUTE");
 				const int step = pLagData->m_iLearnedStep[RESOLVE_BRUTEFORCE] + pLagData->m_iMissedShotsBrute;
+				float coverYaw;
+				const bool hasCover = CoverYaw(player, coverYaw);
 				record->m_angEyeAngles.y = StandBruteYaw(step, angAway.y, record->m_flLowerBodyYawTarget,
 					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby, data.m_bFakeOnLby, data.m_bLbyHeld,
-					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep);
+					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw);
 			}
 		}
 	}

@@ -532,7 +532,8 @@ Render::Engine::FontSize_t Render::Engine::Font::wsize(const std::wstring& text)
 
 namespace Render::Engine {
 	Font esp;
-	Font esp_bold;
+	Font name;
+	Font name_bold;
 	Font pixel;
 	Font pixel_reg;
 	Font console;
@@ -583,7 +584,8 @@ void Render::Engine::ScaleEspFonts(int percent) {
 
 	const auto scaled = [percent](int size) { return std::max(1, size * percent / 100); };
 	esp = Font(XorStr("Verdana"), scaled(12), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	esp_bold = Font(XorStr("Verdana"), scaled(12), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	name = Font(XorStr("Segoe UI"), scaled(13), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	name_bold = Font(XorStr("Segoe UI"), scaled(13), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	// pixel text: Windows swaps Small Fonts for a smooth face above 8 px, so larger sizes use Pixel Operator 8,
 	// snapped to a whole multiple of its 8 px grid (the only sizes it stays crisp at)
 	const int pixelMultiple = std::max(1, (percent + 50) / 100);

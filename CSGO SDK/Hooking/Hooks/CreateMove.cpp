@@ -17,6 +17,7 @@
 #include <thread>
 #include "../../Features/Visuals/GrenadePrediction.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
+#include "../../Features/Rage/AirJumpMath.hpp"
 extern Vector AutoPeekPos;
 #include "../../Features/Miscellaneous/StrafeMath.hpp"
 #include "../../Features/Game/SetupBones.hpp"
@@ -396,9 +397,10 @@ namespace Hooked
 			if (g_DoubleTap.charged > 0) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
-				// hand them back as skipped commands: run as a teleport they carried our raw input ~55 units
-				g_DoubleTap.teleport = false;
+				// hand them back as commands that run with no input: skipped (far-future) ones weren't counted by the
+				// server (logs: tickbase 26 short of the pin, then a snap back); run with our input they carried us ~55 units
 				ReleaseCharge(pLocal, _cmd->command_number, false);
+				g_DoubleTap.handBack = true;
 			}
 		}
 		else if (g_DoubleTap.idealPending) {
@@ -415,6 +417,15 @@ namespace Hooked
 				ReleaseCharge(pLocal, _cmd->command_number, peek);
 			}
 		}
+		// peak hover: with air jump held, don't recharge on the way up. Charge ticks freeze us on the server,
+		// so starting at the top of the jump hangs us at full height for the charge (~0.22 s)
+		else if (g_DoubleTap.charged == 0 && g_DoubleTap.shiftAmount == 0 && g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled
+			&& !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_vecVelocity().z > 0.f) {
+			const char* wait = "rising: air jump holds the charge for the peak";
+			if (wait != g_DoubleTap.lastWait)
+				DoubleTapLog("charge paused at 0: %s (cmd %d, %.0f u/s up)", wait, _cmd->command_number, pLocal->m_vecVelocity().z);
+			g_DoubleTap.lastWait = wait;
+		}
 		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
 			&& !(_cmd->buttons & IN_ATTACK)
 			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
@@ -427,6 +438,8 @@ namespace Hooked
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
 			if (g_DoubleTap.charged == 0) {
+				if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && !(pLocal->m_fFlags() & FL_ONGROUND))
+					DoubleTapLog("PEAK HOVER: charging from the top of the jump, %.0f u/s vertical", pLocal->m_vecVelocity().z);
 				g_DoubleTap.chargeStart = Interfaces::m_pGlobalVars->realtime;
 				g_DoubleTap.chargeStartTickbase = pLocal->m_nTickBase();
 				DoubleTapLog("charging (%s, weapon %d): cmd %d, tickbase %d, choked %d", g_DoubleTap.teleport ? "TP" : "DT",
@@ -458,6 +471,31 @@ namespace Hooked
 			if (wait != g_DoubleTap.lastWait)
 				DoubleTapLog("charge paused at %d: %s (cmd %d)", g_DoubleTap.charged, wait, _cmd->command_number);
 			g_DoubleTap.lastWait = wait;
+		}
+
+		// air jump: once the ground is within the charge, spend it so the server runs our fall, lands us and
+		// jumps again in one tick (VeryElusive's real-command shift). Not a jump in mid-air: it can't fire higher up
+		if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && g_DoubleTap.charged > 0 && g_DoubleTap.shiftAmount == 0
+			&& !g_DoubleTap.idealPending && !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK) {
+			auto collidable = pLocal->GetCollideable();
+			const Vector origin = pLocal->m_vecOrigin();
+			Ray_t ray;
+			ray.Init(origin, origin - Vector(0.f, 0.f, 512.f), collidable->OBBMins(), collidable->OBBMaxs());
+			CGameTrace trace;
+			CTraceFilter filter;
+			filter.pSkip = pLocal;
+			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+
+			// a tick to land, then one to jump (the extras alternate the button, so the press may wait a tick)
+			const int landTicks = trace.fraction < 1.f ? TicksToLand(origin.z - trace.endpos.z, pLocal->m_vecVelocity().z,
+				g_Vars.sv_gravity->GetFloat(), Interfaces::m_pGlobalVars->interval_per_tick, g_DoubleTap.charged) : -1;
+			if (landTicks >= 0 && landTicks + 2 <= g_DoubleTap.charged) {
+				DoubleTapLog("AIR JUMP: ground %.1f units below, falling %.0f u/s, lands in %d of %d charged ticks (cmd %d)",
+					origin.z - trace.endpos.z, pLocal->m_vecVelocity().z, landTicks, g_DoubleTap.charged, _cmd->command_number);
+				ReleaseCharge(pLocal, _cmd->command_number, false);
+				g_DoubleTap.airJump = true;
+				*bSendPacket = true;
+			}
 		}
 
 		g_Vars.globals.m_vecUnpredictedVel = pLocal->m_vecVelocity();

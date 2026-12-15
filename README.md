@@ -213,8 +213,12 @@ headers that are self-tested on their own.
 
 ## Credits
 
-- [Qualize/pastedora](https://github.com/Qualize/pastedora): Pandora, the base. Its history is kept in this repository.
+- Pandora by Michal, published as [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repository.
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
+- [VeryElusive/game-hack](https://github.com/VeryElusive/game-hack) (2023 CS:GO, concepts re-checked for 2018): the
+  real-command shift behind air jump.
+- [emilyinure/solace-csgo](https://github.com/emilyinure/solace-csgo): safe points, view-relative multipoints,
+  miss elimination on every hitbox, and the move-layer speed formula.
 - supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for
   the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
 - Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's FamilyHook handling.
