@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>An internal HvH cheat for the 2018 CS:GO legacy client.</b><br>
+  <b>An internal hack-vs-hack client for the 2018 CS:GO legacy build.</b><br>
   Built on Pastedora, rebuilt for accuracy, and limited to insecure HvH servers by design.
 </p>
 
@@ -15,68 +15,96 @@
   <img alt="-insecure only" src="https://img.shields.io/badge/servers-%E2%80%91insecure%20only-4D91FF">
 </p>
 
+<p align="center">
+  <a href="#overview">Overview</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#files-and-logs">Files and logs</a> ·
+  <a href="#scope">Scope</a> ·
+  <a href="#project-layout">Project layout</a> ·
+  <a href="#credits">Credits</a>
+</p>
+
 ---
 
-## What it is
+## Overview
 
-Vintage is a ragebot, resolver, anti-aim and visuals suite for the March 2018 CS:GO client
-(patch 1.36.2.9, the LBY era before desync). It injects into the game and plays hack-vs-hack on
-community servers where everyone is cheating on purpose.
+Vintage is a ragebot, resolver, anti-aim and visuals suite for the March 2018 CS:GO client (patch
+1.36.2.9, the LBY era before desync). It injects into the game and plays hack-vs-hack on community
+servers where every player has agreed to play against cheats.
 
-## Why I built it
-
-The 2018 legacy HvH scene is still running, but most of what's out there is a prebuilt download
-you can't read. I wanted my own cheat that I understand line by line, so I took Pastedora as a
-base, fixed what was broken, and kept improving it from real match logs.
+The 2018 legacy HvH scene is still active, but most of what circulates is a prebuilt download nobody
+can read. Vintage is written to be understood line by line: Pastedora as the base, its bugs fixed,
+and every system since tuned from real match logs.
 
 ## Features
 
-- **Ragebot.** Multipoint, autowall, hit chance from the real spread cone, auto stop, per-weapon
-  groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots.
-- **Resolver.** Moving, standing and air modes, LBY flick prediction with a miss cap, last-move LBY,
-  freestand, and a standing brute force built around common LBY-breaker deltas.
-- **Animation fix.** Choked-tick counting from the alive-loop layer, velocity recovered from the
-  server's animation layers, duplicate-packet skipping, and anim-state seeding verified against the
-  game binary.
-- **Lag compensation.** Record validity that copies the server's own rules, plus extrapolation for
-  high-ping players whose shots land past the server's 200 ms history.
-- **Anti-aim and fakelag.** Pitch, yaw, LBY breaker (static / twist), freestanding that hides the
-  real head behind penetration-checked cover, an exposed fake, and maximum / dynamic / break-LC fakelag.
-- **Double tap.** Tickbase shift for fast guns, a teleport-after-shot mode for slow ones (work in progress).
-- **Visuals.** ESP, chams (including fake and LBY ghost chams), backtrack chams, grenade warnings that
-  predict where every damaging grenade in flight lands and how much it would hurt you.
-- **Diagnostics.** A per-shot debug log that says *why* a shot missed: spread, a wall, the resolver,
-  or backtrack.
+### Aimbot and accuracy
 
-## Scope
-
-Vintage only works on the 2018 client and only on servers started with `-insecure`. That's
-deliberate:
-
-- It is pinned to patch 1.36.2.9, and its offsets target that build only.
-- It unloads itself if the game wasn't launched with `-insecure`.
-- It contains **no anti-cheat evasion**: no VAC bypass, hidden threads, syscalls, manual mapping,
-  `sv_pure` bypass or string obfuscation. Code like that was stripped from the base on day one.
-
-The netcode tricks HvH is known for — double tap, hide shots, fake duck, anti-aim, fakelag — only
-change how your own client reports itself to the server (tickbase, choke, pose, angles). They affect
-nobody else's machine. Vintage has **nothing that targets other players or the server host**: no
-P2P or client-crash exploits, no remote code execution, no DoS. It's a cheat for consensual HvH, not
-a tool for attacking people.
-
-## Controls
-
-| Action | How |
+| | |
 | --- | --- |
-| Open / close the menu | <kbd>Insert</kbd> |
-| Load or save a config | Menu → **Configs** |
-| Bind a feature | Menu → the feature's key box, then choose hold or toggle |
-| Menu size | Misc → **Menu scale** (100 / 125 / 150%) |
-| Shot debug log | Misc → **Resolver debug log** (console + `log.resolver` in the game folder) |
+| **Ragebot** | Multipoint with head and body scales, autowall, per-weapon groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots. |
+| **Hit chance** | Taken from the weapon's real spread cone, including landing and crouch inaccuracy. |
+| **Auto stop** | Friction-aware braking with selectable modes, held off while auto peek returns after a shot. |
+| **Lethal handling** | Body aim and safe points preferred when one shot kills. |
 
-## Build from source
+### Resolver, animation and lag compensation
 
-Requires the Visual Studio 2022 Build Tools (C++ desktop workload, v143 toolset, Windows 10 SDK).
+| | |
+| --- | --- |
+| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas, and shot records. Misses rule out the angles a bullet passed through, and hits teach each player's step. |
+| **Animation fix** | Choked ticks counted from the alive-loop layer, velocity recovered from the server's animation layers, duplicate packets skipped, anim-state fields verified against the game binary. |
+| **Lag compensation** | Record validity that mirrors the server's own rules, and extrapolation for high-ping targets past the server's 200 ms history. |
+
+### Anti-aim and exploits
+
+| | |
+| --- | --- |
+| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover. |
+| **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
+| **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
+| **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones, and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. |
+
+### Visuals
+
+| | |
+| --- | --- |
+| **ESP and chams** | Boxes, names, health, weapons and icons, flags; player, fake, LBY and backtrack chams; glow. |
+| **Indicators** | Animated panels for double tap, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. |
+| **Bomb** | Planting progress, time to explode, the damage it would deal you after armor, the defuse and the site. |
+| **Watermark and menu** | A dark, blue-accented menu with search, hotkey manager, config manager and scaling to 200%. |
+
+### Grenades
+
+| | |
+| --- | --- |
+| **Throw preview** | Path, bounces, and a landing badge with the damage to the best target or the molotov's reach. |
+| **Warnings** | Every damaging grenade in flight: where it lands, its timer, and what it would do to you. |
+| **Fire** | Drawn from the actual flames, with an outline that follows the ground and a draining timer badge. |
+| **HE field** | Damage bands (1+, 20+, 50+) traced against walls instead of a flat circle. |
+| **Nade helper** | Saved lineups per map: stand spot, aim point, recorded route and landing. Hold a key and it walks you onto the spot, aims, and runs, jumps and throws on the lineup's ticks. Throws are recorded from play, logged in full, and the OTC v3 community file can be imported. |
+
+### Movement
+
+Bunny hop and an air strafer that uses the optimal strafe angle, auto peek, edge jump, fast stop,
+fake walk, accurate walk and slide walk.
+
+### Diagnostics
+
+Every shot can print *why* it hit or missed (spread, a wall, the resolver or backtrack), with timing
+from calculation to server confirmation. Double tap, nade throws and crashes write their own logs;
+see [Files and logs](#files-and-logs).
+
+## Getting started
+
+### Requirements
+
+- Windows, with the 2018 CS:GO client (patch 1.36.2.9) and Steam
+- Visual Studio 2022 Build Tools: C++ desktop workload, v143 toolset, Windows 10 SDK
+- A plain 32-bit `LoadLibrary` injector
+
+### Build
 
 ```powershell
 git clone https://github.com/M41G/vintage-legacy.git
@@ -85,40 +113,114 @@ powershell -ExecutionPolicy Bypass -File scripts\get-d3dx.ps1
 & "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32 /m /v:m /nologo
 ```
 
-`get-d3dx.ps1` downloads Microsoft's D3DX9 package from NuGet into `CSGO SDK\Libraries\d3dx`. It is
-Microsoft-licensed, so it isn't committed here. The DLL lands in `CSGO SDK\stable\Vintage.dll`.
+`get-d3dx.ps1` downloads Microsoft's D3DX9 package from NuGet into `CSGO SDK\Libraries\d3dx`; it is
+Microsoft-licensed, so it isn't committed. The build writes `CSGO SDK\stable\Vintage.dll`.
 
-## Running it
+### Run
 
-1. Start Steam, then the 2018 client windowed or borderless (exclusive fullscreen crashes it):
-   ```powershell
-   & "path\to\Legacy\csgo.exe" -steam -insecure -windowed -noborder -novid -console
-   ```
-2. At the main menu, inject `Vintage.dll` with any plain `LoadLibrary` injector (32-bit).
-3. Press <kbd>Insert</kbd>, load a config, and join an HvH server.
+`scripts\play.ps1` starts the client borderless with `-insecure` and injects Vintage once the window
+is up. Edit its paths and resolution at the top first.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\play.ps1
+```
+
+To launch by hand instead, start the client windowed or borderless (exclusive fullscreen crashes this
+build), then inject `Vintage.dll` at the main menu:
+
+```powershell
+& "path\to\Legacy\csgo.exe" -steam -insecure -windowed -noborder -novid -console
+```
+
+### Reload without restarting
+
+Click the exit button at the bottom right of the menu to unload Vintage, rebuild, then inject into
+the running game:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
+```
+
+## Usage
+
+| Action | How |
+| --- | --- |
+| Open or close the menu | <kbd>Insert</kbd> |
+| Load, save or create a config | Gear button at the bottom of the menu |
+| Bind a feature | Its row's key box, then hold or toggle; the keyboard button at the top lists every bind |
+| Find a setting | Search button at the top of the menu |
+| Menu size | Misc → **Menu scale** (100% to 200%) |
+| Unload | Exit button at the bottom right of the menu |
+| Shot debug log | Misc → **Resolver debug log** |
+
+### Nade helper
+
+1. Turn on **Misc → Nade helper** and hold a grenade: saved spots for it appear nearby.
+2. Stand on one and look at its aim point, or bind **Auto throw** and hold the key to have it thrown.
+3. To add lineups, turn on **Record throws** and throw normally; to fix one, stand on it, open the
+   menu and use the editor, or send the throw report from `log.nades`.
+4. To start from the community lineups, put the OTC v3 helper's `v3_helper.data` in the game folder
+   and press **Import v3_helper.data**.
+
+## Files and logs
+
+All in the game folder, next to `csgo.exe`.
+
+| File | Contents |
+| --- | --- |
+| `default.cfg`, `hvh.cfg`, ... | Menu configs |
+| `vintage\nades\<map>.json` | Nade helper lineups, one file per map |
+| `v3_helper.data` | Optional: the OTC v3 community lineups to import |
+| `log.resolver` | Per-shot reports (with **Resolver debug log** on) |
+| `log.doubletap` | Double tap charge, shift and server-answer trace |
+| `log.nades` | Every hand-thrown grenade: stand, jump and release spots, exact aim, timing, landing, and the lineup as JSON |
+| `log.crash` | Faults in Vintage's code with the offsets of its functions on the stack; read against `CSGO SDK\stable\Vintage.map.live` |
+
+## Scope
+
+Vintage only works on the 2018 client and only on servers started with `-insecure`. That is
+deliberate:
+
+- It is pinned to patch 1.36.2.9; its offsets and signatures target that build only.
+- It unloads itself if the game wasn't launched with `-insecure`.
+- It contains **no anti-cheat evasion**: no VAC bypass, hidden threads, syscalls, manual mapping,
+  `sv_pure` bypass or string obfuscation. Code like that was stripped from the base on day one.
+
+The netcode tricks HvH is known for (double tap, hide shots, fake duck, anti-aim, fakelag) only
+change how your own client reports itself to the server: its tickbase, choke, pose and angles. They
+affect nobody else's machine. Vintage has **nothing that targets other players or the server host**:
+no P2P or client-crash exploits, no remote code execution, no denial of service. It is a client for
+consensual HvH, not a tool for attacking people.
 
 ## Project layout
 
-| Path | What's there |
+| Path | Contents |
 | --- | --- |
 | `CSGO SDK/Features/Rage` | Ragebot, resolver, animation fix, lag compensation, anti-aim, fakelag, double tap |
-| `CSGO SDK/Features/Visuals` | ESP, chams, grenade prediction and warnings, event log |
-| `CSGO SDK/Hooking` | Game hooks (CreateMove, FrameStageNotify, Present, move-message writer, ...) |
-| `CSGO SDK/Menu` | Pastedora's menu and every control |
-| `CSGO SDK/SDK` | Game classes, netvars, offsets |
-| `docs/` | The port plan, the Pastedora vs csgo-legacy comparison, in-game test checklists |
-| `scripts/` | `get-d3dx.ps1` |
-| `CLAUDE.md` | Handoff for AI-assisted work: the agreed limits and how to work on this repo |
+| `CSGO SDK/Features/Visuals` | ESP, chams, indicators, grenade prediction and warnings, nade helper, event log |
+| `CSGO SDK/Features/Miscellaneous` | Movement (strafer, auto peek, auto stop), skins, buy bot |
+| `CSGO SDK/Hooking` | Game hooks: CreateMove, FrameStageNotify, Present, the move-message writer and more |
+| `CSGO SDK/Vintage` | The menu: the Vintage menu framework on Dear ImGui; every option is declared in `defs.cpp` |
+| `CSGO SDK/SDK` | Game classes, netvars and offsets |
+| `CSGO SDK/Utils` | Crash handler, input, logging, threading |
+| `docs/` | Port plan, Pastedora vs csgo-legacy comparison, research notes, in-game test checklists |
+| `scripts/` | `get-d3dx.ps1`, `play.ps1` |
+| `CLAUDE.md`, `AGENTS.md` | Handoffs for AI-assisted work: the agreed limits and how to work on this repo |
+
+Pure math (resolver, lag compensation, anti-aim, strafing, blast damage, lineups) lives in small
+headers that are self-tested on their own.
 
 ## Credits
 
-- [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repo.
+- [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repository.
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
-- supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for the
-  resolver, lag compensation and double tap.
-- Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's
-  FamilyHook handling.
-- FamilyHook's author: allowed his cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
+- supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for
+  the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
+- Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's FamilyHook handling.
+- FamilyHook's author: allowed the cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
+- [Nekiplay/GrenadeHelper](https://github.com/Nekiplay/GrenadeHelper) and the OTC v3 helper data by
+  Neki_play and v1pix: the lineup format the importer reads. The data itself is not included.
+- Mikecool's primordial indicator script: the style of the indicator panels.
 - [Pixel Operator](https://www.dafont.com/pixel-operator.font) by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
 
 ## License
