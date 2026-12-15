@@ -835,6 +835,9 @@ public:
 	config_option(bool, distort_lby_update, false);
 
 	config_option(bool, freestand, false);
+	config_option(bool, at_targets, false);       // base yaw from the nearest enemy, not our crosshair
+	config_option(bool, last_move_decoy, false);  // turn the real away while we slow to a stop
+	config_option(bool, hide_in_miss, false);     // after an enemy misses, put the real where that bullet went
 	// Deatomizer; the config keys keep its old name so saved configs still load
 	config_option(bool, annihilator, false);
 	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)

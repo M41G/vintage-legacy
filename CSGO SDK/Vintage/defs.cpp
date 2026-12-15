@@ -47,7 +47,7 @@ namespace menu
 		constexpr int AA_CONDITION_COUNT = IM_ARRAYSIZE(AA_CONDITION_OPTIONS);
 		constexpr int YAW_JITTER = 3; // YAW_OPTIONS index of "Jitter"
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Static", "Default", "Freestand (exposed)" };
-		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic" };
+		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic", "Pre-flick" };
 		const char* const MANUAL_OPTIONS[]      = { "Off", "Left", "Back", "Right" };
 		const char* const DISTORT_OFF_OPTIONS[] = { "Fakewalking", "Running", "Airborne" };
 		const char* const LAG_WHEN_OPTIONS[]    = { "Moving", "In air", "On shot", "On peek", "LBY update", "Break LC" };
@@ -389,6 +389,9 @@ namespace menu
 			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS),
 			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
 			MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
+			MakeToggle("antiAimAtTargets", "At targets (aim from the nearest enemy)", g_Vars.antiaim.at_targets),
+			MakeToggle("antiAimLastMoveDecoy", "Last-move decoy", g_Vars.antiaim.last_move_decoy),
+			MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
 			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
@@ -717,9 +720,9 @@ namespace menu
 			MakeSlider("styleIconOpacity", "Icon opacity", settings.styleIconOpacity, 0, 100, "%"),
 		};
 		static Control styleRounding[] = {
-			MakeSlider("stylePanelRadius", "Panel corners", settings.stylePanelRadius, 0, 10, " px"),
-			MakeSlider("styleCardRadius", "Card corners", settings.styleCardRadius, 0, 10, " px"),
-			MakeSlider("styleButtonRadius", "Button corners", settings.styleButtonRadius, 0, 10, " px"),
+			MakeSlider("stylePanelRadius", "Panel corners", settings.stylePanelRadius, 0, 16, " px"),
+			MakeSlider("styleCardRadius", "Card corners", settings.styleCardRadius, 0, 16, " px"),
+			MakeSlider("styleButtonRadius", "Button corners", settings.styleButtonRadius, 0, 16, " px"),
 		};
 		static Control styleScale[] = {
 			MakeDropdown("menuScale", "Menu scale", menuScaleChoice, MENU_SCALE_OPTIONS),

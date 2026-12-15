@@ -16,6 +16,45 @@
 #include "../Rage/TickbaseShift.hpp"
 
 #include <fstream>
+#include "../Rage/AntiAim.hpp"
+#include "../../Utils/LogSystem.hpp"
+
+namespace
+{
+	// "hit taken" log: what our anti-aim showed the server around the hit, so we can see which condition
+	// and which setup gets resolved. The server ran the hit about one trip ago; we read our state from then.
+	void LogHitTaken(C_CSPlayer* local, C_CSPlayer* attacker, const char* attackerName, int damage, const char* hitgroup)
+	{
+		auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+		const float latency = netChannel ? netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING) : 0.f;
+		const int ticksAgo = TIME_TO_TICKS(latency);
+		const Interfaces::AntiAimSnapshot* snap = Interfaces::AntiAimbot::Get()->SnapshotAt(local->m_nTickBase() - ticksAgo);
+
+		char line[700];
+		if (!snap) {
+			snprintf(line, sizeof(line), "[aa] hit by %s in %s for %d | anti-aim was not running then", attackerName, hitgroup, damage);
+		}
+		else {
+			Vector toShooter;
+			Math::VectorAngles(attacker->m_vecOrigin() - local->m_vecOrigin(), toShooter);
+			const auto rel = [](float a, float b) { return Math::AngleNormalize(a - b); };
+			char flick[32] = "none yet";
+			if (snap->sinceFlick >= 0.f)
+				snprintf(flick, sizeof(flick), "%.2f s ago", snap->sinceFlick);
+			snprintf(line, sizeof(line),
+				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, choked %d\n"
+				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real, last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s, deatomizer %s\n"
+				"   shooter %+.0f from your real (0 = your face toward them, 180 = your back), %+.0f from your fake, %+.0f from your LBY",
+				attackerName, hitgroup, damage, latency * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "standing's settings",
+				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->choked,
+				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), flick, snap->stillFor, snap->untilUpdate,
+				snap->freestand ? "yes" : "no", snap->deatomizer ? "on" : "off",
+				rel(toShooter.y, snap->real), rel(toShooter.y, snap->fake), rel(toShooter.y, snap->lby));
+		}
+		Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 170, 120), "%s\n", line);
+		ILogSystem::Get()->Log(XorStr(".antiaim"), "%s", line);
+	}
+}
 
 
 #define ADD_GAMEEVENT(n)  Interfaces::m_pGameEvent->AddListener(this, XorStr(#n), false)
@@ -132,6 +171,9 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 				}
 			}
 
+			if (bCameFromEnemy && !ent->IsDormant())
+				Interfaces::AntiAimbot::Get()->OnEnemyBullet(ent, Vector(x, y, z));
+
 			if (bCameFromLocal) {
 				int color[4] = { g_Vars.esp.server_impacts.r * 255, g_Vars.esp.server_impacts.g * 255, g_Vars.esp.server_impacts.b * 255, g_Vars.esp.server_impacts.a * 255 };
 
@@ -211,6 +253,10 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					}
 
 					g_Vars.globals.m_bLocalPlayerHarmedThisTick = true;
+					Interfaces::AntiAimbot::Get()->OnHitTaken();
+
+					if (g_Vars.misc.resolver_debug)
+						LogHitTaken(local, pAttacker, attacker_info.szName, dmg_to_health, HitgroupToString(hitgroup).data());
 				}
 			}
 			else {

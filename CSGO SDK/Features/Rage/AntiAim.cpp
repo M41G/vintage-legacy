@@ -8,6 +8,8 @@
 #include "../../SDK/Valve/CBaseHandle.hpp"
 #include "../../SDK/Classes/weapon.hpp"
 #include "LagCompensation.hpp"
+#include <algorithm>
+#include <cstring>
 #include "Autowall.h"
 #include "../Game/SimulationContext.hpp"
 #include "../../SDK/displacement.hpp"
@@ -37,6 +39,22 @@ namespace Interfaces
 
 		// the settings for what we're doing now; a condition without its own settings uses standing's
 		CVariables::ANTIAIM_STATE* ConditionSettings(C_CSPlayer* local);
+		const AntiAimSnapshot* SnapshotAt(int tick) override;
+		void Record(C_CSPlayer* local, Encrypted_t<CUserCmd> cmd, bool sent, bool deatomize);
+
+		void OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) override;
+		void OnHitTaken() override;
+		float TargetYaw(C_CSPlayer* local, float fallback);
+
+		float m_missYaw = 0.f, m_missUntil = 0.f, m_lastHurt = -1.f; // hide in last miss
+		int   m_flickSide = 1;                                       // which side the next LBY flick goes
+		int   m_airSide = 1;                                         // which side of our movement the air real sits
+		bool  m_wasOnGround = true;
+
+		static constexpr int SNAPSHOTS = 128;
+		AntiAimSnapshot m_snapshots[SNAPSHOTS];
+		float m_lastReal = 0.f, m_lastFake = 0.f, m_lastFlick = -1.f, m_stillSince = -1.f;
+		float m_nextLbyUpdate = 0.f; // our copy of the server's LBY update timer
 
 		bool m_bNegate = false;
 		float m_flLowerBodyUpdateTime = 0.f;
@@ -240,10 +258,13 @@ namespace Interfaces
 
 
 	// Deatomizer geometry, explained at DeatomizerYaw
-	static constexpr float DEATOMIZER_REAL_OFFSET = 50.f; // real off straight back, toward one side
-	static constexpr float DEATOMIZER_TWIST = 15.f;       // the real sways this far around it, staying behind us
+	// gap geometry against our own resolver: with the real at back +-45 and the LBY flicked real +-55, every yaw
+	// it tries (away, away+180, away+-90, LBY, LBY+-110, LBY+180, last move +-35) is at least 45 from the head
+	static constexpr float DEATOMIZER_REAL_OFFSET = 45.f; // real off straight back, toward one side
+	static constexpr float DEATOMIZER_TWIST = 10.f;       // the real sways this far around it, staying in the gap
 	static constexpr float DEATOMIZER_TWIST_TIME = 0.7f;  // seconds per sway
-	static constexpr float DEATOMIZER_LBY_OFFSET = 60.f;  // LBY off straight back on the other side: 95-125 from the real
+	static constexpr float DEATOMIZER_FLICK = 55.f;       // LBY flicks to real +-this, alternating
+	static constexpr float PREFLICK_PAST = 170.f;         // pre-flick: the tick before turns this far past the flick
 	static constexpr float DEATOMIZER_GAP = 40.f;         // the fake never sits within this of the real or the LBY
 	static constexpr float DEATOMIZER_SPIN = 45.f;        // the fake sweeps +- this ...
 	static constexpr float DEATOMIZER_SPIN_TIME = 0.5f;   // ... once per this many seconds
@@ -335,6 +356,9 @@ namespace Interfaces
 		// save view, depending if locked or not.
 		if ((g_Vars.antiaim.freestand_lock && move) || !g_Vars.antiaim.freestand_lock)
 			m_view = cmd->viewangles.y;
+		// every resolver guess is measured from the shooter, so measure ours from them too
+		if (g_Vars.antiaim.at_targets)
+			m_view = TargetYaw(LocalPlayer, m_view);
 
 		UpdateJitter();
 		cmd->viewangles.x = GetAntiAimX(settings, cmd->viewangles.x);
@@ -344,6 +368,20 @@ namespace Interfaces
 		const bool deatomize = g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1;
 		if (deatomize)
 			flYaw = DeatomizerYaw(LocalPlayer, m_view);
+
+		const bool onGround = LocalPlayer->m_fFlags() & FL_ONGROUND;
+		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
+		const float now = Interfaces::m_pGlobalVars->curtime;
+
+		// last-move decoy: LBY follows our yaw on every moving tick, so the yaw we stop with is the "last move"
+		// resolvers shoot first. Coasting to a stop with no keys held, the real turns 90 away (Haskihook FakeMove)
+		if (g_Vars.antiaim.last_move_decoy && !deatomize && onGround && move && !fakeWalking
+			&& cmd->forwardmove == 0.f && cmd->sidemove == 0.f)
+			flYaw += 90.f;
+
+		// hide in last miss: our own resolver rules out the yaws a missed bullet crossed, so the real waits there
+		if (g_Vars.antiaim.hide_in_miss && onGround && !move && now < m_missUntil && g_Vars.globals.manual_aa == -1)
+			flYaw = m_missYaw + std::sin(now * DirectX::XM_2PI / 0.8f) * 8.f;
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		if (!*bSendPacket || !*bFinalPacket) {
@@ -382,16 +420,40 @@ namespace Interfaces
 			}
 		}
 
+		// pre-flick: the server only moves a standing LBY when our yaw is 35+ from the feet. Turning past the flick
+		// on the ticks before it drags the feet away, so the flick lands at any delta and keeps updating every 1.1 s
+		const bool preFlickMode = deatomize || settings->yaw == 4;
+		const float flickDelta = deatomize ? DEATOMIZER_FLICK : std::fabs(static_cast<float>(settings->break_delta));
+		// our own copy of the server's LBY timer, run on every command: the server runs choked ones too, so the
+		// flick must land on the exact tick the update comes due, not the next packet start. Logs: with fakelag
+		// choking across it the server updated the LBY to the real (11 from it, 0.09 s overdue, no flick in 28 s).
+		// Moving keeps it 0.22 s ahead; standing, it fires when due and re-arms 1.1 s later; in air it waits.
+		bool flickTick = false;
+		if (onGround) {
+			if (move)
+				m_nextLbyUpdate = now + 0.22f;
+			else if (now >= m_nextLbyUpdate) {
+				flickTick = true;
+				m_nextLbyUpdate = now + 1.1f;
+			}
+		}
+		if (preFlickMode && onGround && !move && !flickTick
+			&& now >= m_nextLbyUpdate - Interfaces::m_pGlobalVars->interval_per_tick * 2.f)
+			cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * (flickDelta + PREFLICK_PAST));
+
 		static bool bNegative = false;
 		static int negative = false;
 		auto bSwap = std::fabs(Interfaces::m_pGlobalVars->curtime - g_Vars.globals.m_flBodyPred) > 1.1 - (Interfaces::m_pGlobalVars->interval_per_tick * 5);
-		if (!Interfaces::m_pClientState->m_nChokedCommands()
-			&& Interfaces::m_pGlobalVars->curtime >= g_Vars.globals.m_flBodyPred
-			&& (LocalPlayer->m_fFlags() & FL_ONGROUND) && !move) {
-			// lby.
+		if (flickTick) {
+			// lby. Every mode measures its flick from the real: the flick tick can be sent (carrying the fake) or
+			// choked (carrying the real), and adding to whichever it held put the flick 20 from the real at times
+			m_lastFlick = Interfaces::m_pGlobalVars->curtime;
+			cmd->viewangles.y = flYaw;
 			switch (deatomize ? -1 : settings->yaw) {
-			case -1: // deatomizer: the flick stays behind us, on the side away from the real
-				cmd->viewangles.y = m_deatomizerLby;
+			case -1: // deatomizer: real +-55, alternating, after a pre-flick
+			case 4:  // pre-flick: real +-delta, alternating
+				cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * flickDelta);
+				m_flickSide = -m_flickSide;
 				break;
 
 			case 1: // twist
@@ -403,9 +465,8 @@ namespace Interfaces
 				cmd->viewangles.y += settings->break_delta;
 				break;
 
-			case 3: // break logic
-				cmd->viewangles.y += 110.f;
-				negative ? cmd->viewangles.y += 110.f : cmd->viewangles.y -= 130.f;
+			case 3: // break logic: real +160 and +40, alternating (what it did when the fake sat opposite the real)
+				cmd->viewangles.y += negative ? 40.f : 160.f;
 				negative = !negative;
 				break;
 
@@ -420,6 +481,97 @@ namespace Interfaces
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
 		if (*bSendPacket && *bFinalPacket)
 			g_Vars.globals.m_FakeAngles = cmd->viewangles;
+
+		Record(LocalPlayer, cmd, *bSendPacket && *bFinalPacket, deatomize);
+	}
+
+	void C_AntiAimbot::Record(C_CSPlayer* local, Encrypted_t<CUserCmd> cmd, bool sent, bool deatomize) {
+		(sent ? m_lastFake : m_lastReal) = cmd->viewangles.y;
+
+		const bool air = !(local->m_fFlags() & FL_ONGROUND);
+		const bool crouched = local->m_flDuckAmount() > 0.5f;
+		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
+		const bool moving = local->m_vecVelocity().Length2D() > 0.1f;
+		const char* condition = air ? (crouched ? "air crouch" : "in air") : fakeWalking ? "fake-walking"
+			: crouched ? "crouching" : moving ? "moving" : "standing";
+
+		AntiAimSnapshot& snap = m_snapshots[local->m_nTickBase() % SNAPSHOTS];
+		snap.tick = local->m_nTickBase();
+		snap.condition = condition;
+		snap.ownSettings = ConditionSettings(local) != &g_Vars.antiaim_stand || !std::strcmp(condition, "standing");
+		snap.view = m_view;
+		snap.real = m_lastReal;
+		snap.fake = m_lastFake;
+		snap.lby = local->m_flLowerBodyYawTarget();
+		const float now = Interfaces::m_pGlobalVars->curtime;
+		snap.sinceFlick = m_lastFlick < 0.f ? -1.f : now - m_lastFlick;
+		if (air || moving)
+			m_stillSince = -1.f;
+		else if (m_stillSince < 0.f)
+			m_stillSince = now;
+		snap.stillFor = m_stillSince < 0.f ? 0.f : now - m_stillSince;
+		snap.untilUpdate = m_nextLbyUpdate - now;
+		snap.freestand = g_Vars.antiaim.freestand && m_freestandValid;
+		snap.deatomizer = deatomize;
+		snap.onGround = !air;
+		snap.choked = Interfaces::m_pClientState->m_nChokedCommands();
+		snap.speed = local->m_vecVelocity().Length2D();
+		snap.duck = local->m_flDuckAmount();
+	}
+
+	float C_AntiAimbot::TargetYaw(C_CSPlayer* local, float fallback) {
+		float best = FLT_MAX;
+		float yaw = fallback;
+		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
+			auto player = C_CSPlayer::GetPlayerByIndex(i);
+			if (!player || player->IsDead() || player->IsDormant() || player->IsTeammate(local))
+				continue;
+			const Vector delta = player->m_vecOrigin() - local->m_vecOrigin();
+			if (delta.Length() < best) {
+				best = delta.Length();
+				yaw = RAD2DEG(std::atan2(delta.y, delta.x));
+			}
+		}
+		return yaw;
+	}
+
+	void C_AntiAimbot::OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) {
+		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+		const float now = Interfaces::m_pGlobalVars->curtime;
+		if (!local || local->IsDead() || !shooter || shooter->IsTeammate(local) || now - m_lastHurt < 0.25f)
+			return;
+
+		// closest point of the bullet's path to our eyes: where they expected our head
+		const Vector from = shooter->GetEyePosition(), eye = local->GetEyePosition();
+		const Vector path = impact - from;
+		const float length = path.Length();
+		if (length < 1.f)
+			return;
+		const float along = std::clamp((eye - from).Dot(path) / (length * length), 0.f, 1.f);
+		const Vector closest = from + path * along;
+		const Vector offset = closest - local->m_vecOrigin();
+		const float passedBy = (closest - eye).Length();
+		// near enough to have been aimed at our head, far enough off the eye axis to name a yaw
+		if (passedBy > 32.f || offset.Length2D() < 4.f)
+			return;
+
+		m_missYaw = RAD2DEG(std::atan2(offset.y, offset.x));
+		m_missUntil = now + 4.f;
+	}
+
+	void C_AntiAimbot::OnHitTaken() {
+		m_lastHurt = Interfaces::m_pGlobalVars->curtime;
+		m_missUntil = 0.f;
+	}
+
+	const AntiAimSnapshot* C_AntiAimbot::SnapshotAt(int tick) {
+		// the ring holds the last SNAPSHOTS ticks; walk back to the newest one we recorded
+		for (int back = 0; back < 32; ++back) {
+			const AntiAimSnapshot& snap = m_snapshots[((tick - back) % SNAPSHOTS + SNAPSHOTS) % SNAPSHOTS];
+			if (snap.tick == tick - back)
+				return &snap;
+		}
+		return nullptr;
 	}
 
 	void C_AntiAimbot::PrePrediction(bool* bSendPacket, Encrypted_t<CUserCmd> cmd) {
@@ -492,12 +644,15 @@ namespace Interfaces
 			return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_deatomizerSide * 135.f;
 
 		const float back = view + 180.f;
-		float yaw = back + m_deatomizerSide * DEATOMIZER_REAL_OFFSET;
-		if (UpdateFreestand(local, view)) {
-			yaw = m_freestandReal;
-			m_deatomizerSide = Math::AngleNormalize(yaw - back) >= 0.f ? 1 : -1;
-		}
-		m_deatomizerLby = Math::AngleNormalize(back - m_deatomizerSide * DEATOMIZER_LBY_OFFSET);
+		// cover only picks the side: the real goes on that side's diagonal, which no resolver guess sits on
+		if (UpdateFreestand(local, view))
+			m_deatomizerSide = Math::AngleNormalize(m_freestandReal - back) >= 0.f ? 1 : -1;
+
+		// moving, the real waits on the other diagonal: the LBY we stop with (the "last move" resolvers shoot
+		// first) is then 90 from where the head goes once we stand
+		const bool moving = (local->m_fFlags() & FL_ONGROUND) && velocity.Length2D() > 0.1f;
+		const float yaw = back + (moving ? -m_deatomizerSide : m_deatomizerSide) * DEATOMIZER_REAL_OFFSET;
+		m_deatomizerLby = Math::AngleNormalize(yaw + m_flickSide * DEATOMIZER_FLICK);
 
 		const float twist = std::sin(now * DirectX::XM_2PI / DEATOMIZER_TWIST_TIME) * DEATOMIZER_TWIST;
 		return Math::AngleNormalize(yaw + twist);
@@ -508,16 +663,24 @@ namespace Interfaces
 		if (!local || local->IsDead())
 			return FLT_MAX;
 
-		float flViewAnlge = cmd->viewangles.y;
+		float flViewAnlge = g_Vars.antiaim.at_targets ? m_view : cmd->viewangles.y;
 		float flRetValue = flViewAnlge + 180.f;
 		bool bUsingManualAA = g_Vars.globals.manual_aa != -1;
 
-		if (!g_Vars.globals.m_bGround) { // 180z
-			//	flRetValue = (flViewAnlge - 180.f / 2.f);
+		if (!g_Vars.globals.m_bGround) {
+			// movement +-135: 45 clear of every air guess our resolver makes (movement +180 and +-90); the side
+			// flips each jump. The old 180z sweep crossed all three
+			if (m_wasOnGround)
+				m_airSide = -m_airSide;
+			m_wasOnGround = false;
+			const Vector velocity = local->m_vecVelocity();
+			if (velocity.Length2D() > 5.f)
+				return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_airSide * 135.f;
 			flRetValue -= 90;
 			flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (6.f * 20.f), 180.f);
 			return flRetValue;
 		}
+		m_wasOnGround = true;
 
 		// lets do our real yaw.'
 		switch (settings->base_yaw) {
