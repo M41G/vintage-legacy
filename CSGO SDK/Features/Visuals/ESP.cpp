@@ -18,6 +18,7 @@
 #include "../../SDK/RayTracer.h"
 #include "../../SDK/displacement.hpp"
 #include "CChams.hpp"
+#include "../../Vintage/menu/indicators.h"
 #include "GrenadePrediction.hpp"
 #include "NadeHelper.hpp"
 #include "../Rage/TickbaseShift.hpp"
@@ -266,7 +267,8 @@ void CEsp::Indicators() {
 	if (!pLocal)
 		return;
 
-	struct Indicator_t { const char* id; bool enabled; Color color; std::string title, desc; };
+	// title in the state colour, then a short value in grey (or valueColor)
+	struct Indicator_t { const char* id; bool enabled; Color color; std::string title, desc; Color valueColor = Color(175, 178, 186, 255); };
 	const Color white(220, 220, 220, 255), green(137, 255, 145, 255), red(248, 149, 140, 255), grey(140, 140, 140, 255);
 	std::vector<Indicator_t> list;
 	char buf[96];
@@ -288,7 +290,7 @@ void CEsp::Indicators() {
 			const uintptr_t base = uintptr_t(entity);
 
 			if (entity->GetClientClass()->m_ClassID == ClassId_t::CC4 && *(bool*)(base + startedArming)) {
-				snprintf(buf, sizeof(buf), "Being planted, armed in %.1fs", std::max(*(float*)(base + armedTime) - now, 0.f));
+				snprintf(buf, sizeof(buf), "planting %.1fs", std::max(*(float*)(base + armedTime) - now, 0.f));
 				bomb = { "bomb", true, white, "BOMB", buf };
 			}
 			else if (entity->GetClientClass()->m_ClassID == ClassId_t::CPlantedC4 && !*(bool*)(base + bombDefused)) {
@@ -300,7 +302,7 @@ void CEsp::Indicators() {
 				const Vector origin = entity->GetAbsOrigin();
 				auto resource = *Interfaces::m_pPlayerResource.Xor();
 				const char* site = resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
-				snprintf(buf, sizeof(buf), "BOMB %s: %.1fs", site, left);
+				snprintf(buf, sizeof(buf), "%s - %.1fs", site, left);
 				// yellow under 10 s, red under 5 s; a lethal blast or a defuse below still overrides it
 				bomb = { "bomb", true, left < 5.f ? red : left < 10.f ? Color(255, 200, 40) : white, buf };
 
@@ -315,14 +317,18 @@ void CEsp::Indicators() {
 				auto defuser = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntityFromHandle(*(CBaseHandle*)(base + bombDefuser));
 				if (defuser) {
 					const float defuse = *(float*)(base + defuseCountDown) - now;
-					snprintf(buf, sizeof(buf), defuse <= left ? "Being defused, done in %.1fs" : "Being defused, %.1fs: too late", defuse);
+					snprintf(buf, sizeof(buf), defuse <= left ? "defuse %.1fs" : "defuse %.1fs, too late", defuse);
 					bomb.color = defuse <= left ? green : red;
 				}
 				else if (damage <= 0) {
-					snprintf(buf, sizeof(buf), "Out of the blast's reach");
+					buf[0] = 0;
+				}
+				else if (lethal) {
+					snprintf(buf, sizeof(buf), "FATAL");
+					bomb.valueColor = Color(255, 74, 74, 255);
 				}
 				else {
-					snprintf(buf, sizeof(buf), lethal ? "LETHAL: deals %d damage to you" : "Deals %d damage to you", damage);
+					snprintf(buf, sizeof(buf), "-%d HP", damage);
 				}
 				bomb.desc = buf;
 			}
@@ -333,12 +339,12 @@ void CEsp::Indicators() {
 
 	const bool brokeLC = g_Vars.globals.bBrokeLC;
 	list.push_back({ "lc", !(pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.esp.indicator_breaklc, brokeLC ? green : red, "LC",
-		brokeLC ? "You are currently breaking LC" : "You are not breaking LC" });
+		brokeLC ? "broken" : "" });
 
 	const float lbyDelta = std::abs(Math::AngleNormalize(g_Vars.globals.m_flBody - g_Vars.globals.RegularAngles.y));
 	// the anti-aim's own timer, on the same clock (tickbase); the old one only ticked on packet starts
 	const float untilUpdate = g_Vars.globals.m_flNextLbyUpdate - TICKS_TO_TIME(pLocal->m_nTickBase());
-	snprintf(buf, sizeof(buf), "LBY will update in %.1fs", untilUpdate);
+	snprintf(buf, sizeof(buf), "%.1fs", untilUpdate);
 	// the countdown only shows on a cycle that started above 0.3 s: moving, LBY updates every 0.22 s and the
 	// line would just flicker "0.2s"; standing (1.1 s cycles) it shows the whole way down to the flick
 	static float cycleStart = 0.f, lastUntil = 0.f;
@@ -350,23 +356,23 @@ void CEsp::Indicators() {
 
 	static const char* sides[] = { "LEFT", "BACK", "RIGHT" };
 	const int side = g_Vars.globals.manual_aa;
-	list.push_back({ "side", g_Vars.esp.indicator_side && side >= 0 && side <= 2, white, side >= 0 && side <= 2 ? sides[side] : "",
-		std::string("Your anti-aim is currently facing ") + (side == 0 ? "left" : side == 2 ? "right" : "back") });
+	list.push_back({ "side", g_Vars.esp.indicator_side && side >= 0 && side <= 2, white, side >= 0 && side <= 2 ? sides[side] : "", "" });
 
 	const int damage = g_Vars.globals.OverrideMinDmgAmount;
-	snprintf(buf, sizeof(buf), damage > 100 ? "DAMAGE: HP+%d" : "DAMAGE: %d", damage > 100 ? damage - 100 : damage);
-	list.push_back({ "dmg", g_Vars.rage.key_dmg_override.enabled && g_Vars.globals.OverridingMinDmg && g_Vars.esp.indicator_dmg, white, buf,
-		"You are currently overriding minimum damage" });
+	snprintf(buf, sizeof(buf), damage > 100 ? "HP+%d" : "%d", damage > 100 ? damage - 100 : damage);
+	list.push_back({ "dmg", g_Vars.rage.key_dmg_override.enabled && g_Vars.globals.OverridingMinDmg && g_Vars.esp.indicator_dmg, white, "DMG", buf });
 
 	// double tap, teleport (slow guns) or ideal tick (teleport back to the auto peek start)
 	const int charged = g_DoubleTap.charged;
-	snprintf(buf, sizeof(buf), !g_DoubleTap.weaponOk ? "Hold a gun to use it" : charged >= DoubleTap_t::MAX_CHARGE ? "You are shifting %d ticks"
-		: charged > 0 ? "Charging %d of %d ticks" : "Waiting to recharge", charged, DoubleTap_t::MAX_CHARGE);
+	if (!g_DoubleTap.weaponOk)
+		snprintf(buf, sizeof(buf), "no gun");
+	else
+		snprintf(buf, sizeof(buf), "%d/%d", charged, DoubleTap_t::MAX_CHARGE);
 	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
 		"TICK SHIFT", buf });
 
-	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "Preferring body over head" });
+	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
 
 	{
 		std::string title, desc;
@@ -374,48 +380,32 @@ void CEsp::Indicators() {
 		list.push_back({ "nade", onLineup, Color(77, 145, 255, 255), title, desc });
 	}
 
+	list.push_back({ "lean", g_Vars.antiaim.lean && g_Vars.antiaim.lean_bind.enabled && g_Vars.antiaim.enabled, Color(200, 235, 60, 255), "LEAN", "" });
+
 	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
-		Color(175, 170, 255, 255), "DEATOMIZER", "Unleashing the power of deatomizer!" });
+		Color(175, 170, 255, 255), "DEATOMIZER", "" });
 
-	// panels in the style of Mikecool's primordial indicators: colour bar, fading backdrop, title sliding up into place
-	// panel fade per indicator; its small line fades and slides on its own timer, keeping its last text while it goes
-	static std::map<std::string, float> progress, descProgress;
-	static std::map<std::string, std::string> shownDesc;
-	const float step = Interfaces::m_pGlobalVars->absoluteframetime * 4.f;
-	const auto fade = [](Color c, float k) { return Color(c.r(), c.g(), c.b(), int(c.a() * k)); };
-	const float k = std::max(Render::GetScreenSize().y / 1080.f, 1.f); // same scale as the indicator fonts
-	const int x = int(30 * k);
-	float y = Render::GetScreenSize().y * 0.6778f - 250.f * k;
-
-	for (const auto& ind : list) {
-		float& p = progress[ind.id];
-		float& d = descProgress[ind.id];
-		std::string& desc = shownDesc[ind.id];
-		p = std::clamp(p + (ind.enabled ? step : -step), 0.f, 1.f);
-		if (!ind.desc.empty())
-			desc = ind.desc;
-		// double tap's line comes in at half speed until fully charged, as in the Lua it's from
-		const float descStep = std::string(ind.id) == "dt" && g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE ? step * 0.5f : step;
-		d = std::clamp(d + (ind.enabled && !ind.desc.empty() ? descStep : -step), 0.f, 1.f);
-		if (p <= 0.f)
-			continue;
-
-		// the panel grows from title-only to title and line as the line comes in
-		const int h = int((44.f + 16.f * d) * k);
-		Interfaces::m_pSurface->DrawSetColor(Color(0, 0, 0, 255));
-		Interfaces::m_pSurface->DrawFilledRectFade(x, int(y), x + int(310 * k), int(y) + h, int(100 * p), 0, true);
-		Render::Engine::RectFilled(x, int(y) - 1, int(4 * k), h + 2, fade(ind.color, p));
-
-		const float slide = 7.f * k * (1.f - p);
-		const float centred = y + (h - Render::Engine::indi_title.m_size.m_height) * 0.5f;
-		const int titleY = int(centred + (y + 6 * k - centred) * d + slide);
-		Render::Engine::indi_title.string(x + int(15 * k), titleY, fade(ind.color, p), ind.title);
-		if (d > 0.f)
-			Render::Engine::indi_desc.string(x + int(16 * k), int(y + (28.f + 8.f * d) * k + slide), Color(230, 230, 230, int(180 * d * p)), desc);
-
-		y += (h + 26 * k) * p;
+	// drawn by the menu's HUD (ImGui: anti-aliased, over the blurred frame); here they only become rows
+	std::string GetWeaponIcon(const int id);
+	const auto pack = [](Color c) { return unsigned(c.r()) | unsigned(c.g()) << 8 | unsigned(c.b()) << 16 | unsigned(c.a()) << 24; };
+	std::vector<menu::IndicatorRow> rows(list.size());
+	for (size_t i = 0; i < list.size(); ++i) {
+		auto& ind = list[i];
+		auto& row = rows[i];
+		snprintf(row.id, sizeof(row.id), "%s", ind.id);
+		snprintf(row.title, sizeof(row.title), "%s", ind.title.c_str());
+		snprintf(row.value, sizeof(row.value), "%s", ind.desc.c_str());
+		const std::string id = ind.id;
+		if (id == "bomb" || id == "nade")
+			snprintf(row.glyph, sizeof(row.glyph), "%s", GetWeaponIcon(id == "bomb" ? WEAPON_C4 : WEAPON_HEGRENADE).c_str());
+		row.color = pack(ind.color);
+		row.valueColor = pack(ind.valueColor);
+		row.enabled = ind.enabled;
 	}
+	menu::SetIndicators(rows.data(), int(rows.size()));
 }
+
+namespace menu { void SetSpectators(const char* const* names, int count, bool shown); } // Vintage/menu/menu.h
 
 void CEsp::SpectatorList(bool window) {
 
@@ -447,13 +437,12 @@ void CEsp::SpectatorList(bool window) {
 		spectators.push_back(std::string(info.szName).substr(0, 24));
 	}
 
-	size_t total_size = spectators.size() * (h - 1);
-
-	for (size_t i{ }; i < spectators.size(); ++i) {
-		const std::string& name = spectators[i];
-
-		Render::Engine::esp.string(Render::GetScreenSize().x - 5, (i * 14) - 10, { 255, 255, 255, 179 }, name, Render::Engine::ALIGN_RIGHT);
-	}
+	// drawn by the menu's HUD, in the keybind list's style
+	const char* names[16] = {};
+	int count = 0;
+	for (size_t i = 1; i < spectators.size() && count < 16; ++i)
+		names[count++] = spectators[i].c_str();
+	menu::SetSpectators(names, count, true);
 
 
 }
@@ -876,8 +865,9 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 		corners.emplace_back(p.x, p.y, rimHeight[i] + 2.f);
 	}
 	// one solid fill over the whole burning area: a fan from its middle to each edge of the outline
+	// filled only while the middle of the fire is in view: the fill has no per-part visibility
 	Vector2D middle;
-	if (project(centre + Vector(0.f, 0.f, 2.f), middle)) {
+	if (visible(centre) && project(centre + Vector(0.f, 0.f, 2.f), middle)) {
 		for (size_t i = 0; i < corners.size(); ++i) {
 			Vector2D sa, sb;
 			if (project(corners[i], sa) && project(corners[(i + 1) % corners.size()], sb))
@@ -946,8 +936,13 @@ void CEsp::Main() {
 	Render::Engine::ScaleEspFonts(EspPercent());
 	if (g_Vars.esp.spec_window_enabled)
 		SpectatorList(true);
+	else
+		menu::SetSpectators(nullptr, 0, false);
 
 	m_LocalPlayer = C_CSPlayer::GetLocalPlayer();
+	// one publish per paint, never clear-then-refill: the overlay copies on the render thread and would catch the empty list
+	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame() || m_LocalPlayer->IsDead())
+		menu::SetIndicators(nullptr, 0);
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		return;
 
@@ -1082,7 +1077,7 @@ void CEsp::Main() {
 					name = "DECOY";
 				}
 				Vector2D at;
-				if (name && WorldToScreen(entity->GetAbsOrigin(), at)) {
+				if (name && !entity->IsDormant() && WorldToScreen(entity->GetAbsOrigin(), at)) {
 					const std::string icon = GetWeaponIcon(weapon);
 					const auto size = Render::Engine::cs_small.size(icon);
 					Render::Engine::cs_small.string(at.x, at.y - size.m_height, Color(255, 255, 255, 235), icon, Render::Engine::ALIGN_CENTER);
@@ -1317,7 +1312,7 @@ float CEsp::GetAlpha(int idx) {
 #include "../Rage/Resolver.hpp"
 // the ESP size slider on top of the screen scale (1 at 1080 lines), so the ESP keeps its size on any resolution
 static int EspPercent() {
-	return int(std::round(g_Vars.esp.esp_scale * Render::Engine::UiScale()));
+	return std::clamp(int(std::round(g_Vars.esp.esp_scale * Render::Engine::UiScale())), 50, 300); // the fonts' range
 }
 
 // ESP sizes follow the text scale, so bars and gaps keep their proportions to the text

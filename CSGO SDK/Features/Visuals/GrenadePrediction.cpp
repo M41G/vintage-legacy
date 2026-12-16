@@ -39,6 +39,7 @@ private:
 	float flThrowStrength = 0.f;
 	std::vector<Vector> vecPath;
 	std::vector<std::pair<Vector, Color>> vecBounces;
+	int ownDetonateTick = -1; // our own throw preview's detonation tick
 	std::vector< C_BaseEntity* > vecIgnoredEntities;
 
 	// grenades already in flight that can hurt the local player
@@ -166,9 +167,15 @@ static bool ProjectAway(const Vector& world, Vector2D& screen) {
 }
 
 // points this near the camera are skipped (they would stretch across the screen); small cells need less room
-static bool ProjectNear(const Vector& world, Vector2D& screen) {
+static Vector LocalEye() {
 	auto local = C_CSPlayer::GetLocalPlayer();
-	return (!local || (world - local->GetEyePosition()).Length() > 12.f) && WorldToScreen(world, screen);
+	return local ? local->GetEyePosition() : Vector(FLT_MAX, FLT_MAX, FLT_MAX);
+}
+static bool ProjectNear(const Vector& world, Vector2D& screen, const Vector& eye) {
+	return (world - eye).Length() > 12.f && WorldToScreen(world, screen);
+}
+static bool ProjectNear(const Vector& world, Vector2D& screen) {
+	return ProjectNear(world, screen, LocalEye());
 }
 
 // a ground disc filled as rings of small cells (each ray's radius from `radiusOf`, each ring's alpha from `alphaOf`,
@@ -179,12 +186,13 @@ static void FillGroundDisc(const Vector& centre, int rays, int rings, Radius rad
 	std::vector<Vector2D> inner(rays), outer(rays);
 	std::vector<char> innerOk(rays), outerOk(rays);
 	Vector2D middle;
-	const bool middleOk = ProjectNear(centre, middle);
+	const Vector eye = LocalEye();
+	const bool middleOk = ProjectNear(centre, middle, eye);
 	for (int ring = 1; ring <= rings; ++ring) {
 		for (int i = 0; i < rays; ++i) {
 			const float angle = DirectX::XM_2PI * i / rays;
 			const float r = radiusOf(i) * ring / rings;
-			outerOk[i] = ProjectNear(centre + Vector(std::cos(angle) * r, std::sin(angle) * r, 1.f), outer[i]);
+			outerOk[i] = ProjectNear(centre + Vector(std::cos(angle) * r, std::sin(angle) * r, 1.f), outer[i], eye);
 		}
 		const Color fill(tint.r(), tint.g(), tint.b(), alphaOf(ring));
 		for (int i = 0; i < rays; ++i) {
@@ -208,7 +216,7 @@ static void FillGroundDisc(const Vector& centre, int rays, int rings, Radius rad
 // a soft filled disc on the ground with a glowing edge: where fire spreads or smoke blooms
 static void DrawArea(const Vector& centre, float radius, Color tint) {
 	constexpr int SEGMENTS = 48;
-	FillGroundDisc(centre, SEGMENTS, 4, [&](int) { return radius; }, [](int) { return 45; }, tint);
+	FillGroundDisc(centre, SEGMENTS, 2, [&](int) { return radius; }, [](int) { return 45; }, tint);
 
 	const Color edge(tint.r(), tint.g(), tint.b(), 220), glow(tint.r(), tint.g(), tint.b(), 60);
 	Vector2D previous;
@@ -242,9 +250,9 @@ static void DrawHeField(const Vector& blast, const HeReach& reach, Color tint) {
 
 	// fill: eight rings, most opaque at the blast and fading to nothing at its reach
 	const float outer = HeRadiusFor(1.f);
-	constexpr int RINGS = 8;
+	constexpr int RINGS = 4;
 	FillGroundDisc(blast, HE_RAYS, RINGS, [&](int i) { return std::min(reach[i], outer); },
-		[](int ring) { return 9 * (RINGS - ring + 1); }, tint);
+		[](int ring) { return 18 * (RINGS - ring + 1); }, tint);
 
 	// the outer edge, glowing, and the 50+ ring, thin
 	for (const auto& [radius, alpha, glow] : { std::tuple{ outer, 210, true }, { HeRadiusFor(50.f), 120, false } }) {
@@ -291,18 +299,18 @@ static void Arc(const Vector2D& at, float radius, float share, Color color) {
 	}
 }
 
-// where a nade lands: its icon (75%, drop shadow) in a ring that drains as the fuse runs down, then its name,
+// where a nade lands: its icon (full size, drop shadow) in a ring that drains as the fuse runs down, then its name,
 // the seconds until it goes off, and an optional line under that
 static void LandingMark(const Vector2D& at, int type, Color iconColor, float share, float seconds, const std::string& below, Color belowColor) {
 	const float k = Render::Engine::UiScale();
 	const std::string icon = GetWeaponIcon(type);
-	const auto size = Render::Engine::cs_small.size(icon);
-	const float radius = std::max(size.m_width, size.m_height) * 0.5f + 6.f * k;
+	const auto size = Render::Engine::cs.size(icon);
+	const float radius = std::max(size.m_width, size.m_height) * 0.5f + 7.f * k;
 	// a dark disc behind it (feathered edge) so it reads on bright walls and sky
 	Render::Engine::SmoothCircle(at.x, at.y, radius - 0.5f, Color(14, 14, 18, iconColor.a() * 200 / 255));
 	Arc(at, radius, 1.f, Color(255, 255, 255, iconColor.a() / 4));
 	Arc(at, radius, share, Color(iconColor.r(), iconColor.g(), iconColor.b(), iconColor.a()));
-	Render::Engine::cs_small.string(at.x, at.y - size.m_height * 0.5f, iconColor, icon, Render::Engine::ALIGN_CENTER);
+	Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, iconColor, icon, Render::Engine::ALIGN_CENTER);
 
 	const char* name = type == WEAPON_HEGRENADE ? "NADE" : (type == WEAPON_MOLOTOV || type == WEAPON_FIREBOMB) ? "MOLLY"
 		: type == WEAPON_SMOKE ? "SMOKE" : type == WEAPON_FLASHBANG ? "FLASH" : "DECOY";
@@ -451,7 +459,8 @@ void CGrenadePrediction::Paint() {
 
 		static EasedPath ownPath;
 		const auto& eased = Ease(ownPath, vecPath);
-		const float flight = TICKS_TO_TIME(int(vecPath.size()) - 1);
+		// the path logs a point every few ticks, not every tick: the time comes from the simulation itself
+		const float flight = TICKS_TO_TIME(std::max(ownDetonateTick, 0));
 		const Vector landing = eased.back();
 		const bool lethal = target.second && target.first >= target.second->m_iHealth();
 		if (target.second)
@@ -490,7 +499,7 @@ void CGrenadePrediction::Paint() {
 			if (target.second)
 				label = wpn_index == WEAPON_HEGRENADE ? "-" + std::to_string(int(target.first)) : "REACHES ENEMY";
 			LandingMark(at, wpn_index, lethal ? Color(137, 255, 145, 240) : Color(255, 255, 255, 240), 1.f, flight, label,
-				lethal ? Color(137, 255, 145, 230) : Color(255, 255, 255, 220));
+				lethal ? Color(137, 255, 145, 230) : wpn_index == WEAPON_HEGRENADE ? Color(255, 70, 70, 230) : Color(255, 255, 255, 220));
 		}
 	}
 }
@@ -579,7 +588,7 @@ void CGrenadePrediction::Simulate(QAngle& Angles, C_BasePlayer* pLocal) {
 
 	vecIgnoredEntities.clear();
 	vecIgnoredEntities.push_back(pLocal);
-	RunSimulation(vecSrc, vecThrow, 0);
+	ownDetonateTick = RunSimulation(vecSrc, vecThrow, 0);
 }
 
 int CGrenadePrediction::RunSimulation(Vector vecSrc, Vector vecThrow, int startTick) {
@@ -655,6 +664,8 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 		const bool own = thrower == pLocal;
 		if (thrower && thrower != pLocal && thrower->IsTeammate(pLocal) && !friendlyFire)
 			continue;
+		if (own ? !g_Vars.esp.NadePred : !g_Vars.esp.nade_warning)
+			continue; // nothing will draw it
 
 		Warning warning;
 		auto previous = tracked.find(i);
@@ -810,7 +821,7 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 		std::string below;
 		if (warning.type == WEAPON_HEGRENADE && warning.threat)
 			below = lethal ? "-" + std::to_string(warning.damage) + " LETHAL" : "-" + std::to_string(warning.damage);
-		LandingMark(at, warning.type, iconColor, warning.timeLeft / fuse, warning.timeLeft, below, Color(red, green, blue, int(230 * pulse)));
+		LandingMark(at, warning.type, iconColor, warning.timeLeft / fuse, warning.timeLeft, below, Color(255, 70, 70, int(230 * pulse))); // damage reads red
 	}
 }
 
@@ -842,7 +853,8 @@ int CGrenadePrediction::Step(Vector& vecSrc, Vector& vecThrow, int tick, float i
 	if ((result & 1) || vecThrow == Vector(0, 0, 0) || tr.fraction != 1.0f) {
 		QAngle angles;
 		Math::AngleVectors(angles, (tr.endpos - tr.startpos).Normalized());
-		vecBounces.push_back(std::make_pair(tr.endpos, Color(255, 0, 0)));
+		if (vecBounces.empty() || (vecBounces.back().first - tr.endpos).Length() > 1.f)
+			vecBounces.push_back(std::make_pair(tr.endpos, Color(255, 0, 0)));
 	}
 
 	// Set new position
