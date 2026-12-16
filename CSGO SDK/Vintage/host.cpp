@@ -119,7 +119,8 @@ namespace vintage::host
 			appliedScale = wantedScale;
 		}
 
-		// before ImGui draws, so the copy is the game frame without the menu on it
+		// before ImGui draws, so the copy is the game frame without the menu on it. Menu only: capturing every frame
+		// for the indicators broke the menu and HUD drawing
 		menu::SetBackdrop(IsOpen() ? CaptureBackdrop() : nullptr);
 
 		ImGui_ImplDX9_NewFrame();

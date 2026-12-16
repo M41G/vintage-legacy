@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include "hotkeys.h"
 #include "hud.h"
+#include "indicators.h"
 #include "imgui_internal.h"
 
 #include <windows.h>
@@ -13,6 +14,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
+#include <mutex>
 
 /*
  * The panel shell, and the largest file in the tree.
@@ -72,6 +76,26 @@ namespace menu
     bool UnloadRequested()
     {
         return unloadRequested;
+    }
+
+    std::vector<std::string> spectators;
+    bool                     spectatorsShown = false;
+
+    // set from the game's paint, read on the frame the menu draws, which can be another thread
+    std::mutex                handoff;
+    std::vector<IndicatorRow> indicators;
+
+    void SetIndicators(const IndicatorRow* rows, int count)
+    {
+        std::lock_guard<std::mutex> lock(handoff);
+        indicators.assign(rows, rows + count);
+    }
+
+    void SetSpectators(const char* const* names, int count, bool shown)
+    {
+        std::lock_guard<std::mutex> lock(handoff);
+        spectatorsShown = shown;
+        spectators.assign(names, names + count);
     }
 
     void SetUser(const char* name)
@@ -1002,6 +1026,26 @@ namespace menu
 
         if (settings.screenKeybinds)
             hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f), isOpen);
+
+        std::vector<std::string>  shownSpectators;
+        std::vector<IndicatorRow> shownIndicators;
+        bool                      showSpectators;
+        {
+            std::lock_guard<std::mutex> lock(handoff);
+            shownSpectators = spectators;
+            shownIndicators = indicators;
+            showSpectators  = spectatorsShown;
+        }
+        if (showSpectators)
+        {
+            const char* names[16] = {};
+            const int count = static_cast<int>(shownSpectators.size() < 16 ? shownSpectators.size() : 16);
+            for (int i = 0; i < count; ++i)
+                names[i] = shownSpectators[i].c_str();
+            hud::Spectators(fonts, hudAccent, hudBottom + Scaled(160.0f), names, count, isOpen);
+        }
+
+        hud::Indicators(fonts, shownIndicators.data(), static_cast<int>(shownIndicators.size()));
 
         if (!isOpen)
             return;

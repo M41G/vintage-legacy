@@ -548,6 +548,7 @@ namespace Render::Engine {
 	Font indi;
 	Font indi_title;
 	Font indi_desc;
+	Font indi_value;
 	Font watermark;
 
 	int m_width;
@@ -615,7 +616,8 @@ void Render::Engine::SyncScreen() {
 	cs_large = Font(XorStr("WeaponIcons"), at(22), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	damage = Font(XorStr("Segoe UI"), at(26), FW_THIN, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	indi = Font(XorStr("Verdana"), at(26), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	indi_title = Font(XorStr("Calibri"), at(32), FW_BOLD, FONTFLAG_ANTIALIAS);
+	indi_title = Font(XorStr("Calibri"), at(18), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	indi_value = Font(XorStr("Calibri"), at(15), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	indi_desc = Font(XorStr("Calibri"), at(16), FW_NORMAL, FONTFLAG_ANTIALIAS);
 	watermark = Font(XorStr("Verdana"), at(12), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }

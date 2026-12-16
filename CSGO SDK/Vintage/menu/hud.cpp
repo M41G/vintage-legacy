@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <map>
+#include <string>
 
 /*
  * The HUD strips. A shared chrome routine, and two callers with different
@@ -318,15 +320,6 @@ namespace menu::hud
             return std::floor(air > Scaled(BODY_HEIGHT) ? air : Scaled(BODY_HEIGHT));
         }
 
-        /**
-         * What a row says about its bind, in the right-hand column.
-         *
-         * Sentence case, matching the labels beside it. Control labels are
-         * spelled once in defs.cpp and drawn exactly as written, so nothing
-         * here transforms them and nothing can disagree with the panel about
-         * what a feature is called.
-         */
-        const char* StateWord(bool isToggle) { return isToggle ? "Toggled" : "Held"; }
 
         /**
          * The clock, as "14:32:05", into the caller's buffer.
@@ -408,172 +401,276 @@ namespace menu::hud
         return bottom + Scaled(4.0f);
     }
 
-    void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY, bool movable)
+    namespace
     {
-        // dragged position, top-left in screen pixels; x < 0 means the default spot under the watermark
-        static ImVec2 placed(-1.0f, -1.0f);
-        static bool   loaded = false, dragging = false;
-        static ImVec2 grab;
-        constexpr const char* POSITION_FILE = "vintage_keybinds.txt";
-        if (!loaded)
+        // where a list sits; x < 0 means its default spot. Loaded from and saved to its own file
+        struct ListPlace
         {
-            loaded = true;
-            if (FILE* file = std::fopen(POSITION_FILE, "r"))
-            {
-                if (std::fscanf(file, "%f %f", &placed.x, &placed.y) != 2)
-                    placed = ImVec2(-1.0f, -1.0f);
-                std::fclose(file);
-            }
-        }
+            ImVec2 placed{ -1.0f, -1.0f };
+            bool   loaded = false, dragging = false;
+            ImVec2 grab;
+        };
 
         /*
-         * The same regular-weight face the watermark uses. The caps-header font
-         * this tried first is Tahoma BOLD, which is right over a card inside
-         * the panel and too heavy out here: the HUD is read at a glance against
-         * a moving background, and bold capitals at that size read as shouting
-         * rather than as a label. The capitals are kept, the weight is not.
+         * A HUD list: the accent bar, a dark header box with the title centred in lower case, then the rows on
+         * nothing at all, name on the left and its state on the right, text shadowed so it reads on the world.
+         * Shown with no rows only while `movable` (menu open), so the header can be grabbed and dragged.
          */
+        void DrawList(ImFont* font, ImU32 accentColor, ImVec2 defaultTopLeft, const char* title, const char* const* names,
+                      const char* const* states, int count, bool movable, const char* positionFile, ListPlace& place)
+        {
+            if (!place.loaded)
+            {
+                place.loaded = true;
+                if (FILE* file = std::fopen(positionFile, "r"))
+                {
+                    if (std::fscanf(file, "%f %f", &place.placed.x, &place.placed.y) != 2)
+                        place.placed = ImVec2(-1.0f, -1.0f);
+                    std::fclose(file);
+                }
+            }
+            if (count == 0 && !movable)
+                return;
+
+            const float barHeight = std::floor(Scaled(BAR_HEIGHT));
+            const float rowHeight = RowHeight(font);
+            const float sidePad   = Scaled(10.0f);
+            const auto  textWidth = [font](const char* text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text).x; };
+
+            const float headerWidth = textWidth(title);
+            float widest = headerWidth + Scaled(PADDING);
+            for (int i = 0; i < count; ++i)
+            {
+                const bool hasState = states && states[i] && states[i][0];
+                const float row = sidePad * 2.0f + textWidth(names[i]) + (hasState ? Scaled(30.0f) + textWidth(states[i]) : 0.0f);
+                widest = row > widest ? row : widest;
+            }
+            const float width = std::floor(widest > Scaled(170.0f) ? widest : Scaled(170.0f));
+
+            const ImGuiIO& io = ImGui::GetIO();
+            ImVec2 topLeft = place.placed.x >= 0.0f ? place.placed
+                : ImVec2(std::floor(defaultTopLeft.x < 0.0f ? io.DisplaySize.x - Scaled(MARGIN) - width : defaultTopLeft.x), std::floor(defaultTopLeft.y));
+
+            // drag by the header while the menu is open; saved on release
+            const float headerBottom = topLeft.y + barHeight + rowHeight;
+            const bool  overHeader = io.MousePos.x >= topLeft.x && io.MousePos.x <= topLeft.x + width &&
+                                     io.MousePos.y >= topLeft.y && io.MousePos.y <= headerBottom;
+            if (movable && !place.dragging && overHeader && ImGui::IsMouseClicked(0))
+            {
+                place.dragging = true;
+                place.grab = ImVec2(io.MousePos.x - topLeft.x, io.MousePos.y - topLeft.y);
+            }
+            if (place.dragging)
+            {
+                if (movable && io.MouseDown[0])
+                {
+                    topLeft.x = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.x - place.grab.x, io.DisplaySize.x - width)));
+                    topLeft.y = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.y - place.grab.y, io.DisplaySize.y - barHeight - rowHeight)));
+                    place.placed = topLeft;
+                }
+                else
+                {
+                    place.dragging = false;
+                    if (FILE* file = std::fopen(positionFile, "w"))
+                    {
+                        std::fprintf(file, "%.0f %.0f\n", place.placed.x, place.placed.y);
+                        std::fclose(file);
+                    }
+                }
+            }
+
+            const float right     = topLeft.x + width;
+            const float barBottom = topLeft.y + barHeight;
+
+            // only the bar and the header box get a backdrop; the rows sit on the world
+            ImDrawList* drawList = ImGui::GetForegroundDrawList();
+            Chrome(drawList, topLeft, right, barBottom + rowHeight, barHeight, accentColor, rowHeight, LIST_BG);
+            ShadowedText(drawList, font, ImVec2(std::floor(topLeft.x + (width - headerWidth) * 0.5f), barBottom + (rowHeight - font->FontSize) * 0.5f), title);
+
+            for (int i = 0; i < count; ++i)
+            {
+                const float textY = barBottom + rowHeight * static_cast<float>(i + 1) + (rowHeight - font->FontSize) * 0.5f;
+                ShadowedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), names[i]);
+                if (states && states[i] && states[i][0])
+                    ShadowedText(drawList, font, ImVec2(std::floor(right - sidePad - textWidth(states[i])), textY), states[i]);
+            }
+        }
+    }
+
+    void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY, bool movable)
+    {
+        static ListPlace place;
         ImFont* font = fonts.body;
         if (!font)
             return;
 
-        /*
-         * Gathered before anything is measured, because the widest row decides
-         * the strip's width and an empty list draws nothing at all.
-         *
-         * Engaged, not merely bound. A Hotkey exists from the moment a key is
-         * assigned; `engaged` is true only while a Toggle is latched on or a
-         * Hold's key is down. This is the one predicate to change if the list
-         * should instead show everything configured.
-         */
-        const Control* active[MAX_ROWS] = {};
-        bool           isToggle[MAX_ROWS] = {};
-        int            activeCount = 0;
-
-        for (int i = 0; i < hotkeys::Count() && activeCount < MAX_ROWS; ++i)
+        // engaged, not merely bound: a Toggle latched on or a Hold's key down
+        const char* names[MAX_ROWS] = {};
+        const char* states[MAX_ROWS] = {};
+        int count = 0;
+        for (int i = 0; i < hotkeys::Count() && count < MAX_ROWS; ++i)
         {
             const Hotkey* hotkey = hotkeys::At(i);
             if (!hotkey || !hotkey->control || !hotkey->engaged)
                 continue;
-            active[activeCount]   = hotkey->control;
-            isToggle[activeCount] = (hotkey->mode == HotkeyMode::Toggle);
-            ++activeCount;
+            names[count]  = hotkey->control->label;
+            states[count] = hotkey->mode == HotkeyMode::Toggle ? "[toggled]" : "[holding]";
+            ++count;
         }
+        DrawList(font, accentColor, ImVec2(-1.0f, topY), "keybinds", names, states, count, movable, "vintage_keybinds.txt", place);
+    }
 
-        // with the menu open the header shows even with no binds engaged, so it can be grabbed
-        if (activeCount == 0 && !movable)
+    void Spectators(const Fonts& fonts, ImU32 accentColor, float topY, const char* const* names, int count, bool movable)
+    {
+        static ListPlace place;
+        ImFont* font = fonts.body;
+        if (!font)
+            return;
+        DrawList(font, accentColor, ImVec2(-1.0f, topY), "spectators", names, nullptr, count < MAX_ROWS ? count : MAX_ROWS,
+                 movable, "vintage_spectators.txt", place);
+    }
+
+    void Indicators(const Fonts& fonts, const IndicatorRow* rows, int count)
+    {
+        ImFont* titleFont = fonts.indicator;
+        ImFont* valueFont = fonts.indicatorValue;
+        if (!titleFont || !valueFont)
             return;
 
-        const float barHeight = std::floor(Scaled(BAR_HEIGHT));
-        const float rowHeight = RowHeight(font);
-        const float sidePad   = Scaled(12.0f);
+        struct Shown { float pill = 0.0f, value = 0.0f; std::string text; };
+        static std::map<std::string, Shown> shown;
 
-        /*
-         * The least gap between the two columns, and the main thing setting how
-         * wide the panel sits. A row is the feature name pushed left and its
-         * state pushed right, so without a floor here the longest name would
-         * touch its own state word and the columns stop reading as columns.
-         * Generous on purpose: the two columns want daylight between them, and
-         * the panel looks better wider than the longest name strictly needs.
-         */
-        const float columnGap = Scaled(46.0f);
-
-        /*
-         * Two different width demands, and the strip takes the larger.
-         *
-         * The header is a centred word and wants only the watermark's padding
-         * around it. A row wants its name, the gap and its state to fit.
-         * Sizing to either alone clips the other: to the header and a long
-         * feature name runs into the state beside it, to the rows and a
-         * one-row list ends up narrower than the word naming it.
-         */
-        const float headerWidth =
-            font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, "Keybinds").x;
-
-        float widestRow = 0.0f;
-        for (int i = 0; i < activeCount; ++i)
-        {
-            const float nameWidth =
-                font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, active[i]->label).x;
-            const float stateWidth =
-                font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, StateWord(isToggle[i])).x;
-            const float rowWidth = nameWidth + columnGap + stateWidth;
-            if (rowWidth > widestRow)
-                widestRow = rowWidth;
-        }
-
-        const float rowsWidth   = sidePad * 2.0f + widestRow;
-        const float headerNeeds = headerWidth + Scaled(PADDING);
-        const float width       = std::floor(rowsWidth > headerNeeds ? rowsWidth : headerNeeds);
-        const float bodyHeight =
-            std::floor(rowHeight * static_cast<float>(activeCount + 1));
-
-        const float  screenWidth = ImGui::GetIO().DisplaySize.x;
         const ImGuiIO& io = ImGui::GetIO();
-        ImVec2 topLeft = placed.x >= 0.0f
-            ? placed
-            : ImVec2(std::floor(screenWidth - Scaled(MARGIN) - width), std::floor(topY));
+        const float k  = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f);
+        // frame-rate independent easing toward the target: about 90% of the way in 0.2 s
+        const float follow = 1.0f - std::exp(-io.DeltaTime * 12.0f);
+        const float h = std::floor(38.0f * k), r = h * 0.5f;
+        const float x = 28.0f * k;
+        float y = std::floor(io.DisplaySize.y * 0.6778f - 250.0f * k);
+        ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 
-        // drag by the header row while the menu is open; saved on release
-        const float headerBottom = topLeft.y + barHeight + rowHeight;
-        const bool  overHeader = io.MousePos.x >= topLeft.x && io.MousePos.x <= topLeft.x + width &&
-                                 io.MousePos.y >= topLeft.y && io.MousePos.y <= headerBottom;
-        if (movable && !dragging && overHeader && ImGui::IsMouseClicked(0))
-        {
-            dragging = true;
-            grab = ImVec2(io.MousePos.x - topLeft.x, io.MousePos.y - topLeft.y);
-        }
-        if (dragging)
-        {
-            if (movable && io.MouseDown[0])
-            {
-                topLeft.x = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.x - grab.x, io.DisplaySize.x - width)));
-                topLeft.y = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.y - grab.y, io.DisplaySize.y - barHeight - rowHeight)));
-                placed = topLeft;
+        const auto withAlpha = [](ImU32 color, float alpha) {
+            const float a = static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFF) * alpha;
+            return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a < 0.0f ? 0.0f : a > 255.0f ? 255.0f : a) << IM_COL32_A_SHIFT);
+        };
+        const auto shadowedText = [&](ImFont* font, ImVec2 at, ImU32 color, float alpha, const char* text) {
+            drawList->AddText(font, font->FontSize, ImVec2(at.x + 1.0f * k, at.y + 1.0f * k), IM_COL32(0, 0, 0, static_cast<int>(150 * alpha)), text);
+            drawList->AddText(font, font->FontSize, at, withAlpha(color, alpha), text);
+        };
+
+        // the line icons, about 14 px across at 1080p, in white
+        const auto icon = [&](const IndicatorRow& row, ImVec2 c, float alpha) {
+            const ImU32 ink = IM_COL32(245, 247, 250, static_cast<int>(240 * alpha));
+            const float s = 6.5f * k, w = 1.7f * k;
+            const auto line = [&](float x0, float y0, float x1, float y1) {
+                drawList->AddLine(ImVec2(c.x + x0 * s, c.y + y0 * s), ImVec2(c.x + x1 * s, c.y + y1 * s), ink, w);
+            };
+            const std::string id = row.id;
+            if (row.glyph[0] && fonts.weaponIcons) {
+                ImFont* glyphs = fonts.weaponIcons;
+                const float size = 17.0f * k;
+                const ImVec2 extent = glyphs->CalcTextSizeA(size, FLT_MAX, 0.0f, row.glyph);
+                drawList->AddText(glyphs, size, ImVec2(std::floor(c.x - extent.x * 0.5f), std::floor(c.y - extent.y * 0.5f)), ink, row.glyph);
             }
-            else
-            {
-                dragging = false;
-                if (FILE* file = std::fopen(POSITION_FILE, "w"))
-                {
-                    std::fprintf(file, "%.0f %.0f\n", placed.x, placed.y);
-                    std::fclose(file);
-                }
+            else if (id == "lby") { // clock
+                drawList->AddCircle(c, s, ink, 24, w);
+                line(0.0f, 0.0f, 0.0f, -0.65f);
+                line(0.0f, 0.0f, 0.45f, 0.3f);
             }
-        }
-        const float  right     = topLeft.x + width;
-        const float  barBottom = topLeft.y + barHeight;
-        const float  bottom    = barBottom + bodyHeight;
+            else if (id == "lc") { // bolt
+                const ImVec2 bolt[] = { ImVec2(c.x + 0.35f * s, c.y - 1.05f * s), ImVec2(c.x - 0.45f * s, c.y + 0.15f * s),
+                                        ImVec2(c.x + 0.05f * s, c.y + 0.15f * s), ImVec2(c.x - 0.35f * s, c.y + 1.05f * s),
+                                        ImVec2(c.x + 0.45f * s, c.y - 0.15f * s), ImVec2(c.x - 0.05f * s, c.y - 0.15f * s) };
+                drawList->AddPolyline(bolt, 6, ink, ImDrawFlags_Closed, w);
+            }
+            else if (id == "side") { // arrow the way the anti-aim faces
+                const char side = row.title[0];
+                const float dx = side == 'L' ? -1.0f : side == 'R' ? 1.0f : 0.0f, dy = side == 'B' ? 1.0f : 0.0f;
+                const float px = -dy, py = dx;
+                drawList->AddTriangleFilled(ImVec2(c.x + dx * s, c.y + dy * s),
+                    ImVec2(c.x + (-dx * 0.6f + px * 0.85f) * s, c.y + (-dy * 0.6f + py * 0.85f) * s),
+                    ImVec2(c.x + (-dx * 0.6f - px * 0.85f) * s, c.y + (-dy * 0.6f - py * 0.85f) * s), ink);
+            }
+            else if (id == "dmg") { // crosshair
+                drawList->AddCircle(c, s * 0.65f, ink, 24, w);
+                line(0.0f, -1.15f, 0.0f, -0.35f); line(0.0f, 0.35f, 0.0f, 1.15f);
+                line(-1.15f, 0.0f, -0.35f, 0.0f); line(0.35f, 0.0f, 1.15f, 0.0f);
+            }
+            else if (id == "dt") { // two chevrons
+                line(-0.95f, -0.75f, -0.2f, 0.0f); line(-0.2f, 0.0f, -0.95f, 0.75f);
+                line(0.1f, -0.75f, 0.85f, 0.0f); line(0.85f, 0.0f, 0.1f, 0.75f);
+            }
+            else if (id == "baim") { // body
+                drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.7f * s), 0.3f * s, ink, 16);
+                line(0.0f, -0.35f, 0.0f, 0.4f);
+                line(-0.6f, -0.1f, 0.6f, -0.1f);
+                line(0.0f, 0.4f, -0.45f, 1.05f); line(0.0f, 0.4f, 0.45f, 1.05f);
+            }
+            else if (id == "lean") { // a figure tilted over
+                drawList->AddCircleFilled(ImVec2(c.x + 0.55f * s, c.y - 0.65f * s), 0.3f * s, ink, 16);
+                line(0.35f, -0.3f, -0.4f, 1.05f);
+                line(0.0f, 0.3f, 0.6f, 0.35f);
+            }
+            else { // atom
+                drawList->AddCircleFilled(c, 0.25f * s, ink, 12);
+                drawList->AddEllipse(c, ImVec2(s, s * 0.4f), ink, 0.6f, 24, w * 0.8f);
+                drawList->AddEllipse(c, ImVec2(s, s * 0.4f), ink, -0.6f, 24, w * 0.8f);
+            }
+        };
 
-        ImDrawList* drawList = ImGui::GetForegroundDrawList();
-        Chrome(drawList, topLeft, right, bottom, barHeight, accentColor, rowHeight, LIST_BG);
-
-        /* The header is the watermark's bar and nothing else: one word, centred. */
-        const float headerTop = barBottom;
-        ShadowedText(drawList, font,
-                     ImVec2(std::floor(topLeft.x + (width - headerWidth) * 0.5f),
-                            headerTop + (rowHeight - font->FontSize) * 0.5f),
-                     "Keybinds");
-
-        /*
-         * One row per engaged bind: the feature pushed against the left inset
-         * and its state against the right one, so the two form columns however
-         * uneven the names are. The state is measured again here rather than
-         * cached from the width pass above, which costs one call per row and
-         * saves carrying a parallel array that could fall out of step with the
-         * list it describes.
-         */
-        for (int i = 0; i < activeCount; ++i)
+        for (int i = 0; i < count; ++i)
         {
-            const float rowTop  = headerTop + rowHeight * static_cast<float>(i + 1);
-            const float textY   = rowTop + (rowHeight - font->FontSize) * 0.5f;
+            const IndicatorRow& row = rows[i];
+            Shown& state = shown[row.id];
+            const bool hasValue = row.enabled && row.value[0];
+            if (row.value[0])
+                state.text = row.value;
+            state.pill  += ((row.enabled ? 1.0f : 0.0f) - state.pill) * follow;
+            state.value += ((hasValue ? 1.0f : 0.0f) - state.value) * follow;
+            if (state.pill < 0.01f && !row.enabled)
+                state.pill = 0.0f;
+            if (state.pill <= 0.0f)
+                continue;
 
-            ShadowedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), active[i]->label);
+            const float t = state.pill;
+            const float eased = t * t * (3.0f - 2.0f * t);
+            const float left = std::floor(x - 24.0f * k * (1.0f - eased));
+            const float titleWidth = titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, row.title).x;
+            const float valueWidth = state.text.empty() ? 0.0f
+                : (valueFont->CalcTextSizeA(valueFont->FontSize, FLT_MAX, 0.0f, state.text.c_str()).x + 9.0f * k) * state.value;
+            const float width = std::floor(h + 8.0f * k + titleWidth + valueWidth + 16.0f * k);
+            const ImVec2 p0(left, y), p1(left + width, y + h);
 
-            const char* state      = StateWord(isToggle[i]);
-            const float stateWidth = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, state).x;
-            ShadowedText(drawList, font,
-                         ImVec2(std::floor(right - sidePad - stateWidth), textY), state);
+            // soft shadow under the glass
+            for (int ring = 4; ring >= 1; --ring)
+            {
+                const float grow = ring * 1.5f * k;
+                drawList->AddRectFilled(ImVec2(p0.x - grow, p0.y - grow + 2.0f * k), ImVec2(p1.x + grow, p1.y + grow + 2.0f * k),
+                                        IM_COL32(0, 0, 0, static_cast<int>(16 * eased)), r + grow);
+            }
+
+            // dark glass of its own (no copy of the game frame), a faint wash of the state colour from the left, rim and top light
+            drawList->AddRectFilled(p0, p1, IM_COL32(12, 14, 20, static_cast<int>(205 * eased)), r);
+            drawList->AddRectFilledMultiColor(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p0.x + r + h * 1.6f, p1.y - 1.0f),
+                withAlpha(row.color, 0.10f * eased), withAlpha(row.color, 0.0f), withAlpha(row.color, 0.0f), withAlpha(row.color, 0.10f * eased));
+            drawList->AddRect(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(26 * eased)), r, 0, 1.0f);
+            drawList->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), IM_COL32(255, 255, 255, static_cast<int>(20 * eased)), 1.0f);
+
+            // the icon well: a glow in the state colour fading out, a tinted disc with a lit ring, the icon on top
+            const ImVec2 c(left + r, y + r);
+            for (int ring = 6; ring >= 1; --ring)
+                drawList->AddCircleFilled(c, r - 6.0f * k + ring * 1.6f * k, withAlpha(row.color, 0.035f * eased), 32);
+            drawList->AddCircleFilled(c, r - 6.0f * k, withAlpha(row.color, 0.30f * eased), 32);
+            drawList->AddCircle(c, r - 6.0f * k, withAlpha(row.color, 0.85f * eased), 32, 1.4f * k);
+            icon(row, c, eased);
+
+            const float textX = left + h + 8.0f * k;
+            shadowedText(titleFont, ImVec2(std::floor(textX), std::floor(y + (h - titleFont->FontSize) * 0.5f)), row.color, eased, row.title);
+            if (state.value > 0.0f && !state.text.empty())
+                shadowedText(valueFont, ImVec2(std::floor(textX + titleWidth + 9.0f * k), std::floor(y + (h - valueFont->FontSize) * 0.5f + 1.0f * k)),
+                             row.valueColor, eased * state.value, state.text.c_str());
+
+            y += (h + 8.0f * k) * eased;
         }
     }
 }

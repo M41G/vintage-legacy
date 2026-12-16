@@ -1,4 +1,5 @@
 #pragma once
+#include "indicators.h"
 #include "imgui.h"
 
 /*
@@ -99,5 +100,11 @@ namespace menu
          *              only the vertical position is a parameter.
          */
         void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY, bool movable);
+
+        /** The spectator list, in the keybind list's style. Hidden while empty unless `movable`. */
+        void Spectators(const Fonts& fonts, ImU32 accentColor, float topY, const char* const* names, int count, bool movable);
+
+        /** The cheat's status pills, left side of the screen: blurred glass, a glowing icon, bold title and value. */
+        void Indicators(const Fonts& fonts, const IndicatorRow* rows, int count);
     }
 }

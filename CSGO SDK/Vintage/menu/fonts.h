@@ -47,6 +47,10 @@ namespace menu
         ImFont* brand       = nullptr;
         ImFont* brandLine   = nullptr;
 
+        /** Calibri Bold, screen-scaled: the indicator pills' title and value. */
+        ImFont* indicator      = nullptr;
+        ImFont* indicatorValue = nullptr;
+
         /** The cheat's embedded CS:GO weapon icon font (the ESP's); 'W' is the AK-47. */
         ImFont* weaponIcons = nullptr;
     };

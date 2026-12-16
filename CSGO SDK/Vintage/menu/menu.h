@@ -80,6 +80,8 @@ namespace menu
      * so any buffer will do; the host calls it whenever the name may change.
      */
     void SetUser(const char* name);
+    // who is watching us this frame; `shown` is the Spectator list option
+    void SetSpectators(const char* const* names, int count, bool shown);
 
     /** The blurred copy of the game frame drawn behind the panel; null draws none. */
     void SetBackdrop(ImTextureID texture);

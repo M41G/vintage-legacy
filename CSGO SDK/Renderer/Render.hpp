@@ -158,6 +158,7 @@ namespace Render {
 		extern Font indi_title;
 		extern Font indi_desc;
 		extern Font watermark;
+		extern Font indi_value; // the indicator pills' short value after the title
 
 		extern int m_width;
 		extern int m_height;
