@@ -228,7 +228,7 @@ struct Settings
      * The 32 is the whole budget including the terminator; the input field
      * stops accepting characters at 31.
      */
-    char  menuName[32]        = "VINTAGE";
+    char  menuName[32]        = "Vintage";
 
     int   backgroundBlur      = 22;
     int   interfaceScale     = 100;
@@ -292,8 +292,8 @@ struct Settings
      * picker turned off. See the note on theme::shadowColor.
      */
     ColorValue styleShadowColor  { { 0.0f, 0.0f, 0.0f, 1.00f } };
-    int   styleShadowStrength    = 30;   /* percent of the shipped weight */
-    int   styleShadowSize        = 30;   /* design pixels of spread       */
+    int   styleShadowStrength    = 70;   /* percent of the shipped weight */
+    int   styleShadowSize        = 96;   /* design pixels of spread       */
 
     /**
      * How solid the well behind the selected sidebar tab is, in percent.
@@ -323,10 +323,13 @@ struct Settings
      * Unselected only. The selected icon is the accent at full opacity whatever
      * this says, so turning it down never costs the selection its marker.
      */
-    int   styleIconOpacity       = 100;   /* percent                       */
-    int   stylePanelRadius       = 14;    /* design pixels                 */
-    int   styleCardRadius        = 10;    /* design pixels                 */
+    int   styleIconOpacity       = 70;   /* percent                       */
+    int   stylePanelRadius       = 12;    /* design pixels                 */
+    int   styleCardRadius        = 8;    /* design pixels                 */
     int   styleButtonRadius      = 8;    /* design pixels                 */
+
+    bool  styleBlur              = true; /* blurred game frame behind the panel */
+    int   menuLogo               = 0;    /* 0 the VL mark, then vintage_logos\ files A-Z */
 };
 
 /*

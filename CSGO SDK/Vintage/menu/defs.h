@@ -178,6 +178,13 @@ namespace menu
          * thing keeping the two in step.
          */
         int                capacity = 0;
+
+        /**
+         * A view of state that lives elsewhere (the Skins tab shows one item's
+         * skin at a time): never written to a .cfg, never read back from one.
+         * After `capacity` for the same positional-initialiser reason.
+         */
+        bool               transient = false;
     };
 
     /**

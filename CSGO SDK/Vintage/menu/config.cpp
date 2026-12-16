@@ -871,7 +871,8 @@ namespace menu::config
                 for (int groupIndex = 0; groupIndex < tabs[tabIndex].groupCount; ++groupIndex)
                     for (int controlIndex = 0;
                          controlIndex < tabs[tabIndex].groups[groupIndex].controlCount; ++controlIndex)
-                        if (std::strcmp(tabs[tabIndex].groups[groupIndex]
+                        if (!tabs[tabIndex].groups[groupIndex].controls[controlIndex].transient
+                            && std::strcmp(tabs[tabIndex].groups[groupIndex]
                                             .controls[controlIndex].id, id) == 0)
                             return &tabs[tabIndex].groups[groupIndex]
                                         .controls[controlIndex];
@@ -1258,7 +1259,26 @@ namespace menu::config
         }
     }
 
+    bool SaveFile(const char* name);
+    LoadResult LoadFile(const char* name);
+
     bool Save(const char* name)
+    {
+        if (aroundFileIo) aroundFileIo(true);
+        const bool saved = SaveFile(name);
+        if (aroundFileIo) aroundFileIo(false);
+        return saved;
+    }
+
+    LoadResult Load(const char* name)
+    {
+        if (aroundFileIo) aroundFileIo(true);
+        const LoadResult result = LoadFile(name);
+        if (aroundFileIo) aroundFileIo(false);
+        return result;
+    }
+
+    bool SaveFile(const char* name)
     {
         WCHAR path[MAX_PATH];
         if (!ConfigPath(path, name))
@@ -1324,7 +1344,7 @@ namespace menu::config
         int settingsCount = 0;
         ForEachControl([&](const Control& control)
                        {
-                           if (control.type != ControlType::Action)
+                           if (control.type != ControlType::Action && !control.transient)
                                ++settingsCount;
                        });
 
@@ -1373,7 +1393,8 @@ namespace menu::config
                     Indent(file, 3);
                     std::fprintf(file, "%s {\n", group.title);
                     for (int controlIndex = 0; controlIndex < group.controlCount; ++controlIndex)
-                        WriteControl(file, 4, group.controls[controlIndex]);
+                        if (!group.controls[controlIndex].transient)
+                            WriteControl(file, 4, group.controls[controlIndex]);
                     Indent(file, 3);
                     std::fprintf(file, "}\n");
                 }
@@ -1495,7 +1516,7 @@ namespace menu::config
      * bind set alone too: the wipe is armed by that header rather than by the
      * open, so a settings-only config no longer unbinds everything.
      */
-    LoadResult Load(const char* name)
+    LoadResult LoadFile(const char* name)
     {
         WCHAR path[MAX_PATH];
         if (!ConfigPath(path, name))

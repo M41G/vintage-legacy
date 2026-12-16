@@ -57,6 +57,16 @@ namespace menu
      */
     const char* brandVersion = "build 0.1.0";
     char        brandUser[64] = "user";
+    ImTextureID backdrop = nullptr;
+    ImTextureID logo = nullptr;
+    ImVec2      logoSize;
+
+    void SetBackdrop(ImTextureID texture) { backdrop = texture; }
+    void SetLogo(ImTextureID texture, int width, int height)
+    {
+        logo = texture;
+        logoSize = ImVec2(static_cast<float>(width), static_cast<float>(height));
+    }
     bool        unloadRequested = false;
 
     bool UnloadRequested()
@@ -183,7 +193,7 @@ namespace menu
          * transparent black drags the middle of the ramp toward black and a row
          * reads as a dirty smear before it reads as lit.
          */
-        constexpr ImU32 HOVER_BG_FADE = HOVER_BG & 0x00FFFFFFu;
+        inline ImU32 HoverBgFade() { return HOVER_BG & 0x00FFFFFFu; }
 
         /**
          * The sidebar tab icon: its box in design pixels, and the gap between
@@ -991,7 +1001,7 @@ namespace menu
             hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, brandUser);
 
         if (settings.screenKeybinds)
-            hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f));
+            hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f), isOpen);
 
         if (!isOpen)
             return;
@@ -1016,6 +1026,7 @@ namespace menu
          * control takes visible effect on the following frame.
          */
         SetAccent(ResolveColor(settings.accentColor));
+        SetTheme(ResolveColor(settings.accentColor), settings.styleBlur ? 0.98f : 1.0f);
 
         /*
          * The Style tab's values are published here, in the same place and for
@@ -1190,6 +1201,27 @@ namespace menu
          */
         DropShadow(panelTopLeft, panelBottomRight);
 
+        // the game frame behind the panel, blurred by the host; the translucent surfaces below tint it
+        if (backdrop && settings.styleBlur)
+        {
+            // the host's copy is 1/16 size; 3x3 taps a texel and a half apart, each blended at 1/(n+1),
+            // average out the blockiness bilinear stretching leaves
+            const ImVec2 screen = ImGui::GetIO().DisplaySize;
+            const ImVec2 uvMin(panelTopLeft.x / screen.x, panelTopLeft.y / screen.y);
+            const ImVec2 uvMax(panelBottomRight.x / screen.x, panelBottomRight.y / screen.y);
+            const ImVec2 texel(24.0f / screen.x, 24.0f / screen.y);
+            int tap = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx, ++tap)
+                {
+                    const ImVec2 shift(dx * texel.x, dy * texel.y);
+                    drawList->AddImageRounded(backdrop, panelTopLeft, panelBottomRight,
+                                              ImVec2(uvMin.x + shift.x, uvMin.y + shift.y),
+                                              ImVec2(uvMax.x + shift.x, uvMax.y + shift.y),
+                                              IM_COL32(255, 255, 255, 255 / (tap + 1)), Scaled(panelRadius));
+                }
+        }
+
         DrawTitleBar(panelWidth);
 
         const float bodyHeight = panelHeight - Scaled(layout.headerHeight) - Scaled(layout.footerHeight);
@@ -1333,15 +1365,28 @@ namespace menu
             ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
                 markOrigin, ImVec2(markOrigin.x + along.x * markScale, markOrigin.y + along.y * markScale), from, to);
         };
-        const ImU32 markWhite = Hex(0xFFFFFF), markSteel = Hex(0xC9D3E6), markLight = Mix(accent, Hex(0xFFFFFF), 0.8f);
-        markPart({ { 0, 0 }, { 24, 0 }, { 47, 50 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-        markPart({ { 47, 50 }, { 70, 0 }, { 86, 0 }, { 54, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-        markPart({ { 47, 50 }, { 54, 70 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-        const ImVec2 lAlong(150, 40);
-        markPart({ { 96, 0 }, { 112, 0 }, { 85, 56 }, { 63, 70 } }, markLight, accent, lAlong);
-        markPart({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, markLight, accent, lAlong);
+        float markWidth = 150.0f * markScale;
+        if (logo && logoSize.x > 0.0f && logoSize.y > 0.0f)
+        {
+            // a custom logo is fitted into a 72 x 30 design-pixel box, keeping its shape
+            const float fit = std::fmin(Scaled(72.0f) / logoSize.x, Scaled(30.0f) / logoSize.y);
+            const ImVec2 size(std::floor(logoSize.x * fit), std::floor(logoSize.y * fit));
+            const ImVec2 logoTopLeft(markOrigin.x, std::floor(barTopLeft.y + (barHeight - size.y) * 0.5f));
+            drawList->AddImage(logo, logoTopLeft, ImVec2(logoTopLeft.x + size.x, logoTopLeft.y + size.y));
+            markWidth = size.x;
+        }
+        else
+        {
+            const ImU32 markWhite = Hex(0xFFFFFF), markSteel = Hex(0xC9D3E6), markLight = Mix(accent, Hex(0xFFFFFF), 0.8f);
+            markPart({ { 0, 0 }, { 24, 0 }, { 47, 50 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+            markPart({ { 47, 50 }, { 70, 0 }, { 86, 0 }, { 54, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+            markPart({ { 47, 50 }, { 54, 70 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
+            const ImVec2 lAlong(150, 40);
+            markPart({ { 96, 0 }, { 112, 0 }, { 85, 56 }, { 63, 70 } }, markLight, accent, lAlong);
+            markPart({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, markLight, accent, lAlong);
+        }
 
-        const float dividerX = std::floor(markOrigin.x + 150.0f * markScale + Scaled(16.0f));
+        const float dividerX = std::floor(markOrigin.x + markWidth + Scaled(16.0f));
         drawList->AddLine(ImVec2(dividerX, barTopLeft.y + barHeight * 0.3f),
                           ImVec2(dividerX, barTopLeft.y + barHeight * 0.7f), OUTLINE);
 
@@ -1630,7 +1675,7 @@ namespace menu
             ImGui::PopID();
 
             drawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                    Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                                    Mix(HoverBgFade(), HOVER_BG, hoverAmount));
             drawList->AddRectFilled(rowTopLeft,
                                     ImVec2(rowTopLeft.x + Scaled(2.0f), rowBottomRight.y),
                                     Mix(TEXT_FAINT, accent, hoverAmount));
@@ -2056,7 +2101,7 @@ namespace menu
                  * highlighted row for the length of the ramp.
                  */
                 drawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                                        Mix(HoverBgFade(), HOVER_BG, hoverAmount));
             }
 
             drawList->AddText(boldFont, boldFont->FontSize,
@@ -2588,7 +2633,7 @@ namespace menu
                 else
                 {
                     rowDrawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                               Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                                               Mix(HoverBgFade(), HOVER_BG, hoverAmount));
                 }
 
                 /*
@@ -3181,6 +3226,15 @@ namespace menu
                 const ImVec2 rowTopLeft = ImGui::GetCursorScreenPos();
                 const float  rowWidth   = ImGui::CalcItemWidth();
 
+                // a hairline between rows, edge to edge across the card, centred in the row gap
+                if (controlIndex > 0)
+                {
+                    const float pad = Scaled(layout.groupPadding);
+                    const float y   = std::floor(rowTopLeft.y - Scaled(layout.controlGap) * 0.5f);
+                    ImGui::GetWindowDrawList()->AddLine(ImVec2(rowTopLeft.x - pad, y),
+                                                        ImVec2(rowTopLeft.x + rowWidth + pad, y), ROW_RULE);
+                }
+
                 bool changed = false;
                 switch (control.type)
                 {
@@ -3272,6 +3326,16 @@ namespace menu
                     }
                     break;
                 }
+                // every row ends one full gap above the next, so the hairline sits clear of it: a toggle
+                // leaves that gap itself, the other controls stop right at their bottom edge
+                {
+                    const float gap      = Scaled(layout.controlGap);
+                    const float itemEdge = ImGui::GetItemRectMax().y;
+                    const float cursorY  = ImGui::GetCursorScreenPos().y;
+                    if (cursorY < itemEdge + gap)
+                        ImGui::SetCursorScreenPos(ImVec2(rowTopLeft.x, (cursorY > itemEdge ? cursorY : itemEdge) + gap));
+                }
+
                 if (changed)
                     OnChanged(control.id);
 
@@ -3311,6 +3375,7 @@ namespace menu
                 if (control.type != ControlType::Color &&
                     control.type != ControlType::Action &&
                     control.type != ControlType::Text &&
+                    !control.transient && // configs don't keep them, so neither could a bind
                     ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows |
                                        ImGuiHoveredFlags_NoPopupHierarchy) &&
                     ImGui::IsMouseHoveringRect(rowTopLeft, rowBottomRight) &&
@@ -3378,9 +3443,9 @@ namespace menu
         TintWashDiagonal(drawList, cardTopLeft, cardBottomRight, 0.045f, 0.60f);
         VerticalGradient(drawList, cardTopLeft,
                          ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
-                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM);
+                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM, Scaled(cardRadius), ImDrawFlags_RoundCornersTop);
         TintWash(drawList, cardTopLeft, ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
-                 0.11f);
+                 0.11f, 1.0f, false, Scaled(cardRadius), ImDrawFlags_RoundCornersTop);
         drawList->AddLine(ImVec2(cardTopLeft.x, cardTopLeft.y + headerHeight),
                           ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight), OUTLINE);
         drawList->AddRectFilled(
@@ -3423,7 +3488,7 @@ namespace menu
             else
             {
                 drawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                                        Mix(HoverBgFade(), HOVER_BG, hoverAmount));
             }
 
             drawList->AddRectFilled(
@@ -3482,7 +3547,6 @@ namespace menu
             OnChanged("refresh scripts");
 
         /* Header and action strip are both square; the card is rounded 2. */
-        CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
         drawList->AddRect(cardTopLeft, cardBottomRight, OUTLINE, Scaled(cardRadius));
 
         /*
@@ -3512,9 +3576,9 @@ namespace menu
         TintWashDiagonal(drawList, cardTopLeft, cardBottomRight, 0.045f, 0.60f);
         VerticalGradient(drawList, cardTopLeft,
                          ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
-                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM);
+                         GROUP_HEADER_TOP, GROUP_HEADER_BOTTOM, Scaled(cardRadius), ImDrawFlags_RoundCornersTop);
         TintWash(drawList, cardTopLeft, ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight),
-                 0.11f);
+                 0.11f, 1.0f, false, Scaled(cardRadius), ImDrawFlags_RoundCornersTop);
         drawList->AddLine(ImVec2(cardTopLeft.x, cardTopLeft.y + headerHeight),
                           ImVec2(cardBottomRight.x, cardTopLeft.y + headerHeight), OUTLINE);
         drawList->AddRectFilled(
@@ -3553,7 +3617,7 @@ namespace menu
             else
             {
                 drawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                        Mix(HOVER_BG_FADE, HOVER_BG, hoverAmount));
+                                        Mix(HoverBgFade(), HOVER_BG, hoverAmount));
             }
 
             const bool counterTerrorist = (DEMO_PLAYERS[rowIndex].team[0] == 'C');
@@ -3581,7 +3645,6 @@ namespace menu
          * The last row reaches the card edge, so its selection fill and accent
          * marker would square off the rounded bottom corners.
          */
-        CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
         drawList->AddRect(cardTopLeft, cardBottomRight, OUTLINE, Scaled(cardRadius));
 
         /*
@@ -3639,7 +3702,7 @@ namespace menu
         if (ImGui::IsItemClicked())
             activeModal = MODAL_PROFILE;
         drawList->AddRectFilled(profileTopLeft, profileBottomRight,
-                                Mix(HOVER_BG_FADE, HOVER_BG, profileHover),
+                                Mix(HoverBgFade(), HOVER_BG, profileHover),
                                 Scaled(cardRadius));
 
         /* linear-gradient(135deg,#33333c,#16161b), same midpoint trick. */

@@ -54,7 +54,7 @@ namespace menu
         ImDrawList*  drawList    = ImGui::GetWindowDrawList();
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
-        const float  rowHeight   = Scaled(36.0f);
+        const float  rowHeight   = Scaled(layout.rowHeight);
         const float  buttonWidth = rowWidth * 0.5f;
 
         drawList->AddText(
@@ -238,7 +238,7 @@ namespace menu
         ImDrawList*  drawList    = ImGui::GetWindowDrawList();
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
-        const float  rowHeight   = Scaled(36.0f);
+        const float  rowHeight   = Scaled(layout.rowHeight);
         const float  buttonWidth = rowWidth * 0.5f;
 
         drawList->AddText(

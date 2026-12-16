@@ -57,12 +57,12 @@ namespace menu::theme
     }
 
     /* Surfaces */
-    constexpr ImU32 OUTLINE      = Hex(0x2A3342);
-    constexpr ImU32 PANEL_BG        = Hex(0x13161D);
-    constexpr ImU32 CONTENT_BG      = Hex(0x13161D);
-    constexpr ImU32 CARD_BG         = Hex(0x171B23);
-    constexpr ImU32 SIDEBAR_BG      = Hex(0x11141A);
-    constexpr ImU32 RULE         = Hex(0x232A36);
+    inline ImU32 OUTLINE      = Hex(0x2A3342);
+    inline ImU32 PANEL_BG        = Hex(0x0F1116);
+    inline ImU32 CONTENT_BG      = Hex(0x0F1116);
+    inline ImU32 CARD_BG         = Hex(0x181B23);
+    inline ImU32 SIDEBAR_BG      = Hex(0x11141A);
+    inline ImU32 RULE         = Hex(0x232A36);
     /*
      * The transparent end of a rule gradient, and deliberately the same RGB as
      * RULE with only the alpha at zero. ImDrawList interpolates straight, not
@@ -70,32 +70,32 @@ namespace menu::theme
      * drags the middle of the ramp toward black and the rule reads as a dirty
      * smear rather than a clean fade.
      */
-    constexpr ImU32 RULE_FADE     = Hex(0x26262E, 0);
-    constexpr ImU32 CARD_RING     = Hex(0x252D3A);
-    constexpr ImU32 HEADER_TOP      = Hex(0x161A23);
-    constexpr ImU32 HEADER_BOTTOM   = Hex(0x151921);
-    constexpr ImU32 GROUP_HEADER_TOP = Hex(0x171B23);
-    constexpr ImU32 GROUP_HEADER_BOTTOM = Hex(0x171B23);
-    constexpr ImU32 FOOTER_TOP      = Hex(0x101319);
-    constexpr ImU32 FOOTER_BOTTOM   = Hex(0x0F1217);
-    constexpr ImU32 SUNKEN_BG       = Hex(0x11151C);
-    constexpr ImU32 SUNKEN_RING   = Hex(0x3A4456);
-    constexpr ImU32 INPUT_RING    = Hex(0x2A3342);
-    constexpr ImU32 SELECTED_BG     = Hex(0x1D2330);
-    constexpr ImU32 POPUP_BG        = Hex(0x161A23);
-    constexpr ImU32 POPUP_RING    = Hex(0x2A3342);   /* dialogs and popups */
-    constexpr ImU32 PANEL_RING    = Hex(0x2A3342);   /* the main panel shell */
-    constexpr ImU32 HOVER_BG        = Hex(0x1B2029);
-    constexpr ImU32 MODAL_BODY_BG    = Hex(0x13161D);   /* dialog body */
+    inline ImU32 RULE_FADE     = Hex(0x26262E, 0);
+    inline ImU32 CARD_RING     = Hex(0x262C38);
+    inline ImU32 HEADER_TOP      = Hex(0x161A23);
+    inline ImU32 HEADER_BOTTOM   = Hex(0x151921);
+    inline ImU32 GROUP_HEADER_TOP = Hex(0x171B23);
+    inline ImU32 GROUP_HEADER_BOTTOM = Hex(0x171B23);
+    inline ImU32 FOOTER_TOP      = Hex(0x101319);
+    inline ImU32 FOOTER_BOTTOM   = Hex(0x0F1217);
+    inline ImU32 SUNKEN_BG       = Hex(0x11151C);
+    inline ImU32 SUNKEN_RING   = Hex(0x3A4456);
+    inline ImU32 INPUT_RING    = Hex(0x2A3342);
+    inline ImU32 SELECTED_BG     = Hex(0x1D2330);
+    inline ImU32 POPUP_BG        = Hex(0x161A23);
+    inline ImU32 POPUP_RING    = Hex(0x2A3342);   /* dialogs and popups */
+    inline ImU32 PANEL_RING    = Hex(0x2A3342);   /* the main panel shell */
+    inline ImU32 HOVER_BG        = Hex(0x1B2029);
+    inline ImU32 MODAL_BODY_BG    = Hex(0x13161D);   /* dialog body */
     /* Dialog list column, and the profile stat cards. */
-    constexpr ImU32 LIST_WELL_BG     = Hex(0x0F1218);
-    constexpr ImU32 ROW_RULE      = Hex(0x1D232E);   /* list row separator */
-    constexpr ImU32 DETAIL_RULE   = Hex(0x232A36);   /* detail-pane rule */
+    inline ImU32 LIST_WELL_BG     = Hex(0x0F1218);
+    inline ImU32 ROW_RULE      = Hex(0x232935);   /* list row separator */
+    inline ImU32 DETAIL_RULE   = Hex(0x232A36);   /* detail-pane rule */
 
     /* Buttons */
-    constexpr ImU32 BUTTON_FACE      = Hex(0x1B2029);
-    constexpr ImU32 BUTTON_FACE_HOVER   = Hex(0x232A36);
-    constexpr ImU32 BUTTON_RING      = Hex(0x2A3342);
+    inline ImU32 BUTTON_FACE      = Hex(0x1B2029);
+    inline ImU32 BUTTON_FACE_HOVER   = Hex(0x232A36);
+    inline ImU32 BUTTON_RING      = Hex(0x2A3342);
     constexpr ImU32 BUTTON_TEXT      = Hex(0xF2F4F8);
     constexpr ImU32 TEXT_ON_ACCENT     = Hex(0xFFFFFF);
     constexpr ImU32 DANGER_TEXT   = Hex(0xFF7F90);
@@ -105,10 +105,11 @@ namespace menu::theme
     /* Text */
     constexpr ImU32 TEXT_TITLE    = Hex(0xF2F4F8);
     constexpr ImU32 TEXT_STRONG   = Hex(0xE6EAF2);
-    constexpr ImU32 TEXT_ON       = Hex(0xD6DBE5);
+    constexpr ImU32 TEXT_ON       = Hex(0xE9ECF2);
     constexpr ImU32 TEXT_OFF      = Hex(0xC3C9D5);
-    constexpr ImU32 TEXT_LABEL    = Hex(0xD6DBE5);
+    constexpr ImU32 TEXT_LABEL    = Hex(0xE9ECF2);
     constexpr ImU32 TEXT_GROUP    = Hex(0xF2F4F8);
+    constexpr ImU32 TEXT_CARD_TITLE = Hex(0x7D879A);   /* section title above a card */
     constexpr ImU32 TEXT_TAB_ACTIVE    = Hex(0xF2F4F8);
     constexpr ImU32 TEXT_TAB_INACTIVE   = Hex(0xB9C1D0);
     constexpr ImU32 TEXT_DIM      = Hex(0x7A8496);
@@ -157,10 +158,10 @@ namespace menu::theme
         float footerHeight     = 54.0f;
         /** Content padding, and the gap between two cards. */
         float padding      = 12.0f;
-        float groupHeaderHeight = 36.0f;
+        float groupHeaderHeight = 26.0f;
         float groupPadding    = 15.0f;
-        float controlGap     = 4.0f;
-        float rowHeight        = 26.0f;
+        float controlGap     = 6.0f;
+        float rowHeight        = 30.0f;
         /**
          * The toggle switch's track height. Named for a tick box the control
          * has not been for some time, and not to be confused with
@@ -238,6 +239,15 @@ namespace menu::theme
      * colours while the picker is being dragged.
      */
     void SetAccent(ImU32 accentColor);
+
+    /**
+     * Re-derives every surface colour from the theme colour: each shipped
+     * surface keeps its brightness and takes the theme's hue, with its
+     * saturation scaled by how saturated the theme is next to the shipped
+     * blue. `surfaceAlpha` is the panel's opacity over the blurred backdrop;
+     * cards sit lighter still. Cheap no-op when nothing changed.
+     */
+    void SetTheme(ImU32 themeColor, float surfaceAlpha);
 
     /**
      * Blends two packed colours channel by channel.

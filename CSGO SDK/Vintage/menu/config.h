@@ -121,6 +121,13 @@ namespace menu::config
     bool Save(const char* name);
 
     /**
+     * Called with true just before a config is written or read and with false
+     * just after, so a host can put state that a control shows but the config
+     * must not hold (a per-map override) aside for the duration.
+     */
+    inline void (*aroundFileIo)(bool before) = nullptr;
+
+    /**
      * Reads <name>.cfg back into the live Settings. Best-effort within the
      * file: a line the parser does not recognise is skipped rather than
      * reported, and only the file as a whole is reported on.

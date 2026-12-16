@@ -70,8 +70,8 @@ namespace menu::theme
         style.ChildRounding     = cardRadius;
         style.FrameRounding     = cardRadius;
         style.PopupRounding     = cardRadius;
-        style.ScrollbarRounding = 0.0f;
-        style.ScrollbarSize     = 6.0f;
+        style.ScrollbarRounding = 12.0f;   /* a pill, like the toggles */
+        style.ScrollbarSize     = 5.0f;
         style.WindowBorderSize  = 0.0f;   /* borders are drawn by hand */
         style.ChildBorderSize   = 0.0f;
         style.PopupBorderSize   = 0.0f;
@@ -82,7 +82,8 @@ namespace menu::theme
         style.ItemInnerSpacing  = ImVec2(8.0f, 4.0f);
 
         ImVec4* colors = style.Colors;
-        colors[ImGuiCol_WindowBg]       = ImGui::ColorConvertU32ToFloat4(PANEL_BG);
+        /* clear: header, sidebar, content and footer fill the whole panel, so the blurred backdrop shows through them */
+        colors[ImGuiCol_WindowBg]       = ImVec4(0, 0, 0, 0);
         colors[ImGuiCol_ChildBg]        = ImVec4(0, 0, 0, 0);
         colors[ImGuiCol_PopupBg]        = ImGui::ColorConvertU32ToFloat4(POPUP_BG);
         colors[ImGuiCol_Text]           = ImGui::ColorConvertU32ToFloat4(TEXT_LABEL);
@@ -96,15 +97,15 @@ namespace menu::theme
         colors[ImGuiCol_Header]         = ImGui::ColorConvertU32ToFloat4(SELECTED_BG);
         colors[ImGuiCol_HeaderHovered]  = ImGui::ColorConvertU32ToFloat4(HOVER_BG);
         colors[ImGuiCol_HeaderActive]   = ImGui::ColorConvertU32ToFloat4(HOVER_BG);
-        colors[ImGuiCol_ScrollbarBg]    = ImVec4(0, 0, 0, 0.35f);
+        colors[ImGuiCol_ScrollbarBg]    = ImVec4(0, 0, 0, 0);
         /*
          * The webkit thumb is linear-gradient(90deg,#3a3a46,#25252e); ImGui
          * fills it flat, so this takes the left stop. #33333D was the Firefox
          * scrollbar-color fallback, which is not what the design shows.
          */
-        colors[ImGuiCol_ScrollbarGrab]  = ImGui::ColorConvertU32ToFloat4(Hex(0x3A3A46));
-        colors[ImGuiCol_ScrollbarGrabHovered] = ImGui::ColorConvertU32ToFloat4(Hex(0x4A4A58));
-        colors[ImGuiCol_ScrollbarGrabActive]  = ImGui::ColorConvertU32ToFloat4(Hex(0x5A5A6A));
+        colors[ImGuiCol_ScrollbarGrab]  = ImGui::ColorConvertU32ToFloat4(Hex(0x2A3342));
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImGui::ColorConvertU32ToFloat4(Hex(0x3A4456));
+        colors[ImGuiCol_ScrollbarGrabActive]  = ImGui::ColorConvertU32ToFloat4(Hex(0x4C8DFF));
         colors[ImGuiCol_ModalWindowDimBg]     = ImVec4(0.016f, 0.016f, 0.024f, 0.78f);
 
         style.ScaleAllSizes(dpiScale);
@@ -210,6 +211,66 @@ namespace menu::theme
     void SetAccent(ImU32 accentColor)
     {
         accent = accentColor;
+    }
+
+    void SetTheme(ImU32 themeColor, float surfaceAlpha)
+    {
+        // every frame, since Apply rebuilds the whole ImGuiStyle on a rescale
+        ImVec4* colors = ImGui::GetStyle().Colors;
+        colors[ImGuiCol_ScrollbarGrab]        = ImGui::ColorConvertU32ToFloat4(OUTLINE);
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImGui::ColorConvertU32ToFloat4(SUNKEN_RING);
+        colors[ImGuiCol_ScrollbarGrabActive]  = ImGui::ColorConvertU32ToFloat4(themeColor);
+
+        static ImU32 lastTheme = 0;
+        static float lastAlpha = -1.0f;
+        if (themeColor == lastTheme && surfaceAlpha == lastAlpha)
+            return;
+        lastTheme = themeColor;
+        lastAlpha = surfaceAlpha;
+
+        enum Glass { SOLID, PANEL, CARD };
+        struct Surface { ImU32* colour; ImU32 shipped; Glass glass; };
+        // built on the first call, so `shipped` holds the values the header initialised
+        static Surface surfaces[] = {
+            { &OUTLINE, OUTLINE, SOLID }, { &PANEL_BG, PANEL_BG, PANEL }, { &CONTENT_BG, CONTENT_BG, PANEL },
+            { &CARD_BG, CARD_BG, CARD }, { &SIDEBAR_BG, SIDEBAR_BG, PANEL }, { &RULE, RULE, SOLID },
+            { &RULE_FADE, RULE_FADE, SOLID }, { &CARD_RING, CARD_RING, SOLID },
+            { &HEADER_TOP, HEADER_TOP, PANEL }, { &HEADER_BOTTOM, HEADER_BOTTOM, PANEL },
+            { &GROUP_HEADER_TOP, GROUP_HEADER_TOP, CARD }, { &GROUP_HEADER_BOTTOM, GROUP_HEADER_BOTTOM, CARD },
+            { &FOOTER_TOP, FOOTER_TOP, PANEL }, { &FOOTER_BOTTOM, FOOTER_BOTTOM, PANEL },
+            { &SUNKEN_BG, SUNKEN_BG, SOLID }, { &SUNKEN_RING, SUNKEN_RING, SOLID },
+            { &INPUT_RING, INPUT_RING, SOLID }, { &SELECTED_BG, SELECTED_BG, SOLID },
+            { &POPUP_BG, POPUP_BG, SOLID }, { &POPUP_RING, POPUP_RING, SOLID },
+            { &PANEL_RING, PANEL_RING, SOLID }, { &HOVER_BG, HOVER_BG, SOLID },
+            { &MODAL_BODY_BG, MODAL_BODY_BG, SOLID }, { &LIST_WELL_BG, LIST_WELL_BG, SOLID },
+            { &ROW_RULE, ROW_RULE, SOLID }, { &DETAIL_RULE, DETAIL_RULE, SOLID },
+            { &BUTTON_FACE, BUTTON_FACE, SOLID }, { &BUTTON_FACE_HOVER, BUTTON_FACE_HOVER, SOLID },
+            { &BUTTON_RING, BUTTON_RING, SOLID },
+        };
+
+        float shippedHue, shippedSat, shippedVal, themeHue, themeSat, themeVal;
+        const ImVec4 shippedTheme = ImGui::ColorConvertU32ToFloat4(Hex(0x4C8DFF));
+        const ImVec4 theme = ImGui::ColorConvertU32ToFloat4(themeColor);
+        ImGui::ColorConvertRGBtoHSV(shippedTheme.x, shippedTheme.y, shippedTheme.z, shippedHue, shippedSat, shippedVal);
+        ImGui::ColorConvertRGBtoHSV(theme.x, theme.y, theme.z, themeHue, themeSat, themeVal);
+        const float hueShift = themeHue - shippedHue;
+        const float satScale = themeSat / shippedSat;
+
+        for (Surface& surface : surfaces)
+        {
+            const ImVec4 base = ImGui::ColorConvertU32ToFloat4(surface.shipped);
+            float hue, sat, val;
+            ImGui::ColorConvertRGBtoHSV(base.x, base.y, base.z, hue, sat, val);
+            hue = std::fmod(hue + hueShift + 1.0f, 1.0f);
+            sat = std::fmin(sat * satScale, 1.0f);
+            ImVec4 out(0, 0, 0, base.w);
+            ImGui::ColorConvertHSVtoRGB(hue, sat, val, out.x, out.y, out.z);
+            if (surface.glass == PANEL)
+                out.w *= surfaceAlpha;
+            else if (surface.glass == CARD)
+                out.w *= surfaceAlpha * 0.75f;  // cards let a little more of the blur through than the panel
+            *surface.colour = ImGui::ColorConvertFloat4ToU32(out);
+        }
     }
 
     /*

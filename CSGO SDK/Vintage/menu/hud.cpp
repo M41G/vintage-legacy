@@ -408,8 +408,24 @@ namespace menu::hud
         return bottom + Scaled(4.0f);
     }
 
-    void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY)
+    void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY, bool movable)
     {
+        // dragged position, top-left in screen pixels; x < 0 means the default spot under the watermark
+        static ImVec2 placed(-1.0f, -1.0f);
+        static bool   loaded = false, dragging = false;
+        static ImVec2 grab;
+        constexpr const char* POSITION_FILE = "vintage_keybinds.txt";
+        if (!loaded)
+        {
+            loaded = true;
+            if (FILE* file = std::fopen(POSITION_FILE, "r"))
+            {
+                if (std::fscanf(file, "%f %f", &placed.x, &placed.y) != 2)
+                    placed = ImVec2(-1.0f, -1.0f);
+                std::fclose(file);
+            }
+        }
+
         /*
          * The same regular-weight face the watermark uses. The caps-header font
          * this tried first is Tahoma BOLD, which is right over a card inside
@@ -444,7 +460,8 @@ namespace menu::hud
             ++activeCount;
         }
 
-        if (activeCount == 0)
+        // with the menu open the header shows even with no binds engaged, so it can be grabbed
+        if (activeCount == 0 && !movable)
             return;
 
         const float barHeight = std::floor(Scaled(BAR_HEIGHT));
@@ -492,7 +509,38 @@ namespace menu::hud
             std::floor(rowHeight * static_cast<float>(activeCount + 1));
 
         const float  screenWidth = ImGui::GetIO().DisplaySize.x;
-        const ImVec2 topLeft(std::floor(screenWidth - Scaled(MARGIN) - width), std::floor(topY));
+        const ImGuiIO& io = ImGui::GetIO();
+        ImVec2 topLeft = placed.x >= 0.0f
+            ? placed
+            : ImVec2(std::floor(screenWidth - Scaled(MARGIN) - width), std::floor(topY));
+
+        // drag by the header row while the menu is open; saved on release
+        const float headerBottom = topLeft.y + barHeight + rowHeight;
+        const bool  overHeader = io.MousePos.x >= topLeft.x && io.MousePos.x <= topLeft.x + width &&
+                                 io.MousePos.y >= topLeft.y && io.MousePos.y <= headerBottom;
+        if (movable && !dragging && overHeader && ImGui::IsMouseClicked(0))
+        {
+            dragging = true;
+            grab = ImVec2(io.MousePos.x - topLeft.x, io.MousePos.y - topLeft.y);
+        }
+        if (dragging)
+        {
+            if (movable && io.MouseDown[0])
+            {
+                topLeft.x = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.x - grab.x, io.DisplaySize.x - width)));
+                topLeft.y = std::floor(std::fmax(0.0f, std::fmin(io.MousePos.y - grab.y, io.DisplaySize.y - barHeight - rowHeight)));
+                placed = topLeft;
+            }
+            else
+            {
+                dragging = false;
+                if (FILE* file = std::fopen(POSITION_FILE, "w"))
+                {
+                    std::fprintf(file, "%.0f %.0f\n", placed.x, placed.y);
+                    std::fclose(file);
+                }
+            }
+        }
         const float  right     = topLeft.x + width;
         const float  barBottom = topLeft.y + barHeight;
         const float  bottom    = barBottom + bodyHeight;

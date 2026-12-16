@@ -112,29 +112,26 @@ namespace menu
         const float easedTravel = Ease(travel);
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        const float boxSize  = Scaled(layout.checkboxSize);
-        const float radius   = Scaled(4.0f);
-        const ImVec2 boxTopLeft(std::floor(rowOrigin.x), std::floor(rowOrigin.y + (rowHeight - boxSize) * 0.5f));
-        const ImVec2 boxBottomRight(boxTopLeft.x + boxSize, boxTopLeft.y + boxSize);
+
+        // label on the left, a pill switch on the right edge: every row reads label | control
+        drawList->AddText(ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
+                          TEXT_ON, label);
+
+        const float  trackHeight = Scaled(18.0f);
+        const float  trackWidth  = Scaled(32.0f);
+        const float  trackRadius = trackHeight * 0.5f;
+        const ImVec2 trackMin(std::floor(rowOrigin.x + rowWidth - trackWidth),
+                              std::floor(rowOrigin.y + (rowHeight - trackHeight) * 0.5f));
+        const ImVec2 trackMax(trackMin.x + trackWidth, trackMin.y + trackHeight);
 
         const ImU32 offRing = Mix(SUNKEN_RING, TEXT_DIM, hoverAmount);
-        drawList->AddRectFilled(boxTopLeft, boxBottomRight, Mix(SUNKEN_BG, accent, easedTravel), radius);
-        drawList->AddRect(boxTopLeft, boxBottomRight, Mix(offRing, accent, easedTravel), radius, 0, Scaled(1.4f));
+        drawList->AddRectFilled(trackMin, trackMax, Mix(SUNKEN_BG, accent, easedTravel), trackRadius);
+        drawList->AddRect(trackMin, trackMax, Mix(offRing, accent, easedTravel), trackRadius, 0, Scaled(1.2f));
 
-        if (easedTravel > 0.0f)
-        {
-            // the tick draws itself in as the box fills
-            const auto at = [&](float fx, float fy) {
-                return ImVec2(boxTopLeft.x + boxSize * fx, boxTopLeft.y + boxSize * fy);
-            };
-            const ImU32 tick = (TEXT_ON_ACCENT & 0x00FFFFFFu) | (static_cast<unsigned>(255.0f * easedTravel) << 24);
-            const ImVec2 points[] = { at(0.24f, 0.53f), at(0.43f, 0.71f), at(0.77f, 0.33f) };
-            drawList->AddPolyline(points, 3, tick, ImDrawFlags_None, Scaled(1.8f));
-        }
-
-        drawList->AddText(
-            ImVec2(boxBottomRight.x + Scaled(11.0f), rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
-            TEXT_ON, label);
+        const float  knobRadius = trackRadius - Scaled(3.0f);
+        const ImVec2 knobCentre(trackMin.x + trackRadius + (trackWidth - trackHeight) * easedTravel,
+                                trackMin.y + trackRadius);
+        drawList->AddCircleFilled(knobCentre, knobRadius, Mix(TEXT_DIM, KNOB, easedTravel));
         return changed;
     }
 }

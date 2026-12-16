@@ -90,8 +90,8 @@ namespace Engine
 			if (g_Vars.r_RainRadius->GetFloat() != 1000.f)
 				g_Vars.r_RainRadius->SetValueFloat(1000.f);
 
-			// only PRECIPITATION_TYPE_RAIN and PRECIPITATION_TYPE_SNOW work..?
-			pRainEnt->m_nPrecipType() = PrecipitationType_t::PRECIPITATION_TYPE_SNOW;
+			// menu: 1 rain, 2 snow (PRECIPITATION_TYPE_RAIN = 0, _SNOW = 1); the other types need particle systems
+			pRainEnt->m_nPrecipType() = PrecipitationType_t(g_Vars.esp.weather - 1);
 			pRainEnt->OBBMins() = Vector(-32768.0f, -32768.0f, -32768.0f);
 			pRainEnt->OBBMaxs() = Vector(32768.0f, 32768.0f, 32768.0f);
 

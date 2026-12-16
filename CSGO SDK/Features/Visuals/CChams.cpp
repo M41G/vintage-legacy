@@ -24,6 +24,8 @@ namespace Interfaces
 		MATERIAL_GLOW,
 		MATERIAL_OUTLINE,
 		MATERIAL_SHINY,
+		MATERIAL_METALLIC,
+		MATERIAL_CRYSTAL,
 	};
 
 	// Turns a rendered skeleton about the player's origin by `degrees` of yaw: the same
@@ -101,6 +103,32 @@ namespace Interfaces
 
 			m_matShiny = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_shine"), TEXTURE_GROUP_MODEL);
 
+			std::ofstream("csgo\\materials\\pdr_metallic.vmt") << R"#("VertexLitGeneric"
+			{
+					"$basetexture"   "vgui/white"
+					"$envmap"        "env_cubemap"
+					"$envmaptint"    "[1 1 1]"
+					"$envmapfresnel" "1"
+					"$phong"         "1"
+					"$phongexponent" "25"
+					"$phongboost"    "3"
+					"$model"         "1"
+					"$halflambert"   "1"
+					"$nofog"         "1"
+			}
+			)#";
+			m_matMetallic = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_metallic"), TEXTURE_GROUP_MODEL);
+
+			std::ofstream("csgo\\materials\\pdr_crystal.vmt") << R"#("VertexLitGeneric"
+			{
+					"$basetexture" "vgui/white_additive"
+					"$bumpmap"     "models/weapons/customization/materials/origamil_camo"
+					"$model"       "1"
+					"$nofog"       "1"
+			}
+			)#";
+			m_matCrystal = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_crystal"), TEXTURE_GROUP_MODEL);
+
 			if (!m_matRegular || m_matRegular == nullptr || m_matRegular->IsErrorMaterial())
 				return false;
 
@@ -113,18 +141,26 @@ namespace Interfaces
 			if (!m_matShiny || m_matShiny == nullptr || m_matShiny->IsErrorMaterial())
 				return false;
 
+			// the new looks are optional: a missing one falls back to Material (OverrideMaterial)
+			if (m_matMetallic && m_matMetallic->IsErrorMaterial())
+				m_matMetallic = nullptr;
+			if (m_matCrystal && m_matCrystal->IsErrorMaterial())
+				m_matCrystal = nullptr;
+
 			m_bInit = true;
 			return true;
 		}
 
 	private:
-		void OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod = 0, bool wf = false, const FloatColor& pearlescence_clr = { }, float pearlescence = 1.f, float shine = 1.f);
+		void OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod = 0, bool wf = false, const FloatColor& pearlescence_clr = FloatColor(1.f, 1.f, 1.f, 1.f), float pearlescence = 30.f, float shine = 100.f); // defaults: Shiny on rows with no shine sliders
 
 		bool m_bInit = false;
 		IMaterial* m_matFlat = nullptr;
 		IMaterial* m_matRegular = nullptr;
 		IMaterial* m_matGlow = nullptr;
 		IMaterial* m_matShiny = nullptr;
+		IMaterial* m_matMetallic = nullptr;
+		IMaterial* m_matCrystal = nullptr;
 
 		std::vector<C_HitMatrixEntry> m_Hitmatrix;
 	};
@@ -304,6 +340,10 @@ namespace Interfaces
 			material = m_matGlow; break;
 		case MATERIAL_SHINY:
 			material = m_matShiny; break;
+		case MATERIAL_METALLIC:
+			material = m_matMetallic ? m_matMetallic : m_matRegular; break;
+		case MATERIAL_CRYSTAL:
+			material = m_matCrystal ? m_matCrystal : m_matRegular; break;
 		}
 
 		if (!material) {
@@ -361,6 +401,15 @@ namespace Interfaces
 			auto envmap = material->FindVar(XorStr("$phongboost"), nullptr);
 			if (envmap)
 				envmap->SetVecValue(shine / 100.f, shine / 100.f, shine / 100.f);
+		}
+		else if (type == MATERIAL_METALLIC) {
+			material->AlphaModulate(rgba.a);
+			material->ColorModulate(rgba.r, rgba.g, rgba.b);
+
+			// reflections take the chams colour too, so it reads as tinted chrome
+			auto tint = material->FindVar(XorStr("$envmaptint"), nullptr);
+			if (tint)
+				tint->SetVecValue(rgba.r, rgba.g, rgba.b);
 		}
 		else {
 			material->AlphaModulate(

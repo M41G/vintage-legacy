@@ -604,12 +604,18 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 		const int red = 255, green = !warning.threat ? 255 : lethal ? 60 : 170, blue = !warning.threat ? 255 : lethal ? 60 : 40;
 		const Color pathColor(red, green, blue, 220);
 		const Vector landing = warning.path.back();
+		// share of the fuse still left: drives the path fade and the shrinking rings
+		const float fuse = warning.type == WEAPON_HEGRENADE ? 1.5f
+			: g_Vars.molotov_throw_detonate_time ? g_Vars.molotov_throw_detonate_time->GetFloat() : 2.f;
+		const float share = std::clamp(warning.timeLeft / fuse, 0.f, 1.f);
 
-		// path
+		// path: faint where the nade is now, full at the landing, and the whole line fading out as it goes off
+		const float fadeOut = std::clamp(warning.timeLeft / 0.4f, 0.25f, 1.f);
 		Vector2D a, b;
 		for (size_t i = 1; i < warning.path.size(); ++i) {
+			const float along = float(i) / float(warning.path.size() - 1);
 			if (WorldToScreen(warning.path[i - 1], a) && WorldToScreen(warning.path[i], b))
-				Render::Engine::Line(a, b, pathColor);
+				Render::Engine::Line(a, b, Color(red, green, blue, int(220.f * fadeOut * (0.35f + 0.65f * along))));
 		}
 
 		// landing area: HE damage field, molotov fire
@@ -637,7 +643,21 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 			screen = Vector2D(screenSize.x * 0.5f - std::sin(yaw) * 160.f, screenSize.y * 0.5f - std::cos(yaw) * 160.f);
 		}
 
-		Render::Engine::segoe.string(screen.x, screen.y - 14.f, pathColor, std::string(label), Render::Engine::ALIGN_CENTER);
+		// three rings round the label's anchor, tightening as the fuse runs down; off screen they pulse
+		const float pulse = onScreen ? 1.f : 0.6f + 0.4f * std::sin(Interfaces::m_pGlobalVars->realtime * 8.f);
+		const int ringAlpha[] = { 150, 100, 50 };
+		for (int ring = 0; ring < 3; ++ring) {
+			const float radius = 8.f + (6.f + ring * 5.f) * share;
+			const Color ringColor(red, green, blue, int(ringAlpha[ring] * pulse));
+			for (int k = 0; k < 24; ++k) {
+				const float a0 = DirectX::XM_2PI * k / 24.f, a1 = DirectX::XM_2PI * (k + 1) / 24.f;
+				Render::Engine::Line(Vector2D(screen.x + std::cos(a0) * radius, screen.y + std::sin(a0) * radius),
+					Vector2D(screen.x + std::cos(a1) * radius, screen.y + std::sin(a1) * radius), ringColor);
+			}
+		}
+		Render::Engine::CircleFilled(screen.x, screen.y, 7.f, 16, Color(26, 26, 30, int(210 * pulse)));
+
+		Render::Engine::segoe.string(screen.x, screen.y - 30.f, Color(red, green, blue, int(220 * pulse)), std::string(label), Render::Engine::ALIGN_CENTER);
 	}
 }
 

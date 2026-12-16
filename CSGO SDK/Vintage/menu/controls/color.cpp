@@ -432,7 +432,7 @@ namespace menu
         ImDrawList*  drawList  = ImGui::GetWindowDrawList();
         const float  rowWidth  = ImGui::CalcItemWidth();
         const ImVec2 origin    = ImGui::GetCursorScreenPos();
-        const float  rowHeight = Scaled(24.0f);
+        const float  rowHeight = Scaled(layout.rowHeight);
 
         drawList->AddText(ImVec2(origin.x, origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
                           TEXT_LABEL, label);

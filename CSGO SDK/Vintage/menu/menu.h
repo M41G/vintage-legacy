@@ -81,6 +81,12 @@ namespace menu
      */
     void SetUser(const char* name);
 
+    /** The blurred copy of the game frame drawn behind the panel; null draws none. */
+    void SetBackdrop(ImTextureID texture);
+
+    /** A custom logo in place of the VL mark, with its pixel size; null restores the mark. */
+    void SetLogo(ImTextureID texture, int width, int height);
+
     /**
      * The menu itself: one window, a sidebar of tabs, and a grid of group
      * cards.

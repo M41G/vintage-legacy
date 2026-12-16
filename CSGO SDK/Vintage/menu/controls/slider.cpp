@@ -146,7 +146,7 @@ namespace menu
         bool Grab(const char* label, Row& row, float& fraction)
         {
             row.width  = ImGui::CalcItemWidth();
-            row.origin = ImGui::GetCursorScreenPos();
+            row.origin = ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + Scaled(5.0f)); // clear of the row hairline
             row.barMin = ImVec2(row.origin.x, std::floor(row.origin.y + ImGui::GetFontSize() + Scaled(10.0f)));
             row.barMax = ImVec2(row.origin.x + row.width, row.barMin.y + Scaled(layout.trackHeight));
 

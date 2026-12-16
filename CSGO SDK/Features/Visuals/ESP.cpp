@@ -301,7 +301,8 @@ void CEsp::Indicators() {
 				auto resource = *Interfaces::m_pPlayerResource.Xor();
 				const char* site = resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
 				snprintf(buf, sizeof(buf), "BOMB %s: %.1fs", site, left);
-				bomb = { "bomb", true, white, buf };
+				// yellow under 10 s, red under 5 s; a lethal blast or a defuse below still overrides it
+				bomb = { "bomb", true, left < 5.f ? red : left < 10.f ? Color(255, 200, 40) : white, buf };
 
 				// the game's blast: 500 damage falling off with a 1750 radius (sigma = radius / 3), then armor
 				const float distance = (origin - pLocal->WorldSpaceCenter()).Length();
@@ -356,7 +357,7 @@ void CEsp::Indicators() {
 		: charged > 0 ? "Charging %d of %d ticks" : "Waiting to recharge", charged, DoubleTap_t::MAX_CHARGE);
 	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
-		g_DoubleTap.idealTick || g_DoubleTap.idealPending ? "IDEAL TICK" : g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled ? "AIR JUMP" : g_DoubleTap.teleport ? "TELEPORT" : "DOUBLETAP", buf });
+		"TICK SHIFT", buf });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "Preferring body over head" });
 
@@ -779,6 +780,29 @@ void CEsp::DrawZeusDistance() {
 
 std::string GetWeaponIcon(const int id);
 
+// the timer badge shared by fire and smoke: a dark disc with the grenade icon, a ring that drains with the time left,
+// and the seconds under it
+static void DrawTimerBadge(const Vector2D& at, int weaponId, float share, float timeLeft, const Color& ring) {
+	const std::string icon = GetWeaponIcon(weaponId);
+	const auto iconSize = Render::Engine::cs.size(icon);
+	const float radius = std::max(iconSize.m_width, iconSize.m_height) * 0.5f + 5.f;
+	Render::Engine::CircleFilled(at.x, at.y, radius, 24, Color(26, 26, 30, 210));
+	share = std::clamp(share, 0.f, 1.f);
+	const int arcSegments = std::max(1, int(32 * share));
+	for (int k = 0; k < arcSegments; ++k) {
+		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / arcSegments;
+		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / arcSegments;
+		for (float r : { radius + 1.f, radius + 2.f })
+			Render::Engine::Line(Vector2D(at.x + std::cos(a0) * r, at.y + std::sin(a0) * r),
+				Vector2D(at.x + std::cos(a1) * r, at.y + std::sin(a1) * r), ring);
+	}
+	Render::Engine::cs.string(at.x, at.y - iconSize.m_height * 0.5f, Color(255, 255, 255, 230), icon, Render::Engine::ALIGN_CENTER);
+
+	char label[16];
+	snprintf(label, sizeof(label), "%.1fs", timeLeft);
+	Render::Engine::segoe.string(at.x, at.y + radius + 4.f, Color(255, 255, 255, 220), label, Render::Engine::ALIGN_CENTER);
+}
+
 // a burning molotov drawn from its real flames: a soft patch on each burning one (overlaps read hotter), an
 // outline around them all, and a badge with the molotov icon, a ring that drains as it burns out, and the time
 static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, float timeLeft) {
@@ -872,24 +896,41 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 	Vector2D badge;
 	if (!project(centre, badge))
 		return;
-	const std::string icon = GetWeaponIcon(incendiary ? WEAPON_FIREBOMB : WEAPON_MOLOTOV);
-	const auto iconSize = Render::Engine::cs.size(icon);
-	const float radius = std::max(iconSize.m_width, iconSize.m_height) * 0.5f + 5.f;
-	Render::Engine::CircleFilled(badge.x, badge.y, radius, 24, Color(26, 26, 30, 210));
-	const float share = std::clamp(timeLeft / C_Inferno::GetExpiryTime(), 0.f, 1.f);
-	const int arcSegments = std::max(1, int(32 * share));
-	for (int k = 0; k < arcSegments; ++k) {
-		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / arcSegments;
-		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / arcSegments;
-		for (float r : { radius + 1.f, radius + 2.f })
-			Render::Engine::Line(Vector2D(badge.x + std::cos(a0) * r, badge.y + std::sin(a0) * r),
-				Vector2D(badge.x + std::cos(a1) * r, badge.y + std::sin(a1) * r), edge);
-	}
-	Render::Engine::cs.string(badge.x, badge.y - iconSize.m_height * 0.5f, Color(255, 255, 255, 230), icon, Render::Engine::ALIGN_CENTER);
+	DrawTimerBadge(badge, incendiary ? WEAPON_FIREBOMB : WEAPON_MOLOTOV, timeLeft / C_Inferno::GetExpiryTime(), timeLeft, edge);
+}
 
-	char label[16];
-	snprintf(label, sizeof(label), "%.1fs", timeLeft);
-	Render::Engine::segoe.string(badge.x, badge.y + radius + 4.f, Color(255, 255, 255, 220), label, Render::Engine::ALIGN_CENTER);
+// a smoke: its 120-unit cloud as a soft disc on the ground with an outline, and the same timer badge as fire
+static void DrawSmoke(C_BaseEntity* smoke, float timeLeft) {
+	constexpr float RADIUS = 120.f;
+	constexpr int SEGMENTS = 32;
+	const Vector origin = smoke->GetAbsOrigin();
+	auto local = C_CSPlayer::GetLocalPlayer();
+	const Vector eye = local ? local->GetEyePosition() : Vector();
+	// points right by the camera project far off the screen and streak across it
+	const auto project = [&](const Vector& world, Vector2D& screen) {
+		return (world - eye).Length() > 48.f && WorldToScreen(world, screen);
+	};
+
+	const Color fill(200, 215, 230, 22), edge(200, 215, 230, 200);
+	Vector2D middle, previous;
+	const bool middleOk = project(origin + Vector(0.f, 0.f, 5.f), middle);
+	bool previousOk = false;
+	for (int k = 0; k <= SEGMENTS; ++k) {
+		const float angle = DirectX::XM_2PI * k / SEGMENTS;
+		Vector2D current;
+		const bool currentOk = project(origin + Vector(std::cos(angle) * RADIUS, std::sin(angle) * RADIUS, 5.f), current);
+		if (previousOk && currentOk) {
+			if (middleOk)
+				Render::Engine::FilledTriangle(middle, previous, current, fill);
+			Render::Engine::Line(previous, current, edge);
+		}
+		previous = current;
+		previousOk = currentOk;
+	}
+
+	Vector2D badge;
+	if (project(origin + Vector(0.f, 0.f, 40.f), badge))
+		DrawTimerBadge(badge, WEAPON_SMOKE, timeLeft / C_SmokeGrenadeProjectile::GetExpiryTime(), timeLeft, edge);
 }
 
 void CEsp::Main() {
@@ -922,14 +963,22 @@ void CEsp::Main() {
 			haveHit = true;
 		}
 	}
-	if (g_Vars.esp.visualize_damage && haveHit) {
+	if (g_Vars.esp.visualize_damage && haveHit && Interfaces::m_pPrediction->GetUnpredictedGlobals()) {
 		Vector2D vecPos;
 		if (WorldToScreen(Vector(info.m_flPosX, info.m_flPosY, info.m_flPosZ), vecPos)) {
-			auto vecTextSize = Render::Engine::esp.size(std::to_string(Hitmarkers::m_nLastDamageData.second));
+			// held 0.5 s, then fades over 1 s while drifting up 30 px; timed off the clock, not per frame
+			constexpr float HOLD = 0.5f, FADE = 1.0f, RISE = 30.0f;
+			const float age = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime - info.m_flTime;
+			const float alpha = std::clamp(1.0f - (age - HOLD) / FADE, 0.0f, 1.0f);
+			const float rise = RISE * std::clamp(age / (HOLD + FADE), 0.0f, 1.0f);
 
-			Vector2D vecRenderPos = vecPos - Vector2D(vecTextSize.m_width / 2, 8 + vecTextSize.m_height);
-			Render::Engine::esp.string(vecRenderPos.x, vecRenderPos.y, Hitmarkers::m_nLastDamageData.first.OverrideAlpha(220 * info.m_flAlpha),
-				std::to_string(Hitmarkers::m_nLastDamageData.second));
+			const std::string text = std::to_string(Hitmarkers::m_nLastDamageData.second);
+			auto vecTextSize = Render::Engine::name_bold.size(text);
+			Vector2D vecRenderPos = vecPos - Vector2D(vecTextSize.m_width / 2, 8 + vecTextSize.m_height + rise);
+			// age < 0: the hit is from before a map change (curtime restarted), not a fresh one
+			if (alpha > 0.0f && age >= 0.0f)
+				Render::Engine::name_bold.string(vecRenderPos.x, vecRenderPos.y,
+					Hitmarkers::m_nLastDamageData.first.OverrideAlpha(int(255 * alpha)), text);
 		}
 	}
 
@@ -1010,85 +1059,11 @@ void CEsp::Main() {
 			}
 
 			C_SmokeGrenadeProjectile* pSmokeEffect = reinterpret_cast<C_SmokeGrenadeProjectile*>(entity);
-			if (pSmokeEffect->GetClientClass()->m_ClassID == CSmokeGrenadeProjectile) {
-				const Vector origin = pSmokeEffect->GetAbsOrigin();
-				Vector2D screen_origin = Vector2D();
-
-				if (WorldToScreen(origin, screen_origin)) {
-					struct s {
-						Vector2D a, b;
-					};
-					std::vector<int> excluded_ents;
-					std::vector<s> valid_smokes;
-					const auto spawn_time = TICKS_TO_TIME(pSmokeEffect->m_nSmokeEffectTickBegin());
-					const auto time = (spawn_time + C_SmokeGrenadeProjectile::GetExpiryTime()) - Interfaces::m_pGlobalVars->curtime;
-
-					static const auto size = Vector2D(70.f, 4.f);
-
-					auto new_pos = Vector2D(screen_origin.x - size.x * 0.5, screen_origin.y - size.y * 0.5);
-					if (time > 0.05f) {
-						auto radius = 120.f;
-
-						const int accuracy = 25;
-						const float step = DirectX::XM_2PI / accuracy;
-						for (float a = 0.0f; a < DirectX::XM_2PI; a += step) {
-							float a_c, a_s, as_c, as_s;
-							DirectX::XMScalarSinCos(&a_s, &a_c, a);
-							DirectX::XMScalarSinCos(&as_s, &as_c, a + step);
-
-							Vector startPos = Vector(a_c * radius + origin.x, a_s * radius + origin.y, origin.z + 5);
-							Vector endPos = Vector(as_c * radius + origin.x, as_s * radius + origin.y, origin.z + 5);
-
-							Vector2D start2d, end2d;
-							if (!WorldToScreen(startPos, start2d) || !WorldToScreen(endPos, end2d)) {
-								excluded_ents.push_back(i);
-								continue;
-							}
-
-							s n;
-							n.a = start2d;
-							n.b = end2d;
-							valid_smokes.push_back(n);
-						}
-
-						if (!excluded_ents.empty()) {
-							for (int v = 0; v < excluded_ents.size(); ++v) {
-								auto bbrr = excluded_ents[v];
-								if (bbrr == i)
-									continue;
-
-								if (!valid_smokes.empty())
-									for (int m = 0; m < valid_smokes.size(); ++m) {
-										auto ba = valid_smokes[m];
-										Render::Engine::FilledTriangle(screen_origin, ba.a, ba.b, Color(220, 220, 220, 25));
-										Render::Engine::Line(ba.a, ba.b, Color(220, 220, 220, 220));
-									}
-							}
-						}
-						else {
-							if (!valid_smokes.empty())
-								for (int m = 0; m < valid_smokes.size(); ++m) {
-									auto ba = valid_smokes[m];
-									Render::Engine::FilledTriangle(screen_origin, ba.a, ba.b, Color(220, 220, 220, 25));
-									Render::Engine::Line(ba.a, ba.b, Color(220, 220, 220, 220));
-								}
-						}
-
-						char buf[128] = { };
-						sprintf(buf, XorStr("SMOKE : %.2fs"), time);
-						Render::Engine::RectFilled(Vector2D(new_pos.x - 2, new_pos.y - 15),
-							Vector2D(Render::Engine::segoe.size(buf).m_width + 4, Render::Engine::segoe.size(buf).m_height), Color(0, 0, 0, 200));
-
-						Render::Engine::segoe.string(new_pos.x + (Render::Engine::segoe.size(buf).m_width * 0.5f), new_pos.y - 15, Color(0, 230, 255, 180), buf, Render::Engine::ALIGN_CENTER);
-					}
-					else {
-						if (!valid_smokes.empty())
-							valid_smokes.erase(valid_smokes.begin() + i);
-
-						if (!excluded_ents.empty())
-							excluded_ents.erase(excluded_ents.begin() + i);
-					}
-				}
+			if (pSmokeEffect->GetClientClass()->m_ClassID == CSmokeGrenadeProjectile && pSmokeEffect->m_nSmokeEffectTickBegin() > 0) {
+				const float timeLeft = TICKS_TO_TIME(pSmokeEffect->m_nSmokeEffectTickBegin()) + C_SmokeGrenadeProjectile::GetExpiryTime()
+					- Interfaces::m_pGlobalVars->curtime;
+				if (timeLeft > 0.05f)
+					DrawSmoke(entity, timeLeft);
 			}
 		}
 

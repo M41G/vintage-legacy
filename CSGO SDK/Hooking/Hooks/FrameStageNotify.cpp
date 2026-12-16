@@ -304,12 +304,16 @@ namespace Hooked
 		if (stage == FRAME_RENDER_START) {
 			if (g_Vars.globals.HackIsReady) {
 				static bool bShouldCall = false;
-				if (bShouldCall && !g_Vars.esp.weather) {
+				static int lastWeather = 0;
+				const int weather = g_Vars.globals.hackUnload ? 0 : g_Vars.esp.weather;
+				// a type change rebuilds the entity: tear the old one down first
+				if (bShouldCall && (!weather || weather != lastWeather)) {
 					Engine::WeatherController::Get()->ResetWeather();
 					bShouldCall = false;
 				}
+				lastWeather = weather;
 
-				if (!bShouldCall && g_Vars.esp.weather) {
+				if (!bShouldCall && weather) {
 					g_Vars.globals.bCreatedRain = false;
 					bShouldCall = true;
 				}

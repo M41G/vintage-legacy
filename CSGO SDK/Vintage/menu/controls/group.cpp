@@ -82,31 +82,31 @@ namespace menu
          * window it came from is the live one.
          */
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        groupOrigins[groupDepth] = ImGui::GetCursorScreenPos();
+
+        /*
+         * The section title sits above the card in small muted caps, and the
+         * card itself starts below it: groupOrigins holds the CARD's top left,
+         * which is what EndCard frames.
+         */
+        const ImVec2 titleOrigin = ImGui::GetCursorScreenPos();
+        const float  titleHeight = Scaled(layout.groupHeaderHeight);
+        ImFont* font = Panel::GetFonts().groupHeader;
+        drawList->AddText(font, font->FontSize,
+                          ImVec2(std::floor(titleOrigin.x + Scaled(2.0f)),
+                                 std::floor(titleOrigin.y + titleHeight - font->FontSize - Scaled(7.0f))),
+                          TEXT_CARD_TITLE, title);
+
+        groupOrigins[groupDepth] = ImVec2(titleOrigin.x, titleOrigin.y + titleHeight);
         groupWidths[groupDepth]  = ImGui::GetContentRegionAvail().x;
         groupSplitters[groupDepth].Split(drawList, 2);
         groupSplitters[groupDepth].SetCurrentChannel(drawList, 1);
         ++groupDepth;
 
-        const float  groupHeaderHeight = Scaled(layout.groupHeaderHeight);
-        const float  cardPadding       = Scaled(layout.groupPadding);
-        const ImVec2 cardOrigin        = groupOrigins[groupDepth - 1];
-
-        /* Accent pip, then the tracked group caption. */
-        const float  pipSize    = Scaled(8.0f);
-        const ImVec2 pipTopLeft = ImVec2(std::floor(cardOrigin.x + cardPadding),
-                                         std::floor(cardOrigin.y + (groupHeaderHeight - pipSize) * 0.5f));
-        drawList->AddRectFilled(pipTopLeft, ImVec2(pipTopLeft.x + pipSize, pipTopLeft.y + pipSize),
-                                accent, Scaled(2.0f));
-
-        ImFont* font = Panel::GetFonts().groupHeader;
-        drawList->AddText(font, font->FontSize,
-                          ImVec2(pipTopLeft.x + pipSize + Scaled(10.0f),
-                                 cardOrigin.y + (groupHeaderHeight - font->FontSize) * 0.5f),
-                          TEXT_GROUP, title);
+        const float  cardPadding = Scaled(layout.groupPadding);
+        const ImVec2 cardOrigin  = groupOrigins[groupDepth - 1];
 
         ImGui::SetCursorScreenPos(ImVec2(cardOrigin.x + cardPadding,
-                                         cardOrigin.y + groupHeaderHeight + cardPadding));
+                                         cardOrigin.y + Scaled(layout.controlGap)));
 
         /*
          * The title goes on the id stack, so two controls with the same label
@@ -145,7 +145,7 @@ namespace menu
         const ImVec2 cardTopLeft      = groupOrigins[groupDepth];
         const ImVec2 cardBottomRight  = ImVec2(cardTopLeft.x + groupWidths[groupDepth],
                                                ImGui::GetItemRectMax().y +
-                                                   Scaled(layout.groupPadding));
+                                                   Scaled(layout.controlGap));
 
         /*
          * `drawList` must be the same draw list Split() was handed at
@@ -168,18 +168,11 @@ namespace menu
         /* linear-gradient(170deg, tintCard, transparent 60%) over #111114. */
         FramedRect(drawList, cardTopLeft, cardBottomRight, CARD_BG, CARD_RING);
 
-        // header separator
-        drawList->AddLine(
-            ImVec2(cardTopLeft.x, cardTopLeft.y + Scaled(layout.groupHeaderHeight)),
-            ImVec2(cardBottomRight.x, cardTopLeft.y + Scaled(layout.groupHeaderHeight)),
-            RULE);
-
         /*
          * The head gradient and the diagonal wash are both square; the card is
          * rounded 2px, and its head is "1px 1px 0 0". Outside a card is the
          * content backdrop.
          */
-        CarveCorners(drawList, cardTopLeft, cardBottomRight, Scaled(cardRadius), CONTENT_BG);
         drawList->AddRect(cardTopLeft, cardBottomRight, CARD_RING, Scaled(cardRadius));
 
         groupSplitters[groupDepth].Merge(drawList);

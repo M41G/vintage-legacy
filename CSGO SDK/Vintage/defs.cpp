@@ -10,15 +10,24 @@
 #include "defs.h"
 #include "vars.h"
 #include "menu.h"
+#include "config.h"
 #include "imgui.h"
 #include "controls/controls.h"
 
 #include "bindings.hpp"
+#include "host.hpp"
 #include "../SDK/CVariables.hpp"
 #include "../source.hpp"
 #include "../Features/Visuals/NadeHelper.hpp"
+#include "../Features/Miscellaneous/KitParser.hpp"
 
+#include <algorithm>
+#include <cstring>
+#include <cwctype>
+#include <map>
+#include <type_traits>
 #include <array>
+#include <cmath>
 #include <deque>
 #include <filesystem>
 #include <initializer_list>
@@ -55,8 +64,10 @@ namespace menu
 		const char* const FLAG_OPTIONS[]        = { "Zoom", "Flashed", "Money", "Kevlar", "Bomb", "Defusing", "Distance", "Grenade pin", "Resolver mode", "Lethal", "Hit chance", "Fake" };
 		const char* const HITMARKER_OPTIONS[]   = { "World", "Screen" };
 		const char* const HITSOUND_OPTIONS[]    = { "Default", "Custom" };
-		const char* const MATERIAL_OPTIONS[]    = { "Off", "Flat", "Material", "Ghost", "Outline" };
-		const char* const SHINY_MAT_OPTIONS[]   = { "Off", "Flat", "Material", "Ghost", "Outline", "Shiny" };
+		// indices match CChams' ChamsMaterials; Shiny's pearlescence/shine sliders exist for enemy and local only
+		const char* const MATERIAL_OPTIONS[]    = { "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
+		const char* const SHINY_MAT_OPTIONS[]   = { "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
+		const char* const GLOW_STYLE_OPTIONS[]  = { "Default", "Rim pulse", "Edge", "Edge pulse" };
 		const char* const GHOST_MODE_OPTIONS[]  = { "Fake (sent yaw)", "LBY" };
 
 		const char* const DROPPED_OPTIONS[]     = { "Text", "Ammo" };
@@ -131,6 +142,233 @@ namespace menu
 				0.0f, 0.0f, 0, "", action };
 		}
 
+		/* ---- Skins: the rows show one item's skin_changer_data; vintage_skins.txt keeps every item ---- */
+
+		Control Transient(Control control)
+		{
+			control.transient = true;
+			return control;
+		}
+
+		namespace skins
+		{
+			struct Item { int id; const char* name; };
+
+			const char* const PLACEHOLDER[] = { "Loading..." };
+			const char* const FILE_NAME = "vintage_skins.txt";
+
+			// the game's item schema is read at load (initialize_kits): these lists are filled on the first frame after it
+			// no gloves: CSkinChanger::GloveChanger returns before doing anything, so glove rows would be inert
+			std::vector<Item> guns, knives;
+			std::vector<const char*> weaponNames, knifeNames, kitNames;
+			std::vector<int> kitIds;
+			std::string unlistedKit; // a saved kit this item's list doesn't offer, kept so viewing doesn't drop it
+			Control* weaponRow = nullptr;
+			Control* knifeRow = nullptr;
+			Control* kitRow = nullptr;
+
+			// what the rows edit; weapon 0 is the chosen knife, then every gun
+			bool active = false, enabled = false;
+			int weapon = 0, knife = 0, kit = 0, seed = 0, statTrak = 0;
+			float wear = 0.0f;
+
+			int SelectedItem()
+			{
+				return weapon == 0 ? knives[knife].id : guns[weapon - 1].id;
+			}
+
+			CVariables::skin_changer_data* DataFor(int id)
+			{
+				auto& all = g_Vars.m_skin_changer;
+				for (size_t i = 0; id && i < all.Size(); ++i)
+					if (all[i]->m_definition_index == id)
+						return all[i];
+				return nullptr;
+			}
+
+			int IndexOf(const std::vector<Item>& list, int id)
+			{
+				for (size_t i = 0; i < list.size(); ++i)
+					if (list[i].id == id)
+						return int(i);
+				return 0;
+			}
+
+			void Point(Control* row, std::vector<const char*>& names)
+			{
+				row->options = names.data();
+				row->optionCount = int(names.size());
+			}
+
+			// item -> rows: its paint kits become the Skin list, its saved values the rows
+			void ViewItem()
+			{
+				kitNames.assign(1, "-");
+				kitIds.assign(1, 0);
+				const int id = SelectedItem();
+				for (const auto& item : weapon_skins)
+					if (item.id == id)
+						for (size_t i = 1; i < item.m_kits.size(); ++i) {
+							kitNames.push_back(item.m_kits[i].name.c_str());
+							kitIds.push_back(item.m_kits[i].id);
+						}
+				const auto* data = DataFor(id);
+				if (data && data->m_paint_kit && std::find(kitIds.begin(), kitIds.end(), data->m_paint_kit) == kitIds.end()) {
+					unlistedKit = "Kit #" + std::to_string(data->m_paint_kit);
+					kitNames.push_back(unlistedKit.c_str());
+					kitIds.push_back(data->m_paint_kit);
+				}
+				Point(kitRow, kitNames);
+
+				enabled = data && data->m_enabled;
+				kit = 0;
+				for (size_t i = 0; data && i < kitIds.size(); ++i)
+					if (kitIds[i] == data->m_paint_kit)
+						kit = int(i);
+				wear = data && std::isfinite(data->m_wear) ? std::clamp(data->m_wear, 0.0f, 1.0f) : 0.0f;
+				seed = data ? int(data->m_seed) : 0;
+				statTrak = data ? int(data->m_stat_trak) : 0;
+			}
+
+			void StoreGlobal()
+			{
+				auto& global = g_Vars.m_global_skin_changer;
+				global.m_active = active;
+				global.m_knife_idx = knives[knife].id;
+				global.m_knife_changer = knife > 0;
+				global.m_gloves_idx = 0;
+				global.m_glove_changer = false;
+			}
+
+			// rows -> the item they were showing
+			void StoreItem(int id)
+			{
+				if (auto* data = DataFor(id)) {
+					data->m_enabled = enabled;
+					data->m_filter_paint_kits = true;
+					data->m_paint_kit = kitIds[std::clamp(kit, 0, int(kitIds.size()) - 1)];
+					data->m_wear = std::max(wear, std::numeric_limits<float>::min());
+					data->m_seed = float(seed);
+					data->m_stat_trak = float(statTrak);
+				}
+			}
+
+			void Save()
+			{
+				std::FILE* file = std::fopen(FILE_NAME, "w");
+				if (!file)
+					return;
+				const auto& global = g_Vars.m_global_skin_changer;
+				std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak>\n");
+				std::fprintf(file, "active %d\nknife %d\n", int(global.m_active), global.m_knife_idx);
+				auto& all = g_Vars.m_skin_changer;
+				for (size_t i = 0; i < all.Size(); ++i)
+					if (all[i]->m_enabled || all[i]->m_paint_kit)
+						std::fprintf(file, "item %d %d %d %.4f %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
+							all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak));
+				std::fclose(file);
+			}
+
+			void Load()
+			{
+				std::FILE* file = std::fopen(FILE_NAME, "r");
+				if (!file)
+					return;
+				char line[160];
+				while (std::fgets(line, sizeof(line), file)) {
+					int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0;
+					float wearValue = 0.0f;
+					if (std::sscanf(line, "active %d", &a) == 1)
+						active = a != 0;
+					else if (std::sscanf(line, "knife %d", &id) == 1)
+						knife = IndexOf(knives, id);
+					else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6)
+						if (auto* data = DataFor(id)) {
+							data->m_enabled = on != 0;
+							data->m_filter_paint_kits = true;
+							data->m_paint_kit = paintKit;
+							data->m_wear = std::isfinite(wearValue) ? std::clamp(wearValue, std::numeric_limits<float>::min(), 1.0f)
+								: std::numeric_limits<float>::min();
+							data->m_seed = float(seedValue);
+							data->m_stat_trak = float(statTrakValue);
+						}
+				}
+				std::fclose(file);
+			}
+
+			bool Ready()
+			{
+				if (!knives.empty())
+					return true;
+				if (weapon_skins.empty() || !g_Vars.m_skin_changer.Size() || !kitRow)
+					return false;
+
+				knives.push_back({ 0, "Default" });
+				for (const auto& item : weapon_skins)
+					if (!item.glove)
+						(item.knife ? knives : guns).push_back({ item.id, item.display_name.c_str() });
+
+				weaponNames = { "Knife" };
+				for (const auto& item : guns) weaponNames.push_back(item.name);
+				for (const auto& item : knives) knifeNames.push_back(item.name);
+				Point(weaponRow, weaponNames);
+				Point(knifeRow, knifeNames);
+
+				Load();
+				StoreGlobal();
+				ViewItem();
+				g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
+				return true;
+			}
+
+			// called every frame after the menu draws
+			void Sync()
+			{
+				if (!Ready())
+					return;
+
+				struct View {
+					bool active, enabled; int item, knife, kit, seed, statTrak; float wear;
+					bool operator==(const View&) const = default;
+				};
+				static bool first = true;
+				static View last{};
+				static bool pending = false;
+				static double changedAt = 0.0;
+
+				View now{ active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+				if (first) {
+					// Ready() already loaded and queued the update: start from here, not from a zeroed view
+					first = false;
+					last = now;
+					return;
+				}
+				if (now.item != last.item) {
+					// another item shown: keep the old one's rows, show the new one's. Browsing alone changes
+					// nothing; picking another knife model does, so that one still applies
+					StoreItem(last.item);
+					ViewItem();
+					if (now.knife != last.knife || now.active != last.active)
+						pending = true, changedAt = ImGui::GetTime();
+					now = { active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+				}
+				else if (!(now == last)) {
+					pending = true;
+					changedAt = ImGui::GetTime();
+				}
+				last = now;
+
+				// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
+				if (pending && ImGui::GetTime() - changedAt > 0.4) {
+					StoreGlobal();
+					StoreItem(now.item);
+					Save();
+					g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
+					pending = false;
+				}
+			}
+		}
+
 		/* ---- bindings: menu-side values pushed into g_Vars by SyncToCheat ---- */
 
 		// deques, not vectors: controls hold pointers into these, so they must never move
@@ -142,7 +380,7 @@ namespace menu
 		std::deque<std::string>  generatedIds;
 		bool manualLeft = false, manualBack = false, manualRight = false; // one row per direction, each with its own key
 		int weaponType = 0;
-		int menuScaleChoice = 0;
+		int menuScaleChoice = 2;
 
 		Control BindColor(const char* id, const char* label, FloatColor& target)
 		{
@@ -304,6 +542,216 @@ namespace menu
 			liveSettings->stylePanelRadius    = defaults.stylePanelRadius;
 			liveSettings->styleCardRadius     = defaults.styleCardRadius;
 			liveSettings->styleButtonRadius   = defaults.styleButtonRadius;
+			liveSettings->styleBlur           = defaults.styleBlur;
+			menuScaleChoice = 2;
+		}
+
+		// per-map world look: the World tab's WORLD, FOG and SHADOWS cards follow the config's global values,
+		// or with "Own settings for <map>" on, a copy kept for that map in vintage_maps.txt
+		namespace maps
+		{
+#define WORLD_LOOK(X) X(night_mode) X(fullbright) X(skybox) X(world_adjustement_value) X(prop_adjustement_value) \
+			X(world_color) X(prop_color) X(transparent_props) X(sky_changer) X(skybox_modulation) X(ambient_ligtning) \
+			X(ambient_ligtning_color) X(fog_effect) X(fog_start) X(fog_distance) X(fog_density) X(fog_color) \
+			X(shadow_override) X(shadow_pitch) X(shadow_yaw) X(shadow_distance)
+
+			struct Look
+			{
+#define LOOK_FIELD(field) std::remove_reference_t<decltype(g_Vars.esp.field)> field;
+				WORLD_LOOK(LOOK_FIELD)
+#undef LOOK_FIELD
+			};
+
+			const char* const FILE_NAME = "vintage_maps.txt";
+			std::map<std::string, Look> saved;
+			Look global;
+			std::string current = "?"; // forces the first Sync to pick a profile
+			bool own = false, shownOwn = false, started = false;
+			double saveAt = 0.0;
+			char label[64] = "Own settings for this map";
+
+			Look Capture()
+			{
+				Look look;
+				std::memset(&look, 0, sizeof(look)); // padding zeroed, so memcmp compares only the values
+#define CAPTURE(field) look.field = g_Vars.esp.field;
+				WORLD_LOOK(CAPTURE)
+#undef CAPTURE
+				return look;
+			}
+
+			void Apply(const Look& look)
+			{
+#define APPLY(field) g_Vars.esp.field = look.field;
+				WORLD_LOOK(APPLY)
+#undef APPLY
+			}
+
+			// shortcut: a profile is the raw bytes of Look, so adding a field drops every saved map (size check); fine while the list is stable
+			void Save()
+			{
+				FILE* file = std::fopen(FILE_NAME, "w");
+				if (!file)
+					return;
+				for (const auto& [name, look] : saved) {
+					std::fprintf(file, "%s %u ", name.c_str(), static_cast<unsigned>(sizeof(Look)));
+					const auto* bytes = reinterpret_cast<const unsigned char*>(&look);
+					for (size_t i = 0; i < sizeof(Look); ++i)
+						std::fprintf(file, "%02x", bytes[i]);
+					std::fprintf(file, "\n");
+				}
+				std::fclose(file);
+			}
+
+			void Load()
+			{
+				FILE* file = std::fopen(FILE_NAME, "r");
+				if (!file)
+					return;
+				char name[128];
+				unsigned size = 0;
+				while (std::fscanf(file, "%127s %u", name, &size) == 2) {
+					Look look = Capture();
+					auto* bytes = reinterpret_cast<unsigned char*>(&look);
+					bool ok = size == sizeof(Look);
+					for (unsigned i = 0; i < size; ++i) {
+						unsigned byte = 0;
+						if (std::fscanf(file, "%2x", &byte) != 1) {
+							ok = false;
+							break;
+						}
+						if (ok)
+							bytes[i] = static_cast<unsigned char>(byte);
+					}
+					if (ok)
+						saved[name] = look;
+				}
+				std::fclose(file);
+			}
+
+			std::string MapNow()
+			{
+				if (!Interfaces::m_pEngine->IsInGame())
+					return "";
+				const char* map = Interfaces::m_pEngine->GetLevelNameShort();
+				return map ? map : "";
+			}
+
+			void Sync()
+			{
+				if (!started) {
+					started = true;
+					Load();
+					global = Capture();
+				}
+
+				const std::string map = MapNow();
+				if (map != current) {
+					current = map;
+					own = shownOwn = !map.empty() && saved.count(map);
+					Apply(own ? saved[map] : global);
+					if (map.empty())
+						std::snprintf(label, sizeof(label), "Own settings for this map (join one)");
+					else
+						std::snprintf(label, sizeof(label), "Own settings for %s", map.c_str());
+					return;
+				}
+
+				if (own != shownOwn) {
+					if (map.empty())
+						own = false;
+					else if (own)
+						saved[map] = Capture(); // starts as a copy of the global look it was showing
+					else {
+						saved.erase(map);
+						Apply(global);
+					}
+					shownOwn = own;
+					Save();
+					return;
+				}
+
+				const Look now = Capture();
+				if (own) {
+					Look& mine = saved[map];
+					if (std::memcmp(&mine, &now, sizeof(Look)) != 0) {
+						mine = now;
+						saveAt = ImGui::GetTime() + 0.5;
+					}
+				} else
+					global = now;
+
+				if (saveAt > 0.0 && ImGui::GetTime() >= saveAt) {
+					saveAt = 0.0;
+					Save();
+				}
+			}
+
+			// a config only ever holds the global look: the map's own values are swapped out around a save or load
+			void AroundFileIo(bool before)
+			{
+				if (!started || !own)
+					return;
+				if (before)
+					Apply(global);
+				else {
+					global = Capture();
+					Apply(saved[current]);
+				}
+			}
+#undef WORLD_LOOK
+		}
+
+		// custom title-bar logos: image files dropped in vintage_logos\ next to the game, listed A-Z after the VL mark
+		namespace logos
+		{
+			const char* const FOLDER = "vintage_logos";
+			std::vector<std::wstring> files;
+			std::vector<std::string> names;
+			std::vector<const char*> options;
+			Control* row = nullptr;
+			int shown = -1;
+
+			void Scan()
+			{
+				files.clear();
+				std::error_code error;
+				std::filesystem::create_directory(FOLDER, error);
+				for (const auto& entry : std::filesystem::directory_iterator(FOLDER, error)) {
+					std::wstring extension = entry.path().extension().wstring();
+					for (wchar_t& c : extension)
+						c = towlower(c);
+					if (extension == L".png" || extension == L".jpg" || extension == L".jpeg" || extension == L".bmp")
+						files.push_back(entry.path().wstring());
+				}
+				std::sort(files.begin(), files.end());
+
+				names.assign(1, "Vintage");
+				for (const std::wstring& file : files)
+					names.push_back(std::filesystem::path(file).stem().string());
+				options.clear();
+				for (const std::string& name : names)
+					options.push_back(name.c_str());
+				if (row) {
+					row->options = options.data();
+					row->optionCount = static_cast<int>(options.size());
+				}
+				shown = -1; // reload: the chosen file may have been replaced
+			}
+
+			void Sync()
+			{
+				// shortcut: the choice is saved as an index, so adding a file that sorts earlier shifts it; save the name if that bites
+				int& choice = liveSettings->menuLogo;
+				if (choice < 0 || choice >= static_cast<int>(options.size()))
+					choice = 0;
+				if (choice == shown)
+					return;
+				shown = choice;
+				int width = 0, height = 0;
+				const ImTextureID texture = choice > 0 ? vintage::host::LoadLogo(files[choice - 1].c_str(), width, height) : nullptr;
+				menu::SetLogo(texture, width, height);
+			}
 		}
 
 		FloatColor ToFloatColor(ImU32 color)
@@ -320,6 +768,7 @@ namespace menu
 
 		controlsBuilt = true;
 		liveSettings = &settings;
+		menu::config::aroundFileIo = maps::AroundFileIo;
 
 		/* ---- Rage ---- */
 
@@ -499,7 +948,7 @@ namespace menu
 		};
 		hitsoundControl = &playersHits[3];
 
-		static Control playersEnemy[] = {
+		static Control playersEnemyChams[] = {
 			MakeToggle("enemyChams", "Enemy chams", esp.chams_enemy),
 			MakeToggle("enemyChamsVisible", "Visible chams", esp.enemy_chams_vis),
 			BindColor("enemyChamsVisibleColor", "Visible colour", esp.enemy_chams_color_vis),
@@ -509,8 +958,11 @@ namespace menu
 			MakeSlider("enemyPearlescence", "Pearlescence (shiny)", esp.chams_enemy_pearlescence, 0.0f, 100.0f, 0),
 			BindColor("enemyPearlescenceColor", "Pearlescence colour", esp.chams_enemy_pearlescence_color),
 			MakeSlider("enemyShine", "Shine (shiny)", esp.chams_enemy_shine, 0.0f, 100.0f, 0),
+		};
+		static Control playersEnemyGlow[] = {
 			MakeToggle("enemyGlow", "Glow", esp.glow_enemy),
 			BindColor("enemyGlowColor", "Glow colour", esp.glow_enemy_color),
+			MakeDropdown("glowStyle", "Glow style", esp.glow_type, GLOW_STYLE_OPTIONS),
 			MakeToggle("enemyOutline", "Add glow", esp.chams_enemy_outline),
 			BindColor("enemyOutlineColor", "Add glow colour", esp.chams_enemy_outline_color),
 			MakeToggle("enemyOutlineWireframe", "Wireframe", esp.chams_enemy_outline_wireframe),
@@ -552,14 +1004,7 @@ namespace menu
 			MakeToggle("shotCapsules", "Shot capsules", esp.draw_hitboxes),
 			BindColor("shotCapsulesColor", "Shot capsules colour", esp.hitboxes_color),
 		};
-		static Control playersViewModel[] = {
-			MakeToggle("attachmentChams", "Attachment chams", esp.chams_attachments),
-			BindColor("attachmentChamsColor", "Attachment colour", esp.attachments_chams_color),
-			MakeDropdown("attachmentChamsMaterial", "Attachment material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
-			MakeToggle("attachmentOutline", "Attachment add glow", esp.chams_attachments_outline),
-			BindColor("attachmentOutlineColor", "Attachment glow colour", esp.chams_attachments_outline_color),
-			MakeToggle("attachmentOutlineWireframe", "Attachment wireframe", esp.chams_attachments_outline_wireframe),
-			MakeSlider("attachmentOutlineStrength", "Attachment glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
+		static Control playersWeapon[] = {
 			MakeToggle("weaponChams", "Weapon chams", esp.chams_weapon),
 			BindColor("weaponChamsColor", "Weapon colour", esp.weapon_chams_color),
 			MakeDropdown("weaponChamsMaterial", "Weapon material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
@@ -567,6 +1012,8 @@ namespace menu
 			BindColor("weaponOutlineColor", "Weapon glow colour", esp.chams_weapon_outline_color),
 			MakeToggle("weaponOutlineWireframe", "Weapon wireframe", esp.chams_weapon_outline_wireframe),
 			MakeSlider("weaponOutlineStrength", "Weapon glow strength", esp.chams_weapon_outline_value, 1.0f, 100.0f, 0),
+		};
+		static Control playersHands[] = {
 			MakeToggle("handChams", "Hand chams", esp.chams_hands),
 			BindColor("handChamsColor", "Hand colour", esp.hands_chams_color),
 			MakeDropdown("handChamsMaterial", "Hand material", esp.hands_chams_mat, MATERIAL_OPTIONS),
@@ -575,47 +1022,34 @@ namespace menu
 			MakeToggle("handOutlineWireframe", "Hand wireframe", esp.chams_hands_outline_wireframe),
 			MakeSlider("handOutlineStrength", "Hand glow strength", esp.chams_hands_outline_value, 1.0f, 100.0f, 0),
 		};
+		static Control playersAttachments[] = {
+			MakeToggle("attachmentChams", "Attachment chams", esp.chams_attachments),
+			BindColor("attachmentChamsColor", "Attachment colour", esp.attachments_chams_color),
+			MakeDropdown("attachmentChamsMaterial", "Attachment material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
+			MakeToggle("attachmentOutline", "Attachment add glow", esp.chams_attachments_outline),
+			BindColor("attachmentOutlineColor", "Attachment glow colour", esp.chams_attachments_outline_color),
+			MakeToggle("attachmentOutlineWireframe", "Attachment wireframe", esp.chams_attachments_outline_wireframe),
+			MakeSlider("attachmentOutlineStrength", "Attachment glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
+		};
 		static Group players[] = {
-			{ "ESP",        playersEsp,       IM_ARRAYSIZE(playersEsp) },
-			{ "HITS",       playersHits,      IM_ARRAYSIZE(playersHits) },
-			{ "ENEMY",      playersEnemy,     IM_ARRAYSIZE(playersEnemy) },
-			{ "LOCAL",      playersLocal,     IM_ARRAYSIZE(playersLocal) },
-			{ "FAKE GHOST", playersGhost,     IM_ARRAYSIZE(playersGhost) },
-			{ "HISTORY",    playersHistory,   IM_ARRAYSIZE(playersHistory) },
-			{ "VIEW MODEL", playersViewModel, IM_ARRAYSIZE(playersViewModel) },
+			{ "ESP",          playersEsp,         IM_ARRAYSIZE(playersEsp) },
+			{ "HITS",         playersHits,        IM_ARRAYSIZE(playersHits) },
+			{ "ENEMY CHAMS",  playersEnemyChams,  IM_ARRAYSIZE(playersEnemyChams) },
+			{ "ENEMY GLOW",   playersEnemyGlow,   IM_ARRAYSIZE(playersEnemyGlow) },
+			{ "LOCAL",        playersLocal,       IM_ARRAYSIZE(playersLocal) },
+			{ "FAKE GHOST",   playersGhost,       IM_ARRAYSIZE(playersGhost) },
+			{ "HISTORY",      playersHistory,     IM_ARRAYSIZE(playersHistory) },
+			{ "WEAPON",       playersWeapon,      IM_ARRAYSIZE(playersWeapon) },
+			{ "HANDS",        playersHands,       IM_ARRAYSIZE(playersHands) },
+			{ "ATTACHMENTS",  playersAttachments, IM_ARRAYSIZE(playersAttachments) },
 		};
 
 		/* ---- World ---- */
 
-		static Control worldOther[] = {
-			MakeToggle("preserveKillfeed", "Preserve killfeed", esp.preserve_killfeed),
-			MakeToggle("visualizeDamage", "Visualize damage", esp.visualize_damage),
-			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
-			MakeToggle("taserRange", "Taser range", esp.zeus_distance),
-			BindColor("taserRangeColor", "Taser range colour", esp.zeus_distance_color),
-			MakeToggle("keybindList", "Keybind list", settings.screenKeybinds),
-			MakeToggle("spectatorList", "Spectator list", esp.spec_window_enabled),
-			MakeToggle("radar", "Radar", g_Vars.misc.ingame_radar),
-			MakeToggle("penetrationCrosshair", "Penetration crosshair", esp.autowall_crosshair),
-			MakeToggle("forceCrosshair", "Force crosshair", esp.force_sniper_crosshair),
-			MakeToggle("clientImpacts", "Client bullet impacts", g_Vars.misc.impacts_spoof),
-			BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts),
-			MakeToggle("serverImpacts", "Server bullet impacts", g_Vars.misc.server_impacts_spoof),
-			BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts),
-			MakeToggle("bomb", "Bomb", esp.draw_c4_bar),
-			BindColor("bombColor", "Bomb colour", esp.c4_color),
-			BindFlags("droppedWeapons", "Dropped weapons", { &esp.dropped_weapons, &esp.dropped_weapons_ammo }, DROPPED_OPTIONS),
-			BindColor("droppedWeaponsColor", "Dropped weapons colour", esp.dropped_weapons_color),
-			MakeToggle("grenades", "Grenades", esp.nades),
-			MakeToggle("grenadePrediction", "Grenade prediction", esp.NadePred),
-			MakeToggle("grenadeWarning", "Grenade warning", esp.nade_warning),
-			BindColor("grenadePredictionColor", "Grenade prediction colour", esp.nade_pred_color),
-			MakeSlider("overrideFov", "Override FOV", esp.world_fov, 0.0f, 200.0f, 0, DEGREES),
-			MakeSlider("viewModelFov", "Override viewmodel FOV", g_Vars.misc.viewmodel_fov, 0.0f, 200.0f, 0, DEGREES),
-			MakeToggle("aspectRatio", "Aspect ratio", esp.aspect_ratio),
-			MakeSlider("aspectRatioValue", "Aspect ratio value", esp.aspect_ratio_value, 0.02f, 5.0f, 2),
+		static Control worldMap[] = {
+			Transient(MakeToggle("worldOwnMap", maps::label, maps::own)),
 		};
-		static Control worldEffects[] = {
+		static Control worldLook[] = {
 			BindFlags("worldAdjustment", "World adjustment", { &esp.night_mode, &esp.fullbright, &esp.skybox }, WORLD_ADJ_OPTIONS),
 			MakeSlider("worldBrightness", "World brightness", esp.world_adjustement_value, 1.0f, 100.0f, 0, "%"),
 			MakeSlider("propBrightness", "Prop brightness", esp.prop_adjustement_value, 1.0f, 100.0f, 0, "%"),
@@ -624,21 +1058,8 @@ namespace menu
 			MakeSlider("propTransparency", "Prop transparency", esp.transparent_props, 0.0f, 100.0f, 0, "%"),
 			MakeDropdown("skyboxChanger", "Skybox changer", esp.sky_changer, SKYBOX_OPTIONS),
 			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
-			BindFlags("removals", "Removals", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
-				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
-			MakeDropdown("scopeEffectType", "Scope effect type", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
-			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
-			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
-			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
 			MakeToggle("ambientLighting", "Ambient lighting", esp.ambient_ligtning),
 			BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color),
-			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
-			MakeToggle("removeSleeves", "Remove sleeve rendering", esp.remove_sleeves),
-		};
-		static Control worldThirdPerson[] = {
-			MakeToggle("thirdPerson", "Third person", g_Vars.misc.third_person),
-			MakeToggle("thirdPersonGrenade", "Disable on grenade", g_Vars.misc.third_person_on_grenade),
-			MakeSlider("thirdPersonDistance", "Distance", g_Vars.misc.third_person_dist, 0.0f, 250.0f, 0),
 		};
 		static Control worldFog[] = {
 			MakeToggle("fogOverride", "Override fog", esp.fog_effect),
@@ -653,12 +1074,60 @@ namespace menu
 			MakeSlider("shadowYaw", "Sun direction", esp.shadow_yaw, 0.0f, 360.0f, 0, DEGREES),
 			MakeSlider("shadowDistance", "Shadow distance", esp.shadow_distance, 0.0f, 3000.0f, 0, " u"),
 		};
+		static Control worldRemovals[] = {
+			BindFlags("removals", "Removals", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
+				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
+			MakeDropdown("scopeEffectType", "Scope effect type", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
+			MakeToggle("removeSleeves", "Remove sleeve rendering", esp.remove_sleeves),
+			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
+			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
+		};
+		static Control worldEsp[] = {
+			MakeToggle("bomb", "Bomb", esp.draw_c4_bar),
+			BindColor("bombColor", "Bomb colour", esp.c4_color),
+			BindFlags("droppedWeapons", "Dropped weapons", { &esp.dropped_weapons, &esp.dropped_weapons_ammo }, DROPPED_OPTIONS),
+			BindColor("droppedWeaponsColor", "Dropped weapons colour", esp.dropped_weapons_color),
+			MakeToggle("grenades", "Grenades", esp.nades),
+			MakeToggle("grenadePrediction", "Grenade prediction", esp.NadePred),
+			MakeToggle("grenadeWarning", "Grenade warning", esp.nade_warning),
+			BindColor("grenadePredictionColor", "Grenade prediction colour", esp.nade_pred_color),
+			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
+			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
+			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
+			MakeToggle("clientImpacts", "Client bullet impacts", g_Vars.misc.impacts_spoof),
+			BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts),
+			MakeToggle("serverImpacts", "Server bullet impacts", g_Vars.misc.server_impacts_spoof),
+			BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts),
+			MakeToggle("taserRange", "Taser range", esp.zeus_distance),
+			BindColor("taserRangeColor", "Taser range colour", esp.zeus_distance_color),
+		};
+		static Control worldView[] = {
+			MakeSlider("overrideFov", "Override FOV", esp.world_fov, 0.0f, 200.0f, 0, DEGREES),
+			MakeSlider("viewModelFov", "Override viewmodel FOV", g_Vars.misc.viewmodel_fov, 0.0f, 200.0f, 0, DEGREES),
+			MakeToggle("aspectRatio", "Aspect ratio", esp.aspect_ratio),
+			MakeSlider("aspectRatioValue", "Aspect ratio value", esp.aspect_ratio_value, 0.02f, 5.0f, 2),
+			MakeToggle("thirdPerson", "Third person", g_Vars.misc.third_person),
+			MakeToggle("thirdPersonGrenade", "Disable on grenade", g_Vars.misc.third_person_on_grenade),
+			MakeSlider("thirdPersonDistance", "Distance", g_Vars.misc.third_person_dist, 0.0f, 250.0f, 0),
+		};
+		static Control worldScreen[] = {
+			MakeToggle("preserveKillfeed", "Preserve killfeed", esp.preserve_killfeed),
+			MakeToggle("visualizeDamage", "Visualize damage", esp.visualize_damage),
+			MakeToggle("keybindList", "Keybind list", settings.screenKeybinds),
+			MakeToggle("spectatorList", "Spectator list", esp.spec_window_enabled),
+			MakeToggle("radar", "Radar", g_Vars.misc.ingame_radar),
+			MakeToggle("penetrationCrosshair", "Penetration crosshair", esp.autowall_crosshair),
+			MakeToggle("forceCrosshair", "Force crosshair", esp.force_sniper_crosshair),
+		};
 		static Group world[] = {
-			{ "OTHER ESP",    worldOther,       IM_ARRAYSIZE(worldOther) },
-			{ "EFFECTS",      worldEffects,     IM_ARRAYSIZE(worldEffects) },
-			{ "FOG",          worldFog,         IM_ARRAYSIZE(worldFog) },
-			{ "SHADOWS",      worldShadows,     IM_ARRAYSIZE(worldShadows) },
-			{ "THIRD PERSON", worldThirdPerson, IM_ARRAYSIZE(worldThirdPerson) },
+			{ "MAP",        worldMap,      IM_ARRAYSIZE(worldMap) },
+			{ "WORLD",      worldLook,     IM_ARRAYSIZE(worldLook) },
+			{ "FOG",        worldFog,      IM_ARRAYSIZE(worldFog) },
+			{ "SHADOWS",    worldShadows,  IM_ARRAYSIZE(worldShadows) },
+			{ "REMOVALS",   worldRemovals, IM_ARRAYSIZE(worldRemovals) },
+			{ "WORLD ESP",  worldEsp,      IM_ARRAYSIZE(worldEsp) },
+			{ "VIEW",       worldView,     IM_ARRAYSIZE(worldView) },
+			{ "SCREEN",     worldScreen,   IM_ARRAYSIZE(worldScreen) },
 		};
 
 		/* ---- Misc ---- */
@@ -704,7 +1173,6 @@ namespace menu
 		};
 		static Control miscMenu[] = {
 			MakeDropdown("menuKey", "Panel key", settings.menuKey, MENU_KEY_OPTIONS),
-			MakeColor("accentColor", "Accent colour", settings.accentColor),
 		};
 		// the editor works on the lineup you stand on and aim nearest to
 		auto& nadeEditor = nade::GetEditor();
@@ -736,6 +1204,10 @@ namespace menu
 
 		/* ---- Style ---- */
 
+		static Control styleTheme[] = {
+			MakeColor("accentColor", "Theme colour", settings.accentColor),
+			MakeToggle("styleBlur", "Blur behind menu", settings.styleBlur),
+		};
 		static Control styleShadow[] = {
 			MakeColor("styleShadowColor", "Shadow colour", settings.styleShadowColor),
 			MakeSlider("styleShadowStrength", "Shadow strength", settings.styleShadowStrength, 0, 200, "%"),
@@ -754,17 +1226,42 @@ namespace menu
 		};
 		static Control styleBranding[] = {
 			MakeText("menuName", "Menu name", settings.menuName),
+			MakeDropdown("menuLogo", "Logo", settings.menuLogo, skins::PLACEHOLDER),
+			MakeAction("menuLogoRefresh", "Refresh logos", logos::Scan),
 		};
+		logos::row = &styleBranding[1];
+		logos::Scan();
 		static Control styleActions[] = {
 			MakeAction("styleReset", "Reset to defaults", ResetStyleDefaults),
 		};
 		static Group style[] = {
+			{ "THEME",    styleTheme,    IM_ARRAYSIZE(styleTheme) },
 			{ "SHADOW",   styleShadow,   IM_ARRAYSIZE(styleShadow) },
 			{ "SIDEBAR",  styleSidebar,  IM_ARRAYSIZE(styleSidebar) },
 			{ "ROUNDING", styleRounding, IM_ARRAYSIZE(styleRounding) },
 			{ "SCALE",    styleScale,    IM_ARRAYSIZE(styleScale) },
 			{ "BRANDING", styleBranding, IM_ARRAYSIZE(styleBranding) },
 			{ "DEFAULTS", styleActions,  IM_ARRAYSIZE(styleActions) },
+		};
+
+		static Control skinsGeneral[] = {
+			Transient(MakeToggle("skinChanger", "Skin changer", skins::active)),
+			Transient(MakeDropdown("skinKnife", "Knife", skins::knife, skins::PLACEHOLDER)),
+		};
+		static Control skinsItem[] = {
+			Transient(MakeDropdown("skinWeapon", "Weapon", skins::weapon, skins::PLACEHOLDER)),
+			Transient(MakeToggle("skinEnabled", "Custom skin", skins::enabled)),
+			Transient(MakeDropdown("skinKit", "Skin", skins::kit, skins::PLACEHOLDER)),
+			Transient(MakeSlider("skinWear", "Wear", skins::wear, 0.0f, 1.0f, 2)),
+			Transient(MakeSlider("skinSeed", "Pattern seed", skins::seed, 0, 1000)),
+			Transient(MakeSlider("skinStatTrak", "StatTrak (0 = off)", skins::statTrak, 0, 9999)),
+		};
+		skins::knifeRow = &skinsGeneral[1];
+		skins::weaponRow = &skinsItem[0];
+		skins::kitRow = &skinsItem[2];
+		static Group skinsTab[] = {
+			{ "SKINS",       skinsGeneral, IM_ARRAYSIZE(skinsGeneral) },
+			{ "WEAPON SKIN", skinsItem,    IM_ARRAYSIZE(skinsItem) },
 		};
 
 		// no Braces or List icon: those ask menu.cpp for the script and player list panes
@@ -774,14 +1271,15 @@ namespace menu
 			{ "Anti-aim", antiAim,  IM_ARRAYSIZE(antiAim),  TabIcon::Compass },
 			{ "Players",  players,  IM_ARRAYSIZE(players),  TabIcon::Person },
 			{ "World",    world,    IM_ARRAYSIZE(world),    TabIcon::Globe },
+			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate },
 			{ "Misc",     miscTab,  IM_ARRAYSIZE(miscTab),  TabIcon::Sliders },
 			{ "Style",    style,    IM_ARRAYSIZE(style),    TabIcon::Droplet },
 		};
 
 		static Category categories[] = {
 			{ "Aimbot",        tabs + 0, 3 },
-			{ "Visuals",       tabs + 3, 2 },
-			{ "Miscellaneous", tabs + 5, 2 },
+			{ "Visuals",       tabs + 3, 3 },
+			{ "Miscellaneous", tabs + 6, 2 },
 		};
 
 		tabTable = tabs;
@@ -811,6 +1309,9 @@ namespace menu
 	{
 		if (menu::UnloadRequested())
 			g_Vars.globals.hackUnload = true;
+		skins::Sync();
+		logos::Sync();
+		maps::Sync();
 		for (const ColorBinding& binding : colorBindings)
 			*binding.target = ToFloatColor(ResolveColor(binding.value));
 

@@ -98,6 +98,6 @@ namespace menu
          *              returned. It is right-aligned to the same margin, so
          *              only the vertical position is a parameter.
          */
-        void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY);
+        void Keybinds(const Fonts& fonts, ImU32 accentColor, float topY, bool movable);
     }
 }
