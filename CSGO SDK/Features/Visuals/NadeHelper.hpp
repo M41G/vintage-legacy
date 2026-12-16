@@ -24,9 +24,6 @@ namespace nade {
 	// walking, aiming or throwing for the player: anti-aim and auto strafe stay out of it
 	bool Busy();
 
-	// the indicator panel for the lineup you stand on
-	bool Indicator(std::string& title, std::string& desc);
-
 	// menu buttons; they run on the next tick, in the game's own thread
 	void RenameSelected();
 	void DeleteSelected();

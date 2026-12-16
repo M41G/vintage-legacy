@@ -751,18 +751,6 @@ namespace nade {
 		Assist(cmd, local, weapon, kind);
 	}
 
-	bool Indicator(std::string& title, std::string& desc) {
-		if (!g_Vars.misc.nade_helper || selected < 0 || selected >= int(lineups.size()))
-			return false;
-		const Lineup& l = lineups[selected];
-		std::string kindName = KindName(l.kind);
-		for (char& c : kindName)
-			c = char(std::toupper(static_cast<unsigned char>(c)));
-		title = kindName + ": " + l.name.substr(0, 22);
-		desc = stage == Stage::Approach ? "Lining up..." : stage == Stage::Throw ? "Throwing" : Describe(l);
-		return true;
-	}
-
 	void Paint() {
 		if (!g_Vars.misc.nade_helper || !Interfaces::m_pEngine->IsInGame())
 			return;

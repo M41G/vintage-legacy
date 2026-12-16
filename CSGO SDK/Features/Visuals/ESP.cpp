@@ -268,7 +268,7 @@ void CEsp::Indicators() {
 		return;
 
 	// title in the state colour, then a short value in grey (or valueColor)
-	struct Indicator_t { const char* id; bool enabled; Color color; std::string title, desc; Color valueColor = Color(175, 178, 186, 255); };
+	struct Indicator_t { const char* id; bool enabled; Color color; std::string title, desc; Color valueColor = Color(175, 178, 186, 255); float progress = -1.f; Color titleColor = Color(0, 0, 0, 0); };
 	const Color white(220, 220, 220, 255), green(137, 255, 145, 255), red(248, 149, 140, 255), grey(140, 140, 140, 255);
 	std::vector<Indicator_t> list;
 	char buf[96];
@@ -280,9 +280,35 @@ void CEsp::Indicators() {
 		static const auto bombDefused = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_bBombDefused"));
 		static const auto bombDefuser = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_hBombDefuser"));
 		static const auto defuseCountDown = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_flDefuseCountDown"));
+		static const auto defuseLength = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_flDefuseLength"));
+		static ConVar* mp_c4timer = Interfaces::m_pCvar->FindVar(XorStr("mp_c4timer"));
 		const float now = Interfaces::m_pGlobalVars->curtime;
 
 		Indicator_t bomb{ "bomb", false, white };
+		// the site whose centre is nearer a position. Some maps' site centres disagree with their painted letters
+		// (dust2_old: planted on B, centres said A), so the planter's nav place ("BombsiteB") wins when it names one,
+		// and is remembered for the planted bomb, which has no place of its own
+		static const auto lastPlace = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_szLastPlaceName"));
+		static const char* plantSite = nullptr;
+		static float plantSiteTime = 0.f;
+		const auto siteOf = [&](const Vector& origin, C_BaseEntity* planter) -> const char* {
+			if (planter && lastPlace) {
+				char place[18] = {};
+				std::memcpy(place, reinterpret_cast<const char*>(uintptr_t(planter) + lastPlace), sizeof(place) - 1);
+				for (char& c : place)
+					c = char(std::tolower(static_cast<unsigned char>(c)));
+				if (std::strncmp(place, "bombsite", 8) == 0 && (place[8] == 'a' || place[8] == 'b')) {
+					plantSite = place[8] == 'a' ? "A" : "B";
+					plantSiteTime = now;
+					return plantSite;
+				}
+			}
+			// the planting site, still fresh: the bomb landed where it was being planted
+			if (!planter && plantSite && now - plantSiteTime >= 0.f && now - plantSiteTime < 5.f)
+				return plantSite;
+			auto resource = *Interfaces::m_pPlayerResource.Xor();
+			return resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
+		};
 		for (int i = 1; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); ++i) {
 			auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
 			if (!entity || entity->IsDormant() || !entity->GetClientClass())
@@ -290,42 +316,72 @@ void CEsp::Indicators() {
 			const uintptr_t base = uintptr_t(entity);
 
 			if (entity->GetClientClass()->m_ClassID == ClassId_t::CC4 && *(bool*)(base + startedArming)) {
-				snprintf(buf, sizeof(buf), "planting %.1fs", std::max(*(float*)(base + armedTime) - now, 0.f));
-				bomb = { "bomb", true, white, "BOMB", buf };
+				// the ring fills over the 3 s plant
+				const float remaining = std::max(*(float*)(base + armedTime) - now, 0.f);
+				snprintf(buf, sizeof(buf), "%.1fs", remaining);
+				char title[24];
+				auto planter = Interfaces::m_pEntList->GetClientEntityFromHandle(entity->m_hOwnerEntity());
+				snprintf(title, sizeof(title), "PLANTING %s", siteOf(entity->GetAbsOrigin(), (C_BaseEntity*)planter));
+				bomb = { "bomb", true, Color(255, 200, 40), title, buf };
+				bomb.progress = std::clamp(1.f - remaining / 3.f, 0.f, 1.f);
 			}
 			else if (entity->GetClientClass()->m_ClassID == ClassId_t::CPlantedC4 && !*(bool*)(base + bombDefused)) {
 				const float left = ((C_PlantedC4*)entity)->m_flC4Blow() - now;
 				if (left <= 0.f)
 					continue;
 
-				// the site whose centre is nearer the bomb
 				const Vector origin = entity->GetAbsOrigin();
-				auto resource = *Interfaces::m_pPlayerResource.Xor();
-				const char* site = resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
-				snprintf(buf, sizeof(buf), "%s - %.1fs", site, left);
-				// yellow under 10 s, red under 5 s; a lethal blast or a defuse below still overrides it
-				bomb = { "bomb", true, left < 5.f ? red : left < 10.f ? Color(255, 200, 40) : white, buf };
+				// the site is read once per bomb (keyed on its blow time, unique per plant; an entity slot is reused):
+				// the planting place it was remembered under goes stale after 5 s
+				static float plantedBlow = -1.f;
+				static const char* plantedSite = "A";
+				const float blow = ((C_PlantedC4*)entity)->m_flC4Blow();
+				if (plantedBlow != blow) {
+					plantedBlow = blow;
+					plantedSite = siteOf(origin, nullptr);
+				}
+				const char* site = plantedSite;
+				snprintf(buf, sizeof(buf), "%s  %.1fs", site, left);
+				const Color danger(255, 90, 90);
 
 				// the game's blast: 500 damage falling off with a 1750 radius (sigma = radius / 3), then armor
 				const float distance = (origin - pLocal->WorldSpaceCenter()).Length();
 				constexpr float sigma = 1750.f / 3.f;
 				const int damage = int(CSGO_Armor(500.f * std::exp(-distance * distance / (2.f * sigma * sigma)), pLocal->m_ArmorValue()));
 				const bool lethal = !pLocal->IsDead() && damage >= pLocal->m_iHealth();
-				if (lethal)
-					bomb.color = red;
+
+				// the pill's colour is the share of our health the blast takes: green, yellow, orange, red at fatal.
+				// The site and time stay off-white like the other pills' titles; the HUD eases the colour as it moves
+				// dead or spectating there's no health to measure against: the pill stays green and shows no damage
+				const float share = pLocal->IsDead() ? 0.f : std::clamp(float(damage) / float(std::max(pLocal->m_iHealth(), 1)), 0.f, 1.f);
+				constexpr int stops[4][3] = { { 90, 220, 120 }, { 240, 215, 70 }, { 255, 150, 50 }, { 255, 90, 90 } };
+				const float at = share * 3.f;
+				const int from = std::min(int(at), 2);
+				const float t = at - float(from);
+				const auto lerp = [&](int channel) { return int(float(stops[from][channel]) + float(stops[from + 1][channel] - stops[from][channel]) * t + 0.5f); };
+				const Color heat(lerp(0), lerp(1), lerp(2));
+				bomb = { "bomb", true, heat, buf };
+				bomb.titleColor = Color(220, 220, 220, 255);
+				const float fuse = mp_c4timer ? std::max(mp_c4timer->GetFloat(), 1.f) : 40.f;
+				bomb.progress = std::clamp(left / fuse, 0.f, 1.f);
 
 				auto defuser = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntityFromHandle(*(CBaseHandle*)(base + bombDefuser));
 				if (defuser) {
-					const float defuse = *(float*)(base + defuseCountDown) - now;
-					snprintf(buf, sizeof(buf), defuse <= left ? "defuse %.1fs" : "defuse %.1fs, too late", defuse);
-					bomb.color = defuse <= left ? green : red;
+					// defusing: the ring drains with the defuse instead, green in time, red too late
+					const float defuse = std::max(*(float*)(base + defuseCountDown) - now, 0.f);
+					const float length = defuseLength ? *(float*)(base + defuseLength) : 10.f;
+					snprintf(buf, sizeof(buf), "DEFUSE  %.1fs", defuse);
+					bomb.title = buf;
+					bomb.color = defuse <= left ? Color(90, 220, 120) : danger;
+					bomb.progress = std::clamp(defuse / std::max(length, 1.f), 0.f, 1.f);
+					snprintf(buf, sizeof(buf), defuse <= left ? "in time" : "too late");
 				}
-				else if (damage <= 0) {
+				else if (damage <= 0 || pLocal->IsDead()) {
 					buf[0] = 0;
 				}
 				else if (lethal) {
-					snprintf(buf, sizeof(buf), "FATAL");
-					bomb.valueColor = Color(255, 74, 74, 255);
+					snprintf(buf, sizeof(buf), "fatal");
+					bomb.valueColor = Color(255, 138, 138, 255);
 				}
 				else {
 					snprintf(buf, sizeof(buf), "-%d HP", damage);
@@ -374,13 +430,6 @@ void CEsp::Indicators() {
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
 
-	{
-		std::string title, desc;
-		const bool onLineup = nade::Indicator(title, desc);
-		list.push_back({ "nade", onLineup, Color(77, 145, 255, 255), title, desc });
-	}
-
-	list.push_back({ "lean", g_Vars.antiaim.lean && g_Vars.antiaim.lean_bind.enabled && g_Vars.antiaim.enabled, Color(200, 235, 60, 255), "LEAN", "" });
 
 	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
 		Color(175, 170, 255, 255), "DEATOMIZER", "" });
@@ -396,16 +445,18 @@ void CEsp::Indicators() {
 		snprintf(row.title, sizeof(row.title), "%s", ind.title.c_str());
 		snprintf(row.value, sizeof(row.value), "%s", ind.desc.c_str());
 		const std::string id = ind.id;
-		if (id == "bomb" || id == "nade")
-			snprintf(row.glyph, sizeof(row.glyph), "%s", GetWeaponIcon(id == "bomb" ? WEAPON_C4 : WEAPON_HEGRENADE).c_str());
+		if (id == "bomb")
+			snprintf(row.glyph, sizeof(row.glyph), "%s", GetWeaponIcon(WEAPON_C4).c_str());
 		row.color = pack(ind.color);
 		row.valueColor = pack(ind.valueColor);
 		row.enabled = ind.enabled;
+		row.progress = ind.progress;
+		row.titleColor = ind.titleColor.a() ? pack(ind.titleColor) : 0;
 	}
 	menu::SetIndicators(rows.data(), int(rows.size()));
 }
 
-namespace menu { void SetSpectators(const char* const* names, int count, bool shown); } // Vintage/menu/menu.h
+namespace menu { void SetSpectators(const char* const* names, int count, bool shown); void SetUser(const char* name); void SetPing(int milliseconds); } // Vintage/menu/menu.h
 
 void CEsp::SpectatorList(bool window) {
 
@@ -939,6 +990,16 @@ void CEsp::Main() {
 	else
 		menu::SetSpectators(nullptr, 0, false);
 
+	// the watermark's ping and the menu's user, read here on the game's thread: the overlay draws on the render
+	// thread, where the net channel can be freed under it on a disconnect
+	{
+		INetChannelInfo* netChannel = Interfaces::m_pEngine->IsInGame() ? Interfaces::m_pEngine->GetNetChannelInfo() : nullptr;
+		menu::SetPing(netChannel ? static_cast<int>(netChannel->GetAvgLatency(FLOW_OUTGOING) * 1000.0f + 0.5f) : -1);
+		player_info_t info;
+		if (Interfaces::m_pEngine->IsInGame() && Interfaces::m_pEngine->GetPlayerInfo(Interfaces::m_pEngine->GetLocalPlayer(), &info))
+			menu::SetUser(info.szName);
+	}
+
 	m_LocalPlayer = C_CSPlayer::GetLocalPlayer();
 	// one publish per paint, never clear-then-refill: the overlay copies on the render thread and would catch the empty list
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame() || m_LocalPlayer->IsDead())
@@ -1180,41 +1241,7 @@ void CEsp::Main() {
 					char buf[64] = { };
 					sprintf(buf, XorStr("C4 - %s"), subs);
 
-					if (factor > 0.f) {
-
-						Vector2D center = Render::GetScreenSize();
-
-						static float flBombTickTime = Interfaces::m_pGlobalVars->realtime;
-						static float flRedBombAlpha = 1.f;
-						if (g_Vars.globals.bBombTicked) {
-							flRedBombAlpha = 1.f;
-							flBombTickTime = Interfaces::m_pGlobalVars->realtime;
-							g_Vars.globals.bBombTicked = false;
-						}
-
-						float flBeepDelta = fabs(Interfaces::m_pGlobalVars->realtime - flBombTickTime);
-						bool bRenderRedBomb = (flBeepDelta <= 0.1f && flBeepDelta > 0.f) || g_Vars.globals.bBombTicked;
-						if (!bRenderRedBomb) {
-							flRedBombAlpha -= (1.0f / 0.1f) * Interfaces::m_pGlobalVars->frametime;
-						}
-
-						flRedBombAlpha = std::clamp<float>(flRedBombAlpha, 0.f, 1.f);
-
-						static const auto size_icon = Vector2D(Render::Engine::cs_large.size(XorStr("q")).m_width + 2, 4.f);
-						static const auto size = Vector2D(Render::Engine::indi.size(buf).m_width + 2, 4.f);
-						Render::Engine::cs_large.string(((center.x * 0.5f) - Render::Engine::indi.size(std::string(" - ") + subs).m_width) + 30, center.y * 0.15f + 2,
-							Color::White().OverrideAlpha(180 - (180 * flRedBombAlpha)), XorStr("q"), Render::Engine::ALIGN_LEFT);
-
-						//if( bRenderRedBomb )
-						Render::Engine::cs_large.string(((center.x * 0.5f) - Render::Engine::indi.size(std::string(" - ") + subs).m_width) + 30, center.y * 0.15f + 2,
-							Color::Red().OverrideAlpha(255 * flRedBombAlpha), XorStr("q"), Render::Engine::ALIGN_LEFT);
-
-						Render::Engine::indi.string((center.x * 0.5f) + size_icon.x, center.y * 0.15f, Color::White().OverrideAlpha(180 - (180 * flRedBombAlpha)), std::string(buf).substr(2), Render::Engine::ALIGN_CENTER);
-
-						//if( bRenderRedBomb )
-						Render::Engine::indi.string((center.x * 0.5f) + size_icon.x, center.y * 0.15f, Color::Red().OverrideAlpha(255 * flRedBombAlpha), std::string(buf).substr(2), Render::Engine::ALIGN_CENTER);
-					}
-
+					// the countdown lives in the bomb indicator pill; only the bar on the bomb itself is drawn here
 					if (WorldToScreen(origin, screen_origin)) {
 						static const auto size = Vector2D(Render::Engine::segoe.size(buf).m_width + 2, 4.f);
 
