@@ -84,32 +84,65 @@
             </aside>
             <div class="menu-page-body">
               <div class="page-tabs">
-                <span class="on own">Standing</span><span class="own">Moving</span><span>In air</span><span>Fake-walk</span><span class="own">Crouching</span>
+                <span class="on">Standing</span><span>Moving</span><span>In air</span><span>Fake-walking</span><span>Crouching</span><span>Air crouch</span>
               </div>
-              <div class="menu-cards">
-                <div class="col">
+              <div class="menu-scroll">
+                <div class="menu-cards">
+                  <div class="col">
+                  <div class="card-title">Anti-aim</div>
                   <div class="card">
-                    <h4>Anti-aim</h4>
-                    <label class="toggle on">Enabled</label>
-                    <label class="toggle on">Freestanding</label>
-                    <label class="toggle">Deatomizer</label>
-                    <label class="toggle on">Hide in last miss</label>
+                    <label class="toggle on"><span>Enabled</span></label>
+                    <label class="toggle on"><span>Freestanding (hide head behind cover)</span></label>
+                    <label class="toggle bound"><span>Deatomizer</span></label>
+                    <label class="toggle on"><span>At targets (aim from the nearest enemy)</span></label>
+                    <label class="toggle on"><span>Last-move decoy</span></label>
+                    <label class="toggle on"><span>Hide in last miss</span></label>
                   </div>
+                  <div class="card-title">Standing</div>
                   <div class="card">
-                    <h4>Fake lag</h4>
-                    <label class="toggle on">Enabled</label>
-                    <div class="slider"><span>Limit</span><div class="track"><div style="width:86%"></div></div><em>14 t</em></div>
-                  </div>
-                </div>
-                <div class="col">
-                  <div class="card">
-                    <h4>Standing</h4>
                     <div class="select"><span>Pitch</span><b>Down</b></div>
-                    <div class="select"><span>Yaw</span><b>Backwards</b></div>
+                    <div class="select"><span>Yaw</span><b>180z</b></div>
+                    <div class="slider"><span>Yaw addition</span><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
+                    <div class="select"><span>Fake yaw</span><b>Default</b></div>
                     <div class="select"><span>Body yaw</span><b>Break logic</b></div>
-                    <div class="slider"><span>Delta</span><div class="track"><div style="width:96%"></div></div><em>179°</em></div>
+                    <div class="slider"><span>Delta</span><div class="track"><div style="width:100%"></div></div><em>179°</em></div>
+                  </div>
+                  <div class="card-title">Fake lag</div>
+                  <div class="card">
+                    <label class="toggle on"><span>Enabled</span></label>
+                    <div class="select"><span>Conditions</span><b>Moving, In air, On…</b></div>
+                    <div class="select"><span>Type</span><b>Maximum</b></div>
+                    <div class="slider"><span>Limit</span><div class="track"><div style="width:100%"></div></div><em>14 t</em></div>
+                    <div class="slider"><span>Alternate limit</span><div class="track"><div style="width:33%"></div></div><em>6 t</em></div>
+                    <div class="slider"><span>Variance</span><div class="track"><div style="width:45%"></div></div><em>45%</em></div>
+                  </div>
+                  </div>
+                  <div class="col">
+                  <div class="card-title">Manual</div>
+                  <div class="card">
+                    <label class="toggle"><span>Manual</span></label>
+                    <div class="color"><span>Manual colour</span><i style="background:#4C8DFF"></i></div>
+                    <label class="toggle"><span>Left</span></label>
+                    <label class="toggle"><span>Back</span></label>
+                    <label class="toggle"><span>Right</span></label>
+                  </div>
+                  <div class="card-title">Fake-walk</div>
+                  <div class="card">
+                    <label class="toggle bound"><span>Fake-walk</span></label>
+                    <div class="slider"><span>Fake-walk speed</span><div class="track"><div style="width:40%"></div></div><em>8</em></div>
+                  </div>
+                  <div class="card-title">Distortion</div>
+                  <div class="card">
+                    <label class="toggle on"><span>Distortion</span></label>
+                    <label class="toggle"><span>Manual override</span></label>
+                    <label class="toggle"><span>Spin</span></label>
+                    <div class="slider"><span>Speed</span><div class="track"><div style="width:15%"></div></div><em>2.4</em></div>
+                    <div class="slider"><span>Range</span><div class="track"><div style="width:9%"></div></div><em>33°</em></div>
+                    <div class="select"><span>Disable when</span><b>Fakewalking, Airb…</b></div>
+                  </div>
                   </div>
                 </div>
+                <i class="scrollbar"></i>
               </div>
             </div>
           </div>
