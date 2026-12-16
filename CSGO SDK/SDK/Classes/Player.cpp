@@ -473,7 +473,10 @@ void CCSGOPlayerAnimState::ModifyEyePosition( CCSGOPlayerAnimState *pState, Vect
 	// https://i.imgur.com/zGnqd3y.png
 	static auto C_BaseAnimating__LookupBone = *reinterpret_cast< int( __thiscall * )( void *, const char * ) >( Memory::Scan( XorStr( "client.dll" ), XorStr( "55 8B EC 53 56 8B F1 57 83 BE ?? ?? ?? ?? ?? 75 14" ) ) );
 
-	if( pState->m_Player && pState->m_bHitground || pState->m_fDuckAmount != 0.f ) {
+	// 1.36.2.9 client.dll 0x103b4130 pulls toward the head bone while the landing animation plays (0x109),
+	// at any crouch, or with no ground under them. The in-air case is left out on purpose: our jump pose's
+	// head bone isn't the server's, and logged jump shots hit from the unpulled eye
+	if( pState->m_bLand || pState->m_fDuckAmount != 0.f ) {
 		// this returns 8 but i'd rather grab it dynamically in the rare event of it changing
 		auto v5 = C_BaseAnimating__LookupBone( pState->m_Player, XorStr( "head_0" ) );
 
@@ -516,7 +519,8 @@ Vector C_CSPlayer::GetEyePosition( ) {
 
 	pos = C_BasePlayer::GetEyePosition( );
 
-	if( *reinterpret_cast < int32_t * > ( uintptr_t( this ) + 0x39E1 ) ) {
+	// m_bUseNewAnimstate: a byte, the game tests it before falling back to the old anim state at +0x3870
+	if( *reinterpret_cast < bool * > ( uintptr_t( this ) + 0x39E1 ) ) {
 		auto v3 = m_PlayerAnimState( );
 		if( v3 ) {
 			CCSGOPlayerAnimState::ModifyEyePosition( v3, &pos );

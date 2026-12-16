@@ -51,9 +51,9 @@ public:
   float m_flRunningSpeed;						  // 0xFC calculation: (2.9411764 / flMaxPlayerSpeed) * velocity; 1.0 / 2.9411764 = 0.34
   float m_flTimeSinceStartedMoving;			  // 0x100
   float m_flTimeSinceStoppedMoving;			  // 0x104
-  bool m_bOnGround;			
-  bool m_bLand;
-  bool m_bHitground;								  // 0x109
+  bool m_bOnGround;								  // 0x108
+  bool m_bLand;									  // 0x109 landing animation playing: set on touchdown, cleared when layer 5 finishes (client.dll 0x103b6f87 / 0x103b7022)
+  bool m_bHitground;								  // 0x10A
   float m_flLastBodyUpdate;					  // 0x10C
   float m_flAirTime;								  // 0x110
   float m_fUnknown4;								  // 0x114
@@ -115,3 +115,8 @@ public:
   const char* GetWeaponPrefix();
   static void ModifyEyePosition( CCSGOPlayerAnimState * pState, Vector * pos );
 };//Size=0x344
+
+// read off the 1.36.2.9 client.dll (SetUpMovement / ModifyEyePosition)
+static_assert( offsetof( CCSGOPlayerAnimState, m_fDuckAmount ) == 0xA4 );
+static_assert( offsetof( CCSGOPlayerAnimState, m_bOnGround ) == 0x108 );
+static_assert( offsetof( CCSGOPlayerAnimState, m_bLand ) == 0x109 );

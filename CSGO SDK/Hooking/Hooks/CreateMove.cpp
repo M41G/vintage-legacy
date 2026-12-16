@@ -203,13 +203,8 @@ namespace Hooked
 
 		local->m_AnimOverlay().Element(12).m_flWeight = 0.f;
 
-		// land fall anim fix.
-		if (local->m_fFlags() & FL_ONGROUND) {
-			// they are on ground.
-			state->m_bOnGround = true;
-			// no they didnt land.
-			state->m_bLand = false;
-		}
+		// no "land fall fix" here: forcing m_bOnGround and clearing m_bLand stopped our anim state from ever
+		// playing a landing, while the server's does, and the server pulls the eye down for it (ModifyEyePosition)
 
 		bool bOnGround = local->m_fFlags() & FL_ONGROUND;
 		bool bJumped = false;
@@ -217,8 +212,8 @@ namespace Hooked
 		float flLandTime = 0.f;
 		float m_anim_time = Interfaces::m_pGlobalVars->curtime;
 
-		// time spent in the land layer = cycle / playback rate
-		const auto& landLayer = local->m_AnimOverlay().Element(4);
+		// time spent in the land layer = cycle / playback rate (layer 5, LAND_OR_CLIMB; 4 is jump/fall)
+		const auto& landLayer = local->m_AnimOverlay().Element(5);
 		if (bOnGround && landLayer.m_flPlaybackRate > 0.f) {
 			flLandTime = m_anim_time - landLayer.m_flCycle / landLayer.m_flPlaybackRate;
 			bLandedOnServer = flLandTime >= m_anim_time;

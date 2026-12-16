@@ -947,8 +947,9 @@ namespace Interfaces
 		if (std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
 			return false;
 
-		// for a few ticks after landing the anim state pulls the eye down toward the head bone, and the
-		// server's copy of that pose differs from ours (logged: eye 51.0 and 47.7, bullet 1.25 deg off)
+		// while the eye is pulled toward the head bone (landing animation, crouch) we know THAT the server pulls,
+		// not how far: our copy of our own head bone differs from its (logged standing in a landing: eye 45.9 vs
+		// unpulled 64.1, bullet 0.85 deg off; crouched: 42.4 vs 46, 0.34 deg off at 100% hit chance). Hold fire
 		const float eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
 		if (std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > 1.f)
 			return false;
@@ -970,6 +971,16 @@ namespace Interfaces
 		constexpr int LAND_SETTLE_TICKS = 2;
 		if ((m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.globals.m_iGroundTicks < LAND_SETTLE_TICKS)
 			return false;
+
+		// our anim state (its landing flag and bones, which the eye pull reads) only updates on a sent packet:
+		// while choking it can miss a touchdown, or still show a landing the server has finished, so the
+		// eye could be off by the landing dip. Hold fire until the next send refreshes it.
+		if (const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState()) {
+			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
+			const bool onGround = m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND;
+			if (choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || state->m_bLand))
+				return false;
+		}
 		auto ShouldHitchance = [&]() {
 			// nospread enabled
 			if (m_rage_data->m_flSpread == 0.0f || m_rage_data->m_flInaccuracy == 0.0f)
@@ -1648,6 +1659,15 @@ namespace Interfaces
 							if (history.IsValid() && history->m_History.size() > 1)
 								shot.updateMove = (history->m_History[0].m_vecOrigin - history->m_History[1].m_vecOrigin).Length2D();
 							shot.eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
+							shot.viewHeight = m_rage_data->m_pLocal->m_vecViewOffset().z;
+							shot.chokedAtShot = Interfaces::m_pClientState->m_nChokedCommands();
+							if (const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState()) {
+								shot.landFlag = state->m_bLand;
+								shot.animDuck = state->m_fDuckAmount;
+							}
+							shot.tickbase = m_rage_data->m_pLocal->m_nTickBase();
+							shot.nextAttack = m_rage_data->m_pWeapon->m_flNextPrimaryAttack();
+							shot.dtCharged = g_DoubleTap.charged;
 							shot.penalty = Engine::Prediction::Instance()->GetAccuracyPenalty();
 							shot.weaponMode = m_rage_data->m_pWeapon->m_weaponMode();
 							shot.groundTicks = g_Vars.globals.m_iGroundTicks;

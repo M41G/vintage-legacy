@@ -746,7 +746,7 @@ namespace Engine
 		if (previous.IsValid()) {
 			if (previous->m_bIsInvalid && current->m_fFlags & FL_ONGROUND) {
 				animState->m_bOnGround = true;
-				animState->m_bHitground = false;
+				animState->m_bLand = false; // no landing animation after a gap in the records (0x109; m_bHitground is 0x10A)
 			}
 
 			SeedFromLayers(previous.Xor());

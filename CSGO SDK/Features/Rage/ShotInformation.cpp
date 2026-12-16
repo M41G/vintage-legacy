@@ -323,13 +323,13 @@ namespace Engine
 					char line[1600];
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
-						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f, on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
+						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
 						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f, body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
 						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance | server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
-						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.groundTicks, shot.weaponMode, shot.penalty,
+						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.viewHeight, shot.chokedAtShot, int(shot.landFlag), shot.animDuck, shot.groundTicks, shot.weaponMode, shot.penalty,
 						shot.hitchance, coneDeg, offDeg, offUnits, (last_impact - shot.eye_pos).Length(), toAim.Length(), verdict,
 						ResolverModeName(shot.ResolverType), record.m_iChokeTicks, shot.backtrackTicks,
 						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
@@ -553,6 +553,16 @@ namespace Engine
 		while (it != this->m_Shapshots.end()) {
 			// unhandled snapshots
 			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= 2.5f) {
+				// logged as fired, but the server never sent weapon_fire: it didn't run the attack (its tickbase or
+				// gun timing disagreed with our prediction, or it dropped the command)
+				if (!it->fired) {
+					player_info_t info;
+					const bool known = Interfaces::m_pEngine->GetPlayerInfo(it->playerIdx, &info);
+					char line[256];
+					snprintf(line, sizeof(line), "Shot at %s never fired on the server | our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d",
+						known ? info.szName : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged);
+					ILoggerEvent::Get()->PushEvent(line, FloatColor(255, 120, 60, 255), true);
+				}
 				it = this->m_Shapshots.erase(it);
 			}
 			else {
@@ -598,6 +608,7 @@ namespace Engine
 			// will get iBullets weapon_fire events
 			if (nElement >= 0 && nElement < (int)this->m_Shapshots.size()) {
 				snapshot = this->m_Shapshots.begin() + nElement;
+				snapshot->fired = true;
 				auto& fire = this->m_Weaponfire.emplace_back();
 				fire.snapshotId = snapshot->id;
 			}

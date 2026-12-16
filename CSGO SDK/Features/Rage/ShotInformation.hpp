@@ -37,6 +37,14 @@ namespace Engine
 		float latency = 0.f;       // our outgoing + incoming latency, seconds
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
+		float viewHeight = 0.f;    // the unpulled eye (view offset): eyeHeight below it means the head-bone pull was applied
+		int chokedAtShot = 0;      // commands choked when aimed: our anim state (and so the pull) is that many ticks old
+		bool landFlag = false;     // our anim state's landing flag (0x109) when aimed: one of the two pull triggers
+		float animDuck = 0.f;      // our anim state's duck amount when aimed: the other (any value above 0 pulls)
+		bool fired = false;        // the server sent weapon_fire for it; still false at expiry = it never fired there
+		int tickbase = 0;          // our predicted tickbase on the shot command
+		float nextAttack = 0.f;    // the gun's next primary attack time as we saw it then
+		int dtCharged = 0;         // double tap ticks banked when we fired
 		float penalty = 0.f;       // the gun's predicted accuracy penalty that the cone was built from
 		int weaponMode = 0;        // the gun's own scope mode (picks the scoped or unscoped accuracy values)
 		int groundTicks = 0;       // ticks we had been on the ground before the shot (0 = just landed or in air)
