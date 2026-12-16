@@ -1,10 +1,20 @@
 #pragma once
 #include <cmath>
+#include <initializer_list>
 
 namespace Engine {
-	// How far either way of the resolved yaw a safe point must still hit. Guessed modes are often a breaker
-	// delta off, but a margin that wide leaves nothing safe; solace uses 30 standing and 50 walking.
-	constexpr float SAFE_POINT_YAW = 45.f;
+	// A safe point is where the models they could be showing overlap (the HvH meaning): it must still hit
+	// with the model turned from our resolved yaw to their LBY and to the yaw they sent (the fake). Writes
+	// those turns, wrapped to -180..180 and skipping any under a degree (same model), and returns how many.
+	inline int SafePointTurns(float resolved, float lby, float sent, float (&turns)[2]) {
+		int count = 0;
+		for (float other : { lby, sent }) {
+			const float turn = std::remainder(other - resolved, 360.f);
+			if (std::fabs(turn) >= 1.f)
+				turns[count++] = turn;
+		}
+		return count;
+	}
 
 	// Turns (x, y) by `degrees` about (ox, oy). Turning the model by d about its origin is the same, for a
 	// ray test, as turning the ray by -d.

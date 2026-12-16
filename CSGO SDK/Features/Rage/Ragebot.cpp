@@ -178,7 +178,7 @@ namespace Interfaces
 		bool isBody = false;
 		bool is_should_baim = false;
 		bool is_should_headaim = false;
-		bool safe = false; // still hits with the model turned SAFE_POINT_YAW either way
+		bool safe = false; // still hits on the models at their LBY and sent yaw too (where real, LBY and fake overlap)
 
 		C_AimTarget* target = nullptr;
 		Engine::C_LagRecord* record = nullptr;
@@ -802,8 +802,9 @@ namespace Interfaces
 		return reinterpret_cast <int(__fastcall*)(const Ray_t&, mstudiobbox_t*, matrix3x4_t&, CGameTrace&)> (fn)(ray, hitbox, matrix, trace);
 	}
 
-	// Safe point (solace): the ray through this point still clips its hitbox with the model turned
-	// SAFE_POINT_YAW either way about its origin, so it hits whichever nearby yaw turns out real.
+	// Safe point, as HvH means it: the ray through this point still clips its hitbox with the model turned to
+	// their LBY and to the yaw they sent, so it lands whether our guess, their LBY or their fake is the real.
+	// (Was a fixed 45 either way of our guess.)
 	// shortcut: turns the resolved bones rigidly instead of re-animating each yaw (pose and feet differ a little); re-animate if logs show safe points missing
 	static bool IsSafePoint(Engine::C_LagRecord* record, mstudiobbox_t* hitbox, const Vector& eye, const Vector& point, float range) {
 		switch (record->m_iResolverMode) {
@@ -825,7 +826,10 @@ namespace Interfaces
 
 		const Vector origin = record->m_vecOrigin;
 		const Vector end = eye + (point - eye).Normalized() * range;
-		for (float turn : { Engine::SAFE_POINT_YAW, -Engine::SAFE_POINT_YAW }) {
+		float turns[2];
+		const int count = Engine::SafePointTurns(record->m_flEyeYaw, record->m_flLowerBodyYaw, record->m_flNetworkedEyeYaw, turns);
+		for (int i = 0; i < count; ++i) {
+			const float turn = turns[i];
 			Vector start = eye, stop = end;
 			Engine::RotateAboutYaw(start.x, start.y, origin.x, origin.y, -turn);
 			Engine::RotateAboutYaw(stop.x, stop.y, origin.x, origin.y, -turn);

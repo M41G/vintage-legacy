@@ -317,7 +317,6 @@ namespace Hooked
 		g_DoubleTap.traceUntilCommand = command + DoubleTap_t::MAX_NEW_COMMANDS;
 		g_DoubleTap.shiftAmount = g_DoubleTap.charged;
 		g_DoubleTap.charged = 0;
-		g_DoubleTap.idealPending = false;
 		g_DoubleTap.shotCommand = command;
 		g_DoubleTap.shotTickbase = pLocal->m_nTickBase();
 		g_DoubleTap.shotOrigin = pLocal->m_vecOrigin();
@@ -401,20 +400,6 @@ namespace Hooked
 				g_DoubleTap.handBack = true;
 			}
 		}
-		else if (g_DoubleTap.idealPending) {
-			// ideal tick: release once auto peek has us running back near full speed (or close, or after 16 ticks)
-			const bool peek = g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero();
-			const Vector delta = AutoPeekPos - pLocal->GetAbsOrigin();
-			const float distance = delta.Length2D();
-			const Vector velocity = pLocal->m_vecVelocity();
-			const float toward = distance > 0.f ? (velocity.x * delta.x + velocity.y * delta.y) / distance : 0.f;
-			const int waited = _cmd->command_number - g_DoubleTap.idealPendingSince;
-			if (!peek || toward >= pLocal->GetMaxSpeed() * 0.9f || distance <= 50.f || waited >= 16) {
-				DoubleTapLog("IDEAL TICK: releasing after %d ticks, running back at %.0f u/s, %.0f units to go%s", waited, toward, distance,
-					peek ? "" : " (auto peek off: our own movement)");
-				ReleaseCharge(pLocal, _cmd->command_number, peek);
-			}
-		}
 		// peak hover: with air jump held, don't recharge on the way up. Charge ticks freeze us on the server,
 		// so starting at the top of the jump hangs us at full height for the charge (~0.22 s)
 		else if (g_DoubleTap.charged == 0 && g_DoubleTap.shiftAmount == 0 && g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled
@@ -477,7 +462,7 @@ namespace Hooked
 		// waits for the charge's acks: before them our prediction has run the dropped commands the server held us
 		// through (after a peak hover, up to ~19 units below where it has us), so the landing math would be short
 		if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && g_DoubleTap.charged > 0 && g_DoubleTap.shiftAmount == 0
-			&& !g_DoubleTap.idealPending && !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK
+			&& !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK
 			&& Interfaces::m_pClientState->m_nLastCommandAck() >= g_DoubleTap.lastChargeCommand) {
 			auto collidable = pLocal->GetCollideable();
 			const Vector origin = pLocal->m_vecOrigin();
@@ -638,15 +623,10 @@ namespace Hooked
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
 						int(g_Vars.globals.m_bAimbotShot));
-					// ideal tick: hold the charge until auto peek has us running back, so it covers full speed
-					if (g_DoubleTap.teleport && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero()) {
-						g_DoubleTap.idealPending = true;
-						g_DoubleTap.idealPendingSince = cmd->command_number;
-						DoubleTapLog("IDEAL TICK: holding the charge until auto peek has us running back");
-					}
-					else {
-						ReleaseCharge(pLocal, cmd->command_number, false);
-					}
+					// ideal tick: the charge goes right behind the shot, its extra commands walking us back toward the peek
+					// spot. Holding it until auto peek had us running back left us 13 ticks in the open after the shot (logs)
+					ReleaseCharge(pLocal, cmd->command_number,
+						g_DoubleTap.teleport && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero());
 				}
 
 				if (weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE)

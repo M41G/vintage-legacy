@@ -1,0 +1,216 @@
+// Finding the 2018 client, remembering paths, launching it, and spotting it when it already runs.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use crate::BUILD;
+
+#[derive(Clone)]
+pub struct Settings {
+    pub game: PathBuf,
+    pub dll: PathBuf,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default()
+}
+
+fn settings_file() -> PathBuf {
+    exe_dir().join("launcher.ini")
+}
+
+impl Settings {
+    // launcher.ini next to the exe, then whatever the search turns up
+    pub fn load() -> Self {
+        // the primary monitor's size by default: the game runs borderless over it
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        let mut settings = Settings { game: PathBuf::new(), dll: PathBuf::new(),
+            width: if width > 0 { width as u32 } else { 1920 }, height: if height > 0 { height as u32 } else { 1080 } };
+        if let Ok(text) = std::fs::read_to_string(settings_file()) {
+            for line in text.lines() {
+                match line.split_once('=') {
+                    Some(("game", v)) => settings.game = PathBuf::from(v.trim()),
+                    Some(("dll", v)) => settings.dll = PathBuf::from(v.trim()),
+                    Some(("width", v)) => settings.width = v.trim().parse().unwrap_or(settings.width),
+                    Some(("height", v)) => settings.height = v.trim().parse().unwrap_or(settings.height),
+                    _ => {}
+                }
+            }
+        }
+        if !is_legacy(&settings.game) {
+            if let Some(found) = find_game() {
+                settings.game = found;
+            }
+        }
+        if !settings.dll.is_file() {
+            if let Some(found) = find_dll() {
+                settings.dll = found;
+            }
+        }
+        settings
+    }
+
+    pub fn save(&self) {
+        let text = format!("game={}\ndll={}\nwidth={}\nheight={}\n", self.game.display(), self.dll.display(), self.width, self.height);
+        let _ = std::fs::write(settings_file(), text);
+    }
+}
+
+// csgo.exe whose csgo\steam.inf says patch 1.36.2.9
+pub fn is_legacy(exe: &Path) -> bool {
+    if !exe.is_file() {
+        return false;
+    }
+    let Some(dir) = exe.parent() else { return false };
+    std::fs::read_to_string(dir.join("csgo").join("steam.inf"))
+        .map(|inf| inf.lines().any(|line| line.trim() == format!("PatchVersion={BUILD}")))
+        .unwrap_or(false)
+}
+
+// the usual places a 2018 copy lives: the Legacy folder, every Steam library, common drive spots
+fn find_game() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        candidates.push(PathBuf::from(&profile).join(r"Documents\My Games\Legacy\csgo.exe"));
+        candidates.push(PathBuf::from(&profile).join(r"Desktop\Legacy\csgo.exe"));
+    }
+    for library in steam_libraries() {
+        candidates.push(library.join(r"steamapps\common\Counter-Strike Global Offensive\csgo.exe"));
+    }
+    for drive in 'C'..='Z' {
+        for spot in [r"Games\Legacy\csgo.exe", r"Games\csgo_legacy\csgo.exe", r"csgo_legacy\csgo.exe", r"Legacy\csgo.exe",
+            r"SteamLibrary\steamapps\common\Counter-Strike Global Offensive\csgo.exe"] {
+            candidates.push(PathBuf::from(format!("{drive}:\\{spot}")));
+        }
+    }
+    candidates.into_iter().find(|path| is_legacy(path))
+}
+
+// Steam's install path from the registry, plus every "path" in its libraryfolders.vdf
+fn steam_libraries() -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let mut buffer = vec![0u16; 1024];
+    let mut size = (buffer.len() * 2) as u32;
+    let found = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(r"Software\Valve\Steam").as_ptr(), wide("SteamPath").as_ptr(), RRF_RT_REG_SZ,
+            std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size)
+    } == 0;
+    if !found {
+        return Vec::new();
+    }
+    let steam = PathBuf::from(String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]));
+    let mut libraries = vec![steam.clone()];
+    if let Ok(vdf) = std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")) {
+        for line in vdf.lines() {
+            let parts: Vec<&str> = line.split('"').collect();
+            if parts.len() >= 4 && parts[1] == "path" {
+                libraries.push(PathBuf::from(parts[3].replace(r"\\", r"\")));
+            }
+        }
+    }
+    libraries
+}
+
+// Vintage.dll next to the launcher, else the repo's build output above it
+fn find_dll() -> Option<PathBuf> {
+    let beside = exe_dir().join("Vintage.dll");
+    if beside.is_file() {
+        return Some(beside);
+    }
+    let mut dir = exe_dir();
+    for _ in 0..6 {
+        let built = dir.join(r"CSGO SDK\stable\Vintage.dll");
+        if built.is_file() {
+            return Some(built);
+        }
+        dir = dir.parent()?.to_path_buf();
+    }
+    None
+}
+
+// the game as play.ps1 starts it: borderless (exclusive fullscreen crashes this client), -insecure
+pub fn launch(settings: &Settings) -> Result<u32, String> {
+    let dir = settings.game.parent().ok_or("Bad game path.")?;
+    let child = Command::new(&settings.game)
+        .current_dir(dir)
+        .args(["-steam", "-insecure", "-windowed", "-noborder", "-novid", "-console", "-w", &settings.width.to_string(),
+            "-h", &settings.height.to_string()])
+        .spawn()
+        .map_err(|e| format!("Couldn't start the game: {e}"))?;
+    Ok(child.id())
+}
+
+pub fn wait_for_window(pid: u32) -> Result<(), String> {
+    let started = Instant::now();
+    loop {
+        if window_of(pid) {
+            return Ok(());
+        }
+        if !alive(pid) {
+            return Err("The game closed before its window opened. Is Steam running?".into());
+        }
+        if started.elapsed() > Duration::from_secs(120) {
+            return Err("The game window never appeared.".into());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn window_of(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+    struct Search { pid: u32, found: bool }
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let search = unsafe { &mut *(lparam as *mut Search) };
+        let mut owner = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
+        if owner == search.pid && unsafe { IsWindowVisible(hwnd) } != 0 {
+            search.found = true;
+            return 0;
+        }
+        1
+    }
+    let mut search = Search { pid, found: false };
+    unsafe { EnumWindows(Some(each), &mut search as *mut Search as LPARAM) };
+    search.found
+}
+
+fn alive(pid: u32) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else { return true };
+    system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]), true);
+    system.process(sysinfo::Pid::from_u32(pid)).is_some()
+}
+
+#[derive(Clone)]
+pub struct Running {
+    pub pid: u32,
+    pub insecure: bool,
+    pub legacy: bool,
+}
+
+pub fn running() -> Option<Running> {
+    let mut system = sysinfo::System::new().ok()?;
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true,
+        sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always).with_exe(sysinfo::UpdateKind::Always));
+    system.processes().values().find(|p| p.name().eq_ignore_ascii_case("csgo.exe")).map(|p| Running {
+        pid: p.pid().as_u32(),
+        insecure: p.cmd().iter().any(|arg| arg.to_string_lossy().eq_ignore_ascii_case("-insecure")),
+        legacy: p.exe().is_some_and(is_legacy),
+    })
+}
+
+// the process list is slow to read; refresh it twice a second for the button label
+pub fn running_cached(ctx: &eframe::egui::Context) -> Option<Running> {
+    static CACHE: Mutex<Option<(Instant, Option<Running>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap();
+    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_millis(500)) {
+        *cache = Some((Instant::now(), running()));
+    }
+    ctx.request_repaint_after(Duration::from_millis(500));
+    cache.as_ref().and_then(|(_, r)| r.clone())
+}
