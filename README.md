@@ -46,9 +46,10 @@ nearly every system has been rewritten and tuned from real match logs.
 | | |
 | --- | --- |
 | **Ragebot** | Multipoint with head and body scales, side points placed across your line of sight so they sit on the edges you can see, autowall, per-weapon groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots. |
-| **Hit chance** | Taken from the weapon's real spread cone over all 256 of the game's spread seeds, including landing and crouch inaccuracy. |
+| **Hit chance** | Taken from the weapon's real spread cone over all 256 of the game's spread seeds, including landing and crouch inaccuracy. After auto stop brakes, the tick is predicted again, so hit chance uses the exact speed and spread the server will fire with. |
+| **Autowall** | Wall exit search and damage loss as in the game's own code. Wall shots are checked again just before firing, and their damage is the worst of several rays across your spread cone, which matches what the server deals. |
 | **Safe points** | A point is safe when it still hits with the target turned 45° either way, so it lands whichever nearby angle is real. Prefer or force them on a key; targets the resolver knows exactly count as safe everywhere. |
-| **Auto stop** | Friction-aware braking with selectable modes, held off while auto peek returns after a shot. |
+| **Auto stop** | Friction-aware braking with selectable modes. **Early** brakes before an enemy is shootable when they would be from where the brake leaves you, so you're already slow as they show. **Between shots** only brakes once the gun will be ready by the time you're slow, so a scout or AWP bolt doesn't hold you still. Held off while auto peek returns after a shot. |
 | **Lethal handling** | When one shot kills: body aim, and a safe point over a bigger hit that isn't. |
 
 ### Resolver, animation and lag compensation
@@ -57,13 +58,14 @@ nearly every system has been rewritten and tuned from real match logs.
 | --- | --- |
 | **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
 | **Animation fix** | Every choked tick simulated, choke counted from the alive-loop layer, exact speed recovered from the server's animation layers (slow and crouch walks included), duplicate packets skipped, anim-state fields verified against the game binary. |
-| **Lag compensation** | Record validity that mirrors the server's own rules, and extrapolation for high-ping targets past the server's 200 ms history. |
+| **Lag compensation** | Record validity that mirrors the server's own rules, with room left for your ping to wobble, and extrapolation for high-ping targets past the server's 200 ms history. |
+| **Eye position** | Your shoot position follows the server's: the head-bone pull while landing or crouched, and no shot while it can't be matched. |
 
 ### Anti-aim and exploits
 
 | | |
 | --- | --- |
-| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover. |
+| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover. The fake never sits within 90° of the real, and standing, the real never sits within 35° of your LBY. |
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
 | **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones, and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. |
@@ -73,18 +75,20 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **ESP and chams** | Boxes, names, health, weapons and icons, flags; player, fake, LBY and backtrack chams; glow; an on-shot skeleton where your shot hit; bullet tracers in any colour. |
-| **World** | Fog on every map (start, end, thickness, colour), sun shadow direction and distance, and colour pickers for walls and props. |
-| **Indicators** | Animated panels for double tap, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. |
-| **Bomb** | Planting progress, time to explode, the damage it would deal you after armor, the defuse and the site. |
-| **Watermark and menu** | A dark, blue-accented menu with search, hotkey manager, config manager and scaling to 200%. |
+| **ESP and chams** | Boxes, bold names, health, weapons and icons, flags; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton where your shot hit; bullet tracers in any colour; a bold damage number that rises and fades. |
+| **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
+| **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
+| **Indicators** | Animated panels for tick shift, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. A draggable keybind list. |
+| **Bomb** | Planting progress, time to explode (yellow under 10 s, red under 5 s), the damage it would deal you after armor, the defuse and the site. |
+| **Menu** | A dark glass menu over a blurred copy of the game, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
 
 ### Grenades
 
 | | |
 | --- | --- |
 | **Throw preview** | Path, bounces, and a landing badge with the damage to the best target or the molotov's reach. |
-| **Warnings** | Every damaging grenade in flight: where it lands, its timer, and what it would do to you. |
+| **Warnings** | Every damaging grenade in flight: where it lands, its timer, and what it would do to you, with rings that tighten as the fuse runs down and pulse when it's off screen. |
+| **Smoke** | Its cloud on the ground and a badge with a draining timer. |
 | **Fire** | Drawn from the actual flames, with an outline that follows the ground and a draining timer badge. |
 | **HE field** | Damage bands (1+, 20+, 50+) traced against walls instead of a flat circle. |
 | **Nade helper** | Saved lineups per map: stand spot, aim point, recorded route and landing. Hold a key and it walks you onto the spot on the game's own movement physics, aims, and runs, jumps and throws on the lineup's ticks. Throws are recorded from play, logged in full, and the OTC v3 community file can be imported. |
@@ -98,7 +102,8 @@ walk, accurate walk and slide walk.
 ### Diagnostics
 
 Every shot can print *why* it hit or missed (spread, a wall, the resolver or backtrack), with timing
-from calculation to server confirmation. Double tap, nade throws and crashes write their own logs;
+from calculation to server confirmation, how auto stop braked before it, and every wall it went
+through with its thickness and cost. Hits you take print what your anti-aim was doing at the time. Double tap, nade throws and crashes write their own logs;
 see [Files and logs](#files-and-logs).
 
 ## Getting started
@@ -154,7 +159,10 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 | Load, save or create a config | Gear button at the bottom of the menu |
 | Bind a feature | Its row's key box, then hold or toggle; the keyboard button at the top lists every bind |
 | Find a setting | Search button at the top of the menu |
-| Menu size | Misc → **Menu scale** (100% to 200%) |
+| Menu size, theme colour, blur, logo | Style tab |
+| Custom logo | Put a PNG, JPG or BMP (144 × 60 fits best) in `vintage_logos\`, then **Refresh logos** |
+| Skins | Visuals → **Skins** |
+| Move the keybind list | Drag its header while the menu is open |
 | Unload | Exit button at the bottom right of the menu |
 | Shot debug log | Misc → **Resolver debug log** |
 
@@ -181,6 +189,10 @@ All in the game folder, next to `csgo.exe`.
 | File | Contents |
 | --- | --- |
 | `default.cfg`, `hvh.cfg`, ... | Menu configs |
+| `vintage_skins.txt` | Skin choices for every weapon |
+| `vintage_maps.txt` | World looks kept per map |
+| `vintage_keybinds.txt` | Where the keybind list was dragged |
+| `vintage_logos\` | Your logo images |
 | `vintage\nades\<map>.json` | Nade helper lineups, one file per map |
 | `v3_helper.data` | Optional: the OTC v3 community lineups to import |
 | `log.resolver` | Per-shot reports (with **Resolver debug log** on) |
