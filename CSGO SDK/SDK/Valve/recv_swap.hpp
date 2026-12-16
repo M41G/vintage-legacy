@@ -1,6 +1,9 @@
 #pragma once
 #include "SDK/sdk.hpp"
 
+// set by DllMain when the game process exits with us loaded: its props are freed by then, so hooks are left alone
+inline bool g_bProcessExiting = false;
+
 class RecvPropHook {
 	RecvProp* m_Prop;
 	RecvVarProxyFn m_OriginalFn;
@@ -21,7 +24,7 @@ public:
 	}
 
 	~RecvPropHook( ) {
-		if( this && !unhooked ) // was crashing when unloading hack
+		if( this && !unhooked && !g_bProcessExiting ) // was crashing when unloading hack
 			Unhook( );
 	}
 

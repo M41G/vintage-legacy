@@ -193,6 +193,11 @@ public:
 	CUtlVector<int> item_sets;
 	AssetInfo* visuals;
 
+private:
+	// 1.36.2.9 has 4 more bytes here: its getters read zoom_in_sound at 0x13C and baseitem at 0x1C6 (this layout had 0x138 / 0x1C2),
+	// which left item_sub_position garbage, filtered every item out and the skins menu empty
+	int32_t pad3;
+
 public:
 	bool allow_purchase_standalone;
 	char* brass_eject_model;
@@ -282,6 +287,13 @@ public:
 private:
 	int32_t pad10[2];
 };
+
+// offsets read off the 1.36.2.9 client.dll getters (vtable 0x1098b24c); bools 0x248/0x249 sit just before item_sub_position
+static_assert(offsetof(CCStrike15ItemDefinition, item_name) == 0x4C);
+static_assert(offsetof(CCStrike15ItemDefinition, model_player) == 0x94);
+static_assert(offsetof(CCStrike15ItemDefinition, zoom_in_sound) == 0x13C);
+static_assert(offsetof(CCStrike15ItemDefinition, baseitem) == 0x1C6);
+static_assert(offsetof(CCStrike15ItemDefinition, item_sub_position) == 0x24C);
 
 template < typename Key, typename Value >
 struct Node_t {

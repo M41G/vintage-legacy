@@ -31,14 +31,17 @@ private:
 	void DoSequenceRemapping(CRecvProxyData* data, C_BaseViewModel* entity);
 	int GetNewAnimation(const uint32_t model, const int sequence, C_BaseViewModel* viewModel);
 	CVariables::skin_changer_data* GetDataFromIndex(int idx);
-	void ForceItemUpdate(C_CSPlayer* local);
-	void UpdateHud();
 
 	std::unordered_map< std::string_view, std::string_view > m_icon_overrides;
 	RecvPropHook::Shared m_sequence_hook = nullptr;
 
 	float lastSkinUpdate = 0.0f;
 	float lastGloveUpdate = 0.0f;
+
+	// the full update that applies a skin re-creates our player and copies the server's eye angles (anti-aim
+	// pitch) into the view: keep the view from just before the update that does it
+	float viewKeepUntil = 0.0f;
+	QAngle viewBefore;
 };
 
 ISkinChanger* ISkinChanger::Get() {
@@ -66,6 +69,19 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 	if (!local)
 		return;
 
+	if (Interfaces::m_pGlobalVars->realtime < viewKeepUntil) {
+		if (start)
+			Interfaces::m_pEngine->GetViewAngles(viewBefore);
+		else {
+			QAngle viewAfter;
+			Interfaces::m_pEngine->GetViewAngles(viewAfter);
+			if (viewAfter.x != viewBefore.x || viewAfter.y != viewBefore.y) {
+				Interfaces::m_pEngine->SetViewAngles(viewBefore);
+				viewKeepUntil = 0.0f;
+			}
+		}
+	}
+
 	if (!start) {
 		if (global.m_update_skins && !global.m_update_gloves) {
 			float meme = Interfaces::m_pGlobalVars->realtime - lastSkinUpdate;
@@ -73,7 +89,9 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 				lastSkinUpdate = Interfaces::m_pGlobalVars->realtime - 0.125f;
 			}
 			else if (meme >= 0.2f) {
-				ForceItemUpdate(local);
+				// a full update (cl_fullupdate): the server resends our weapons and PostDataUpdate applies the new skin
+				Interfaces::m_pClientState->m_nDeltaTick() = -1;
+				viewKeepUntil = Interfaces::m_pGlobalVars->realtime + 2.0f;
 				global.m_update_skins = false;
 				lastSkinUpdate = Interfaces::m_pGlobalVars->realtime;
 			}
@@ -552,89 +570,3 @@ CVariables::skin_changer_data* CSkinChanger::GetDataFromIndex(int idx) {
 	return nullptr;
 }
 
-void CSkinChanger::ForceItemUpdate(C_CSPlayer* local) {
-	if (!local || local->IsDead())
-		return;
-
-	auto ForceUpdate = [](C_BaseCombatWeapon* item) {
-		C_EconItemView* view = &item->m_Item();
-
-		if (!view)
-			return;
-
-		if (!item->GetClientNetworkable())
-			return;
-
-		auto clearRefCountedVector = [](CUtlVector< IRefCounted* >& vec) {
-			for (int i = 0; i < vec.m_Size; ++i) {
-				auto& elem = vec.m_Memory.m_pMemory[i];
-				if (elem) {
-					elem->unreference();
-					elem = nullptr;
-				}
-			}
-			vec.m_Size = 0;
-		};
-
-		auto clearCustomMaterials = [](CUtlVector< IRefCounted* >& vec) {
-			for (int i = 0; i < vec.m_Size; ++i) {
-				auto& element = vec.m_Memory.m_pMemory[i];
-				// actually makes no sense
-				*(int*)(((uintptr_t)element) + 0x10) = 0;
-				*(int*)(((uintptr_t)element) + 0x18) = 0;
-				*(int*)(((uintptr_t)element) + 0x20) = 0;
-				*(int*)(((uintptr_t)element) + 0x24) = 0;
-				vec.m_Memory.m_pMemory[i] = nullptr;
-			}
-
-			vec.m_Size = 0;
-		};
-
-		item->m_bCustomMaterialInitialized() = false;
-		clearCustomMaterials(item->m_CustomMaterials());
-		clearCustomMaterials(view->m_CustomMaterials());
-		clearRefCountedVector(view->m_VisualsDataProcessors());
-
-		item->GetClientNetworkable()->PostDataUpdate(0);
-		item->GetClientNetworkable()->OnDataChanged(0);
-	};
-
-	auto& global = g_Vars.m_global_skin_changer;
-	auto weapons = local->m_hMyWeapons();
-	for (size_t i = 0; i < 48; ++i) {
-		auto weapon_handle = weapons[i];
-		if (!weapon_handle.IsValid())
-			break;
-
-		auto weapon = (C_BaseCombatWeapon*)weapon_handle.Get();
-		if (!weapon)
-			continue;
-
-		auto definition_index = weapon->m_Item().m_iItemDefinitionIndex();
-		if (const auto active_conf = GetDataFromIndex(is_knife(definition_index) ? global.m_knife_idx : definition_index)) {
-			UpdateHud();
-			ForceUpdate(weapon);
-		}
-	}
-}
-
-void CSkinChanger::UpdateHud() {
-	/*if( Engine::Displacement.Function.m_uClearHudWeaponIcon ) {
-		static auto clear_hud_weapon_icon_fn =
-			reinterpret_cast< std::int32_t( __thiscall* )( void*, std::int32_t ) >( ( Engine::Displacement.Function.m_uClearHudWeaponIcon ) );
-		auto element = FindHudElement<std::uintptr_t*>( ( XorStr( "CCSGO_HudWeaponSelection" ) ) );
-
-		if( element && clear_hud_weapon_icon_fn ) {
-			auto hud_weapons = reinterpret_cast< hud_weapons_t* >( std::uintptr_t( element ) - 0xA0 );
-			if( hud_weapons == nullptr )
-				return;
-
-			if( !*hud_weapons->get_weapon_count( ) )
-				return;
-
-			for( std::int32_t i = 0; i < *hud_weapons->get_weapon_count( ) - 1; i++ )
-				i = clear_hud_weapon_icon_fn( hud_weapons, i );
-		}
-	}*/
-
-}

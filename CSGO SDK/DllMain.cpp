@@ -153,6 +153,10 @@ LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception ) {
 }
 
 BOOL APIENTRY DllMain( HMODULE hModule, DWORD dwReason, LPVOID lpReserved ) {
+	// runs before the CRT destroys our statics; a non-null lpReserved means the whole process is going away
+	if( dwReason == DLL_PROCESS_DETACH && lpReserved )
+		g_bProcessExiting = true;
+
 	if( dwReason == DLL_PROCESS_ATTACH ) {
 		DllArguments* args = new DllArguments( );
 		args->hModule = hModule;
