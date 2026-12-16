@@ -202,6 +202,7 @@ All in the game folder, next to `csgo.exe`.
 | File | Contents |
 | --- | --- |
 | `default.cfg`, `hvh.cfg`, ... | Menu configs |
+| `vintage_active.txt` | The config that was loaded last; it loads again on the next inject |
 | `vintage_skins.txt` | Skin choices for every weapon |
 | `vintage_maps.txt` | World looks kept per map |
 | `vintage_keybinds.txt`, `vintage_spectators.txt` | Where the keybind and spectator lists were dragged |

@@ -193,6 +193,9 @@ namespace menu
         constexpr int MODAL_PROFILE = 2;
         constexpr int MODAL_HOTKEYS   = 3;
 
+        /** Holds the name of the config that was last loaded, in the game folder beside the other vintage_ files. */
+        constexpr char ACTIVE_CONFIG_FILE[] = "vintage_active.txt";
+
         /** How long a search result stays outlined after you jump to it. */
         constexpr float HIGHLIGHT_SECONDS = 2.0f;
 
@@ -778,7 +781,20 @@ namespace menu
          * menu comes up on compiled-in defaults looking perfectly healthy.
          */
         BuildControls(settings);
-        config::Load(configName);
+
+        // the config that was active last time, when it still loads; else the default. Every inject used to come up
+        // on default.cfg, whatever had been loaded before (Bold name off again, and the like)
+        char lastActive[sizeof(configName)] = "";
+        if (FILE* file = std::fopen(ACTIVE_CONFIG_FILE, "r"))
+        {
+            if (std::fgets(lastActive, sizeof(lastActive), file))
+                lastActive[std::strcspn(lastActive, "\r\n")] = '\0';
+            std::fclose(file);
+        }
+        if (lastActive[0] && config::Load(lastActive) == config::LoadResult::Ok)
+            std::snprintf(configName, sizeof(configName), "%s", lastActive);
+        else
+            config::Load(configName);
     }
 
     void Panel::Rescale(float dpiScale)
@@ -2387,6 +2403,11 @@ namespace menu
                 {
                     std::snprintf(configName, sizeof(configName), "%s", pickedName);
                     configStatus[0] = '\0';
+                    if (FILE* file = std::fopen(ACTIVE_CONFIG_FILE, "w")) // remembered for the next inject (Init)
+                    {
+                        std::fprintf(file, "%s\n", configName);
+                        std::fclose(file);
+                    }
 
                     /*
                      * Deliberately NOT routed through OnChanged. A load is the
