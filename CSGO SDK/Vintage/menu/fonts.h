@@ -47,7 +47,7 @@ namespace menu
         ImFont* brand       = nullptr;
         ImFont* brandLine   = nullptr;
 
-        /** Calibri Bold, screen-scaled: the indicator pills' title and value. */
+        /** Calibri, screen-scaled: the indicator pills' bold title and the value under it. */
         ImFont* indicator      = nullptr;
         ImFont* indicatorValue = nullptr;
 

@@ -41,6 +41,7 @@ namespace menu
      * includes menu.h to rebuild whenever defs.h is touched.
      */
     struct Control;
+    struct Tab;
 
     /**
      * The script directory shown on the Scripts tab, reached through three
@@ -80,6 +81,7 @@ namespace menu
      * so any buffer will do; the host calls it whenever the name may change.
      */
     void SetUser(const char* name);
+    void SetPing(int milliseconds); // the watermark's ping, -1 when not connected
     // who is watching us this frame; `shown` is the Spectator list option
     void SetSpectators(const char* const* names, int count, bool shown);
 
@@ -219,6 +221,8 @@ namespace menu
 
         void DrawSidebar(float height);
         void DrawContent();
+        /** A page picker dropdown drawn as tabs across the top of the page, with a dot on options using their own settings. */
+        void DrawPageTabs(const Tab& tab, const Control& picker);
         void DrawFooter(float width);
 
         /**

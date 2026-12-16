@@ -124,9 +124,8 @@ namespace menu
                               std::floor(rowOrigin.y + (rowHeight - trackHeight) * 0.5f));
         const ImVec2 trackMax(trackMin.x + trackWidth, trackMin.y + trackHeight);
 
-        const ImU32 offRing = Mix(SUNKEN_RING, TEXT_DIM, hoverAmount);
-        drawList->AddRectFilled(trackMin, trackMax, Mix(SUNKEN_BG, accent, easedTravel), trackRadius);
-        drawList->AddRect(trackMin, trackMax, Mix(offRing, accent, easedTravel), trackRadius, 0, Scaled(1.2f));
+        const ImU32 offTrack = Mix(Hex(0x272C37), Hex(0x323845), hoverAmount);
+        drawList->AddRectFilled(trackMin, trackMax, Mix(offTrack, accent, easedTravel), trackRadius);
 
         const float  knobRadius = trackRadius - Scaled(3.0f);
         const ImVec2 knobCentre(trackMin.x + trackRadius + (trackWidth - trackHeight) * easedTravel,

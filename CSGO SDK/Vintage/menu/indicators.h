@@ -13,6 +13,8 @@ namespace menu
         unsigned color      = 0;      // state colour, packed like IM_COL32 (0xAABBGGRR)
         unsigned valueColor = 0;
         bool     enabled    = false;  // off rows still fade out
+        float    progress   = -1.0f;  // 0..1 drawn as a ring around the icon, below 0 for none
+        unsigned titleColor = 0;      // the title's own colour, 0 to draw it in the state colour
     };
 
     void SetIndicators(const IndicatorRow* rows, int count);

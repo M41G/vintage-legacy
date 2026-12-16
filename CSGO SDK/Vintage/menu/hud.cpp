@@ -3,12 +3,14 @@
 #include "fonts.h"
 #include "hotkeys.h"
 #include "style.h"
+#include "../imgui/imgui_internal.h"
 
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <initializer_list>
 #include <map>
 #include <string>
 
@@ -338,67 +340,205 @@ namespace menu::hud
             const std::time_t now = std::time(nullptr);
             std::tm           local{};
             if (localtime_s(&local, &now) == 0)
-                std::strftime(out, static_cast<std::size_t>(outSize), "%H:%M:%S", &local);
+                std::strftime(out, static_cast<std::size_t>(outSize), "%H:%M", &local);
         }
     }
 
-    float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand, const char* user)
+    namespace
     {
-        ImFont* big   = fonts.brand;
-        ImFont* small = fonts.brandLine;
-        if (!big || !small)
+        ImU32 Mix(ImU32 a, ImU32 b, float t)
+        {
+            const auto channel = [&](int shift) {
+                const float va = static_cast<float>((a >> shift) & 0xFF), vb = static_cast<float>((b >> shift) & 0xFF);
+                return static_cast<ImU32>(va + (vb - va) * t) << shift;
+            };
+            return channel(IM_COL32_R_SHIFT) | channel(IM_COL32_G_SHIFT) | channel(IM_COL32_B_SHIFT);
+        }
+
+        /*
+         * The pill both the indicators and the watermark sit in: a soft banding-free shadow, dark glass shaded across
+         * its whole rounded shape (tinted toward `tint` at the left, plain dark by the right), a sheen fading down the
+         * top half, and a faint rim.
+         */
+        void Glass(ImDrawList* drawList, ImVec2 p0, ImVec2 p1, ImU32 tint, float alpha, float k, int fillAlpha = 215)
+        {
+            const float h = p1.y - p0.y, r = h * 0.5f;
+            for (int ring = 8; ring >= 1; --ring)
+            {
+                const float grow = ring * 1.0f * k;
+                drawList->AddRectFilled(ImVec2(p0.x - grow, p0.y - grow + 2.0f * k), ImVec2(p1.x + grow, p1.y + grow + 2.0f * k),
+                                        IM_COL32(0, 0, 0, static_cast<int>(9 * alpha)), r + grow);
+            }
+
+            const ImU32 dark = IM_COL32(13, 15, 21, 255);
+            const int glassStart = drawList->VtxBuffer.Size;
+            drawList->AddRectFilled(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(fillAlpha * alpha)), r);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, glassStart, drawList->VtxBuffer.Size,
+                p0, ImVec2(p0.x + std::fmin(p1.x - p0.x, h * 3.0f), p0.y), Mix(dark, tint, 0.22f), dark);
+
+            const int sheenStart = drawList->VtxBuffer.Size;
+            drawList->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p0.y + h * 0.5f), IM_COL32(255, 255, 255, 255),
+                                    r - 1.0f, ImDrawFlags_RoundCornersTop);
+            for (int v = sheenStart; v < drawList->VtxBuffer.Size; ++v)
+            {
+                const float t = std::fmin(std::fmax((drawList->VtxBuffer[v].pos.y - p0.y) / (h * 0.5f), 0.0f), 1.0f);
+                drawList->VtxBuffer[v].col = IM_COL32(255, 255, 255, static_cast<int>(14.0f * alpha * (1.0f - t)));
+            }
+            drawList->AddRect(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(24 * alpha)), r, 0, 1.0f);
+        }
+
+        // the round icon well at the pill's left end: a glow fading out, a tinted disc, a lit ring
+        void IconWell(ImDrawList* drawList, ImVec2 c, float well, ImU32 color, float alpha, float k)
+        {
+            for (int ring = 6; ring >= 1; --ring)
+                drawList->AddCircleFilled(c, well + ring * 1.4f * k, WithAlpha(color, 0.03f * alpha), 40);
+            drawList->AddCircleFilled(c, well, WithAlpha(color, 0.28f * alpha), 40);
+            drawList->AddCircle(c, well, WithAlpha(color, 0.85f * alpha), 40, 1.4f * k);
+        }
+    }
+
+    void Mark(ImDrawList* drawList, ImVec2 origin, float scale, ImU32 accent)
+    {
+        const auto part = [&](std::initializer_list<ImVec2> units, ImU32 from, ImU32 to, ImVec2 along) {
+            ImVec2 points[6];
+            int count = 0;
+            for (const ImVec2& unit : units)
+                points[count++] = ImVec2(origin.x + unit.x * scale, origin.y + unit.y * scale);
+            const int firstVertex = drawList->VtxBuffer.Size;
+            drawList->AddConvexPolyFilled(points, count, IM_COL32_WHITE);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
+                origin, ImVec2(origin.x + along.x * scale, origin.y + along.y * scale), from, to);
+        };
+        const ImU32 white = Hex(0xFFFFFF), steel = Hex(0xC9D3E6), light = Mix(accent, Hex(0xFFFFFF), 0.8f) | IM_COL32_A_MASK;
+        part({ { 0, 0 }, { 24, 0 }, { 47, 50 }, { 34, 70 } }, white, steel, ImVec2(30, 70));
+        part({ { 47, 50 }, { 70, 0 }, { 86, 0 }, { 54, 70 } }, white, steel, ImVec2(30, 70));
+        part({ { 47, 50 }, { 54, 70 }, { 34, 70 } }, white, steel, ImVec2(30, 70));
+        const ImVec2 lAlong(150, 40);
+        part({ { 96, 0 }, { 112, 0 }, { 85, 56 }, { 63, 70 } }, light, accent, lAlong);
+        part({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, light, accent, lAlong);
+    }
+
+    float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand, int ping, ImTextureID logo, ImVec2 logoSize)
+    {
+        ImFont* titleFont = fonts.indicator;
+        ImFont* lineFont  = fonts.indicatorValue;
+        if (!titleFont || !lineFont)
             return 0.0f;
 
-        /* the same panel as the cheat's indicators (ESP.cpp), mirrored into the top-right corner */
-        constexpr ImU32 TITLE = Hex(0xDCDCDC);
-        constexpr ImU32 LINE  = Hex(0xE6E6E6, 180);
+        const ImGuiIO& io = ImGui::GetIO();
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f); // the indicators' scale
+        const float h = std::floor(40.0f * k), r = h * 0.5f;
+        // the pills' fonts drawn a size down: the watermark is chrome, the indicators are information
+        const float titleSize = titleFont->FontSize * 0.78f, lineSize = lineFont->FontSize * 0.9f;
+        const ImU32 white = IM_COL32(245, 247, 250, 255);
+        const auto width = [](ImFont* font, float size, const char* text) { return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x; };
 
-        char clock[16];
-        BuildClock(clock, static_cast<int>(sizeof(clock)));
-
-        /* the name up to its first dot in capitals as the title, any rest ("name.tld") small beside it */
+        // the name up to its first dot, in capitals
         const char* dot = std::strchr(brand, '.');
-        const int   wordLength = dot ? static_cast<int>(dot - brand) : static_cast<int>(std::strlen(brand));
         char word[32];
-        std::snprintf(word, sizeof(word), "%.*s", wordLength, brand);
+        std::snprintf(word, sizeof(word), "%.*s", dot ? static_cast<int>(dot - brand) : static_cast<int>(std::strlen(brand)), brand);
         for (char* c = word; *c; ++c)
             *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
-        const char* rest   = dot ? dot : "";
-        const char* before = "beta - ";
-        char after[24];
-        std::snprintf(after, sizeof(after), " - %s", clock);
 
-        const auto width = [](ImFont* font, const char* text) {
-            return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text).x;
+        // the frame rate read twice a second, so the digits don't churn
+        static float fpsShown = 0.0f, fpsTimer = 0.0f;
+        fpsTimer -= io.DeltaTime;
+        if (fpsTimer <= 0.0f) { fpsShown = io.Framerate; fpsTimer = 0.5f; }
+        char pingText[16], fpsText[16], clock[16];
+        if (ping >= 0) std::snprintf(pingText, sizeof(pingText), "%d ms", ping);
+        else           std::snprintf(pingText, sizeof(pingText), "offline");
+        std::snprintf(fpsText, sizeof(fpsText), "%d fps", static_cast<int>(fpsShown + 0.5f));
+        BuildClock(clock, static_cast<int>(sizeof(clock)));
+
+        enum class Glyph { Ping, Fps, Clock };
+        struct Segment { Glyph glyph; const char* text; };
+        const Segment segments[] = { { Glyph::Ping, pingText }, { Glyph::Fps, fpsText }, { Glyph::Clock, clock } };
+
+        // the layout, left to right: mark, divider, name, then the stats in an inset capsule
+        const float side = 15.0f * k, gap = 12.0f * k, iconSize = 12.0f * k, iconGap = 6.0f * k, capsulePad = 10.0f * k;
+        const float markHeight = 16.0f * k;
+        float markWidth = 150.0f * markHeight / 70.0f;
+        if (logo && logoSize.x > 0.0f && logoSize.y > 0.0f)
+            markWidth = logoSize.x * markHeight / logoSize.y;
+        const float brandWidth = width(titleFont, titleSize, word);
+        float capsuleWidth = capsulePad * 2.0f;
+        for (int i = 0; i < 3; ++i)
+            capsuleWidth += iconSize + iconGap + width(lineFont, lineSize, segments[i].text) + (i < 2 ? gap : 0.0f);
+        const float target = side + markWidth + gap + 1.0f + gap + brandWidth + gap + capsuleWidth + 6.0f * k;
+
+        // the width eases like the indicator pills, so a new digit count doesn't snap the shape
+        static float shownWidth = 0.0f;
+        shownWidth = shownWidth <= 0.0f ? target : shownWidth + (target - shownWidth) * (1.0f - std::exp(-io.DeltaTime * 20.0f));
+
+        const float right = std::floor(io.DisplaySize.x - 28.0f * k);
+        const float top   = std::floor(20.0f * k);
+        const float midY  = top + r;
+        const ImVec2 p0(right - shownWidth, top), p1(right, top + h);
+        ImDrawList* drawList = ImGui::GetForegroundDrawList();
+        Glass(drawList, p0, p1, accentColor, 1.0f, k, 245);
+
+        const auto shadowed = [&](ImFont* font, float size, ImVec2 at, ImU32 color, const char* text) {
+            drawList->AddText(font, size, ImVec2(at.x + 1.0f * k, at.y + 1.0f * k), IM_COL32(0, 0, 0, 140), text);
+            drawList->AddText(font, size, at, color, text);
         };
 
-        const float s      = std::fmax(ImGui::GetIO().DisplaySize.y / 1080.0f, 1.0f); /* the indicators' scale */
-        const float right  = std::floor(ImGui::GetIO().DisplaySize.x - MARGIN * s);
-        const float top    = std::floor(MARGIN * s);
-        const float bottom = top + std::floor(60.0f * s);
-        const float left   = right - std::floor(310.0f * s);
-        const float textRight = right - std::floor(15.0f * s);
+        // the mark, or the user's logo, centred on the pill's middle
+        float x = p0.x + side;
+        const ImVec2 markTopLeft(std::floor(x), std::floor(midY - markHeight * 0.5f));
+        if (logo && logoSize.x > 0.0f && logoSize.y > 0.0f)
+            drawList->AddImage(logo, markTopLeft, ImVec2(markTopLeft.x + markWidth, markTopLeft.y + markHeight));
+        else
+            Mark(drawList, markTopLeft, markHeight / 70.0f, accentColor);
+        x += markWidth + gap;
+        drawList->AddLine(ImVec2(std::floor(x) + 0.5f, midY - h * 0.24f), ImVec2(std::floor(x) + 0.5f, midY + h * 0.24f), IM_COL32(255, 255, 255, 30), 1.0f);
+        x += 1.0f + gap;
 
-        ImDrawList* drawList = ImGui::GetForegroundDrawList();
-        drawList->AddRectFilledMultiColor(ImVec2(left, top), ImVec2(right, bottom),
-                                          Hex(0x000000, 0), Hex(0x000000, 100), Hex(0x000000, 100), Hex(0x000000, 0));
-        drawList->AddRectFilled(ImVec2(right - std::floor(4.0f * s), top - 1.0f), ImVec2(right, bottom + 1.0f), accentColor);
+        shadowed(titleFont, titleSize, ImVec2(std::floor(x), std::floor(midY - titleSize * 0.5f)), white, word);
+        x += brandWidth + gap;
 
-        const float titleY = top + 6.0f * s;
-        float x = textRight - width(small, rest);
-        ShadowedText(drawList, small, ImVec2(x, titleY + big->FontSize - small->FontSize - 3.0f * s), rest, LINE);
-        x -= width(big, word);
-        ShadowedText(drawList, big, ImVec2(x, titleY), word, TITLE);
+        // the stats in a darker inset capsule
+        const ImVec2 c0(std::floor(x), top + 6.0f * k), c1(std::floor(x + capsuleWidth), top + h - 6.0f * k);
+        const float capsuleRadius = (c1.y - c0.y) * 0.5f;
+        drawList->AddRectFilled(c0, c1, IM_COL32(0, 0, 0, 90), capsuleRadius);
+        drawList->AddRect(c0, c1, IM_COL32(255, 255, 255, 14), capsuleRadius, 0, 1.0f);
+        x = c0.x + capsulePad;
 
-        const float lineY = top + 36.0f * s;
-        x = textRight - width(small, after);
-        ShadowedText(drawList, small, ImVec2(x, lineY), after, LINE);
-        x -= width(small, user);
-        ShadowedText(drawList, small, ImVec2(x, lineY), user, accentColor);
-        x -= width(small, before);
-        ShadowedText(drawList, small, ImVec2(x, lineY), before, LINE);
+        const float w = 1.5f * k;
+        const float textY = std::floor(midY - lineSize * 0.5f);
+        for (int i = 0; i < 3; ++i)
+        {
+            const Segment& segment = segments[i];
+            const ImVec2 ic(x + iconSize * 0.5f, midY);
+            const float s = iconSize * 0.5f;
+            switch (segment.glyph)
+            {
+            case Glyph::Ping: // signal: three arcs over a dot
+                for (int arc = 1; arc <= 3; ++arc)
+                {
+                    drawList->PathArcTo(ImVec2(ic.x, ic.y + s * 0.65f), s * 0.42f * arc, -IM_PI * 0.75f, -IM_PI * 0.25f, 12);
+                    drawList->PathStroke(accentColor, 0, w);
+                }
+                drawList->AddCircleFilled(ImVec2(ic.x, ic.y + s * 0.65f), 1.4f * k, accentColor, 10);
+                break;
+            case Glyph::Fps: // pulse line
+            {
+                const ImVec2 points[] = { ImVec2(ic.x - s, ic.y), ImVec2(ic.x - s * 0.45f, ic.y), ImVec2(ic.x - s * 0.15f, ic.y - s * 0.8f),
+                                          ImVec2(ic.x + s * 0.2f, ic.y + s * 0.8f), ImVec2(ic.x + s * 0.5f, ic.y), ImVec2(ic.x + s, ic.y) };
+                drawList->AddPolyline(points, 6, accentColor, 0, w);
+                break;
+            }
+            case Glyph::Clock:
+                drawList->AddCircle(ic, s * 0.92f, accentColor, 24, w);
+                drawList->AddLine(ic, ImVec2(ic.x, ic.y - s * 0.55f), accentColor, w);
+                drawList->AddLine(ic, ImVec2(ic.x + s * 0.4f, ic.y + s * 0.25f), accentColor, w);
+                break;
+            }
+            x += iconSize + iconGap;
+            shadowed(lineFont, lineSize, ImVec2(std::floor(x), textY), white, segment.text);
+            x += width(lineFont, lineSize, segment.text) + gap;
+        }
 
-        return bottom + Scaled(4.0f);
+        return p1.y + Scaled(6.0f);
     }
 
     namespace
@@ -537,38 +677,34 @@ namespace menu::hud
         if (!titleFont || !valueFont)
             return;
 
-        struct Shown { float pill = 0.0f, value = 0.0f; std::string text; };
+        struct Shown { float pill = 0.0f, value = 0.0f, width = 0.0f; float colour[3] = { -1.0f, 0.0f, 0.0f }; std::string text; };
         static std::map<std::string, Shown> shown;
 
         const ImGuiIO& io = ImGui::GetIO();
         const float k  = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f);
         // frame-rate independent easing toward the target: about 90% of the way in 0.2 s
         const float follow = 1.0f - std::exp(-io.DeltaTime * 12.0f);
-        const float h = std::floor(38.0f * k), r = h * 0.5f;
+        const float h = std::floor(53.0f * k), r = h * 0.5f;
         const float x = 28.0f * k;
         float y = std::floor(io.DisplaySize.y * 0.6778f - 250.0f * k);
         ImDrawList* drawList = ImGui::GetBackgroundDrawList();
 
-        const auto withAlpha = [](ImU32 color, float alpha) {
-            const float a = static_cast<float>((color >> IM_COL32_A_SHIFT) & 0xFF) * alpha;
-            return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a < 0.0f ? 0.0f : a > 255.0f ? 255.0f : a) << IM_COL32_A_SHIFT);
-        };
         const auto shadowedText = [&](ImFont* font, ImVec2 at, ImU32 color, float alpha, const char* text) {
             drawList->AddText(font, font->FontSize, ImVec2(at.x + 1.0f * k, at.y + 1.0f * k), IM_COL32(0, 0, 0, static_cast<int>(150 * alpha)), text);
-            drawList->AddText(font, font->FontSize, at, withAlpha(color, alpha), text);
+            drawList->AddText(font, font->FontSize, at, WithAlpha(color, alpha), text);
         };
 
         // the line icons, about 14 px across at 1080p, in white
         const auto icon = [&](const IndicatorRow& row, ImVec2 c, float alpha) {
             const ImU32 ink = IM_COL32(245, 247, 250, static_cast<int>(240 * alpha));
-            const float s = 6.5f * k, w = 1.7f * k;
+            const float s = 8.25f * k, w = 2.0f * k;
             const auto line = [&](float x0, float y0, float x1, float y1) {
                 drawList->AddLine(ImVec2(c.x + x0 * s, c.y + y0 * s), ImVec2(c.x + x1 * s, c.y + y1 * s), ink, w);
             };
             const std::string id = row.id;
             if (row.glyph[0] && fonts.weaponIcons) {
                 ImFont* glyphs = fonts.weaponIcons;
-                const float size = 17.0f * k;
+                const float size = 22.0f * k;
                 const ImVec2 extent = glyphs->CalcTextSizeA(size, FLT_MAX, 0.0f, row.glyph);
                 drawList->AddText(glyphs, size, ImVec2(std::floor(c.x - extent.x * 0.5f), std::floor(c.y - extent.y * 0.5f)), ink, row.glyph);
             }
@@ -606,11 +742,6 @@ namespace menu::hud
                 line(-0.6f, -0.1f, 0.6f, -0.1f);
                 line(0.0f, 0.4f, -0.45f, 1.05f); line(0.0f, 0.4f, 0.45f, 1.05f);
             }
-            else if (id == "lean") { // a figure tilted over
-                drawList->AddCircleFilled(ImVec2(c.x + 0.55f * s, c.y - 0.65f * s), 0.3f * s, ink, 16);
-                line(0.35f, -0.3f, -0.4f, 1.05f);
-                line(0.0f, 0.3f, 0.6f, 0.35f);
-            }
             else { // atom
                 drawList->AddCircleFilled(c, 0.25f * s, ink, 12);
                 drawList->AddEllipse(c, ImVec2(s, s * 0.4f), ink, 0.6f, 24, w * 0.8f);
@@ -622,6 +753,16 @@ namespace menu::hud
         {
             const IndicatorRow& row = rows[i];
             Shown& state = shown[row.id];
+            // the state colour eases toward its target, so a colour that changes (the bomb's heat, a defuse turning
+            // green) blends instead of snapping
+            const bool firstFrame = state.colour[0] < 0.0f;
+            for (int channel = 0; channel < 3; ++channel)
+            {
+                const float target = static_cast<float>((row.color >> (channel * 8)) & 0xFF);
+                state.colour[channel] = firstFrame ? target : state.colour[channel] + (target - state.colour[channel]) * follow;
+            }
+            const ImU32 colour = IM_COL32(static_cast<int>(state.colour[0] + 0.5f), static_cast<int>(state.colour[1] + 0.5f),
+                                          static_cast<int>(state.colour[2] + 0.5f), (row.color >> IM_COL32_A_SHIFT) & 0xFF);
             const bool hasValue = row.enabled && row.value[0];
             if (row.value[0])
                 state.text = row.value;
@@ -635,40 +776,45 @@ namespace menu::hud
             const float t = state.pill;
             const float eased = t * t * (3.0f - 2.0f * t);
             const float left = std::floor(x - 24.0f * k * (1.0f - eased));
+            // the value sits under the title; the title rises to make room as the value fades in
             const float titleWidth = titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, row.title).x;
-            const float valueWidth = state.text.empty() ? 0.0f
-                : (valueFont->CalcTextSizeA(valueFont->FontSize, FLT_MAX, 0.0f, state.text.c_str()).x + 9.0f * k) * state.value;
-            const float width = std::floor(h + 8.0f * k + titleWidth + valueWidth + 16.0f * k);
+            // full width while the value shows at all: a value that flickers (LC) would otherwise hang out of a half-grown pill
+            const float valueWidth = state.text.empty() || state.value < 0.01f ? 0.0f
+                : valueFont->CalcTextSizeA(valueFont->FontSize, FLT_MAX, 0.0f, state.text.c_str()).x;
+            const float textX = left + h + 6.0f * k;
+            // the shape eases to its new width, faster than the fades (about 90% in 0.12 s)
+            const float targetWidth = textX - left + std::fmax(titleWidth, valueWidth) + 18.0f * k;
+            state.width = state.width <= 0.0f ? targetWidth
+                : state.width + (targetWidth - state.width) * (1.0f - std::exp(-io.DeltaTime * 20.0f));
+            const float width = state.width;
             const ImVec2 p0(left, y), p1(left + width, y + h);
 
-            // soft shadow under the glass
-            for (int ring = 4; ring >= 1; --ring)
-            {
-                const float grow = ring * 1.5f * k;
-                drawList->AddRectFilled(ImVec2(p0.x - grow, p0.y - grow + 2.0f * k), ImVec2(p1.x + grow, p1.y + grow + 2.0f * k),
-                                        IM_COL32(0, 0, 0, static_cast<int>(16 * eased)), r + grow);
-            }
+            Glass(drawList, p0, p1, colour, eased, k);
 
-            // dark glass of its own (no copy of the game frame), a faint wash of the state colour from the left, rim and top light
-            drawList->AddRectFilled(p0, p1, IM_COL32(12, 14, 20, static_cast<int>(205 * eased)), r);
-            drawList->AddRectFilledMultiColor(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p0.x + r + h * 1.6f, p1.y - 1.0f),
-                withAlpha(row.color, 0.10f * eased), withAlpha(row.color, 0.0f), withAlpha(row.color, 0.0f), withAlpha(row.color, 0.10f * eased));
-            drawList->AddRect(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(26 * eased)), r, 0, 1.0f);
-            drawList->AddLine(ImVec2(p0.x + r, p0.y + 1.0f), ImVec2(p1.x - r, p0.y + 1.0f), IM_COL32(255, 255, 255, static_cast<int>(20 * eased)), 1.0f);
-
-            // the icon well: a glow in the state colour fading out, a tinted disc with a lit ring, the icon on top
+            // the icon well, the icon on top
             const ImVec2 c(left + r, y + r);
-            for (int ring = 6; ring >= 1; --ring)
-                drawList->AddCircleFilled(c, r - 6.0f * k + ring * 1.6f * k, withAlpha(row.color, 0.035f * eased), 32);
-            drawList->AddCircleFilled(c, r - 6.0f * k, withAlpha(row.color, 0.30f * eased), 32);
-            drawList->AddCircle(c, r - 6.0f * k, withAlpha(row.color, 0.85f * eased), 32, 1.4f * k);
+            IconWell(drawList, c, r - 7.7f * k, colour, eased, k);
+            if (row.progress >= 0.0f)
+            {
+                // a timer ring around the well: a faint track, the share left drawn clockwise from the top
+                const float ringRadius = r - 4.0f * k, thickness = 2.6f * k;
+                drawList->AddCircle(c, ringRadius, IM_COL32(255, 255, 255, static_cast<int>(26 * eased)), 48, thickness);
+                const float share = row.progress > 1.0f ? 1.0f : row.progress;
+                if (share > 0.0f)
+                {
+                    drawList->PathArcTo(c, ringRadius, -IM_PI * 0.5f, -IM_PI * 0.5f + 2.0f * IM_PI * share, 48);
+                    drawList->PathStroke(WithAlpha(colour, eased), 0, thickness);
+                }
+            }
             icon(row, c, eased);
 
-            const float textX = left + h + 8.0f * k;
-            shadowedText(titleFont, ImVec2(std::floor(textX), std::floor(y + (h - titleFont->FontSize) * 0.5f)), row.color, eased, row.title);
-            if (state.value > 0.0f && !state.text.empty())
-                shadowedText(valueFont, ImVec2(std::floor(textX + titleWidth + 9.0f * k), std::floor(y + (h - valueFont->FontSize) * 0.5f + 1.0f * k)),
-                             row.valueColor, eased * state.value, state.text.c_str());
+            const float stacked = state.value * (state.text.empty() ? 0.0f : 1.0f);
+            const float blockHeight = titleFont->FontSize + valueFont->FontSize * stacked;
+            const float titleY = std::floor(y + (h - blockHeight) * 0.5f);
+            shadowedText(titleFont, ImVec2(std::floor(textX), titleY), row.titleColor ? row.titleColor : colour, eased, row.title);
+            if (stacked > 0.0f)
+                shadowedText(valueFont, ImVec2(std::floor(textX), std::floor(titleY + titleFont->FontSize - 1.0f * k)),
+                             row.valueColor, eased * stacked, state.text.c_str());
 
             y += (h + 8.0f * k) * eased;
         }

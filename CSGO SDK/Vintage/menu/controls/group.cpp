@@ -58,6 +58,11 @@ namespace menu
         int                groupDepth = 0;
 
         float gridColumnWidth = 0.0f;
+
+        // columns grow to their cards' height and never scroll themselves: the page scrolls as one, and the wheel
+        // over a column goes to the page
+        constexpr ImGuiChildFlags  COLUMN_CHILD  = ImGuiChildFlags_AutoResizeY;
+        constexpr ImGuiWindowFlags COLUMN_WINDOW = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         int   gridColumnIndex = 0;
     }
 
@@ -192,7 +197,7 @@ namespace menu
         gridColumnWidth = (ImGui::GetContentRegionAvail().x - columnGap * (columnCount - 1)) /
                           columnCount;
 
-        ImGui::BeginChild("##col0", ImVec2(gridColumnWidth, 0.0f));
+        ImGui::BeginChild("##col0", ImVec2(gridColumnWidth, 0.0f), COLUMN_CHILD, COLUMN_WINDOW);
     }
 
     void NextGridColumn()
@@ -213,7 +218,7 @@ namespace menu
          */
         char childId[16];
         std::snprintf(childId, sizeof(childId), "##col%d", ++gridColumnIndex);
-        ImGui::BeginChild(childId, ImVec2(gridColumnWidth, 0.0f));
+        ImGui::BeginChild(childId, ImVec2(gridColumnWidth, 0.0f), COLUMN_CHILD, COLUMN_WINDOW);
     }
 
     void EndGrid()

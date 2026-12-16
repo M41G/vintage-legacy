@@ -70,6 +70,8 @@ namespace menu
             ImVec2 valueMax;
             /** Full row width, taken from ImGui::CalcItemWidth. */
             float  width;
+            /** The label leaves too little room beside it: the track goes full width under the label instead. */
+            bool   stacked;
         };
 
         /**
@@ -120,6 +122,13 @@ namespace menu
         /** How fast the field grows and retracts, in fade units per second. */
         constexpr float FADE_SPEED = 8.0f;
 
+        /** The value box at the row's end, design pixels: wide enough for "-180°". */
+        constexpr float VALUE_BOX = 46.0f;
+        /** Below this much track beside the label, design pixels, the track moves under the label. */
+        constexpr float MIN_TRACK = 120.0f;
+        /** The extra height a stacked row takes for its track line. */
+        constexpr float STACK_EXTRA = 16.0f;
+
         /** Clamps to the 0..1 range every fraction in this file is measured in. */
         float Saturate(float value)
         {
@@ -145,19 +154,36 @@ namespace menu
          */
         bool Grab(const char* label, Row& row, float& fraction)
         {
+            // one row like every other control: label on the left, the track in the right half (the dropdowns'
+            // column), the value in a fixed box at the end so the numbers line up down the card
             row.width  = ImGui::CalcItemWidth();
-            row.origin = ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + Scaled(5.0f)); // clear of the row hairline
-            row.barMin = ImVec2(row.origin.x, std::floor(row.origin.y + ImGui::GetFontSize() + Scaled(10.0f)));
-            row.barMax = ImVec2(row.origin.x + row.width, row.barMin.y + Scaled(layout.trackHeight));
+            row.origin = ImGui::GetCursorScreenPos();
+            const float rowHeight = Scaled(layout.rowHeight);
+            // the track starts at the half-row column, or after a long label, whichever is further right
+            const float labelEnd  = row.origin.x + ImGui::CalcTextSize(label, nullptr, true).x + Scaled(14.0f);
+            float barLeft  = std::floor(labelEnd > row.origin.x + row.width * 0.5f ? labelEnd : row.origin.x + row.width * 0.5f);
+            float barRight = std::floor(row.origin.x + row.width - Scaled(VALUE_BOX) - Scaled(10.0f));
+            float barTop   = std::floor(row.origin.y + (rowHeight - Scaled(layout.trackHeight)) * 0.5f);
+            row.stacked = barRight - barLeft < Scaled(MIN_TRACK);
+            if (row.stacked)
+            {
+                // label and value on the first line, the track the full width of the row under them
+                barLeft  = row.origin.x;
+                barRight = row.origin.x + row.width;
+                barTop   = std::floor(row.origin.y + rowHeight + Scaled(STACK_EXTRA) * 0.5f - Scaled(layout.trackHeight));
+            }
+            row.barMin = ImVec2(barLeft, barTop);
+            row.barMax = ImVec2(barRight, row.barMin.y + Scaled(layout.trackHeight));
 
-            // grab area as tall as the knob, centred on the track
-            const float grabHeight = Scaled(layout.knobWidth) + Scaled(4.0f);
-            ImGui::SetCursorScreenPos(ImVec2(row.barMin.x, (row.barMin.y + row.barMax.y - grabHeight) * 0.5f));
-            ImGui::InvisibleButton(label, ImVec2(row.width, grabHeight));
+            // grab area centred on the track: most of the row inline, and stacked no taller than the space the row
+            // reserves under the label, so it never pushes the next row down
+            const float grabHeight = row.stacked ? Scaled(STACK_EXTRA) + Scaled(layout.trackHeight) : rowHeight * 0.8f;
+            ImGui::SetCursorScreenPos(ImVec2(row.barMin.x - Scaled(4.0f), (row.barMin.y + row.barMax.y - grabHeight) * 0.5f));
+            ImGui::InvisibleButton(label, ImVec2(barRight - barLeft + Scaled(8.0f), grabHeight));
             if (!ImGui::IsItemActive())
                 return false;
 
-            const float span = row.width > 1.0f ? row.width : 1.0f;
+            const float span = row.barMax.x - row.barMin.x > 1.0f ? row.barMax.x - row.barMin.x : 1.0f;
             fraction = Saturate((ImGui::GetIO().MousePos.x - row.barMin.x) / span);
             return true;
         }
@@ -181,14 +207,14 @@ namespace menu
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             ImFont*     monoFont = Panel::GetFonts().monospace;
 
-            drawList->AddText(row.origin, TEXT_LABEL, label);
+            const float rowHeight = Scaled(layout.rowHeight);
+            const float textTop   = std::floor(row.origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f);
+            drawList->AddText(ImVec2(row.origin.x, textTop), TEXT_LABEL, label);
 
             const float valueWidth =
                 monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, valueText).x;
-            row.valueMin = ImVec2(row.origin.x + row.width - valueWidth - Scaled(4.0f),
-                                  row.origin.y);
-            row.valueMax = ImVec2(row.origin.x + row.width,
-                                  row.origin.y + ImGui::GetFontSize());
+            row.valueMin = ImVec2(row.origin.x + row.width - Scaled(VALUE_BOX), textTop);
+            row.valueMax = ImVec2(row.origin.x + row.width, textTop + ImGui::GetFontSize());
 
             /*
              * The readout is a bare rectangle tested against the mouse, not a
@@ -227,7 +253,7 @@ namespace menu
             {
     drawList->AddText(monoFont, monoFont->FontSize,
                                   ImVec2(row.origin.x + row.width - valueWidth,
-                                         row.origin.y + ImGui::GetFontSize() - monoFont->FontSize),
+                                         textTop + ImGui::GetFontSize() - monoFont->FontSize),
                                   Mix(TEXT_STRONG, TEXT_TITLE, hoverAmount), valueText);
 
                 /*
@@ -245,17 +271,17 @@ namespace menu
             }
 
             const float trackRadius = (row.barMax.y - row.barMin.y) * 0.5f;
-            drawList->AddRectFilled(row.barMin, row.barMax, Hex(0x252C39), trackRadius);
+            drawList->AddRectFilled(row.barMin, row.barMax, Hex(0x272C37), trackRadius);
 
             const float knobRadius = Scaled(layout.knobWidth) * 0.5f;
-            const float knobX = row.barMin.x + knobRadius + (row.width - knobRadius * 2.0f) * fraction;
+            const float knobX = row.barMin.x + knobRadius + (row.barMax.x - row.barMin.x - knobRadius * 2.0f) * fraction;
             if (knobX > row.barMin.x)
                 drawList->AddRectFilled(row.barMin, ImVec2(knobX, row.barMax.y), accent, trackRadius);
 
             const ImVec2 knobCentre(knobX, (row.barMin.y + row.barMax.y) * 0.5f);
             drawList->AddCircleFilled(knobCentre, knobRadius + Scaled(3.0f), (accent & 0x00FFFFFFu) | 0x5A000000u);
             drawList->AddCircleFilled(knobCentre, knobRadius, KNOB);
-            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.barMax.y + Scaled(9.0f)));
+            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.origin.y + rowHeight + (row.stacked ? Scaled(STACK_EXTRA) : 0.0f)));
         }
 
         /**

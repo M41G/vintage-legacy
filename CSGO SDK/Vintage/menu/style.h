@@ -57,12 +57,12 @@ namespace menu::theme
     }
 
     /* Surfaces */
-    inline ImU32 OUTLINE      = Hex(0x2A3342);
-    inline ImU32 PANEL_BG        = Hex(0x0F1116);
-    inline ImU32 CONTENT_BG      = Hex(0x0F1116);
-    inline ImU32 CARD_BG         = Hex(0x181B23);
-    inline ImU32 SIDEBAR_BG      = Hex(0x11141A);
-    inline ImU32 RULE         = Hex(0x232A36);
+    inline ImU32 OUTLINE      = Hex(0x22262E);
+    inline ImU32 PANEL_BG        = Hex(0x0E1117);
+    inline ImU32 CONTENT_BG      = Hex(0x0E1117);
+    inline ImU32 CARD_BG         = Hex(0x12151C);
+    inline ImU32 SIDEBAR_BG      = Hex(0x0B0D12);
+    inline ImU32 RULE         = Hex(0x1B1F26);
     /*
      * The transparent end of a rule gradient, and deliberately the same RGB as
      * RULE with only the alpha at zero. ImDrawList interpolates straight, not
@@ -71,31 +71,31 @@ namespace menu::theme
      * smear rather than a clean fade.
      */
     inline ImU32 RULE_FADE     = Hex(0x26262E, 0);
-    inline ImU32 CARD_RING     = Hex(0x262C38);
-    inline ImU32 HEADER_TOP      = Hex(0x161A23);
-    inline ImU32 HEADER_BOTTOM   = Hex(0x151921);
-    inline ImU32 GROUP_HEADER_TOP = Hex(0x171B23);
-    inline ImU32 GROUP_HEADER_BOTTOM = Hex(0x171B23);
-    inline ImU32 FOOTER_TOP      = Hex(0x101319);
-    inline ImU32 FOOTER_BOTTOM   = Hex(0x0F1217);
-    inline ImU32 SUNKEN_BG       = Hex(0x11151C);
-    inline ImU32 SUNKEN_RING   = Hex(0x3A4456);
-    inline ImU32 INPUT_RING    = Hex(0x2A3342);
-    inline ImU32 SELECTED_BG     = Hex(0x1D2330);
-    inline ImU32 POPUP_BG        = Hex(0x161A23);
-    inline ImU32 POPUP_RING    = Hex(0x2A3342);   /* dialogs and popups */
-    inline ImU32 PANEL_RING    = Hex(0x2A3342);   /* the main panel shell */
-    inline ImU32 HOVER_BG        = Hex(0x1B2029);
-    inline ImU32 MODAL_BODY_BG    = Hex(0x13161D);   /* dialog body */
+    inline ImU32 CARD_RING     = Hex(0x20242C);
+    inline ImU32 HEADER_TOP      = Hex(0x0E1117);
+    inline ImU32 HEADER_BOTTOM   = Hex(0x0E1117);
+    inline ImU32 GROUP_HEADER_TOP = Hex(0x12151C);
+    inline ImU32 GROUP_HEADER_BOTTOM = Hex(0x12151C);
+    inline ImU32 FOOTER_TOP      = Hex(0x0E1117);
+    inline ImU32 FOOTER_BOTTOM   = Hex(0x0E1117);
+    inline ImU32 SUNKEN_BG       = Hex(0x0B0D12);
+    inline ImU32 SUNKEN_RING   = Hex(0x2A2F3A);
+    inline ImU32 INPUT_RING    = Hex(0x22262E);
+    inline ImU32 SELECTED_BG     = Hex(0x171C27);
+    inline ImU32 POPUP_BG        = Hex(0x12151C);
+    inline ImU32 POPUP_RING    = Hex(0x262A33);   /* dialogs and popups */
+    inline ImU32 PANEL_RING    = Hex(0x1F232B);   /* the main panel shell */
+    inline ImU32 HOVER_BG        = Hex(0x151922);
+    inline ImU32 MODAL_BODY_BG    = Hex(0x12151C);   /* dialog body */
     /* Dialog list column, and the profile stat cards. */
-    inline ImU32 LIST_WELL_BG     = Hex(0x0F1218);
-    inline ImU32 ROW_RULE      = Hex(0x232935);   /* list row separator */
-    inline ImU32 DETAIL_RULE   = Hex(0x232A36);   /* detail-pane rule */
+    inline ImU32 LIST_WELL_BG     = Hex(0x0B0D12);
+    inline ImU32 ROW_RULE      = Hex(0x1A1D24);   /* list row separator */
+    inline ImU32 DETAIL_RULE   = Hex(0x1B1F26);   /* detail-pane rule */
 
     /* Buttons */
-    inline ImU32 BUTTON_FACE      = Hex(0x1B2029);
-    inline ImU32 BUTTON_FACE_HOVER   = Hex(0x232A36);
-    inline ImU32 BUTTON_RING      = Hex(0x2A3342);
+    inline ImU32 BUTTON_FACE      = Hex(0x0F1218);
+    inline ImU32 BUTTON_FACE_HOVER   = Hex(0x161A22);
+    inline ImU32 BUTTON_RING      = Hex(0x22262E);
     constexpr ImU32 BUTTON_TEXT      = Hex(0xF2F4F8);
     constexpr ImU32 TEXT_ON_ACCENT     = Hex(0xFFFFFF);
     constexpr ImU32 DANGER_TEXT   = Hex(0xFF7F90);
@@ -105,16 +105,16 @@ namespace menu::theme
     /* Text */
     constexpr ImU32 TEXT_TITLE    = Hex(0xF2F4F8);
     constexpr ImU32 TEXT_STRONG   = Hex(0xE6EAF2);
-    constexpr ImU32 TEXT_ON       = Hex(0xE9ECF2);
+    constexpr ImU32 TEXT_ON       = Hex(0xD2D6DD);
     constexpr ImU32 TEXT_OFF      = Hex(0xC3C9D5);
-    constexpr ImU32 TEXT_LABEL    = Hex(0xE9ECF2);
+    constexpr ImU32 TEXT_LABEL    = Hex(0xD2D6DD);
     constexpr ImU32 TEXT_GROUP    = Hex(0xF2F4F8);
-    constexpr ImU32 TEXT_CARD_TITLE = Hex(0x7D879A);   /* section title above a card */
+    constexpr ImU32 TEXT_CARD_TITLE = Hex(0x9AA0AB);   /* section title above a card */
     constexpr ImU32 TEXT_TAB_ACTIVE    = Hex(0xF2F4F8);
-    constexpr ImU32 TEXT_TAB_INACTIVE   = Hex(0xB9C1D0);
-    constexpr ImU32 TEXT_DIM      = Hex(0x7A8496);
+    constexpr ImU32 TEXT_TAB_INACTIVE   = Hex(0x8E95A1);
+    constexpr ImU32 TEXT_DIM      = Hex(0x6E7582);
     /* List metadata and stat captions. */
-    constexpr ImU32 TEXT_META     = Hex(0x8D97AA);
+    constexpr ImU32 TEXT_META     = Hex(0x7D8491);
     constexpr ImU32 TEXT_CATEGORY = Hex(0x5E6879);
     constexpr ImU32 TEXT_FAINT    = Hex(0x3A4456);
     constexpr ImU32 TEXT_ROW_SELECTED    = Hex(0xEEEEF4);   /* selected list rows */

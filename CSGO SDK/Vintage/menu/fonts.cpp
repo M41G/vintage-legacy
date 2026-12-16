@@ -155,8 +155,8 @@ namespace menu
         const float screenScale = std::fmax(displayHeight / 1080.0f, 1.0f);
         fonts.brand       = Load(atlas, "calibrib.ttf", 32.0f * screenScale, 0.0f);
         fonts.brandLine   = Load(atlas, "calibri.ttf",  16.0f * screenScale, 0.0f);
-        fonts.indicator      = Load(atlas, "calibrib.ttf", 22.0f * screenScale, 0.0f);
-        fonts.indicatorValue = Load(atlas, "calibrib.ttf", 17.0f * screenScale, 0.0f);
+        fonts.indicator      = Load(atlas, "calibrib.ttf", 27.5f * screenScale, 0.0f);
+        fonts.indicatorValue = Load(atlas, "calibri.ttf",  16.5f * screenScale, 0.0f);
 
         /*
          * A missing system font collapses onto body, and a missing body onto

@@ -9,6 +9,7 @@
 #include "../source.hpp"
 
 #include <wincodec.h>
+#include <mutex>
 #pragma comment(lib, "windowscodecs.lib")
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -19,6 +20,9 @@ namespace vintage::host
 	{
 		bool ready = false;
 		bool released = false;
+		// ImGui isn't thread-safe: window messages queue input on the window thread while the frame, on the game's
+		// render thread when it draws queued, takes them off the same queue. Held only around those two moments
+		std::mutex imguiInput;
 		float appliedScale = 1.0f;
 		IDirect3DDevice9* gameDevice = nullptr;
 
@@ -111,9 +115,15 @@ namespace vintage::host
 		if (!ready)
 			return;
 
-		// fonts are baked per size, so a new scale rebuilds the atlas and the backend's font texture
+		// fonts are baked per size, so a new scale rebuilds the atlas and the backend's font texture. So does a new
+		// game resolution: the HUD's fonts follow the screen height, first measured from the desktop at injection
+		static float fontsBuiltFor = static_cast<float>(GetSystemMetrics(SM_CYSCREEN));
+		const float displayHeight = ImGui::GetIO().DisplaySize.y; // last frame's: the atlas can only be rebuilt before NewFrame
+		const bool  resized = displayHeight > 0.0f && displayHeight != fontsBuiltFor;
 		const float wantedScale = menu::MenuScale();
-		if (wantedScale != appliedScale) {
+		if (wantedScale != appliedScale || resized) {
+			if (resized)
+				fontsBuiltFor = displayHeight;
 			ImGui_ImplDX9_InvalidateDeviceObjects();
 			menu::Panel::Get().Rescale(wantedScale);
 			appliedScale = wantedScale;
@@ -124,23 +134,43 @@ namespace vintage::host
 		menu::SetBackdrop(IsOpen() ? CaptureBackdrop() : nullptr);
 
 		ImGui_ImplDX9_NewFrame();
-		ImGui_ImplWin32_NewFrame();
-		ImGui::NewFrame();
+		{
+			std::lock_guard<std::mutex> lock(imguiInput);
+			ImGui_ImplWin32_NewFrame();
+			ImGui::NewFrame();
+		}
 
 		// the game hides the OS cursor in game, so ImGui draws its own while the panel is up
 		ImGui::GetIO().MouseDrawCursor = IsOpen();
 
-		// the watermark's user: our in-game name, kept after we leave the server
-		player_info_t info;
-		if (Interfaces::m_pEngine->IsInGame() && Interfaces::m_pEngine->GetPlayerInfo(Interfaces::m_pEngine->GetLocalPlayer(), &info))
-			menu::SetUser(info.szName);
 
 		menu::Panel::Get().Draw();
 		menu::SyncToCheat();
 		ImGui::Render();
 
-		// the backend snapshots and restores DX9 state itself; no extra state block here
+		// the backend restores render states but sets neither the render target nor the colour-write / sRGB states: the
+		// game leaves those differently with the console shut, and the overlay then drew masked or onto the wrong surface
+		IDirect3DSurface9* gameTarget = nullptr;
+		IDirect3DSurface9* backBuffer = nullptr;
+		DWORD colorWrite = 0, srgbWrite = 0;
+		gameDevice->GetRenderTarget(0, &gameTarget);
+		gameDevice->GetRenderState(D3DRS_COLORWRITEENABLE, &colorWrite);
+		gameDevice->GetRenderState(D3DRS_SRGBWRITEENABLE, &srgbWrite);
+		if (SUCCEEDED(gameDevice->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+			gameDevice->SetRenderTarget(0, backBuffer);
+		gameDevice->SetRenderState(D3DRS_COLORWRITEENABLE, 0xFFFFFFFF);
+		gameDevice->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+
 		ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+
+		gameDevice->SetRenderState(D3DRS_SRGBWRITEENABLE, srgbWrite);
+		gameDevice->SetRenderState(D3DRS_COLORWRITEENABLE, colorWrite);
+		if (gameTarget) {
+			gameDevice->SetRenderTarget(0, gameTarget);
+			gameTarget->Release();
+		}
+		if (backBuffer)
+			backBuffer->Release();
 	}
 
 	void BeforeReset()
@@ -219,7 +249,10 @@ namespace vintage::host
 		if (gameTyping && !IsOpen() && keyDown)
 			return false;
 
-		ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
+		{
+			std::lock_guard<std::mutex> lock(imguiInput);
+			ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
+		}
 
 		if (!IsOpen())
 			return false;

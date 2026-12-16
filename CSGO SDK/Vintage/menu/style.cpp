@@ -268,7 +268,7 @@ namespace menu::theme
             if (surface.glass == PANEL)
                 out.w *= surfaceAlpha;
             else if (surface.glass == CARD)
-                out.w *= surfaceAlpha * 0.75f;  // cards let a little more of the blur through than the panel
+                out.w *= surfaceAlpha;  // cards as solid as the panel
             *surface.colour = ImGui::ColorConvertFloat4ToU32(out);
         }
     }

@@ -4,6 +4,7 @@
 #include "defs.h"
 #include "controls/controls.h"
 #include <initializer_list>
+#include <cctype>
 #include "hotkeys.h"
 #include "hud.h"
 #include "indicators.h"
@@ -17,6 +18,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <atomic>
 
 /*
  * The panel shell, and the largest file in the tree.
@@ -61,6 +63,9 @@ namespace menu
      */
     const char* brandVersion = "build 0.1.0";
     char        brandUser[64] = "user";
+    std::atomic<int> brandPing{ -1 }; // set from the game's paint, read where the HUD draws
+
+    void SetPing(int milliseconds) { brandPing = milliseconds; }
     ImTextureID backdrop = nullptr;
     ImTextureID logo = nullptr;
     ImVec2      logoSize;
@@ -100,6 +105,7 @@ namespace menu
 
     void SetUser(const char* name)
     {
+        std::lock_guard<std::mutex> lock(handoff); // written from the game's thread, read where the menu draws
         if (name && *name)
             std::snprintf(brandUser, sizeof(brandUser), "%s", name);
     }
@@ -228,41 +234,25 @@ namespace menu
          */
         constexpr float TAB_ICON_SIZE = 18.0f;
 
-        /**
-         * The footer's two glyphs, drawn the same way the tab icons are: from
-         * primitives on a box, so they stay crisp at every DPI and the project
-         * still needs no icon font.
-         *
-         * Kept apart from DrawTabIcon rather than folded into TabIcon, because
-         * a tab icon is chosen from the table in defs.h by whoever declares a
-         * tab. These two are chrome: nothing declares them and nothing may
-         * choose them.
-         */
+        // the configs button's gear: one closed toothed outline and a hub, stroked like the sidebar's tab icons
         void DrawCogGlyph(ImDrawList* drawList, ImVec2 centre, float size, ImU32 color)
         {
-            const float stroke    = size * 0.10f;
+            const float stroke    = size * 0.09f;
             const float thickness = stroke < 1.0f ? 1.0f : stroke;
-            const float ring      = size * 0.30f;
-
-            drawList->AddCircle(centre, ring, color, 0, thickness);
-
-            /*
-             * Eight teeth rather than the six or twelve a real cog has: at
-             * thirteen pixels, six reads as a flower and twelve closes into a
-             * solid ring.
-             */
+            const float outer = size * 0.47f, inner = size * 0.34f;
             constexpr int TEETH = 8;
-            constexpr float TWO_PI = 6.2831853f;
+            constexpr float STEP = 6.2831853f / TEETH, HALF_TOOTH = STEP * 0.22f, HALF_ROOT = STEP * 0.30f;
             for (int tooth = 0; tooth < TEETH; ++tooth)
             {
-                const float angle = TWO_PI * (static_cast<float>(tooth) / TEETH);
-                const float cosA  = std::cos(angle);
-                const float sinA  = std::sin(angle);
-                drawList->AddLine(ImVec2(centre.x + cosA * ring, centre.y + sinA * ring),
-                                  ImVec2(centre.x + cosA * size * 0.50f,
-                                         centre.y + sinA * size * 0.50f),
-                                  color, thickness);
+                const float mid = STEP * tooth;
+                const float angles[] = { mid - HALF_ROOT, mid - HALF_TOOTH, mid + HALF_TOOTH, mid + HALF_ROOT };
+                const float radii[]  = { inner, outer, outer, inner };
+                for (int corner = 0; corner < 4; ++corner)
+                    drawList->PathLineTo(ImVec2(centre.x + std::cos(angles[corner]) * radii[corner],
+                                                centre.y + std::sin(angles[corner]) * radii[corner]));
             }
+            drawList->PathStroke(color, ImDrawFlags_Closed, thickness);
+            drawList->AddCircle(centre, size * 0.15f, color, 0, thickness);
         }
 
         /**
@@ -1022,7 +1012,7 @@ namespace menu
          */
         float hudBottom = Scaled(10.0f) - Scaled(6.0f);
         if (settings.screenWatermark)
-            hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, brandUser);
+            hudBottom = hud::Watermark(fonts, hudAccent, settings.menuName, brandPing, logo, logoSize);
 
         if (settings.screenKeybinds)
             hud::Keybinds(fonts, hudAccent, hudBottom + Scaled(6.0f), isOpen);
@@ -1348,17 +1338,6 @@ namespace menu
         drawList->AddLine(ImVec2(barTopLeft.x, barBottomRight.y - 1),
                           ImVec2(barBottomRight.x, barBottomRight.y - 1), RULE);
 
-        // the accent line along the top edge: clear, accent, light accent, clear
-        {
-            const float lineTop = barTopLeft.y + 1.0f, lineBottom = lineTop + Scaled(2.0f);
-            const ImU32 clear = accent & 0x00FFFFFFu, light = Mix(accent, Hex(0xFFFFFF), 0.3f);
-            const float stops[] = { 0.0f, 0.3f, 0.6f, 1.0f };
-            const ImU32 colours[] = { clear, accent, light, light & 0x00FFFFFFu };
-            for (int i = 0; i < 3; ++i)
-                drawList->AddRectFilledMultiColor(ImVec2(barTopLeft.x + width * stops[i], lineTop),
-                                                  ImVec2(barTopLeft.x + width * stops[i + 1], lineBottom),
-                                                  colours[i], colours[i + 1], colours[i + 1], colours[i]);
-        }
 
         const float fieldHeight    = Scaled(34.0f);
         const float collapsedWidth = fieldHeight;
@@ -1399,16 +1378,6 @@ namespace menu
         const float markScale = Scaled(36.0f) / 150.0f;
         const ImVec2 markOrigin(barTopLeft.x + Scaled(20.0f),
                                 std::floor(barTopLeft.y + (barHeight - 70.0f * markScale) * 0.5f));
-        const auto markPart = [&](std::initializer_list<ImVec2> units, ImU32 from, ImU32 to, ImVec2 along) {
-            ImVec2 points[6];
-            int count = 0;
-            for (const ImVec2& unit : units)
-                points[count++] = ImVec2(markOrigin.x + unit.x * markScale, markOrigin.y + unit.y * markScale);
-            const int firstVertex = drawList->VtxBuffer.Size;
-            drawList->AddConvexPolyFilled(points, count, IM_COL32_WHITE);
-            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, firstVertex, drawList->VtxBuffer.Size,
-                markOrigin, ImVec2(markOrigin.x + along.x * markScale, markOrigin.y + along.y * markScale), from, to);
-        };
         float markWidth = 150.0f * markScale;
         if (logo && logoSize.x > 0.0f && logoSize.y > 0.0f)
         {
@@ -1420,32 +1389,38 @@ namespace menu
             markWidth = size.x;
         }
         else
-        {
-            const ImU32 markWhite = Hex(0xFFFFFF), markSteel = Hex(0xC9D3E6), markLight = Mix(accent, Hex(0xFFFFFF), 0.8f);
-            markPart({ { 0, 0 }, { 24, 0 }, { 47, 50 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-            markPart({ { 47, 50 }, { 70, 0 }, { 86, 0 }, { 54, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-            markPart({ { 47, 50 }, { 54, 70 }, { 34, 70 } }, markWhite, markSteel, ImVec2(30, 70));
-            const ImVec2 lAlong(150, 40);
-            markPart({ { 96, 0 }, { 112, 0 }, { 85, 56 }, { 63, 70 } }, markLight, accent, lAlong);
-            markPart({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, markLight, accent, lAlong);
-        }
+            hud::Mark(drawList, markOrigin, markScale, accent);
 
         const float dividerX = std::floor(markOrigin.x + markWidth + Scaled(16.0f));
         drawList->AddLine(ImVec2(dividerX, barTopLeft.y + barHeight * 0.3f),
                           ImVec2(dividerX, barTopLeft.y + barHeight * 0.7f), OUTLINE);
 
+        // the page you are on, then the sidebar group it sits in, muted
+        const char* pageName  = "";
+        const char* groupName = "";
+        {
+            int categoryCount = 0;
+            const Category* categories = Categories(categoryCount);
+            for (int c = 0, flat = 0; c < categoryCount; ++c)
+                for (int t = 0; t < categories[c].tabCount; ++t, ++flat)
+                    if (flat == tabIndex)
+                    {
+                        pageName  = categories[c].tabs[t].name;
+                        groupName = categories[c].name;
+                    }
+        }
         ImFont* titleFont = fonts.title;
         const float titleX = dividerX + Scaled(17.0f);
         const float titleY = std::floor(barTopLeft.y + (barHeight - titleFont->FontSize) * 0.5f);
-        drawList->AddText(titleFont, titleFont->FontSize, ImVec2(titleX, titleY), TEXT_TITLE, settings.menuName);
+        drawList->AddText(titleFont, titleFont->FontSize, ImVec2(titleX, titleY), TEXT_TITLE, pageName);
         const float titleWidth =
-            titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, settings.menuName).x;
+            titleFont->CalcTextSizeA(titleFont->FontSize, FLT_MAX, 0.0f, pageName).x;
 
-        ImFont* versionFont = fonts.tabLabel;
-        drawList->AddText(versionFont, versionFont->FontSize,
-                          ImVec2(titleX + titleWidth + Scaled(8.0f),
-                                 titleY + titleFont->FontSize - versionFont->FontSize - Scaled(0.5f)),
-                          TEXT_META, brandVersion);
+        ImFont* groupFont = fonts.tabLabel;
+        drawList->AddText(groupFont, groupFont->FontSize,
+                          ImVec2(titleX + titleWidth + Scaled(10.0f),
+                                 titleY + titleFont->FontSize - groupFont->FontSize - Scaled(0.5f)),
+                          TEXT_META, groupName);
     }
 
     void Panel::DrawHotkeysButton(ImVec2 topLeft, ImVec2 bottomRight)
@@ -3100,16 +3075,28 @@ namespace menu
         int categoryCount = 0;
         const Category* categories = Categories(categoryCount);
         const float inset      = Scaled(12.0f);
-        const float tileHeight = Scaled(40.0f);
-        const float tileGap    = Scaled(6.0f);
+        const float tileHeight = Scaled(34.0f);
+        const float tileGap    = Scaled(3.0f);
         const float iconSize   = Scaled(TAB_ICON_SIZE);
         const float pillRadius = Scaled(tabPillRadius);
         ImFont*     labelFont  = fonts.tabLabel;
-        float       y          = sidebarTopLeft.y + Scaled(14.0f);
+        float       y          = sidebarTopLeft.y + Scaled(6.0f);
         int         flatTabIndex = 0;
 
         for (int categoryIndex = 0; categoryIndex < categoryCount; ++categoryIndex)
         {
+            // the group's name in small capitals above its tabs
+            {
+                char caption[32];
+                std::snprintf(caption, sizeof(caption), "%s", categories[categoryIndex].name);
+                for (char* c = caption; *c; ++c)
+                    *c = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+                ImFont* captionFont = fonts.groupHeader;
+                y += Scaled(10.0f);
+                drawList->AddText(captionFont, captionFont->FontSize, ImVec2(sidebarTopLeft.x + inset + Scaled(13.0f), y),
+                                  TEXT_DIM, caption);
+                y += captionFont->FontSize + Scaled(6.0f);
+            }
             for (int tabSlot = 0; tabSlot < categories[categoryIndex].tabCount;
                  ++tabSlot, ++flatTabIndex, y += tileHeight + tileGap)
             {
@@ -3133,10 +3120,6 @@ namespace menu
                 if (selected)
                 {
                     drawList->AddRectFilled(tileTopLeft, tileBottomRight, SELECTED_BG, pillRadius);
-                    // the accent edge, clipped to the pill's left side so it follows the corners
-                    drawList->PushClipRect(tileTopLeft, ImVec2(tileTopLeft.x + Scaled(3.0f), tileBottomRight.y), true);
-                    drawList->AddRectFilled(tileTopLeft, tileBottomRight, accent, pillRadius);
-                    drawList->PopClipRect();
                 }
                 else if (hoverAmount > 0.0f)
                 {
@@ -3227,6 +3210,22 @@ namespace menu
          * Groups are dealt round-robin across the columns, as the reference
          * does, so a column is filled by striding rather than by splitting.
          */
+        // a page picker, a dropdown other cards on the page are keyed on (anti-aim's condition), is drawn as tabs
+        // across the top instead of a row in a card. The weapon type keeps its icon grid.
+        const Control* picker = nullptr;
+        for (int g = 0; g < tab.groupCount && !picker; ++g)
+            for (int c = 0; c < tab.groups[g].controlCount && !picker; ++c)
+            {
+                const Control& candidate = tab.groups[g].controls[c];
+                if (candidate.type != ControlType::Dropdown || std::strcmp(candidate.id, "weaponType") == 0)
+                    continue;
+                for (int h = 0; h < tab.groupCount; ++h)
+                    if (tab.groups[h].selector == candidate.value)
+                        picker = &candidate;
+            }
+        if (picker && !hasFixturePane)
+            DrawPageTabs(tab, *picker);
+
         const int columns = hasFixturePane ? 1 : 2;
         BeginGrid(columns);
         for (int column = 0; column < columns; ++column)
@@ -3246,7 +3245,10 @@ namespace menu
             const int groupColumn = group.column >= 0 ? group.column % columns : ++visibleIndex % columns;
             if (groupColumn != column)
                 continue;
+            if (group.controlCount == 1 && &group.controls[0] == picker)
+                continue; // the picker's own card, now the tabs above
             BeginCard(group.title);
+            bool firstRow = true;
             for (int controlIndex = 0; controlIndex < group.controlCount; ++controlIndex)
             {
                 /*
@@ -3260,6 +3262,8 @@ namespace menu
                  * bytes and compiles without complaint.
                  */
                 const Control& control = group.controls[controlIndex];
+                if (&control == picker)
+                    continue;
 
                 /*
                  * The row's screen rect, captured before the widget and closed
@@ -3271,7 +3275,7 @@ namespace menu
                 const float  rowWidth   = ImGui::CalcItemWidth();
 
                 // a hairline between rows, edge to edge across the card, centred in the row gap
-                if (controlIndex > 0)
+                if (!firstRow)
                 {
                     const float pad = Scaled(layout.groupPadding);
                     const float y   = std::floor(rowTopLeft.y - Scaled(layout.controlGap) * 0.5f);
@@ -3279,6 +3283,7 @@ namespace menu
                                                         ImVec2(rowTopLeft.x + rowWidth + pad, y), ROW_RULE);
                 }
 
+                firstRow = false;
                 bool changed = false;
                 switch (control.type)
                 {
@@ -3467,6 +3472,73 @@ namespace menu
 
         if (IsPlayerListTab(tab))
             ImGui::EndChild();
+    }
+
+    void Panel::DrawPageTabs(const Tab& tab, const Control& picker)
+    {
+        ImDrawList* drawList = ImGui::GetWindowDrawList();
+        int* value = static_cast<int*>(picker.value);
+        const ImVec2 topLeft = ImGui::GetCursorScreenPos();
+        const float width  = ImGui::GetContentRegionAvail().x - Scaled(layout.padding);
+        const float height = Scaled(32.0f), inner = Scaled(3.0f);
+        const ImVec2 bottomRight(topLeft.x + width, topLeft.y + height);
+        drawList->AddRectFilled(topLeft, bottomRight, SUNKEN_BG, Scaled(cardRadius));
+        drawList->AddRect(topLeft, bottomRight, BUTTON_RING, Scaled(cardRadius));
+
+        const int   count   = picker.optionCount;
+        const float segment = (width - inner * 2.0f) / static_cast<float>(count > 0 ? count : 1);
+        ImFont*     font    = fonts.body;
+        for (int option = 0; option < count; ++option)
+        {
+            const ImVec2 cellTopLeft(std::floor(topLeft.x + inner + segment * option), topLeft.y + inner);
+            const ImVec2 cellBottomRight(std::floor(topLeft.x + inner + segment * (option + 1)), bottomRight.y - inner);
+            ImGui::SetCursorScreenPos(cellTopLeft);
+            ImGui::PushID(option);
+            ImGui::InvisibleButton("##pagetab", ImVec2(cellBottomRight.x - cellTopLeft.x, cellBottomRight.y - cellTopLeft.y));
+            const bool clicked = ImGui::IsItemClicked();
+            const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            ImGui::PopID();
+            if (clicked && *value != option)
+            {
+                *value = option;
+                OnChanged(picker.id);
+            }
+
+            const bool selected = *value == option;
+            const float cellRadius = Scaled(cardRadius) - inner > 0.0f ? Scaled(cardRadius) - inner : 0.0f;
+            if (selected)
+            {
+                drawList->AddRectFilled(cellTopLeft, cellBottomRight, SELECTED_BG, cellRadius);
+                drawList->AddRect(cellTopLeft, cellBottomRight, (accent & 0x00FFFFFFu) | 0x5A000000u, cellRadius);
+            }
+            else if (hover > 0.0f)
+                drawList->AddRectFilled(cellTopLeft, cellBottomRight, Mix(SUNKEN_BG, HOVER_BG, hover), cellRadius);
+
+            // a dot before the name when that option's cards use their own settings (an Override toggle first)
+            bool own = false;
+            for (int g = 0; g < tab.groupCount; ++g)
+            {
+                const Group& group = tab.groups[g];
+                if (group.selector != picker.value || group.selectorValue != option || group.controlCount == 0)
+                    continue;
+                const Control& first = group.controls[0];
+                const size_t idLength = std::strlen(first.id);
+                if (first.type == ControlType::Toggle && idLength >= 8 && std::strcmp(first.id + idLength - 8, "Override") == 0)
+                    own = *static_cast<bool*>(first.value);
+            }
+
+            const char* name = picker.options[option];
+            const float textWidth = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, name).x;
+            const float dotSpace  = own ? Scaled(10.0f) : 0.0f;
+            const float textX = std::floor((cellTopLeft.x + cellBottomRight.x - textWidth - dotSpace) * 0.5f + dotSpace);
+            const float midY  = (cellTopLeft.y + cellBottomRight.y) * 0.5f;
+            if (own)
+                drawList->AddCircleFilled(ImVec2(textX - Scaled(7.0f), midY), Scaled(2.5f), accent, 12);
+            drawList->AddText(font, font->FontSize, ImVec2(textX, std::floor(midY - font->FontSize * 0.5f)),
+                              selected ? TEXT_TITLE : Mix(TEXT_DIM, TEXT_LABEL, hover), name);
+        }
+        ImGui::SetCursorScreenPos(ImVec2(topLeft.x, bottomRight.y + Scaled(layout.padding)));
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
     }
 
     void Panel::DrawScriptDirectory()
@@ -3719,78 +3791,37 @@ namespace menu
                          Scaled(panelRadius), ImDrawFlags_RoundCornersBottom);
         drawList->AddLine(footerTopLeft, ImVec2(footerBottomRight.x, footerTopLeft.y), RULE);
 
-        const float  chipSize = Scaled(32.0f);
-        const ImVec2 chipTopLeft = ImVec2(footerTopLeft.x + Scaled(16.0f),
-                                          footerTopLeft.y + (footerHeight - chipSize) * 0.5f);
-        const ImVec2 chipBottomRight(chipTopLeft.x + chipSize, chipTopLeft.y + chipSize);
-
-        /*
-         * The avatar and the name together ARE the profile button. Submitted
-         * before either is painted, so the hover fill below can read the state
-         * on the same frame rather than a frame late.
-         *
-         * There is no label saying so, which is the trade: an avatar that opens
-         * a profile is a convention strong enough to carry it, and spending a
-         * word on it would put back the button this replaced.
-         */
-        const float nameWidth = fonts.tabLabel->CalcTextSizeA(
-            fonts.tabLabel->FontSize, FLT_MAX, 0.0f, brandUser).x;
-        const ImVec2 profileTopLeft(chipTopLeft.x - Scaled(4.0f), chipTopLeft.y - Scaled(4.0f));
-        const ImVec2 profileBottomRight(chipTopLeft.x + chipSize + Scaled(12.0f) + nameWidth + Scaled(10.0f),
-                                        chipTopLeft.y + chipSize + Scaled(4.0f));
-        ImGui::SetCursorScreenPos(profileTopLeft);
-        ImGui::InvisibleButton("##profile",
-                               ImVec2(profileBottomRight.x - profileTopLeft.x,
-                                      profileBottomRight.y - profileTopLeft.y));
-        const float profileHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
-        if (ImGui::IsItemClicked())
-            activeModal = MODAL_PROFILE;
-        drawList->AddRectFilled(profileTopLeft, profileBottomRight,
-                                Mix(HoverBgFade(), HOVER_BG, profileHover),
-                                Scaled(cardRadius));
-
-        /* linear-gradient(135deg,#33333c,#16161b), same midpoint trick. */
-        FramedRect(drawList, chipTopLeft, chipBottomRight, Hex(0x1E2430), BUTTON_RING, Scaled(buttonRadius));
-        drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize,
-                          ImVec2(chipTopLeft.x + chipSize + Scaled(12.0f),
-                                 footerTopLeft.y + (footerHeight - fonts.tabLabel->FontSize) * 0.5f),
-                          TEXT_STRONG, brandUser);
-
-        /*
-         * The cog, sitting immediately right of the profile block. Square
-         * rather than the old labelled button: the two chrome actions down here
-         * are now an avatar and an icon, and a word between them would read as
-         * a third, different kind of thing.
-         */
-        const float  cogSize = Scaled(32.0f);
-        const ImVec2 cogTopLeft(profileBottomRight.x + Scaled(6.0f),
-                                footerTopLeft.y + (footerHeight - cogSize) * 0.5f);
-        const ImVec2 cogBottomRight(cogTopLeft.x + cogSize, cogTopLeft.y + cogSize);
-        ImGui::SetCursorScreenPos(cogTopLeft);
-        ImGui::InvisibleButton("##configs", ImVec2(cogSize, cogSize));
-        const float cogHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
-        FramedRect(drawList, cogTopLeft, cogBottomRight,
-                   Mix(BUTTON_FACE, BUTTON_FACE_HOVER, cogHover), BUTTON_RING,
-                   Scaled(buttonRadius));
-        DrawCogGlyph(drawList,
-                     ImVec2((cogTopLeft.x + cogBottomRight.x) * 0.5f,
-                            (cogTopLeft.y + cogBottomRight.y) * 0.5f),
-                     Scaled(16.0f), Mix(BUTTON_TEXT, TEXT_TITLE, cogHover));
-        if (ImGui::IsItemClicked())
-        {
-            /*
-             * The one place the directory is read on a user action rather than
-             * after a write. Reading it here and not inside DrawConfigManager is
-             * what keeps config::List out of the frame loop: the dialog draws
-             * every frame it is up, and List opens the directory and stats every
-             * file in it.
-             */
+        // the configs button: a gear and the word, opening the config manager
+        const auto openConfigs = [this]() {
             activeModal = MODAL_CONFIGS;
             RefreshConfigList();
             configScroll    = 0.0f;
             configStatus[0] = '\0';
             configNewOpen   = false;
+        };
+        const float  buttonHeight = Scaled(32.0f);
+        ImFont*      buttonFont   = fonts.tabLabel;
+        const char*  buttonText   = "Configs";
+        const float  buttonTextWidth = buttonFont->CalcTextSizeA(buttonFont->FontSize, FLT_MAX, 0.0f, buttonText).x;
+        const ImVec2 configsTopLeft(footerTopLeft.x + Scaled(16.0f), footerTopLeft.y + (footerHeight - buttonHeight) * 0.5f);
+        const ImVec2 configsBottomRight(configsTopLeft.x + Scaled(34.0f) + buttonTextWidth + Scaled(14.0f),
+                                        configsTopLeft.y + buttonHeight);
+        ImGui::SetCursorScreenPos(configsTopLeft);
+        ImGui::InvisibleButton("##configsbutton", ImVec2(configsBottomRight.x - configsTopLeft.x, buttonHeight));
+        const float configsHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+        if (ImGui::IsItemClicked())
+            openConfigs();
+        FramedRect(drawList, configsTopLeft, configsBottomRight,
+                   Mix(BUTTON_FACE, BUTTON_FACE_HOVER, configsHover), BUTTON_RING, Scaled(buttonRadius));
+        {
+            const float midY = (configsTopLeft.y + configsBottomRight.y) * 0.5f;
+            DrawCogGlyph(drawList, ImVec2(configsTopLeft.x + Scaled(18.0f), midY), Scaled(TAB_ICON_SIZE) * 0.9f,
+                         Mix(TEXT_TAB_INACTIVE, TEXT_TITLE, configsHover));
+            drawList->AddText(buttonFont, buttonFont->FontSize,
+                              ImVec2(configsTopLeft.x + Scaled(34.0f), std::floor(midY - buttonFont->FontSize * 0.5f)),
+                              Mix(TEXT_STRONG, TEXT_TITLE, configsHover), buttonText);
         }
+
 
         /*
          * Unload stays hard right where the reference put it, and now wears the
@@ -3805,6 +3836,16 @@ namespace menu
         const float  unloadSize = Scaled(32.0f);
         const ImVec2 unloadTopLeft(footerBottomRight.x - Scaled(16.0f) - unloadSize,
                                    footerTopLeft.y + (footerHeight - unloadSize) * 0.5f);
+        {
+            char version[64];
+            std::snprintf(version, sizeof(version), "Vintage Legacy  \xC2\xB7  1.36.2.9");
+            ImFont* versionFont = fonts.body;
+            const float versionWidth = versionFont->CalcTextSizeA(versionFont->FontSize, FLT_MAX, 0.0f, version).x;
+            drawList->AddText(versionFont, versionFont->FontSize,
+                              ImVec2(std::floor(unloadTopLeft.x - Scaled(14.0f) - versionWidth),
+                                     std::floor(footerTopLeft.y + (footerHeight - versionFont->FontSize) * 0.5f)),
+                              TEXT_DIM, version);
+        }
         const ImVec2 unloadBottomRight(unloadTopLeft.x + unloadSize, unloadTopLeft.y + unloadSize);
         ImGui::SetCursorScreenPos(unloadTopLeft);
         ImGui::InvisibleButton("##unload", ImVec2(unloadSize, unloadSize));

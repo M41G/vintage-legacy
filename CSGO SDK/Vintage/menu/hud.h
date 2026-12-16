@@ -69,14 +69,16 @@ namespace menu
          *                    through ResolveColor. See the note above on why
          *                    this is a parameter and not theme::accent.
          * @param brand       product name, drawn first. Null is not handled.
-         * @param user        the name drawn after the brand. Null is not
-         *                    handled.
          * @return            the y coordinate just below the strip, so a caller
          *                    can stack something under it without repeating the
          *                    height arithmetic
          */
         float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand,
-                        const char* user);
+                        int ping,                         // ping in ms, -1 when not connected
+                        ImTextureID logo, ImVec2 logoSize); // a custom logo, or null for the VL mark
+
+        /** The VL mark (assets/vintage-mark.svg, 150 x 70 units): V in white, L in the accent, from `origin`. */
+        void Mark(ImDrawList* drawList, ImVec2 origin, float scale, ImU32 accent);
 
         /**
          * The keybind list, headed by a keyboard glyph and the word Keybinds,

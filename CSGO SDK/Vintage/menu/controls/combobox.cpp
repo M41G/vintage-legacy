@@ -55,7 +55,9 @@ namespace menu
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
         const float  rowHeight   = Scaled(layout.rowHeight);
-        const float  buttonWidth = rowWidth * 0.5f;
+        // half the row, the column every control lines up on; narrower when a long label needs the room
+        const float  labelRoom   = rowWidth - ImGui::CalcTextSize(label, nullptr, true).x - Scaled(14.0f);
+        const float  buttonWidth = labelRoom < rowWidth * 0.5f ? (labelRoom > Scaled(90.0f) ? labelRoom : Scaled(90.0f)) : rowWidth * 0.5f;
 
         drawList->AddText(
             ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
@@ -239,7 +241,9 @@ namespace menu
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
         const float  rowHeight   = Scaled(layout.rowHeight);
-        const float  buttonWidth = rowWidth * 0.5f;
+        // half the row, the column every control lines up on; narrower when a long label needs the room
+        const float  labelRoom   = rowWidth - ImGui::CalcTextSize(label, nullptr, true).x - Scaled(14.0f);
+        const float  buttonWidth = labelRoom < rowWidth * 0.5f ? (labelRoom > Scaled(90.0f) ? labelRoom : Scaled(90.0f)) : rowWidth * 0.5f;
 
         drawList->AddText(
             ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
