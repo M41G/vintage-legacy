@@ -56,7 +56,7 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
+| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. Fake-walkers are caught by how far they moved between updates, even at a 16-tick choke. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
 | **Animation fix** | Every choked tick simulated, choke counted from the alive-loop layer, exact speed recovered from the server's animation layers (slow and crouch walks included), duplicate packets skipped, anim-state fields verified against the game binary. |
 | **Lag compensation** | Record validity that mirrors the server's own rules, with room left for your ping to wobble, and extrapolation for high-ping targets past the server's 200 ms history. |
 | **Eye position** | Your shoot position follows the server's: the head-bone pull while landing or crouched, and no shot while it can't be matched. |
@@ -65,10 +65,11 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, the standing real never within 35° of your LBY, and with fake lag off the real is sent. Distortion skips the yaws freestanding finds unsafe. |
+| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, and the standing real never within 35° of your LBY, measured against the flick you actually use (Deatomizer's and break logic's included). Whenever fake lag chokes nothing, the real is what gets sent. Distortion skips the yaws freestanding finds unsafe. |
+| **Hide in last miss** | Every enemy miss near your head is confirmed (no damage from them within 0.3 s), measured against where the server had you, and sorted by what they aimed at: your real (the real switches sides), your LBY (the real moves at least 60° off it), your fake (left alone, it's working) or none of those (the real waits where the bullet went). Tracked per enemy, on the ground at any speed, cleared each round. |
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
-| **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones, and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. |
+| **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. |
 | **Air jump** | Spends the double tap charge so the server plays out the rest of your fall, lands you and jumps you again in one tick: to everyone else you bounce back up mid-air. With the key held, the recharge waits for the top of each jump, so you also hover at full height for about 0.2 s. |
 
 ### Visuals
@@ -78,9 +79,9 @@ nearly every system has been rewritten and tuned from real match logs.
 | **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. |
 | **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
 | **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
-| **Indicators** | Animated panels for tick shift, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. A draggable keybind list. |
-| **Bomb** | Planting progress, time to explode (yellow under 10 s, red under 5 s), the damage it would deal you after armor, the defuse and the site. |
-| **Menu** | A dark glass menu over a blurred copy of the game, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
+| **Indicators** | Rounded glass pills with an icon each, for tick shift, LC, LBY timing, manual direction, damage override, body aim, Deatomizer and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
+| **Bomb** | One pill from plant to blast: the site (from the planter's map location), a ring that fills while planting and drains with the fuse or the defuse, the damage it would deal you after armor, and a colour that runs green, yellow, orange, red as that damage nears your health. |
+| **Menu** | A dark menu with grouped tabs, the page and its group in the header, condition tabs across the anti-aim page (a dot marks conditions with their own settings), settings on even rows with one scroll per page, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
 
 ### Grenades
 
@@ -96,14 +97,17 @@ nearly every system has been rewritten and tuned from real match logs.
 ### Movement
 
 Bunny hop and an air strafer that uses the optimal strafe angle (a standing jump with no keys goes
-straight up), auto peek that walks you back onto the exact spot, air jump, edge jump, fast stop, fake
-walk, accurate walk and slide walk.
+straight up), **avoid walls** that steers the strafe off walls you'd clip so you keep your speed
+(with a smoothness slider), auto peek that walks you back onto the exact spot, air jump, edge jump,
+fast stop, fake walk, accurate walk and slide walk.
 
 ### Diagnostics
 
 Every shot can print *why* it hit or missed (spread, a wall, the resolver or backtrack), with timing
 from calculation to server confirmation, how auto stop braked before it, and every wall it went
-through with its thickness and cost. Hits you take print what your anti-aim was doing at the time. Double tap, nade throws and crashes write their own logs;
+through with its thickness and cost. Hits you take print what your anti-aim was doing at the time,
+and misses print what the enemy aimed at; both show the LBY the server holds beside the one we
+predict. Double tap, nade throws and crashes write their own logs;
 see [Files and logs](#files-and-logs).
 
 ## Getting started
@@ -130,9 +134,11 @@ Microsoft-licensed, so it isn't committed. The build writes `CSGO SDK\stable\Vin
 
 The easiest way is the launcher in `tools/launcher` (Rust; `cargo build --release`, then run
 `target\i686-pc-windows-msvc\release\vintage-launcher.exe`). It finds the 1.36.2.9 client (the Legacy
-folder, every Steam library, common folders, or browse), starts it borderless with `-insecure` and
-injects `Vintage.dll`; with the game already running it injects into it, but only if that game was
-started with `-insecure`.
+folder, every Steam library, common folders, or browse) and refuses any other build, installs what's
+missing (`d3dx9_43.dll`, and the ESP font if it was built with one), starts the game borderless at the
+resolution you pick with `-insecure` and injects `Vintage.dll`; with the game already running it
+injects into it, but only if that game was started with `-insecure`. Both launchers add `-condebug`,
+so `csgo\console.log` keeps the game's last messages if it ever closes on its own.
 
 `scripts\play.ps1` does the same from PowerShell. Edit its paths and resolution at the top first.
 
@@ -144,7 +150,7 @@ To launch by hand instead, start the client windowed or borderless (exclusive fu
 build), then inject `Vintage.dll` at the main menu:
 
 ```powershell
-& "path\to\Legacy\csgo.exe" -steam -insecure -windowed -noborder -novid -console
+& "path\to\Legacy\csgo.exe" -steam -insecure -windowed -noborder -novid -console -condebug
 ```
 
 ### Reload without restarting
@@ -161,13 +167,15 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 | Action | How |
 | --- | --- |
 | Open or close the menu | <kbd>Insert</kbd> |
-| Load, save or create a config | Gear button at the bottom of the menu |
+| Load, save or create a config | **Configs** button at the bottom of the menu |
 | Bind a feature | Its row's key box, then hold or toggle; the keyboard button at the top lists every bind |
 | Find a setting | Search button at the top of the menu |
 | Menu size, theme colour, blur, logo | Style tab |
 | Custom logo | Put a PNG, JPG or BMP (144 × 60 fits best) in `vintage_logos\`, then **Refresh logos** |
 | Skins | Visuals → **Skins** |
-| Move the keybind list | Drag its header while the menu is open |
+| Move the keybind or spectator list | Drag its header while the menu is open |
+| Switch anti-aim condition | The tabs across the top of the Anti-aim page |
+| React to enemy misses | Anti-aim → **Hide in last miss** |
 | Unload | Exit button at the bottom right of the menu |
 | Shot debug log | Misc → **Resolver debug log** |
 
@@ -196,16 +204,18 @@ All in the game folder, next to `csgo.exe`.
 | `default.cfg`, `hvh.cfg`, ... | Menu configs |
 | `vintage_skins.txt` | Skin choices for every weapon |
 | `vintage_maps.txt` | World looks kept per map |
-| `vintage_keybinds.txt` | Where the keybind list was dragged |
+| `vintage_keybinds.txt`, `vintage_spectators.txt` | Where the keybind and spectator lists were dragged |
 | `vintage_logos\` | Your logo images |
 | `vintage_fonts\smallest_pixel-7.ttf` | Optional: the Smallest Pixel-7 ESP font (freeware for personal use, so not shipped) |
 | `launcher.ini` | The launcher's remembered paths and resolution (next to the launcher) |
 | `vintage\nades\<map>.json` | Nade helper lineups, one file per map |
 | `v3_helper.data` | Optional: the OTC v3 community lineups to import |
 | `log.resolver` | Per-shot reports (with **Resolver debug log** on) |
+| `log.antiaim` | Hits you took and enemy misses, with what your anti-aim showed (with **Resolver debug log** on) |
 | `log.doubletap` | Double tap charge, shift and server-answer trace |
 | `log.nades` | Every hand-thrown grenade: stand, jump and release spots, exact aim, timing, landing, and the lineup as JSON |
 | `log.crash` | Faults in Vintage's code with the offsets of its functions on the stack; read against `CSGO SDK\stable\Vintage.map.live` |
+| `csgo\console.log` | The game console (with `-condebug`, which both launchers add) |
 
 ## Scope
 

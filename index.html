@@ -65,53 +65,55 @@
         <div class="menu">
           <div class="menu-title">
             <svg class="menu-mark"><use href="#mark"/></svg>
-            <span class="menu-name">VINTAGE</span><span class="menu-version">0.1.0</span>
+            <span class="menu-page">Anti-aim</span><span class="menu-group">Aimbot</span>
             <span class="menu-tools"><i class="tool search"></i><i class="tool keys"></i></span>
           </div>
           <div class="menu-body">
             <aside class="menu-side">
-              <span class="tab active"><i class="t-rage"></i>Rage</span>
+              <span class="caption">AIMBOT</span>
+              <span class="tab"><i class="t-rage"></i>Rage</span>
               <span class="tab"><i class="t-weapons"></i>Weapons</span>
-              <span class="tab"><i class="t-aa"></i>Anti-aim</span>
+              <span class="tab active"><i class="t-aa"></i>Anti-aim</span>
+              <span class="caption">VISUALS</span>
               <span class="tab"><i class="t-players"></i>Players</span>
               <span class="tab"><i class="t-world"></i>World</span>
+              <span class="tab"><i class="t-skins"></i>Skins</span>
+              <span class="caption">MISCELLANEOUS</span>
               <span class="tab"><i class="t-misc"></i>Misc</span>
               <span class="tab"><i class="t-style"></i>Style</span>
             </aside>
-            <div class="menu-cards">
-              <div class="col">
-                <div class="card">
-                  <h4>Aimbot</h4>
-                  <label class="check on">Enabled</label>
-                  <label class="check on">Automatic fire</label>
-                  <label class="check on">Silent aim</label>
-                  <label class="check">Damage override</label>
-                </div>
-                <div class="card">
-                  <h4>Accuracy</h4>
-                  <label class="check">Extended backtrack</label>
-                  <div class="slider"><span>Extended backtrack time</span><em>0.20 s</em><div class="track"><div style="width:22%"></div></div></div>
-                  <label class="check">Force body aim</label>
-                  <label class="check">Override resolver</label>
-                  <label class="check">Override LBY flicks</label>
-                </div>
+            <div class="menu-page-body">
+              <div class="page-tabs">
+                <span class="on own">Standing</span><span class="own">Moving</span><span>In air</span><span>Fake-walk</span><span class="own">Crouching</span>
               </div>
-              <div class="col">
-                <div class="card">
-                  <h4>Double tap</h4>
-                  <label class="check">Double tap</label>
+              <div class="menu-cards">
+                <div class="col">
+                  <div class="card">
+                    <h4>Anti-aim</h4>
+                    <label class="toggle on">Enabled</label>
+                    <label class="toggle on">Freestanding</label>
+                    <label class="toggle">Deatomizer</label>
+                    <label class="toggle on">Hide in last miss</label>
+                  </div>
+                  <div class="card">
+                    <h4>Fake lag</h4>
+                    <label class="toggle on">Enabled</label>
+                    <div class="slider"><span>Limit</span><div class="track"><div style="width:86%"></div></div><em>14 t</em></div>
+                  </div>
                 </div>
-                <div class="card">
-                  <h4>Other</h4>
-                  <label class="check">Knife bot</label>
-                  <div class="select"><span>Knife bot type</span><b>Default</b></div>
-                  <label class="check">Zeus bot</label>
-                  <div class="slider"><span>Zeus bot hit chance</span><em>80%</em><div class="track"><div style="width:80%"></div></div></div>
+                <div class="col">
+                  <div class="card">
+                    <h4>Standing</h4>
+                    <div class="select"><span>Pitch</span><b>Down</b></div>
+                    <div class="select"><span>Yaw</span><b>Backwards</b></div>
+                    <div class="select"><span>Body yaw</span><b>Break logic</b></div>
+                    <div class="slider"><span>Delta</span><div class="track"><div style="width:96%"></div></div><em>179°</em></div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-          <div class="menu-foot"><i class="avatar"></i><span>user</span><i class="gear"></i><i class="exit"></i></div>
+          <div class="menu-foot"><span class="configs"><i class="gear"></i>Configs</span><span class="version">Vintage Legacy · 1.36.2.9</span><i class="exit"></i></div>
         </div>
       </div>
     </section>
@@ -126,7 +128,7 @@
         </article>
         <article class="feature">
           <h3>Resolver</h3>
-          <p>Moving, standing, air and fake-walk modes; LBY flick prediction, freestand and brute force. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step.</p>
+          <p>Moving, standing, air and fake-walk modes; LBY flick prediction, freestand and brute force. Fake-walkers are caught at a full 16-tick choke. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step.</p>
         </article>
         <article class="feature">
           <h3>Animation and lag compensation</h3>
@@ -134,11 +136,11 @@
         </article>
         <article class="feature">
           <h3>Anti-aim and exploits</h3>
-          <p>Per-condition anti-aim that keeps your head away from your fake and your LBY, freestanding that faces back in the open and into walls, the Deatomizer, fakelag, double tap, ideal tick and air jump.</p>
+          <p>Per-condition anti-aim that keeps your head away from your fake and your LBY, freestanding that faces back in the open and into walls, and reactions to each enemy's misses by what they aimed at. Plus the Deatomizer, fakelag, double tap (knife teleport included), ideal tick and air jump.</p>
         </article>
         <article class="feature">
           <h3>Visuals</h3>
-          <p>Boxes fitted to the model, pixel-font flags, chams and glow, skins, grey dormant players, fog and world tint per map, animated indicators, and a glass menu with your theme colour and logo.</p>
+          <p>Boxes fitted to the model, pixel-font flags, chams and glow, skins, grey dormant players, fog and world tint per map, glass indicator pills and a watermark with ping and frame rate, a bomb pill that turns red as its damage nears your health, and a calm menu with condition tabs, your theme colour and logo.</p>
         </article>
         <article class="feature">
           <h3>Grenades and nade helper</h3>
@@ -166,7 +168,7 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
           <span class="num">2</span>
           <div>
             <h3>Launch</h3>
-            <p>The Vintage launcher (or <code>play.ps1</code>) finds the 2018 client, starts it borderless with <code>-insecure</code> and injects <code>Vintage.dll</code> once the window is up.</p>
+            <p>The Vintage launcher (or <code>play.ps1</code>) finds the 2018 client and refuses any other build, installs what's missing, starts it borderless with <code>-insecure</code> and injects <code>Vintage.dll</code> once the window is up.</p>
 <pre><code>powershell -ExecutionPolicy Bypass -File scripts\play.ps1</code></pre>
           </div>
         </div>
