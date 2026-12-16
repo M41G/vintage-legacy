@@ -262,7 +262,9 @@ static bool ImGui_ImplWin32_UpdateMouseCursor()
 
 static bool IsVkDown(int vk)
 {
-    return (::GetKeyState(vk) & 0x8000) != 0;
+    // Vintage: GetAsyncKeyState, not GetKeyState. NewFrame can run on the game's render thread, where GetKeyState's
+    // per-thread key state is never updated: Shift and Win then read as up every frame and a Hold bind on them dropped
+    return (::GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
 static void ImGui_ImplWin32_AddKeyEvent(ImGuiKey key, bool down, int native_keycode, int native_scancode = -1)

@@ -70,8 +70,6 @@ namespace menu
             ImVec2 valueMax;
             /** Full row width, taken from ImGui::CalcItemWidth. */
             float  width;
-            /** The label leaves too little room beside it: the track goes full width under the label instead. */
-            bool   stacked;
         };
 
         /**
@@ -124,9 +122,7 @@ namespace menu
 
         /** The value box at the row's end, design pixels: wide enough for "-180°". */
         constexpr float VALUE_BOX = 46.0f;
-        /** Below this much track beside the label, design pixels, the track moves under the label. */
-        constexpr float MIN_TRACK = 120.0f;
-        /** The extra height a stacked row takes for its track line. */
+        /** The extra height a row takes for its track line, under the label. */
         constexpr float STACK_EXTRA = 16.0f;
 
         /** Clamps to the 0..1 range every fraction in this file is measured in. */
@@ -154,30 +150,20 @@ namespace menu
          */
         bool Grab(const char* label, Row& row, float& fraction)
         {
-            // one row like every other control: label on the left, the track in the right half (the dropdowns'
-            // column), the value in a fixed box at the end so the numbers line up down the card
+            // label and value on the first line, the track the full width of the row under them. (A one-line layout
+            // with the track beside the label was tried: no menu column is wide enough to give it a usable track)
             row.width  = ImGui::CalcItemWidth();
             row.origin = ImGui::GetCursorScreenPos();
             const float rowHeight = Scaled(layout.rowHeight);
-            // the track starts at the half-row column, or after a long label, whichever is further right
-            const float labelEnd  = row.origin.x + ImGui::CalcTextSize(label, nullptr, true).x + Scaled(14.0f);
-            float barLeft  = std::floor(labelEnd > row.origin.x + row.width * 0.5f ? labelEnd : row.origin.x + row.width * 0.5f);
-            float barRight = std::floor(row.origin.x + row.width - Scaled(VALUE_BOX) - Scaled(10.0f));
-            float barTop   = std::floor(row.origin.y + (rowHeight - Scaled(layout.trackHeight)) * 0.5f);
-            row.stacked = barRight - barLeft < Scaled(MIN_TRACK);
-            if (row.stacked)
-            {
-                // label and value on the first line, the track the full width of the row under them
-                barLeft  = row.origin.x;
-                barRight = row.origin.x + row.width;
-                barTop   = std::floor(row.origin.y + rowHeight + Scaled(STACK_EXTRA) * 0.5f - Scaled(layout.trackHeight));
-            }
+            const float barLeft  = row.origin.x;
+            const float barRight = row.origin.x + row.width;
+            const float barTop   = std::floor(row.origin.y + rowHeight + Scaled(STACK_EXTRA) * 0.5f - Scaled(layout.trackHeight));
             row.barMin = ImVec2(barLeft, barTop);
             row.barMax = ImVec2(barRight, row.barMin.y + Scaled(layout.trackHeight));
 
-            // grab area centred on the track: most of the row inline, and stacked no taller than the space the row
-            // reserves under the label, so it never pushes the next row down
-            const float grabHeight = row.stacked ? Scaled(STACK_EXTRA) + Scaled(layout.trackHeight) : rowHeight * 0.8f;
+            // grab area centred on the track, no taller than the space the row reserves under the label, so it never
+            // pushes the next row down
+            const float grabHeight = Scaled(STACK_EXTRA) + Scaled(layout.trackHeight);
             ImGui::SetCursorScreenPos(ImVec2(row.barMin.x - Scaled(4.0f), (row.barMin.y + row.barMax.y - grabHeight) * 0.5f));
             ImGui::InvisibleButton(label, ImVec2(barRight - barLeft + Scaled(8.0f), grabHeight));
             if (!ImGui::IsItemActive())
@@ -281,7 +267,7 @@ namespace menu
             const ImVec2 knobCentre(knobX, (row.barMin.y + row.barMax.y) * 0.5f);
             drawList->AddCircleFilled(knobCentre, knobRadius + Scaled(3.0f), (accent & 0x00FFFFFFu) | 0x5A000000u);
             drawList->AddCircleFilled(knobCentre, knobRadius, KNOB);
-            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.origin.y + rowHeight + (row.stacked ? Scaled(STACK_EXTRA) : 0.0f)));
+            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.origin.y + rowHeight + Scaled(STACK_EXTRA)));
         }
 
         /**

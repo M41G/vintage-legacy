@@ -434,7 +434,13 @@ void CEsp::Indicators() {
 	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
 		Color(175, 170, 255, 255), "DEATOMIZER", "" });
 
-	// drawn by the menu's HUD (ImGui: anti-aliased, over the blurred frame); here they only become rows
+	// dead or spectating, only the bomb's pill is ours to show; the rest are published off, which fades them out
+	if (pLocal->IsDead())
+		for (auto& ind : list)
+			if (std::strcmp(ind.id, "bomb") != 0)
+				ind.enabled = false;
+
+	// drawn by the menu's HUD (ImGui: anti-aliased); here they only become rows
 	std::string GetWeaponIcon(const int id);
 	const auto pack = [](Color c) { return unsigned(c.r()) | unsigned(c.g()) << 8 | unsigned(c.b()) << 16 | unsigned(c.a()) << 24; };
 	std::vector<menu::IndicatorRow> rows(list.size());
@@ -1002,7 +1008,7 @@ void CEsp::Main() {
 
 	m_LocalPlayer = C_CSPlayer::GetLocalPlayer();
 	// one publish per paint, never clear-then-refill: the overlay copies on the render thread and would catch the empty list
-	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame() || m_LocalPlayer->IsDead())
+	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		menu::SetIndicators(nullptr, 0);
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		return;
@@ -1015,8 +1021,7 @@ void CEsp::Main() {
 
 	}
 
-	if (!m_LocalPlayer->IsDead())
-		Indicators();
+	Indicators(); // dead too: the rows go out switched off (the bomb's stays), so the pills fade instead of vanishing
 
 	// draw the damage at the latest pos we hit an enemy at
 	Hitmarkers::Hitmarkers_t info;

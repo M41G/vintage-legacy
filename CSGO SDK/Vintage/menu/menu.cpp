@@ -1688,6 +1688,7 @@ namespace menu
                 // writing it turned a condition's yaw to Jitter just by clicking a search result
                 highlightedControl = matches[rowIndex].control;
                 highlightSecondsLeft = HIGHLIGHT_SECONDS;
+                scrollToHighlightFrames = 3;
                 searchText[0] = '\0';
                 OnChanged(matches[rowIndex].control->id);
             }
@@ -3144,6 +3145,15 @@ namespace menu
 
     void Panel::DrawContent()
     {
+        // a new page starts at its top: the scroll offset used to carry over from the page before
+        static int shownTab = -1;
+        if (shownTab != tabIndex)
+        {
+            shownTab = tabIndex;
+            ImGui::SetScrollY(0.0f);
+        }
+        float highlightRowY = -1.0f;
+
         int tabCount = 0;
         const Tab* tabs = Tabs(tabCount);
         /*
@@ -3456,6 +3466,7 @@ namespace menu
                  */
                 if (&control == highlightedControl && highlightSecondsLeft > 0.0f)
                 {
+                    highlightRowY = rowTopLeft.y;
                     const float fade = highlightSecondsLeft / HIGHLIGHT_SECONDS;
                     const unsigned alpha = static_cast<unsigned>(220.0f * fade);
                     ImGui::GetWindowDrawList()->AddRect(
@@ -3469,6 +3480,15 @@ namespace menu
             }
         }
         EndGrid();
+
+        // a search jump brings its row into view, a third of the way down the page (the columns don't scroll
+        // themselves, so this is the page's own scroll)
+        if (scrollToHighlightFrames > 0)
+        {
+            --scrollToHighlightFrames;
+            if (highlightRowY >= 0.0f)
+                ImGui::SetScrollY(ImGui::GetScrollY() + (highlightRowY - ImGui::GetWindowPos().y) - ImGui::GetWindowHeight() * 0.3f);
+        }
 
         if (IsPlayerListTab(tab))
             ImGui::EndChild();

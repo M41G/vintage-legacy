@@ -461,6 +461,8 @@ namespace menu
          */
         const Control* highlightedControl = nullptr;
         float       highlightSecondsLeft = 0.0f;
+        /** Frames left in which the page scrolls to the highlighted row (a few: a new page's heights settle late). */
+        int         scrollToHighlightFrames = 0;
 
         /**
          * Panel placement, resolved once per frame before anything is drawn so
