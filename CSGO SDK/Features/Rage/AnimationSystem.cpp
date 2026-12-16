@@ -399,7 +399,8 @@ namespace Engine
 
 		int nTickRate = int(1.0f / Interfaces::m_pGlobalVars->interval_per_tick);
 
-		while (pThis->m_AnimationRecord.size() > 256) {
+		// a second of records, as the lag-compensation history keeps
+		while (pThis->m_AnimationRecord.size() > size_t(TIME_TO_TICKS(1.0f))) {
 			pThis->m_AnimationRecord.pop_back();
 		}
 
@@ -532,8 +533,14 @@ namespace Engine
 
 		const bool bRecordOnGround = record->m_fFlags & FL_ONGROUND;
 
-		// moved, yet the server's movement layer (6) isn't playing
-		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f && record->m_vecVelocity.Length2D() > 0.1f;
+		// moved, yet the server's movement layer (6) isn't playing. Moved by velocity or by origin: at choke 16 the
+		// velocity fix above is skipped, and a fake-walker's networked velocity reads 0 (logs: "standing", choke 16,
+		// 45 units moved since the last update)
+		// and not a player who merely stopped on the last ticks of a choke: their movement layer played last update
+		const bool movedBetweenUpdates = record->m_iChokeTicks > 1 && vecOriginDelta.Length2D() > 1.f
+			&& previous_record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f;
+		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f
+			&& (record->m_vecVelocity.Length2D() > 0.1f || movedBetweenUpdates);
 
 		// the velocity fix below zeroes a fake-walker's speed (the server shows them standing), so their
 		// direction comes from how far the origin actually moved between updates

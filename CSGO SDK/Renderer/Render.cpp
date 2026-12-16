@@ -623,10 +623,19 @@ void Render::Engine::SyncScreen() {
 }
 
 void Render::Engine::ScaleEspFonts(int percent) {
-	// the surface keeps every font ever made, so only remake them when the size really changes
-	static int applied = 0;
+	// the surface keeps every font ever made, so only remake them when the size really changes, and only once it
+	// has held for a moment: dragging the slider made nine fonts per step it crossed
+	static int applied = 0, waiting = 0;
+	static float waitingSince = 0.f;
 	percent = std::clamp(percent, 50, 300);
 	if (percent == applied)
+		return;
+	const float now = Interfaces::m_pGlobalVars->realtime;
+	if (percent != waiting) {
+		waiting = percent;
+		waitingSince = now;
+	}
+	if (applied != 0 && now - waitingSince < 0.3f && now >= waitingSince)
 		return;
 	applied = percent;
 

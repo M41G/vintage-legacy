@@ -94,13 +94,6 @@ namespace Engine {
 		int chokedcommands;
 	};
 
-	struct OutgoingData {
-		int command_nr;
-		int prev_command_nr;
-
-		bool is_outgoing;
-		bool is_used;
-	};
 
 	struct PredictionData {
 		Encrypted_t<CUserCmd> m_pCmd = nullptr;
@@ -126,7 +119,6 @@ namespace Engine {
 		PlayerData m_Data[150] = { };
 
 		std::deque<CorrectionData> m_CorrectionData;
-		std::vector<OutgoingData> m_OutgoingCommands;
 		std::vector<int> m_ChokedNr;
 
 		bool m_bInitDatamap = false;

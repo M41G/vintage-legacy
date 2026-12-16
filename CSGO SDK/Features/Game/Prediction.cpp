@@ -204,12 +204,6 @@ namespace Engine
 		correct.chokedcommands = Interfaces::m_pClientState->m_nChokedCommands() + 1;
 		correct.tickcount = Interfaces::m_pGlobalVars->tickcount;
 
-		auto& out = predictionData->m_OutgoingCommands.emplace_back();
-		out.is_outgoing = *predictionData->m_pSendPacket != false;
-		out.command_nr = predictionData->m_pCmd->command_number;
-		out.is_used = false;
-		out.prev_command_nr = 0;
-
 		if (*predictionData->m_pSendPacket) {
 			predictionData->m_ChokedNr.clear();
 		}
@@ -238,7 +232,6 @@ namespace Engine
 		predictionData->m_pPlayer = nullptr;
 		predictionData->m_pWeapon = nullptr;
 		predictionData->m_pSendPacket = nullptr;
-		predictionData->m_OutgoingCommands.clear();
 
 		predictionData->m_RestoreData.Reset();
 		predictionData->m_RestoreData.is_filled = false;

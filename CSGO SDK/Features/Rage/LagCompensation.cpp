@@ -179,8 +179,9 @@ namespace Engine
 
 		bool isDormant = player->IsDormant();
 
-		// no need to store insane amount of data
-		while (pThis->m_History.size() > 256) {
+		// a second of records: the server rewinds at most 200 ms, and 256 of these (6 KB each, the bone matrices)
+		// came to ~2 MB a player, churned every tick
+		while (pThis->m_History.size() > size_t(TIME_TO_TICKS(1.0f))) {
 			pThis->m_History.pop_back();
 		}
 

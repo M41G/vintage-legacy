@@ -158,7 +158,9 @@ long __stdcall CrashHandler::OnCrashProgramm( struct _EXCEPTION_POINTERS* Except
 long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 	constexpr DWORD HEAP_CORRUPTION = 0xC0000374;
 	const DWORD code = info->ExceptionRecord->ExceptionCode;
-	if (code != EXCEPTION_ACCESS_VIOLATION && code != HEAP_CORRUPTION && code != EXCEPTION_STACK_OVERFLOW)
+	// not stack overflows: this runs on the overflowed stack, with too little left for its buffers, and faulting
+	// again there ends the game on the spot with no dump at all. Left alone, Windows and the game can dump it
+	if (code != EXCEPTION_ACCESS_VIOLATION && code != HEAP_CORRUPTION)
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	HMODULE self = nullptr;

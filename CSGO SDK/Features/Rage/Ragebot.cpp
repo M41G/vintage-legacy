@@ -1676,7 +1676,14 @@ namespace Interfaces
 		};
 
 		bool result = false;
-		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp);
+		// a wall shot whose spread rays stayed under min damage even at accurate speed: standing still won't shrink
+		// the cone further, so stop braking for that player for a quarter second instead of freezing on the spot
+		static int spreadBlockedUntil[65] = {};
+		const int command = m_rage_data->m_pCmd->command_number;
+		const int targetIndex = bestPoint ? bestPoint->target->player->EntIndex() : 0;
+		const bool spreadBlocked = bestPoint && throughWall && command < spreadBlockedUntil[targetIndex]
+			&& command > spreadBlockedUntil[targetIndex] - 64; // a reconnect resets the command count
+		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp) && !spreadBlocked;
 		if (!shootable) {
 			m_rage_data->m_iReadyCommand = 0;
 			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
@@ -1707,8 +1714,12 @@ namespace Interfaces
 			if (accurate && throughWall) {
 				const float spreadDamage = toBody(worstRay());
 				m_rage_data->m_flSpreadDamage = spreadDamage;
-				if (spreadDamage < mindmg && spreadDamage < hp)
+				if (spreadDamage < mindmg && spreadDamage < hp) {
 					accurate = false;
+					const float stoppedSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
+					if (m_rage_data->m_pLocal->m_vecVelocity().Length2D() <= stoppedSpeed)
+						spreadBlockedUntil[targetIndex] = command + 16;
+				}
 				else
 					bestPoint->damage = spreadDamage;
 			}
@@ -2210,17 +2221,17 @@ namespace Interfaces
 
 			Engine::LagCompensation::Get()->IsRecordInBounds(record);
 			const float ahead = -g_Vars.globals.m_flLastLagCompMargin;
-			// still inside the limits, only without room for ping jitter: shoot it as is rather than not at all
-			if (ahead <= 0.f)
-				return &record;
 			if (ahead > 0.1f)
 				return nullptr; // past 100 ms a straight line is too loose a guess
 
-			// shortcut: a straight line ignores walls and turns; good for the 20-50 ms a ~200 ms ping adds
+			// shortcut: a straight line ignores walls and turns; good for the 20-50 ms a ~200 ms ping adds. Still
+			// inside the limits, only without room for ping jitter (ahead <= 0): the copy goes unmoved, and is marked
+			// extrapolated all the same so the jitter-room check after this doesn't throw it out again
 			static Engine::C_LagRecord extrapolated[65];
 			auto& copy = extrapolated[player->EntIndex()];
 			copy = record;
-			const float dx = record.m_vecVelocity.x * ahead, dy = record.m_vecVelocity.y * ahead;
+			const float shift = ahead > 0.f ? ahead : 0.f;
+			const float dx = record.m_vecVelocity.x * shift, dy = record.m_vecVelocity.y * shift;
 			copy.m_vecOrigin.x += dx;
 			copy.m_vecOrigin.y += dy;
 			for (auto& bone : copy.m_BoneMatrix) {

@@ -147,6 +147,12 @@ namespace Interfaces
 			if (m_matCrystal && m_matCrystal->IsErrorMaterial())
 				m_matCrystal = nullptr;
 
+			// one reference each, held for good: without it SetMaterialVarFlag could crash after a config load. It was
+			// taken on every override (several per player per frame) and never released, until the count wrapped
+			for (IMaterial* material : { m_matRegular, m_matFlat, m_matGlow, m_matShiny, m_matMetallic, m_matCrystal })
+				if (material)
+					material->IncrementReferenceCount();
+
 			m_bInit = true;
 			return true;
 		}
@@ -242,12 +248,7 @@ namespace Interfaces
 
 		auto it = m_Hitmatrix.begin();
 		while (it != m_Hitmatrix.end()) {
-			if (!(&it->state) || !it->state.m_pModelToWorld || !it->state.m_pRenderable || !it->state.m_pStudioHdr || !it->state.m_pStudioHWData ||
-				!it->info.pRenderable || !it->info.pModelToWorld || !it->info.pModel) {
-				++it;
-				continue;
-			}
-
+			// expiry first, so an entry that can't be drawn still goes
 			auto alpha = 1.0f;
 			auto delta = Interfaces::m_pGlobalVars->realtime - it->time;
 			if (delta > 0.0f) {
@@ -256,6 +257,14 @@ namespace Interfaces
 					it = m_Hitmatrix.erase(it);
 					continue;
 				}
+			}
+
+			// the entry points at its own matrix, and the vector moves entries when it grows or erases
+			it->info.pModelToWorld = &it->model_to_world;
+			it->state.m_pModelToWorld = &it->model_to_world;
+			if (!it->state.m_pRenderable || !it->state.m_pStudioHdr || !it->state.m_pStudioHWData || !it->info.pRenderable || !it->info.pModel) {
+				++it;
+				continue;
 			}
 
 			auto color = g_Vars.esp.hitmatrix_color;
@@ -278,6 +287,17 @@ namespace Interfaces
 		if (!player || !bones)
 			return;
 
+		// checked before adding: an entry that couldn't be drawn was never erased either
+		auto renderable = player->GetClientRenderable();
+		if (!renderable)
+			return;
+		auto model = player->GetModel();
+		if (!model)
+			return;
+		auto hdr = *(studiohdr_t**)(player->m_pStudioHdr());
+		if (!hdr)
+			return;
+
 		auto& hit = m_Hitmatrix.emplace_back();
 
 		std::memcpy(hit.pBoneToWorld, bones, std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
@@ -288,21 +308,6 @@ namespace Interfaces
 
 		hit.info.origin = player->GetAbsOrigin();
 		hit.info.angles = player->GetAbsAngles();
-
-		auto renderable = player->GetClientRenderable();
-
-		if (!renderable)
-			return;
-
-		auto model = player->GetModel();
-
-		if (!model)
-			return;
-
-		auto hdr = *(studiohdr_t**)(player->m_pStudioHdr());
-
-		if (!hdr)
-			return;
 
 		hit.state.m_pStudioHdr = hdr;
 		hit.state.m_pStudioHWData = Interfaces::m_pMDLCache->GetHardwareData(model->studio);
@@ -351,9 +356,6 @@ namespace Interfaces
 			Interfaces::m_pStudioRender->m_nForcedMaterialType = 0;
 			return;
 		}
-
-		// apparently we have to do this, otherwise SetMaterialVarFlag can cause crashes (I crashed once here when loading a different cfg)
-		material->IncrementReferenceCount();
 
 		material->SetMaterialVarFlag(MATERIAL_VAR_IGNOREZ, ignoreZ);
 		material->SetMaterialVarFlag(MATERIAL_VAR_WIREFRAME, wf);
