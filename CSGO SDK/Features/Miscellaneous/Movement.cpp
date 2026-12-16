@@ -477,7 +477,7 @@ namespace Interfaces
 		if (g_Vars.fakelag.enabled && !bDontFakelag)
 			Interfaces::FakeLag::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pCmd);
 		else
-			g_Vars.globals.m_bFakeLagChoking = false;
+			g_Vars.globals.m_bFakeLagChoking = g_Vars.globals.Fakewalking; // fake-walk chokes without fake lag
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 

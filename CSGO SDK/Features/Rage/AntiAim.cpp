@@ -53,12 +53,12 @@ namespace Interfaces
 		struct PendingMiss { bool active = false; float time = 0.f; int tickbase = 0; float passedBy = FLT_MAX; Vector from{}, impact{}; };
 		struct MissMemory { float hideYaw = 0.f, until = 0.f; int kind = MISS_ELSEWHERE; int count = 0; };
 		void ConfirmMisses(C_CSPlayer* local);
+		void ConfirmMiss(C_CSPlayer* local, int index);
 		const MissMemory* ActiveMiss(C_CSPlayer* local) const;
 		PendingMiss m_pending[65];
 		MissMemory  m_miss[65];
 		int   m_lastMiss = 0;
-		float m_lastHurt = -1.f;
-		float m_hurtAt[65] = {};   // when each enemy last hit us
+		float m_hurtAt[65] = {};   // when each enemy last hit us (realtime, like every time the miss tracking keeps)
 		int   m_flickSide = 1;                                       // which side the next LBY flick goes
 		int   m_airSide = 1;                                         // which side of our movement the air real sits
 		bool  m_wasOnGround = true;
@@ -500,7 +500,9 @@ namespace Interfaces
 		// conditions say no: "in air" off while hopping) every tick is sent, so the fake was all the server ever saw:
 		// then the real goes out. Keyed on fake lag's decision for the cycle, not on this tick's choke, so the packet
 		// after a double tap shot still carries the fake while fake lag is choking
-		const bool fakeLagOff = !g_Vars.globals.m_bFakeLagChoking;
+		// ... and only with nothing choked right now: a trigger flushing a cycle mid-way, or fake-walk choking on its
+		// own with fake lag off, clears the decision while the packet going out still ends a run of choked reals
+		const bool fakeLagOff = !g_Vars.globals.m_bFakeLagChoking && Interfaces::m_pClientState->m_nChokedCommands() == 0;
 		if (!*bSendPacket || !*bFinalPacket || fakeLagOff) {
 			cmd->viewangles.y = flYaw;
 		}
@@ -554,11 +556,6 @@ namespace Interfaces
 		if (m_nextLbyUpdate - now > 1.5f)
 			m_nextLbyUpdate = now;
 		// the same for every other absolute time we keep, or they stall the feature until time catches up
-		if (m_lastHurt > now)
-			m_lastHurt = -1.f;
-		for (MissMemory& memory : m_miss)
-			if (memory.until - now > 4.f)
-				memory.until = 0.f;
 		if (m_deatomizerNextFlip - now > 5.f)
 			m_deatomizerNextFlip = now;
 		if (m_freestandNextTick - Interfaces::m_pGlobalVars->tickcount > 64)
@@ -689,14 +686,16 @@ namespace Interfaces
 
 	void C_AntiAimbot::OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) {
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
-		const float now = Interfaces::m_pGlobalVars->curtime;
+		// realtime throughout the miss tracking: events arrive on the frame clock, and curtime here and in Main
+		// (the predicted tickbase) are different clocks that drift apart with ping and a held tick shift charge
+		const float now = Interfaces::m_pGlobalVars->realtime;
 		if (!local || local->IsDead() || !shooter || shooter->IsTeammate(local))
 			return;
 		const int index = shooter->EntIndex();
 		if (index <= 0 || index >= 65)
 			return;
 		// the bullet that just hit us carries on into the wall behind: those impacts aren't a miss
-		if (now - m_hurtAt[index] >= 0.f && now - m_hurtAt[index] < 0.25f)
+		if (m_hurtAt[index] >= 0.f && now - m_hurtAt[index] < 0.25f)
 			return;
 
 		// a loose first test against where we are now (we may have moved since they fired); the real one is made
@@ -715,6 +714,10 @@ namespace Interfaces
 		// It is only a miss once no damage from them follows (player_hurt can arrive after the impacts)
 		PendingMiss& pending = m_pending[index];
 		if (!pending.active || now - pending.time > 0.1f) {
+			// their next shot already: the one before went 0.1 s without hurting us, so it was a miss. Waiting the
+			// full 0.3 s lost every miss of a player firing faster than that
+			if (pending.active)
+				ConfirmMiss(local, index);
 			pending = PendingMiss{};
 			pending.active = true;
 			pending.time = now;
@@ -728,10 +731,8 @@ namespace Interfaces
 	}
 
 	void C_AntiAimbot::OnHitTaken(int attacker) {
-		const float now = Interfaces::m_pGlobalVars->curtime;
-		m_lastHurt = now;
 		if (attacker > 0 && attacker < 65) {
-			m_hurtAt[attacker] = now;
+			m_hurtAt[attacker] = Interfaces::m_pGlobalVars->realtime;
 			m_pending[attacker].active = false; // that bullet hit: not a miss
 			m_miss[attacker].until = 0.f;       // and whatever we hid behind after their last miss didn't work
 		}
@@ -747,93 +748,117 @@ namespace Interfaces
 		g_Vars.globals.m_angLastReal = {}; // ideal tick falls back to the view angles until the anti-aim runs again
 	}
 
-	// misses waiting 0.3 s without damage from that shooter become misses: measured against where the server had
-	// us and what our anti-aim showed it then, classified, logged, and remembered per enemy with the reaction to it
+	// misses that waited 0.3 s without damage from that shooter become misses
 	void C_AntiAimbot::ConfirmMisses(C_CSPlayer* local) {
-		const float now = Interfaces::m_pGlobalVars->curtime;
-		auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
-		const float latency = netChannel ? netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING) : 0.f;
+		const float now = Interfaces::m_pGlobalVars->realtime;
 		for (int index = 1; index < 65; ++index) {
 			PendingMiss& pending = m_pending[index];
-			if (pending.active && (pending.time > now || now - pending.time > 5.f))
-				pending.active = false; // map change
-			if (!pending.active || now - pending.time < 0.3f)
-				continue;
-			pending.active = false;
+			if (pending.active && now - pending.time > 5.f)
+				pending.active = false; // left over from a pause or a map change
+			if (pending.active && now - pending.time >= 0.3f)
+				ConfirmMiss(local, index);
+		}
+	}
 
-			const AntiAimSnapshot* snap = SnapshotAt(pending.tickbase - TIME_TO_TICKS(latency));
-			const Vector eye = snap ? snap->eye : local->GetEyePosition();
-			const Vector origin = snap ? snap->origin : local->m_vecOrigin();
-			const Vector path = pending.impact - pending.from;
-			const float length = path.Length();
-			if (length < 1.f)
-				continue;
-			const float along = std::clamp((eye - pending.from).Dot(path) / (length * length), 0.f, 1.f);
-			const Vector closest = pending.from + path * along;
-			const Vector offset = closest - origin;
-			const float passedBy = (closest - eye).Length();
-			// near enough to have been aimed at our head, far enough off the eye axis to name a yaw
-			if (passedBy > 32.f || offset.Length2D() < 4.f)
-				continue;
-			const float bulletYaw = RAD2DEG(std::atan2(offset.y, offset.x));
-			const float shooterYaw = RAD2DEG(std::atan2(pending.from.y - eye.y, pending.from.x - eye.x));
+	// one confirmed miss: measured against where the server had us and what our anti-aim showed it then, sorted by
+	// what they aimed at, logged, and remembered for that enemy with the reaction to it
+	void C_AntiAimbot::ConfirmMiss(C_CSPlayer* local, int index) {
+		PendingMiss& pending = m_pending[index];
+		pending.active = false;
+		const float now = Interfaces::m_pGlobalVars->realtime;
+		auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+		const float latency = netChannel ? netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING) : 0.f;
 
-			MissMemory& memory = m_miss[index];
-			++memory.count;
-			static const char* const AIMED[] = { "none of your angles", "your real", "your fake", "your LBY" };
-			static const char* const REACTION[] = { "real goes where the bullet passed", "real switches sides",
-				"kept as it is (they believe the fake)", "real moves further from the LBY" };
-			int kind = MISS_ELSEWHERE;
-			float fromReal = 0.f, fromFake = 0.f, fromLby = 0.f;
-			if (snap) {
-				fromReal = AngleDistance(bulletYaw, snap->real);
-				fromFake = AngleDistance(bulletYaw, snap->fake);
-				fromLby = AngleDistance(bulletYaw, snap->lby);
-				const float nearest = std::min({ fromReal, fromFake, fromLby });
-				if (nearest < 40.f)
-					kind = nearest == fromLby ? MISS_LBY : nearest == fromFake ? MISS_FAKE : MISS_REAL;
-			}
-			memory.kind = kind;
-			memory.until = kind == MISS_FAKE ? 0.f : now + 4.f;
-			switch (kind) {
-			case MISS_REAL: { // they nearly had it: the same angle from them, on the other side
-				memory.hideYaw = Math::AngleNormalize(2.f * shooterYaw - snap->real);
-				// a real pointing at them or away mirrors onto itself: turn 90 away from where the bullet went instead
-				if (AngleDistance(memory.hideYaw, snap->real) < 40.f)
-					memory.hideYaw = Math::AngleNormalize(snap->real + (Math::AngleNormalize(bulletYaw - snap->real) >= 0.f ? -90.f : 90.f));
-				break;
-			}
-			case MISS_LBY: { // an LBY resolver: keep the real at least 60 from it, on the side it was on
-				const float gap = Math::AngleNormalize(snap->real - snap->lby);
-				memory.hideYaw = std::fabs(gap) >= 60.f ? snap->real : Math::AngleNormalize(snap->lby + (gap >= 0.f ? 60.f : -60.f));
-				break;
-			}
-			default: // their resolver just ruled that yaw out: wait there
-				memory.hideYaw = bulletYaw;
-				break;
-			}
-			if (memory.until > now)
-				m_lastMiss = index;
+		const AntiAimSnapshot* snap = SnapshotAt(pending.tickbase - TIME_TO_TICKS(latency));
+		const Vector eye = snap ? snap->eye : local->GetEyePosition();
+		const Vector origin = snap ? snap->origin : local->m_vecOrigin();
+		const Vector path = pending.impact - pending.from;
+		const float length = path.Length();
+		if (length < 1.f)
+			return;
+		const float along = std::clamp((eye - pending.from).Dot(path) / (length * length), 0.f, 1.f);
+		const Vector closest = pending.from + path * along;
+		const float passedBy = (closest - eye).Length();
+		if (passedBy > 32.f) // not aimed at our head
+			return;
 
-			if (g_Vars.misc.resolver_debug) {
-				player_info_t info;
-				const char* name = Interfaces::m_pEngine->GetPlayerInfo(index, &info) ? info.szName : "?";
-				char line[512];
-				if (snap)
-					snprintf(line, sizeof(line), "[aa] missed by %s (%d%s miss by them) | passed %.0f units from your head, aimed at %s (bullet %.0f from your real, %.0f from your fake, %.0f from your LBY) | %s%s",
-						name, memory.count, memory.count == 1 ? "st" : memory.count == 2 ? "nd" : memory.count == 3 ? "rd" : "th", passedBy, AIMED[kind],
-						fromReal, fromFake, fromLby, REACTION[kind], g_Vars.antiaim.hide_in_miss ? "" : " (hide in last miss is off: no reaction)");
-				else
-					snprintf(line, sizeof(line), "[aa] missed by %s | passed %.0f units from your head | anti-aim was not running then", name, passedBy);
-				Interfaces::m_pCvar->ConsoleColorPrintf(Color(150, 200, 255), "%s\n", line);
-				ILogSystem::Get()->Log(XorStr(".antiaim"), "%s", line);
-			}
+		// Which side of us the bullet passed (positive: the shooter's right, looking at us). The nearest point of a bullet's path always lies
+		// square to the shooter's line, so its yaw from us says nothing; what tells the angles apart is how far to the
+		// side each would have put our head. shortcut: the head taken as HEAD_OUT units out from the origin along
+		// the yaw, an estimate for a pitched-down model; measure the head bone if the sorting proves off in logs
+		constexpr float HEAD_OUT = 10.f, MATCH = 6.f;
+		const float shooterYaw = RAD2DEG(std::atan2(pending.from.y - eye.y, pending.from.x - eye.x));
+		const float shooterRad = DEG2RAD(shooterYaw);
+		const float side = (closest.x - origin.x) * -std::sin(shooterRad) + (closest.y - origin.y) * std::cos(shooterRad);
+		const auto headSide = [&](float yaw) { return HEAD_OUT * std::sin(DEG2RAD(yaw - shooterYaw)); };
+
+		MissMemory& memory = m_miss[index];
+		++memory.count;
+		static const char* const AIMED[] = { "none of your angles", "your real", "your fake", "your LBY" };
+		static const char* const REACTION[] = { "real goes where the bullet passed", "real switches sides",
+			"kept as it is (they believe the fake)", "real moves further from the LBY" };
+		int kind = MISS_ELSEWHERE;
+		float realSide = 0.f, fakeSide = 0.f, lbySide = 0.f;
+		if (snap) {
+			realSide = headSide(snap->real);
+			fakeSide = headSide(snap->fake);
+			lbySide = headSide(snap->lby);
+			// nearest within MATCH units; on a tie the real first (the dangerous one), then the LBY, then the fake
+			float best = MATCH;
+			const auto consider = [&](float at, int as) {
+				if (std::fabs(side - at) < best) {
+					best = std::fabs(side - at);
+					kind = as;
+				}
+			};
+			consider(realSide, MISS_REAL);
+			consider(lbySide, MISS_LBY);
+			consider(fakeSide, MISS_FAKE);
+		}
+		memory.kind = kind;
+		memory.until = kind == MISS_FAKE ? 0.f : now + 4.f;
+		switch (kind) {
+		case MISS_REAL: { // they nearly had it: the same angle from them, on the other side
+			memory.hideYaw = Math::AngleNormalize(2.f * shooterYaw - snap->real);
+			// a real pointing at them or away mirrors onto itself: turn square to them, away from the bullet's side
+			if (AngleDistance(memory.hideYaw, snap->real) < 40.f)
+				memory.hideYaw = Math::AngleNormalize(shooterYaw + (side >= 0.f ? -90.f : 90.f));
+			break;
+		}
+		case MISS_LBY: { // an LBY resolver: keep the real at least 60 from it, on the side it was on
+			const float gap = Math::AngleNormalize(snap->real - snap->lby);
+			memory.hideYaw = std::fabs(gap) >= 60.f ? snap->real : Math::AngleNormalize(snap->lby + (gap >= 0.f ? 60.f : -60.f));
+			break;
+		}
+		default: { // their resolver just ruled that spot out: the yaw that puts the head there, the one nearer our real
+			const float turn = RAD2DEG(std::asin(std::clamp(side / HEAD_OUT, -1.f, 1.f)));
+			const float toward = Math::AngleNormalize(shooterYaw + turn), away = Math::AngleNormalize(shooterYaw + 180.f - turn);
+			memory.hideYaw = snap && AngleDistance(toward, snap->real) < AngleDistance(away, snap->real) ? toward : away;
+			break;
+		}
+		}
+		if (memory.until > now)
+			m_lastMiss = index;
+
+		if (g_Vars.misc.resolver_debug) {
+			player_info_t info;
+			const char* name = Interfaces::m_pEngine->GetPlayerInfo(index, &info) ? info.szName : "?";
+			char line[512];
+			if (snap)
+				snprintf(line, sizeof(line), "[aa] missed by %s (%d%s miss by them) | passed %.0f units from your head, %.0f to their %s of you | aimed at %s (your head would sit %+.0f to the side on your real, %+.0f on your fake, %+.0f on your LBY; + is their right) | %s%s",
+					name, memory.count, memory.count == 1 ? "st" : memory.count == 2 ? "nd" : memory.count == 3 ? "rd" : "th", passedBy,
+					std::fabs(side), side >= 0.f ? "right" : "left", AIMED[kind], realSide, fakeSide, lbySide, REACTION[kind],
+					g_Vars.antiaim.hide_in_miss ? "" : " (hide in last miss is off: no reaction)");
+			else
+				snprintf(line, sizeof(line), "[aa] missed by %s | passed %.0f units from your head | anti-aim was not running then", name, passedBy);
+			Interfaces::m_pCvar->ConsoleColorPrintf(Color(150, 200, 255), "%s\n", line);
+			ILogSystem::Get()->Log(XorStr(".antiaim"), "%s", line);
 		}
 	}
 
 	// the reaction that applies now: the nearest enemy's own, else the newest one still running
 	const C_AntiAimbot::MissMemory* C_AntiAimbot::ActiveMiss(C_CSPlayer* local) const {
-		const float now = Interfaces::m_pGlobalVars->curtime;
+		const float now = Interfaces::m_pGlobalVars->realtime;
 		float best = FLT_MAX;
 		int nearest = 0;
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients && i < 65; ++i) {

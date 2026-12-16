@@ -124,6 +124,17 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 		if (g_DoubleTap.idealTick && i == g_DoubleTap.idealPushTicks)
 			toCmd.forwardmove = toCmd.sidemove = 0.f;
 		++toCmd.command_number;
+		// ideal tick: the last extra is what gets networked, and all of them carrying the real showed it to everyone
+		// until the next packet. It ends on the fake, as any other packet does
+		if (g_DoubleTap.idealTick && i == shift - 1 && g_Vars.antiaim.enabled
+			&& (g_Vars.globals.m_FakeAngles.x != 0.f || g_Vars.globals.m_FakeAngles.y != 0.f)) {
+			toCmd.viewangles = g_Vars.globals.m_FakeAngles;
+			if (i < g_DoubleTap.idealPushTicks) { // still pushing toward the peek spot: the same push under the new view
+				toCmd.forwardmove = g_DoubleTap.inputForward;
+				toCmd.sidemove = g_DoubleTap.inputSide;
+				RotateMovement(&toCmd, g_DoubleTap.inputAngles, toCmd.viewangles);
+			}
+		}
 		// teleport: the shot's own tick, so all run (+1 per extra would pass sv_max_usercmd_future_ticks
 		// after ~8 and the rest get skipped). doubletap: far future (counted, skipped, no movement)
 		toCmd.tick_count = runExtras ? newest->tick_count : newest->tick_count + futureSkip + i;
