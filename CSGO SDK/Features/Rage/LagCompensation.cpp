@@ -146,7 +146,10 @@ namespace Engine
 		const float evalTime = ServerEvalTime(arrival, serverOut, lerp, simTime, maxUnlag);
 		const bool exact = std::abs(evalTime - simTime) < Interfaces::m_pGlobalVars->interval_per_tick * 0.5f;
 		g_Vars.globals.m_flLastLagCompMargin = exact ? std::min(0.2f - tickDelta, simTime - std::trunc(arrival - maxUnlag)) : simTime - evalTime;
-		return exact;
+		// room for our ping to wobble before the server sees the shot: a record 10 ms inside the limits at 185 ms
+		// ping missed as "resolver" (the server rewound to a newer moment). One tick, or 10% of the round trip
+		const float jitterRoom = std::max(Interfaces::m_pGlobalVars->interval_per_tick, 0.1f * serverOut);
+		return exact && g_Vars.globals.m_flLastLagCompMargin >= jitterRoom;
 	}
 
 

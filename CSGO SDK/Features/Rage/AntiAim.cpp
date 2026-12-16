@@ -380,7 +380,10 @@ namespace Interfaces
 			flYaw += 90.f;
 
 		// hide in last miss: our own resolver rules out the yaws a missed bullet crossed, so the real waits there
-		if (g_Vars.antiaim.hide_in_miss && onGround && !move && now < m_missUntil && g_Vars.globals.manual_aa == -1)
+		// skipped when that yaw sits within 35 of our LBY: the head would hide exactly where the LBY points
+		// (logs: real -1 from LBY, headshot)
+		if (g_Vars.antiaim.hide_in_miss && onGround && !move && now < m_missUntil && g_Vars.globals.manual_aa == -1
+			&& AngleDistance(m_missYaw, g_Vars.globals.m_flBody) >= 35.f)
 			flYaw = m_missYaw + std::sin(now * DirectX::XM_2PI / 0.8f) * 8.f;
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
@@ -418,6 +421,10 @@ namespace Interfaces
 			default:
 				break;
 			}
+			// the freestand fake is picked against freestand's real; hide-in-miss or jitter can move the real onto it
+			// (logs: fake 6 from the real, headshot). A fake inside 90 of the real fakes nothing: put it opposite
+			if (!deatomize && settings->fake_yaw != 0 && AngleDistance(cmd->viewangles.y, flYaw) < 90.f)
+				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180.f);
 		}
 
 		// pre-flick: the server only moves a standing LBY when our yaw is 35+ from the feet. Turning past the flick

@@ -339,7 +339,14 @@ void CEsp::Indicators() {
 	// the anti-aim's own timer, on the same clock (tickbase); the old one only ticked on packet starts
 	const float untilUpdate = g_Vars.globals.m_flNextLbyUpdate - TICKS_TO_TIME(pLocal->m_nTickBase());
 	snprintf(buf, sizeof(buf), "LBY will update in %.1fs", untilUpdate);
-	list.push_back({ "lby", g_Vars.esp.indicator_lby, lbyDelta > 35.f ? green : red, "LBY", untilUpdate > 0.f && untilUpdate < 2.f ? buf : "" });
+	// the countdown only shows on a cycle that started above 0.3 s: moving, LBY updates every 0.22 s and the
+	// line would just flicker "0.2s"; standing (1.1 s cycles) it shows the whole way down to the flick
+	static float cycleStart = 0.f, lastUntil = 0.f;
+	if (untilUpdate > lastUntil + 0.05f)
+		cycleStart = untilUpdate;
+	lastUntil = untilUpdate;
+	const bool showCountdown = untilUpdate > 0.f && untilUpdate < 2.f && cycleStart > 0.3f;
+	list.push_back({ "lby", g_Vars.esp.indicator_lby, lbyDelta > 35.f ? green : red, "LBY", showCountdown ? buf : "" });
 
 	static const char* sides[] = { "LEFT", "BACK", "RIGHT" };
 	const int side = g_Vars.globals.manual_aa;

@@ -287,6 +287,7 @@ namespace Interfaces
 		// first got under accurate speed (0 = not yet), the speed it started from, and whether early stop began it
 		int m_iStopStart = 0, m_iStopLast = 0, m_iStopAccurate = 0;
 		int m_iEarlyLast = 0; // last command the look-ahead saw a target: braking holds for a few after it
+		int m_iEarlyTarget = 0; float m_flEarlyDamage = 0.f; // who set it off and the damage the look-ahead expected
 		float m_flSpreadDamage = -1.f; // the best point's damage on the worst spread ray through a wall (-1: no wall)
 		float m_flScanDamage = -1.f;   // what the hitscan said for that point before the wall re-check replaced it
 		float m_flCentreDamage = -1.f; // the same point on the dead-centre ray
@@ -414,6 +415,7 @@ namespace Interfaces
 
 		__forceinline bool SetupTargets();
 		void NoteStop(bool early);
+		float WallCheckedDamage(C_AimPoint* point, const Vector& eye);
 
 		__forceinline void SelectBestTarget();
 
@@ -510,9 +512,14 @@ namespace Interfaces
 		if (m_rage_data->m_iStopStart && cmd->command_number - m_rage_data->m_iStopLast > 4) {
 			const float accurate = 0.34f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
 			if (g_Vars.misc.resolver_debug && m_rage_data->m_flStopSpeed > accurate) {
-				char line[160];
-				snprintf(line, sizeof(line), "[autostop] %s stop for %d ticks from %.0f u/s, no shot",
-					m_rage_data->m_bStopEarly ? "early" : "normal", m_rage_data->m_iStopLast - m_rage_data->m_iStopStart + 1, m_rage_data->m_flStopSpeed);
+				char line[256];
+				player_info_t info{};
+				const bool named = m_rage_data->m_bStopEarly && Interfaces::m_pEngine->GetPlayerInfo(m_rage_data->m_iEarlyTarget, &info);
+				char cause[96] = "";
+				if (named)
+					snprintf(cause, sizeof(cause), " (look-ahead expected %.0f on %s)", m_rage_data->m_flEarlyDamage, info.szName);
+				snprintf(line, sizeof(line), "[autostop] %s stop for %d ticks from %.0f u/s, no shot%s",
+					m_rage_data->m_bStopEarly ? "early" : "normal", m_rage_data->m_iStopLast - m_rage_data->m_iStopStart + 1, m_rage_data->m_flStopSpeed, cause);
 				Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
 				ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 			}
@@ -959,13 +966,13 @@ namespace Interfaces
 
 
 
-		float percentage = 0.34f;
-		float v4 = percentage * (m_rage_data->m_pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
-
-
-		if (!(g_Vars.globals.m_vecUnpredictedVel.Length() < v4)) {
+		// hit chance runs all 256 seeds on this command's predicted spread, which already prices in our speed; the
+		// hard 34% limit stays only for when hit chance is off. Speed is the predicted one for this command (after
+		// any brake): the old check read last tick's and held every stopped shot one tick too long
+		const bool hitchanceOn = m_rage_data->rbot->hitchance > 0.0f && m_rage_data->m_flSpread != 0.0f && m_rage_data->m_flInaccuracy != 0.0f;
+		const float accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
+		if (!hitchanceOn && m_rage_data->m_pLocal->m_vecVelocity().Length2D() >= accurateSpeed)
 			return false;
-		}
 
 		// mid-crouch (either way) the server's eye height and ours drift apart by up to ~18 units, which
 		// sends the bullet into cover our trace cleared (logged: eye 58.8, bullet 1.09 deg off, wall hit)
@@ -1196,6 +1203,21 @@ namespace Interfaces
 		return true;
 	}
 
+	// a point's damage from `eye` with the shot-time wall check: the hitscan's own number when the line is clear,
+	// otherwise traced through the walls and scaled for the body part (the hitscan has said 76 through a wall that
+	// left 23, and early stop braked for enemies across the map that way)
+	float C_Ragebot::WallCheckedDamage(C_AimPoint* point, const Vector& eye) {
+		CGameTrace wallCheck;
+		CTraceFilterWorldAndPropsOnly worldOnly;
+		Autowall::TraceLine(eye, point->position, MASK_SHOT_HULL, &worldOnly, &wallCheck);
+		if (wallCheck.fraction >= 1.f)
+			return point->damage;
+		if (!m_rage_data->rbot->autowall)
+			return 0.f;
+		const float carried = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, point->position);
+		return carried > 0.f ? Autowall::ScaleDamage(point->target->player, carried, m_rage_data->m_pWeaponInfo->m_flArmorRatio, point->hitgroup) : 0.f;
+	}
+
 	void C_Ragebot::NoteStop(bool early) {
 		const int command = m_rage_data->m_pCmd->command_number;
 		const float speed = g_Vars.globals.m_vecUnpredictedVel.Length2D();
@@ -1303,8 +1325,12 @@ namespace Interfaces
 								continue;
 							C_AimPoint probe = p;
 							ScanPoint(&probe);
+							if (probe.damage > 1.f)
+								probe.damage = WallCheckedDamage(&probe, aheadEye);
 							if (worthIt(probe)) {
 								m_rage_data->m_bEarlyStop = true;
+								m_rage_data->m_iEarlyTarget = target.player->EntIndex();
+								m_rage_data->m_flEarlyDamage = probe.damage;
 								break;
 							}
 						}
@@ -1649,6 +1675,15 @@ namespace Interfaces
 				}
 			}
 
+			// the ragebot runs after this command was predicted with the player's own keys; the brake just changed
+			// them, so run the command again: speed, spread and the eye are then the ones the server will fire with
+			if (m_rage_data->m_iStopLast == m_rage_data->m_pCmd->command_number) {
+				const Vector originBefore = m_rage_data->m_pLocal->m_vecOrigin();
+				Engine::Prediction::Instance()->Repredict();
+				m_rage_data->m_flSpread = Engine::Prediction::Instance()->GetSpread();
+				m_rage_data->m_flInaccuracy = Engine::Prediction::Instance()->GetInaccuracy();
+				m_rage_data->m_vecEyePos += m_rage_data->m_pLocal->m_vecOrigin() - originBefore;
+			}
 
 			const bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
 
@@ -1658,7 +1693,7 @@ namespace Interfaces
 				const float accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 				if (!m_rage_data->m_pLocal->CanShoot())
 					++m_rage_data->m_iWaitGun;
-				else if (g_Vars.globals.m_vecUnpredictedVel.Length2D() > accurateSpeed)
+				else if (m_rage_data->m_pLocal->m_vecVelocity().Length2D() > accurateSpeed)
 					++m_rage_data->m_iWaitSpeed;
 				else
 					++m_rage_data->m_iWaitHitchance;
@@ -1786,7 +1821,7 @@ namespace Interfaces
 							auto& shot = Engine::C_ShotInformation::Get()->m_Shapshots.back();
 							shot.hitchance = bestPoint->hitchance;
 							shot.cone = m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread;
-							shot.speed = g_Vars.globals.m_vecUnpredictedVel.Length2D();
+							shot.speed = m_rage_data->m_pLocal->m_vecVelocity().Length2D();
 							shot.accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 							shot.scoped = m_rage_data->m_pLocal->m_bIsScoped();
 							Engine::LagCompensation::Get()->IsRecordInBounds(*bestPoint->target->record);
@@ -1830,9 +1865,9 @@ namespace Interfaces
 									m_rage_data->m_bStopEarly ? "early (before they were shootable)" : "normal (once shootable)",
 									command - m_rage_data->m_iStopStart, m_rage_data->m_flStopSpeed,
 									m_rage_data->m_iStopAccurate ? (std::to_string(m_rage_data->m_iStopAccurate - m_rage_data->m_iStopStart) + " ticks to accurate speed").c_str() : "never got under accurate speed",
-									g_Vars.globals.m_vecUnpredictedVel.Length2D());
+									m_rage_data->m_pLocal->m_vecVelocity().Length2D());
 							else
-								snprintf(shot.stopNote, sizeof(shot.stopNote), "none (already slow at %.0f u/s)", g_Vars.globals.m_vecUnpredictedVel.Length2D());
+								snprintf(shot.stopNote, sizeof(shot.stopNote), "none (already slow at %.0f u/s)", m_rage_data->m_pLocal->m_vecVelocity().Length2D());
 							m_rage_data->m_iStopStart = 0;
 
 							// the walls our autowall counted for this point: if the server stops the bullet, compare these
@@ -1849,7 +1884,9 @@ namespace Interfaces
 								Autowall::FireBullets(&walls);
 								std::string note;
 								for (int w = 0; w < walls.m_iWalls; ++w) {
-									const auto& wall = walls.m_Walls[w];
+									auto wall = walls.m_Walls[w];
+									if (wall.material < 0x21 || wall.material > 0x7E)
+										wall.material = '?'; // a surface with no material letter
 									char part[96];
 									if (wall.thickness < 0.f)
 										snprintf(part, sizeof(part), "%s#%d at %.0f u, material %c, no exit found (stops)", w ? "; " : "", w + 1, wall.at, char(wall.material));
