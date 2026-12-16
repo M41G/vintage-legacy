@@ -21,6 +21,9 @@
 #include "../../Vintage/menu/indicators.h"
 #include "GrenadePrediction.hpp"
 #include "NadeHelper.hpp"
+#include "BombSites.hpp"
+#include <fstream>
+#include <initializer_list>
 #include "../Rage/TickbaseShift.hpp"
 #include "ExtendedEsp.hpp"
 #include <sstream>
@@ -285,29 +288,26 @@ void CEsp::Indicators() {
 		const float now = Interfaces::m_pGlobalVars->curtime;
 
 		Indicator_t bomb{ "bomb", false, white };
-		// the site whose centre is nearer a position. Some maps' site centres disagree with their painted letters
-		// (dust2_old: planted on B, centres said A), so the planter's nav place ("BombsiteB") wins when it names one,
-		// and is remembered for the planted bomb, which has no place of its own
-		static const auto lastPlace = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_szLastPlaceName"));
-		static const char* plantSite = nullptr;
-		static float plantSiteTime = 0.f;
-		const auto siteOf = [&](const Vector& origin, C_BaseEntity* planter) -> const char* {
-			if (planter && lastPlace) {
-				char place[18] = {};
-				std::memcpy(place, reinterpret_cast<const char*>(uintptr_t(planter) + lastPlace), sizeof(place) - 1);
-				for (char& c : place)
-					c = char(std::tolower(static_cast<unsigned char>(c)));
-				if (std::strncmp(place, "bombsite", 8) == 0 && (place[8] == 'a' || place[8] == 'b')) {
-					plantSite = place[8] == 'a' ? "A" : "B";
-					plantSiteTime = now;
-					return plantSite;
-				}
+		// The site whose centre is nearer a position, by the game's naming, turned round when the letters painted on
+		// the map say otherwise (BombSites.hpp: de_dust2_old's nav names no sites, so the game's A and B, and its
+		// radar, came out backwards). Worked out once a map, when the site centres have arrived
+		static std::string siteMap;
+		static bool sitesSwapped = false;
+		auto resource = *Interfaces::m_pPlayerResource.Xor();
+		const char* level = Interfaces::m_pEngine->GetLevelName(); // "maps/de_dust2_old.bsp"
+		if (resource && level && siteMap != level) {
+			const Vector a = resource->GetBombsiteCenter(false), b = resource->GetBombsiteCenter(true);
+			if (!a.IsZero() || !b.IsZero()) {
+				siteMap = level;
+				const float centreA[3] = { a.x, a.y, a.z }, centreB[3] = { b.x, b.y, b.z };
+				std::vector<bombsites::Letter> letters;
+				sitesSwapped = bombsites::ParseLetters(bombsites::ReadLumps(std::string(Interfaces::m_pEngine->GetGameDirectory()) + "\\" + level), letters)
+					&& bombsites::Swapped(letters, centreA, centreB);
 			}
-			// the planting site, still fresh: the bomb landed where it was being planted
-			if (!planter && plantSite && now - plantSiteTime >= 0.f && now - plantSiteTime < 5.f)
-				return plantSite;
-			auto resource = *Interfaces::m_pPlayerResource.Xor();
-			return resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length() ? "B" : "A";
+		}
+		const auto siteOf = [&](const Vector& origin) {
+			const bool nearB = resource && (origin - resource->GetBombsiteCenter(true)).Length() < (origin - resource->GetBombsiteCenter(false)).Length();
+			return nearB != sitesSwapped ? "B" : "A";
 		};
 		for (int i = 1; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); ++i) {
 			auto entity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
@@ -320,8 +320,7 @@ void CEsp::Indicators() {
 				const float remaining = std::max(*(float*)(base + armedTime) - now, 0.f);
 				snprintf(buf, sizeof(buf), "%.1fs", remaining);
 				char title[24];
-				auto planter = Interfaces::m_pEntList->GetClientEntityFromHandle(entity->m_hOwnerEntity());
-				snprintf(title, sizeof(title), "PLANTING %s", siteOf(entity->GetAbsOrigin(), (C_BaseEntity*)planter));
+				snprintf(title, sizeof(title), "PLANTING %s", siteOf(entity->GetAbsOrigin()));
 				bomb = { "bomb", true, Color(255, 200, 40), title, buf };
 				bomb.progress = std::clamp(1.f - remaining / 3.f, 0.f, 1.f);
 			}
@@ -331,16 +330,7 @@ void CEsp::Indicators() {
 					continue;
 
 				const Vector origin = entity->GetAbsOrigin();
-				// the site is read once per bomb (keyed on its blow time, unique per plant; an entity slot is reused):
-				// the planting place it was remembered under goes stale after 5 s
-				static float plantedBlow = -1.f;
-				static const char* plantedSite = "A";
-				const float blow = ((C_PlantedC4*)entity)->m_flC4Blow();
-				if (plantedBlow != blow) {
-					plantedBlow = blow;
-					plantedSite = siteOf(origin, nullptr);
-				}
-				const char* site = plantedSite;
+				const char* site = siteOf(origin);
 				snprintf(buf, sizeof(buf), "%s  %.1fs", site, left);
 				const Color danger(255, 90, 90);
 

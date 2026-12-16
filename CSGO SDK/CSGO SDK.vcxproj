@@ -387,6 +387,7 @@
     <ClInclude Include="Features\Visuals\GrenadePrediction.hpp" />
     <ClInclude Include="Features\Visuals\BlastMath.hpp" />
     <ClInclude Include="Features\Visuals\NadeHelper.hpp" />
+    <ClInclude Include="Features\Visuals\BombSites.hpp" />
     <ClInclude Include="Features\Visuals\NadeLineup.hpp" />
     <ClInclude Include="Features\Visuals\Hitmarker.hpp" />
     <ClInclude Include="Hooking\Hooked.hpp" />

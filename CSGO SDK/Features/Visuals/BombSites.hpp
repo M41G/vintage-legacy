@@ -1,0 +1,129 @@
+#pragma once
+// Which bomb site is A and which is B, from the letters painted on the map.
+//
+// The game names its sites from the nav mesh: the bomb target whose nav area is called "BombsiteA" becomes A. A map
+// whose nav file has no place names (de_dust2_old) gets A for whichever target the server found first, so the game's
+// own letters, and its radar, can be the wrong way round. The letters painted on the walls are overlays in the map
+// file with the materials decals/bombsite_letter_a and _b; they are what a player reads, so they decide.
+//
+// No SDK types, so it is self-tested on real map files outside the game.
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+namespace bombsites
+{
+	struct Letter { char letter; float x, y, z; };
+
+	// the painted site letters in a .bsp's bytes; false when the file isn't a readable Source map
+	inline bool ParseLetters(const std::vector<unsigned char>& bsp, std::vector<Letter>& out) {
+		constexpr size_t HEADER = 8, LUMP = 16, LUMPS = 64;
+		constexpr int TEXDATA = 2, TEXINFO = 6, STRING_DATA = 43, STRING_TABLE = 44, OVERLAYS = 45;
+		constexpr size_t OVERLAY_SIZE = 352, OVERLAY_TEXINFO = 4, OVERLAY_ORIGIN = 328; // doverlay_t
+		constexpr size_t TEXINFO_SIZE = 72, TEXINFO_TEXDATA = 68;                       // texinfo_t
+		constexpr size_t TEXDATA_SIZE = 32, TEXDATA_NAME = 12;                          // dtexdata_t
+		out.clear();
+		if (bsp.size() < HEADER + LUMP * LUMPS || std::memcmp(bsp.data(), "VBSP", 4) != 0)
+			return false;
+
+		const auto read = [&](size_t at, void* to, size_t size) {
+			if (at > bsp.size() || size > bsp.size() - at)
+				return false;
+			std::memcpy(to, bsp.data() + at, size);
+			return true;
+		};
+		struct Span { int32_t offset = 0, length = 0; };
+		const auto lump = [&](int index) {
+			Span span;
+			read(HEADER + LUMP * index, &span, sizeof(span));
+			if (span.offset < 0 || span.length < 0 || size_t(span.offset) > bsp.size() || size_t(span.length) > bsp.size() - size_t(span.offset))
+				span = Span{};
+			return span;
+		};
+		const Span overlays = lump(OVERLAYS), texinfo = lump(TEXINFO), texdata = lump(TEXDATA), table = lump(STRING_TABLE), strings = lump(STRING_DATA);
+
+		for (size_t i = 0; i < size_t(overlays.length) / OVERLAY_SIZE; ++i) {
+			const size_t at = size_t(overlays.offset) + i * OVERLAY_SIZE;
+			int16_t info = 0;
+			int32_t data = 0, nameIndex = 0, nameOffset = 0;
+			float origin[3];
+			if (!read(at + OVERLAY_TEXINFO, &info, sizeof(info)) || !read(at + OVERLAY_ORIGIN, origin, sizeof(origin)))
+				return false;
+			if (info < 0 || size_t(info) >= size_t(texinfo.length) / TEXINFO_SIZE
+				|| !read(size_t(texinfo.offset) + size_t(info) * TEXINFO_SIZE + TEXINFO_TEXDATA, &data, sizeof(data))
+				|| data < 0 || size_t(data) >= size_t(texdata.length) / TEXDATA_SIZE
+				|| !read(size_t(texdata.offset) + size_t(data) * TEXDATA_SIZE + TEXDATA_NAME, &nameIndex, sizeof(nameIndex))
+				|| nameIndex < 0 || size_t(nameIndex) >= size_t(table.length) / sizeof(int32_t)
+				|| !read(size_t(table.offset) + size_t(nameIndex) * sizeof(int32_t), &nameOffset, sizeof(nameOffset))
+				|| nameOffset < 0 || nameOffset >= strings.length)
+				continue;
+
+			// "decals/bombsite_letter_a" in any case, ended by the string's null inside the lump
+			static const char WANTED[] = "decals/bombsite_letter_";
+			const char* name = reinterpret_cast<const char*>(bsp.data()) + strings.offset + nameOffset;
+			const size_t room = size_t(strings.length - nameOffset);
+			if (room < sizeof(WANTED) + 1)
+				continue;
+			bool match = true;
+			const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c == '\\' ? '/' : c; };
+			for (size_t c = 0; c < sizeof(WANTED) - 1 && match; ++c)
+				match = lower(name[c]) == WANTED[c];
+			const char letter = char(lower(name[sizeof(WANTED) - 1]) - 32);
+			if (match && (letter == 'A' || letter == 'B') && name[sizeof(WANTED)] == '\0')
+				out.push_back({ letter, origin[0], origin[1], origin[2] });
+		}
+		return true;
+	}
+
+	// The five lumps of a map file ParseLetters reads (texture names and overlays), packed behind a copy of its header
+	// with their offsets rewritten: a few hundred KB instead of the whole 40 MB map. Empty when the file can't be read
+	inline std::vector<unsigned char> ReadLumps(const std::string& path) {
+		constexpr size_t HEADER = 8 + 16 * 64;
+		constexpr int32_t LARGEST = 8 * 1024 * 1024;
+		std::ifstream file(path, std::ios::binary);
+		std::vector<unsigned char> out(HEADER);
+		if (!file.read(reinterpret_cast<char*>(out.data()), HEADER))
+			return {};
+		for (int index : { 2, 6, 43, 44, 45 }) {
+			int32_t span[2]; // offset, length
+			std::memcpy(span, out.data() + 8 + 16 * index, sizeof(span));
+			if (span[0] < 0 || span[1] <= 0 || span[1] > LARGEST)
+				return {};
+			const size_t at = out.size();
+			out.resize(at + size_t(span[1]));
+			if (!file.seekg(span[0]) || !file.read(reinterpret_cast<char*>(out.data() + at), span[1]))
+				return {};
+			span[0] = int32_t(at);
+			std::memcpy(out.data() + 8 + 16 * index, span, sizeof(span));
+		}
+		return out;
+	}
+
+	// True when the painted letters say the game's site A is really B (and its B really A). The letter painted on a
+	// site is the one nearest its centre; direction signs elsewhere on the map sit far from both. Both ways of
+	// pairing the centres with the letters are scored, and the nearer pairing wins. No letters of either kind:
+	// nothing to go by, so the game's own naming stands.
+	inline bool Swapped(const std::vector<Letter>& letters, const float centreA[3], const float centreB[3]) {
+		const auto nearest = [&](const float centre[3], char letter) {
+			float best = -1.f;
+			for (const Letter& l : letters) {
+				if (l.letter != letter)
+					continue;
+				const float dx = l.x - centre[0], dy = l.y - centre[1], dz = l.z - centre[2];
+				const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+				if (best < 0.f || distance < best)
+					best = distance;
+			}
+			return best;
+		};
+		const float aToA = nearest(centreA, 'A'), bToB = nearest(centreB, 'B');
+		const float aToB = nearest(centreA, 'B'), bToA = nearest(centreB, 'A');
+		if (aToA < 0.f || bToB < 0.f) // a letter missing: either pairing uses both
+			return false;
+		return aToB + bToA < aToA + bToB;
+	}
+}
