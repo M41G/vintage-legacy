@@ -25,7 +25,8 @@ else {
 if (Get-Process csgo -ErrorAction SilentlyContinue) { throw 'CS:GO is already running. Close it first, or use -InjectOnly.' }
 
 # exclusive fullscreen crashes this client, so borderless at the screen's resolution
-$arguments = '-steam', '-insecure', '-windowed', '-noborder', '-novid', '-console', '-w', $Width, '-h', $Height
+# -condebug: the console is also written to csgo/console.log, which keeps the last messages before an engine exit
+$arguments = '-steam', '-insecure', '-windowed', '-noborder', '-novid', '-console', '-condebug', '-w', $Width, '-h', $Height
 $game = Start-Process $Game -WorkingDirectory (Split-Path $Game) -ArgumentList $arguments -PassThru
 Write-Host "Started CS:GO (pid $($game.Id)) at ${Width}x$Height."
 

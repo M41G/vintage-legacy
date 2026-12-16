@@ -138,7 +138,7 @@ pub fn launch(settings: &Settings) -> Result<u32, String> {
     let dir = settings.game.parent().ok_or("Bad game path.")?;
     let child = Command::new(&settings.game)
         .current_dir(dir)
-        .args(["-steam", "-insecure", "-windowed", "-noborder", "-novid", "-console", "-w", &settings.width.to_string(),
+        .args(["-steam", "-insecure", "-windowed", "-noborder", "-novid", "-console", "-condebug", "-w", &settings.width.to_string(),
             "-h", &settings.height.to_string()])
         .spawn()
         .map_err(|e| format!("Couldn't start the game: {e}"))?;

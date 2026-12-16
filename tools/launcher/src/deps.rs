@@ -30,8 +30,9 @@ pub struct Status {
 }
 
 impl Status {
+    // d3dx is required (Vintage won't load without it); the font is optional, the ESP falls back without it
     pub fn ok(&self) -> bool {
-        self.font && self.d3dx
+        self.d3dx && (self.font || FONT.is_none())
     }
 }
 
@@ -44,8 +45,8 @@ pub fn check(game_exe: &Path) -> Status {
 pub fn install(game_exe: &Path) -> Result<String, String> {
     let dir = game_exe.parent().ok_or("Pick the game's csgo.exe first.")?;
     let mut done = Vec::new();
-    if !font_path(dir).is_file() {
-        let bytes = FONT.ok_or("This launcher was built without the font (bundle/ was empty).")?;
+    // a launcher built without the font skips it; the d3dx step below still runs
+    if let (false, Some(bytes)) = (font_path(dir).is_file(), FONT) {
         std::fs::create_dir_all(dir.join("vintage_fonts")).map_err(|e| format!("Couldn't create vintage_fonts: {e}"))?;
         std::fs::write(font_path(dir), bytes).map_err(|e| format!("Couldn't write the font: {e}"))?;
         done.push("ESP font");

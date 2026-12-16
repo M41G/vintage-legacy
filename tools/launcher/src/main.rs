@@ -128,6 +128,10 @@ fn inject_running(settings: &game::Settings, running: game::Running, status: &Ar
 }
 
 fn launch_and_inject(settings: &game::Settings, status: &Arc<Mutex<(String, bool)>>) -> Result<String, String> {
+    // the pinned build only: the ready check can see a running game from a cache up to 2 s old
+    if !game::is_legacy(&settings.game) {
+        return Err("That csgo.exe isn't the 2018 legacy build (1.36.2.9).".to_owned());
+    }
     Launcher::set_status(status, "Starting the game...", false);
     let pid = game::launch(settings)?;
     // Vintage doesn't wait for the game's DLLs: count from the window, as play.ps1 does
