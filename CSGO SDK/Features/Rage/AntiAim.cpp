@@ -386,6 +386,15 @@ namespace Interfaces
 			&& AngleDistance(m_missYaw, g_Vars.globals.m_flBody) >= 35.f)
 			flYaw = m_missYaw + std::sin(now * DirectX::XM_2PI / 0.8f) * 8.f;
 
+		// standing, the real never sits within 35 of our LBY: freestand switching sides, jitter or hide-in-miss can
+		// carry it back onto the flicked LBY between flicks (logs: LBY 3 from the real 0.14 s after a flick), and
+		// an enemy resolving our LBY then has our head. Pushed just past 35, on the side it was already on
+		if (onGround && !move && g_Vars.globals.manual_aa == -1) {
+			const float gap = Math::AngleNormalize(flYaw - g_Vars.globals.m_flBody);
+			if (std::fabs(gap) < 35.f)
+				flYaw = Math::AngleNormalize(g_Vars.globals.m_flBody + (gap >= 0.f ? 35.f : -35.f));
+		}
+
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		if (!*bSendPacket || !*bFinalPacket) {
 			cmd->viewangles.y = flYaw;
