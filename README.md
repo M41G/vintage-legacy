@@ -48,7 +48,7 @@ nearly every system has been rewritten and tuned from real match logs.
 | **Ragebot** | Multipoint with head and body scales, side points placed across your line of sight so they sit on the edges you can see, autowall, per-weapon groups (pistols, deagle/R8, rifles, AWP, scout, autos, SMGs, heavies, shotguns), knife and zeus bots. |
 | **Hit chance** | Taken from the weapon's real spread cone over all 256 of the game's spread seeds, including landing and crouch inaccuracy. After auto stop brakes, the tick is predicted again, so hit chance uses the exact speed and spread the server will fire with. |
 | **Autowall** | Wall exit search and damage loss as in the game's own code. Wall shots are checked again just before firing, and their damage is the worst of several rays across your spread cone, which matches what the server deals. |
-| **Safe points** | A point is safe when it still hits with the target turned 45° either way, so it lands whichever nearby angle is real. Prefer or force them on a key; targets the resolver knows exactly count as safe everywhere. |
+| **Safe points** | A point is safe where the models they could be showing overlap: it still hits with the target turned to their LBY and to the yaw they sent, so it lands whether our guess, their LBY or their fake is real. Prefer or force them on a key. |
 | **Auto stop** | Friction-aware braking with selectable modes. **Early** brakes before an enemy is shootable when they would be from where the brake leaves you, so you're already slow as they show. **Between shots** only brakes once the gun will be ready by the time you're slow, so a scout or AWP bolt doesn't hold you still. Held off while auto peek returns after a shot. |
 | **Lethal handling** | When one shot kills: body aim, and a safe point over a bigger hit that isn't. |
 
@@ -65,7 +65,7 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover. The fake never sits within 90° of the real, and standing, the real never sits within 35° of your LBY. |
+| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, the standing real never within 35° of your LBY, and with fake lag off the real is sent. Distortion skips the yaws freestanding finds unsafe. |
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
 | **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones, and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. |
@@ -75,7 +75,7 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **ESP and chams** | Boxes, bold names, health, weapons and icons, flags; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton where your shot hit; bullet tracers in any colour; a bold damage number that rises and fades. |
+| **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. |
 | **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
 | **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
 | **Indicators** | Animated panels for tick shift, LC, LBY timing, manual direction, damage override, body aim, Deatomizer, the bomb and the nade helper. A draggable keybind list. |
@@ -86,11 +86,11 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Throw preview** | Path, bounces, and a landing badge with the damage to the best target or the molotov's reach. |
-| **Warnings** | Every damaging grenade in flight: where it lands, its timer, and what it would do to you, with rings that tighten as the fuse runs down and pulse when it's off screen. |
+| **Throw preview** | A glowing path that eases instead of jittering, bounces matched to the server's own rules, and a landing mark: the nade's icon in a ring with its name, flight time and the damage to the best target. Your own HEs and molotovs are then tracked through their real flight. |
+| **Warnings** | Every enemy HE and molotov in flight: the same path and mark, with a ring draining as the fuse runs down, the seconds left, and what it would do to you; red when lethal, on a wide ring round the crosshair when off screen. Grenades in the air show their icon and name. |
 | **Smoke** | Its cloud on the ground and a badge with a draining timer. |
-| **Fire** | Drawn from the actual flames, with an outline that follows the ground and a draining timer badge. |
-| **HE field** | Damage bands (1+, 20+, 50+) traced against walls instead of a flat circle. |
+| **Fire** | Drawn from the actual flames as one solid fill with an outline that follows the ground, and a draining timer badge. |
+| **HE field** | A soft fill fading from the blast, a glowing edge where it still hurts and a 50+ ring, each ray cut off where a wall stops it. |
 | **Nade helper** | Saved lineups per map: stand spot, aim point, recorded route and landing. Hold a key and it walks you onto the spot on the game's own movement physics, aims, and runs, jumps and throws on the lineup's ticks. Throws are recorded from play, logged in full, and the OTC v3 community file can be imported. |
 
 ### Movement
@@ -128,8 +128,13 @@ Microsoft-licensed, so it isn't committed. The build writes `CSGO SDK\stable\Vin
 
 ### Run
 
-`scripts\play.ps1` starts the client borderless with `-insecure` and injects Vintage once the window
-is up. Edit its paths and resolution at the top first.
+The easiest way is the launcher in `tools/launcher` (Rust; `cargo build --release`, then run
+`target\i686-pc-windows-msvc\release\vintage-launcher.exe`). It finds the 1.36.2.9 client (the Legacy
+folder, every Steam library, common folders, or browse), starts it borderless with `-insecure` and
+injects `Vintage.dll`; with the game already running it injects into it, but only if that game was
+started with `-insecure`.
+
+`scripts\play.ps1` does the same from PowerShell. Edit its paths and resolution at the top first.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\play.ps1
@@ -193,6 +198,8 @@ All in the game folder, next to `csgo.exe`.
 | `vintage_maps.txt` | World looks kept per map |
 | `vintage_keybinds.txt` | Where the keybind list was dragged |
 | `vintage_logos\` | Your logo images |
+| `vintage_fonts\smallest_pixel-7.ttf` | Optional: the Smallest Pixel-7 ESP font (freeware for personal use, so not shipped) |
+| `launcher.ini` | The launcher's remembered paths and resolution (next to the launcher) |
 | `vintage\nades\<map>.json` | Nade helper lineups, one file per map |
 | `v3_helper.data` | Optional: the OTC v3 community lineups to import |
 | `log.resolver` | Per-shot reports (with **Resolver debug log** on) |
@@ -229,6 +236,7 @@ consensual HvH, not a tool for attacking people.
 | `CSGO SDK/Utils` | Crash handler, input, logging, threading |
 | `docs/` | Port plan, Pandora vs csgo-legacy comparison, research notes, in-game test checklists |
 | `scripts/` | `get-d3dx.ps1`, `play.ps1` |
+| `tools/launcher` | The Rust launcher |
 | `CLAUDE.md`, `AGENTS.md` | Handoffs for AI-assisted work: the agreed limits and how to work on this repo |
 
 Pure math (resolver, lag compensation, anti-aim, strafing and walking, safe points, air jump, blast
