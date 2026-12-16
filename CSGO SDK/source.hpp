@@ -89,6 +89,7 @@ namespace Interfaces
    // netvar proxies
    extern RecvPropHook::Shared m_pDidSmokeEffectSwap;
    extern RecvPropHook::Shared m_pFlAbsYawSwap;
+   extern RecvPropHook::Shared m_pLbySwap;
    extern RecvPropHook::Shared m_pPlaybackRateSwap;
    extern RecvPropHook::Shared m_bClientSideAnimationSwap;
 

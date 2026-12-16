@@ -157,13 +157,6 @@ void RotateMovement(Encrypted_t<CUserCmd> cmd, QAngle wish_angle, QAngle old_ang
 		auto movedata = Vector(cmd->forwardmove, cmd->sidemove, cmd->upmove);
 		viewangles.Normalize();
 
-		if (viewangles.z != 0.f) {
-			auto pLocal = C_CSPlayer::GetLocalPlayer();
-
-			if (pLocal && !(pLocal->m_fFlags() & FL_ONGROUND))
-				movedata.y = 0.f;
-		}
-
 		wish_forward = wish_angle.ToVectors(&wish_right, &wish_up);
 		cmd_forward = viewangles.ToVectors(&cmd_right, &cmd_up);
 
@@ -184,6 +177,26 @@ void RotateMovement(Encrypted_t<CUserCmd> cmd, QAngle wish_angle, QAngle old_ang
 		cmd->forwardmove = cmd_forward_norm.x * v24 + cmd_forward_norm.y * v23 + cmd_forward_norm.z * v25 + (cmd_forward_norm.x * v22 + cmd_forward_norm.y * v26 + cmd_forward_norm.z * v28) + (cmd_forward_norm.y * v30 + cmd_forward_norm.x * v29 + cmd_forward_norm.z * v27);
 		cmd->sidemove = cmd_right_norm.x * v24 + cmd_right_norm.y * v23 + cmd_right_norm.z * v25 + (cmd_right_norm.x * v22 + cmd_right_norm.y * v26 + cmd_right_norm.z * v28) + (cmd_right_norm.x * v29 + cmd_right_norm.y * v30 + cmd_right_norm.z * v27);
 		cmd->upmove = cmd_up_norm.x * v23 + cmd_up_norm.y * v24 + cmd_up_norm.z * v25 + (cmd_up_norm.x * v26 + cmd_up_norm.y * v22 + cmd_up_norm.z * v28) + (cmd_up_norm.x * v30 + cmd_up_norm.y * v29 + cmd_up_norm.z * v27);
+
+		// rolled (lean): the server flattens forward and right and moves along forward * fmove + right * smove, but
+		// with roll the flattened right is no longer square to forward, so projecting onto them steers us off.
+		// Solve the two moves exactly instead, scaled back inside 450 (checked for every pitch and roll +-50)
+		if (viewangles.z != 0.f) {
+			const float wantX = wish_forward_norm.x * movedata.x + wish_right_norm.x * movedata.y;
+			const float wantY = wish_forward_norm.y * movedata.x + wish_right_norm.y * movedata.y;
+			const float det = cmd_forward_norm.x * cmd_right_norm.y - cmd_forward_norm.y * cmd_right_norm.x;
+			if (std::fabs(det) > 0.05f) {
+				float forwardMove = (wantX * cmd_right_norm.y - wantY * cmd_right_norm.x) / det;
+				float sideMove = (cmd_forward_norm.x * wantY - cmd_forward_norm.y * wantX) / det;
+				const float biggest = std::max(std::fabs(forwardMove), std::fabs(sideMove));
+				if (biggest > 450.f) {
+					forwardMove *= 450.f / biggest;
+					sideMove *= 450.f / biggest;
+				}
+				cmd->forwardmove = forwardMove;
+				cmd->sidemove = sideMove;
+			}
+		}
 
 		/*
 		cmd->forwardmove = Math::Clamp( cmd->forwardmove, -g_Vars.cl_forwardspeed->GetFloat( ), g_Vars.cl_forwardspeed->GetFloat( ) );
@@ -278,6 +291,7 @@ namespace Interfaces
 		bool AdjustVelocity();
 		void Brake(CUserCmd* cmd, float targetSpeed);
 		void AutoJump();
+		float AvoidWalls(float heading, float speed);
 		void AutoStrafe();
 		void SlowWalk(float speed, bool force_accurate = false);
 	};
@@ -688,6 +702,57 @@ namespace Interfaces
 			m_movement_data->m_pCmd->buttons &= ~IN_JUMP;
 	}
 
+	// Steers the strafer's heading off walls ahead, so a hop slides past them instead of bumping and losing speed.
+	// Hull traces fan out from the heading (0, then +-15 up to +-90); the nearest clear one wins, or the one that
+	// gets furthest when none is. The turn eases in: smoothness 0 snaps, 100 turns about a tenth of the way a tick
+	float C_Movement::AvoidWalls(float heading, float speed) {
+		static float offset = 0.f;
+		auto local = m_movement_data->m_pLocal;
+		auto collidable = local ? local->GetCollideable() : nullptr;
+		if (!collidable)
+			return heading;
+
+		// a quarter second ahead at our speed, never under a player's width or past 200 units
+		const float reach = std::clamp(speed * 0.25f, 48.f, 200.f);
+		// lifted a step so floors, slopes and stairs don't read as walls
+		const Vector start = local->m_vecOrigin() + Vector(0.f, 0.f, 18.f);
+		CTraceFilter filter;
+		filter.pSkip = local;
+		const auto clearance = [&](float yaw) {
+			const float radians = DirectX::XMConvertToRadians(yaw);
+			Ray_t ray;
+			ray.Init(start, start + Vector(std::cos(radians), std::sin(radians), 0.f) * reach, collidable->OBBMins(), collidable->OBBMaxs());
+			CGameTrace trace;
+			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+			return trace.startsolid ? 0.f : trace.fraction;
+		};
+
+		float target = 0.f, best = -1.f;
+		for (int step = 0; step <= 6; ++step) {
+			for (const float sign : { 1.f, -1.f }) {
+				const float candidate = sign * 15.f * step;
+				const float open = clearance(heading + candidate);
+				if (open >= 1.f) {
+					target = candidate;
+					best = 2.f;
+					break;
+				}
+				if (open > best) {
+					best = open;
+					target = candidate;
+				}
+				if (step == 0)
+					break; // 0 has no other side
+			}
+			if (best > 1.f)
+				break;
+		}
+
+		const float smooth = std::clamp(g_Vars.misc.avoid_walls_smooth, 0, 100) / 100.f;
+		offset += (target - offset) * (1.f - 0.9f * smooth);
+		return heading + offset;
+	}
+
 	void C_Movement::AutoStrafe() {
 		if ((g_Vars.misc.instant_stop && g_Vars.misc.instant_stop_key.enabled))
 			return;
@@ -772,6 +837,9 @@ namespace Interfaces
 
 			m_movement_data->m_pCmd->sidemove = 0.f;
 		}
+
+		if (g_Vars.misc.avoid_walls)
+			m_movement_data->m_angMovementAngle.yaw = AvoidWalls(m_movement_data->m_angMovementAngle.yaw, speed);
 
 		// the movement angle now points where the player wants to go; strafe there along the best air angle.
 		// Too slow to steer by strafing: push straight toward it instead

@@ -70,6 +70,11 @@ namespace Interfaces
 		float  m_freestandFake = 0.f;  // most exposed yaw away from the real, the fake
 		float  m_freestandYaws[12] = {}; // every yaw freestanding scored, and whether it counts as safe
 		bool   m_freestandSafe[12] = {};
+		int    m_freestandTick = 0;       // tickcount of that scoring: older than a few scans means not current
+		float  m_lastSeen[65] = {};       // when each enemy was last not dormant, for dormant threats
+		bool   FreestandFresh() const;
+		bool   SafeYaw(float yaw) const;
+		float  LbyGuard(float yaw, float breakDelta) const;
 		bool   m_freestandValid = false;
 		int    m_freestandPrevious = -1;
 		int    m_freestandNextTick = 0;
@@ -144,7 +149,7 @@ namespace Interfaces
 			return m_freestandValid;
 		m_freestandNextTick = Interfaces::m_pGlobalVars->tickcount + FREESTAND_INTERVAL_TICKS;
 
-		struct Threat { C_CSPlayer* player; C_WeaponCSBaseGun* weapon; Vector eyes[2]; };
+		struct Threat { C_CSPlayer* player; C_WeaponCSBaseGun* weapon; Vector eyes[2]; int eyeCount; };
 		std::vector<Threat> threats;
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
 			auto player = C_CSPlayer::GetPlayerByIndex(i);
@@ -154,17 +159,25 @@ namespace Interfaces
 			// dormant ones count too, from where we last knew them: they still know where we are. Their weapon may
 			// not be networked while dormant, so ours stands in for its damage and penetration
 			const bool dormant = player->IsDormant();
-			if (dormant && player->m_vecOrigin().IsZero()) // never seen this life: no position to go on
+			const float now = Interfaces::m_pGlobalVars->curtime;
+			if (!dormant)
+				m_lastSeen[i] = now;
+			// dormant: only ones seen in the last 10 s (one that died out of view keeps reading alive, and last
+			// round's positions are never zero), and only with a gun of ours to stand in for theirs
+			else if (m_lastSeen[i] <= 0.f || now - m_lastSeen[i] > 10.f || now < m_lastSeen[i])
 				continue;
 			auto weapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
 			if (!weapon || !weapon->GetCSWeaponData().IsValid())
 				weapon = dormant ? (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get() : nullptr;
 			if (!weapon || !weapon->GetCSWeaponData().IsValid())
 				continue;
+			if (dormant && (weapon->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_KNIFE
+				|| weapon->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_GRENADE || weapon->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_C4))
+				continue;
 
 			const Vector eye = dormant ? player->m_vecOrigin() + player->m_vecViewOffset() : player->GetEyePosition();
 			const Vector peek = dormant ? eye : eye + player->m_vecVelocity() * FREESTAND_PEEK_TIME;
-			threats.push_back({ player, weapon, { eye, peek } });
+			threats.push_back({ player, weapon, { eye, peek }, dormant ? 1 : 2 });
 		}
 
 		m_freestandValid = !threats.empty();
@@ -184,8 +197,8 @@ namespace Interfaces
 			exposure[i] = 0.f;
 			for (const float offset : FREESTAND_HEAD_OFFSETS)
 				for (const Threat& threat : threats)
-					for (const Vector& from : threat.eyes)
-						exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, from, eye + direction * offset));
+					for (int e = 0; e < threat.eyeCount; ++e)
+						exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, threat.eyes[e], eye + direction * offset));
 
 			// a wall right beside the head is cover too, but only where no enemy reaches the head anyway: with
 			// nobody able to hit any yaw, the head goes into the wall. With enemies in the open seeing every yaw,
@@ -202,6 +215,7 @@ namespace Interfaces
 		m_freestandPrevious = pick.real;
 		m_freestandReal = yaws[pick.real];
 		static_assert(FREESTAND_YAWS == 12, "m_freestandYaws and m_freestandSafe hold 12");
+		m_freestandTick = Interfaces::m_pGlobalVars->tickcount;
 		float safest = exposure[0];
 		for (int i = 1; i < FREESTAND_YAWS; ++i)
 			safest = std::min(safest, exposure[i]);
@@ -211,6 +225,39 @@ namespace Interfaces
 		}
 		m_freestandFake = yaws[pick.fake];
 		return true;
+	}
+
+	// the freestand scoring is from the last couple of scans (in air or after a respawn it isn't run)
+	bool C_AntiAimbot::FreestandFresh() const {
+		const int age = Interfaces::m_pGlobalVars->tickcount - m_freestandTick;
+		return age >= 0 && age <= FREESTAND_INTERVAL_TICKS * 2;
+	}
+
+	// whether the scored yaw nearest `yaw` counts as safe (true when there is no current scoring)
+	bool C_AntiAimbot::SafeYaw(float yaw) const {
+		if (!g_Vars.antiaim.freestand || !m_freestandValid || !FreestandFresh())
+			return true;
+		int nearest = 0;
+		for (int i = 1; i < FREESTAND_YAWS; ++i)
+			if (AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearest]))
+				nearest = i;
+		return m_freestandSafe[nearest];
+	}
+
+	// standing, the real stays at least 35 from the LBY the server last sent: freestand switching sides, jitter or
+	// hide-in-miss can carry it back onto the LBY between flicks, and an enemy resolving our LBY then has our head.
+	// Pushed just past 35 on its own side, or the other if that one is out of cover; left alone when both are, and
+	// when the body yaw delta is itself under 35 (pushing then drifts the real at every flick)
+	float C_AntiAimbot::LbyGuard(float yaw, float breakDelta) const {
+		if (std::fabs(breakDelta) < 35.f)
+			return yaw;
+		const float lby = g_Vars.globals.m_flServerLby;
+		const float gap = Math::AngleNormalize(yaw - lby);
+		if (std::fabs(gap) >= 35.f)
+			return yaw;
+		const float sameSide = Math::AngleNormalize(lby + (gap >= 0.f ? 35.f : -35.f));
+		const float otherSide = Math::AngleNormalize(lby + (gap >= 0.f ? -35.f : 35.f));
+		return SafeYaw(sameSide) ? sameSide : SafeYaw(otherSide) ? otherSide : yaw;
 	}
 
 	bool C_AntiAimbot::IsEnabled(Encrypted_t<CUserCmd> cmd, Encrypted_t<CVariables::ANTIAIM_STATE> settings) {
@@ -418,23 +465,21 @@ namespace Interfaces
 		// skipped when that yaw sits within 35 of our LBY: the head would hide exactly where the LBY points
 		// (logs: real -1 from LBY, headshot)
 		if (g_Vars.antiaim.hide_in_miss && onGround && !move && now < m_missUntil && g_Vars.globals.manual_aa == -1
-			&& AngleDistance(m_missYaw, g_Vars.globals.m_flBody) >= 35.f)
+			&& AngleDistance(m_missYaw, g_Vars.globals.m_flServerLby) >= 35.f)
 			flYaw = m_missYaw + std::sin(now * DirectX::XM_2PI / 0.8f) * 8.f;
 
 		// standing, the real never sits within 35 of our LBY: freestand switching sides, jitter or hide-in-miss can
 		// carry it back onto the flicked LBY between flicks (logs: LBY 3 from the real 0.14 s after a flick), and
 		// an enemy resolving our LBY then has our head. Pushed just past 35, on the side it was already on
-		if (onGround && !move && g_Vars.globals.manual_aa == -1) {
-			const float gap = Math::AngleNormalize(flYaw - g_Vars.globals.m_flBody);
-			if (std::fabs(gap) < 35.f)
-				flYaw = Math::AngleNormalize(g_Vars.globals.m_flBody + (gap >= 0.f ? 35.f : -35.f));
-		}
+		if (onGround && !move && g_Vars.globals.manual_aa == -1)
+			flYaw = LbyGuard(flYaw, static_cast<float>(settings->break_delta));
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
-		// the fake rides sent ticks and the real choked ones; with nothing choked (fake lag off) every tick is sent,
-		// so the fake was all the server ever saw: head forward with Fake yaw Static. No choke, no fake: send the real
-		const bool choking = Interfaces::m_pClientState->m_nChokedCommands() > 0;
-		if (!*bSendPacket || !*bFinalPacket || !choking) {
+		// the fake rides sent ticks and the real choked ones; with fake lag off every tick is sent, so the fake was
+		// all the server ever saw (head forward with Fake yaw Static): then the real goes out. Keyed on the setting,
+		// not on this tick's choke, so the packet after a double tap shot still carries the fake
+		const bool fakeLagOff = !g_Vars.fakelag.enabled;
+		if (!*bSendPacket || !*bFinalPacket || fakeLagOff) {
 			cmd->viewangles.y = flYaw;
 		}
 		else {
@@ -544,10 +589,29 @@ namespace Interfaces
 				break;
 			}
 		}
-		// distortion sways the real; the sent tick carries the fake untouched
-		// never on the flick or pre-flick ticks: swaying those moves the LBY away from where we placed it
-		if (!deatomize && !flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket))
+		// distortion sways the real; the sent tick carries the fake untouched (with fake lag off it carries the real)
+		// never on the flick or pre-flick ticks: swaying those moves the LBY away from where we placed it.
+		// The LBY guard runs again after it, or a wide sway carried the real back onto the LBY
+		if (!deatomize && !flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket || fakeLagOff)) {
 			Distort(cmd);
+			if (onGround && !move && g_Vars.globals.manual_aa == -1)
+				cmd->viewangles.y = LbyGuard(cmd->viewangles.y, static_cast<float>(settings->break_delta));
+		}
+
+		// lean: roll (viewangles.z) on every command. The 2018 server keeps the roll in our angles, so the real model
+		// and its hitboxes tilt sideways about the facing. Positive roll drops the head to the model's right; with
+		// freestanding it leans the head away from the nearest enemy instead of the slider's fixed side
+		if (g_Vars.antiaim.lean && g_Vars.antiaim.lean_bind.enabled) {
+			float roll = static_cast<float>(std::clamp(g_Vars.antiaim.lean_angle, -50, 50));
+			if (g_Vars.antiaim.lean_freestand) {
+				const float enemyYaw = TargetYaw(LocalPlayer, m_view);
+				// sin(real - enemy) > 0: the model's right side faces them, so the head goes left
+				const float side = std::sin(DirectX::XMConvertToRadians(flYaw - enemyYaw));
+				if (std::fabs(side) > 0.1f)
+					roll = side > 0.f ? -std::fabs(roll) : std::fabs(roll);
+			}
+			cmd->viewangles.z = roll;
+		}
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
 		if (*bSendPacket && *bFinalPacket)
@@ -848,7 +912,7 @@ namespace Interfaces
 
 		// with freestanding hiding the head, the full sway or spin still runs, but it jumps over the yaws freestanding
 		// found unsafe: a distorted yaw whose nearest scored yaw is unsafe goes to the nearest safe one instead
-		const bool hiding = g_Vars.antiaim.freestand && m_freestandValid && g_Vars.globals.manual_aa == -1;
+		const bool hiding = g_Vars.antiaim.freestand && m_freestandValid && FreestandFresh() && g_Vars.globals.manual_aa == -1;
 		const auto skipUnsafe = [&](float yaw) {
 			if (!hiding)
 				return yaw;

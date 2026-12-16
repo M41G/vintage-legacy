@@ -512,6 +512,7 @@ public:
 		float m_flAnimFrame;
 		float m_flAnimTime;
 		float m_flBody;
+		float m_flServerLby = 0.f; // our LBY as the server last sent it (m_flBody is our prediction)
 		float m_flBodyPred;
 		float m_flNextLbyUpdate = 0.f; // the anti-aim's per-tick copy of the server's LBY timer (tickbase time)
 		bool  m_bUpdate;
@@ -842,6 +843,10 @@ public:
 	// Deatomizer; the config keys keep its old name so saved configs still load
 	config_option(bool, annihilator, false);
 	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)
+	config_option(bool, lean, false);    // roll the real model sideways (viewangles.z), its hitboxes with it
+	config_keybind(lean_bind);
+	config_option(int, lean_angle, 50);  // degrees of roll, -50..50 (the server's own limit)
+	config_option(bool, lean_freestand, true); // lean away from the side freestanding hides on
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
 	config_option(bool, freestand_disable_fakewalk, false);
@@ -1266,6 +1271,8 @@ public:
 	config_option(bool, autojump, false);
 	config_option(bool, autostrafer, false);
 	config_option(bool, autostrafer_wasd, false);
+	config_option(bool, avoid_walls, false);
+	config_option(int, avoid_walls_smooth, 50);
 	config_option(bool, move_exploit, false);
 	config_keybind(move_exploit_key);
 

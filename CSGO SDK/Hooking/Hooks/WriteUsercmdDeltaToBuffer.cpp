@@ -63,6 +63,8 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	// `shift` ticks ahead and rubber-band us
 	// air jump runs its extras like a teleport
 	const bool handBack = g_DoubleTap.handBack;
+	const int handBackJump = handBack ? g_DoubleTap.handBackJump : 0;
+	g_DoubleTap.handBackJump = 0;
 	const bool runExtras = g_DoubleTap.teleport || g_DoubleTap.airJump || handBack;
 	const bool airJump = g_DoubleTap.airJump;
 	g_DoubleTap.airJump = false;
@@ -102,6 +104,10 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 		toCmd.forwardmove = toCmd.sidemove = 0.f;
 	}
 	else if (runExtras) {
+		// ideal tick releases on the shot command itself: copied as is, every extra would run with the aimbot's
+		// angles and, moving, update our LBY to face the enemy. They carry our anti-aim's real instead
+		if (g_DoubleTap.idealTick)
+			toCmd.viewangles = g_Vars.globals.RegularAngles;
 		toCmd.forwardmove = g_DoubleTap.inputForward;
 		toCmd.sidemove = g_DoubleTap.inputSide;
 		RotateMovement(&toCmd, g_DoubleTap.inputAngles, toCmd.viewangles);
@@ -118,6 +124,12 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 		// a held button never jumps twice: alternate it, so we jump the tick we land or the one after
 		if (airJump)
 			toCmd.buttons = (i % 2 == 0) ? (toCmd.buttons | IN_JUMP) : (toCmd.buttons & ~IN_JUMP);
+		// hand-back while bunny hopping: jump on the extra that starts on the ground, then every other one after it
+		// in case the landing came a tick late (a held button never jumps twice)
+		if (handBackJump > 0) {
+			const int sinceLanding = i + 1 - handBackJump;
+			toCmd.buttons = (sinceLanding >= 0 && sinceLanding % 2 == 0) ? (toCmd.buttons | IN_JUMP) : (toCmd.buttons & ~IN_JUMP);
+		}
 		WriteUsercmdD((bf_write*)buffer, &toCmd, &fromCmd);
 		fromCmd = toCmd;
 	}

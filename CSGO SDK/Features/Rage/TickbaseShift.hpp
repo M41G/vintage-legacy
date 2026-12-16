@@ -67,6 +67,7 @@ struct DoubleTap_t {
 	bool idealTick = false; // teleport goes toward auto peek start instead of current movement
 	bool airJump = false;   // the extras run our movement and press jump every other one: land and jump again
 	bool handBack = false;  // double tap switched off while charged: the extras run with no input, so the server just catches up
+	int handBackJump = 0;   // hand-back while bunny hopping: the extra (1-based) that starts on the ground presses jump; 0 none
 	int idealPushTicks = 0; // ideal tick: extras that push toward the spot; the rest coast so we stop on it
 
 	// the player's own movement this tick, before auto stop or anti-aim touch the command;

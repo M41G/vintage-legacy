@@ -301,7 +301,8 @@ namespace Hooked
 		// the shot. By type, since the weapon-data cycle-time offset is unverified for this build
 		const int type = weaponData.IsValid() ? weaponData->m_iWeaponType : -1;
 		const short id = weapon->m_iItemDefinitionIndex();
-		const bool gun = type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN;
+		// the knife's swing cycle is longer than the shift, so it only teleports: the extras carry us at the enemy
+		const bool gun = type >= WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN;
 		const bool autoSniper = id == WEAPON_SCAR20 || id == WEAPON_G3SG1;
 		const bool fastGun = gun && type != WEAPONTYPE_SHOTGUN
 			&& (type != WEAPONTYPE_SNIPER_RIFLE || autoSniper)
@@ -396,6 +397,28 @@ namespace Hooked
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
 				// hand them back as commands that run with no input: skipped (far-future) ones weren't counted by the
 				// server (logs: tickbase 26 short of the pin, then a snap back); run with our input they carried us ~55 units
+				// bunny hopping (auto jump on, jump held, in the air): the extras carry us down with the jump button
+				// stripped, and landing inside them ran ground friction tick after tick (the hop "stops being perfect").
+				// Find the extra that starts on the ground and press jump there. State here is before this command
+				// runs: landing during tick L of (this command + extras) means extra L starts on the ground
+				g_DoubleTap.handBackJump = 0;
+				if (g_Vars.misc.autojump && (_cmd->buttons & IN_JUMP) && !(pLocal->m_fFlags() & FL_ONGROUND)
+					&& pLocal->m_MoveType() == MOVETYPE_WALK) {
+					auto collidable = pLocal->GetCollideable();
+					const Vector origin = pLocal->m_vecOrigin();
+					Ray_t ray;
+					ray.Init(origin, origin - Vector(0.f, 0.f, 512.f), collidable->OBBMins(), collidable->OBBMaxs());
+					CGameTrace trace;
+					CTraceFilter filter;
+					filter.pSkip = pLocal;
+					Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+					const int landTick = trace.fraction < 1.f ? TicksToLand(origin.z - trace.endpos.z, pLocal->m_vecVelocity().z,
+						g_Vars.sv_gravity->GetFloat(), Interfaces::m_pGlobalVars->interval_per_tick, g_DoubleTap.charged + 1) : -1;
+					if (landTick >= 1 && landTick <= g_DoubleTap.charged) {
+						g_DoubleTap.handBackJump = landTick;
+						DoubleTapLog("hand-back while bunny hopping: lands in tick %d, extra %d presses jump", landTick, landTick);
+					}
+				}
 				ReleaseCharge(pLocal, _cmd->command_number, false);
 				g_DoubleTap.handBack = true;
 			}
@@ -593,7 +616,8 @@ namespace Hooked
 
 			int nShotCmd = -1;
 
-			if (cmd->buttons & IN_ATTACK
+			const bool knifeStab = weaponInfo->m_iWeaponType == WEAPONTYPE_KNIFE && (cmd->buttons & IN_ATTACK2);
+			if ((cmd->buttons & IN_ATTACK || knifeStab)
 				&& weapon->m_iItemDefinitionIndex() != WEAPON_C4
 				&& weaponInfo->m_iWeaponType >= WEAPONTYPE_KNIFE
 				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN
@@ -626,7 +650,8 @@ namespace Hooked
 					// ideal tick: the charge goes right behind the shot, its extra commands walking us back toward the peek
 					// spot. Holding it until auto peek had us running back left us 13 ticks in the open after the shot (logs)
 					ReleaseCharge(pLocal, cmd->command_number,
-						g_DoubleTap.teleport && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero());
+						g_DoubleTap.teleport && weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE
+						&& g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero());
 				}
 
 				if (weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE)

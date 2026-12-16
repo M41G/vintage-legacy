@@ -518,6 +518,7 @@ namespace Interfaces
 
 	RecvPropHook::Shared m_pDidSmokeEffectSwap = nullptr;
 	RecvPropHook::Shared m_pFlAbsYawSwap = nullptr;
+	RecvPropHook::Shared m_pLbySwap = nullptr;
 	RecvPropHook::Shared m_pPlaybackRateSwap = nullptr;
 	RecvPropHook::Shared m_bClientSideAnimationSwap = nullptr;
 
@@ -812,6 +813,9 @@ namespace Interfaces
 
 		pPropManager->GetProp( XorStr( "DT_CSRagdoll" ), XorStr( "m_flAbsYaw" ), &prop );
 		m_pFlAbsYawSwap = std::make_shared<RecvPropHook>( prop, &Hooked::RecvProxy_m_flAbsYaw );
+
+		pPropManager->GetProp( XorStr( "DT_CSPlayer" ), XorStr( "m_flLowerBodyYawTarget" ), &prop );
+		m_pLbySwap = std::make_shared<RecvPropHook>( prop, &Hooked::RecvProxy_m_flLowerBodyYawTarget );
 
 		pPropManager->GetProp( XorStr( "DT_BaseAnimating" ), XorStr( "bClientSideAnimation" ), &prop );
 		m_bClientSideAnimationSwap = std::make_shared<RecvPropHook>( prop, &Hooked::m_bClientSideAnimation );

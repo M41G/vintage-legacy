@@ -20,6 +20,19 @@ namespace Hooked
 		}
 	}
 
+	// our own LBY exactly as the server sends it: CreateMove writes its prediction into the same field for the
+	// animation, so the field alone can't tell the anti-aim where the server's LBY really is
+	void RecvProxy_m_flLowerBodyYawTarget(CRecvProxyData* pData, void* pStruct, void* pOut) {
+		if (!pData || !pStruct || !pOut)
+			return;
+
+		Interfaces::m_pLbySwap->GetOriginalFunction()(pData, pStruct, pOut);
+
+		auto local = C_CSPlayer::GetLocalPlayer();
+		if (local && pStruct == local)
+			g_Vars.globals.m_flServerLby = pData->m_Value.m_Float;
+	}
+
 	void RecvProxy_m_flAbsYaw(CRecvProxyData* pData, void* pStruct, void* pOut) {
 		g_Vars.globals.szLastHookCalled = XorStr("29");
 

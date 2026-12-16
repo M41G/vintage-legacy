@@ -1317,7 +1317,8 @@ namespace Interfaces
 					ScanPoint(&tempPoints.at(i));
 
 				// nothing on this target is worth a shot from here: would its centre points be, from where braking leaves us?
-				if (lookAhead && !m_rage_data->m_bEarlyStop) {
+				// every other command: the latch below holds the brake 6 ticks, so this halves the probe cost for nothing
+				if (lookAhead && !m_rage_data->m_bEarlyStop && (m_rage_data->m_pCmd->command_number & 1) == 0) {
 					const int health = std::clamp(target.player->m_iHealth(), 0, 100);
 					const float need = MinDamage(health);
 					const auto worthIt = [&](const C_AimPoint& p) { return p.damage >= need || p.damage >= health; };
@@ -1389,7 +1390,9 @@ namespace Interfaces
 		const int command = m_rage_data->m_pCmd->command_number;
 		if (m_rage_data->m_bEarlyStop)
 			m_rage_data->m_iEarlyLast = command;
-		if (m_rage_data->m_iEarlyLast && command - m_rage_data->m_iEarlyLast <= 6
+		// command numbers start over on a new connection: a latch from the old one must not count as recent
+		if (m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast && command - m_rage_data->m_iEarlyLast <= 6
+			&& m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting
 			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND)) {
 			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
 			NoteStop(true);
@@ -1627,41 +1630,50 @@ namespace Interfaces
 		const float mindmg = MinDamage(hp);
 
 		// wall shots: the bullet isn't the centre ray. Across the spread cone a wall can be thicker at an edge or a
-		// corner can block it outright (logs: 112 predicted, 62 dealt; shots stopped at the wall), so a wall shot
-		// is scored by the worst of four rays at 70% of the cone, scaled from what the centre ray carries
+		// corner can block it outright (logs: 112 predicted, 62 dealt; shots stopped at the wall). The centre ray
+		// decides whether the point is worth stopping for; the worst of four rays at 70% of the cone, taken after
+		// braking with the spread we'll fire with, decides whether to fire (before braking, the running cone is
+		// ten times wider and no wall shot ever looked worth a stop)
 		m_rage_data->m_flSpreadDamage = m_rage_data->m_flScanDamage = -1.f;
 		float damage = bestPoint ? bestPoint->damage : 0.f;
+		bool throughWall = false;
+		float centre = 0.f;
+		const auto toBody = [&](float carried) {
+			return carried > 0.f ? Autowall::ScaleDamage(bestPoint->target->player, carried, m_rage_data->m_pWeaponInfo->m_flArmorRatio, bestPoint->hitgroup) : 0.f;
+		};
 		if (bestPoint && m_rage_data->rbot->autowall) {
 			const Vector eye = m_rage_data->m_vecEyePos;
 			CGameTrace wallCheck;
 			CTraceFilterWorldAndPropsOnly worldOnly;
 			Autowall::TraceLine(eye, bestPoint->position, MASK_SHOT_HULL, &worldOnly, &wallCheck);
 			if (wallCheck.fraction < 1.f) {
-				const float centre = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position);
-				float worst = centre;
-				const Vector toPoint = bestPoint->position - eye;
-				const float distance = toPoint.Length();
-				const Vector forward = toPoint / distance;
-				Vector right = forward.Cross(Vector(0.f, 0.f, 1.f));
-				right = right.Length() < 0.01f ? Vector(1.f, 0.f, 0.f) : right.Normalized();
-				const Vector up = right.Cross(forward);
-				const float offset = distance * std::tan(0.7f * (m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread));
-				for (const Vector& side : { right, right * -1.f, up, up * -1.f })
-					worst = std::min(worst, Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position + side * offset));
+				throughWall = true;
+				centre = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position);
 				// absolute, not scaled from the hitscan's number: logs had the scan say 76 for a chest shot whose wall
 				// left 23 (dealt 15), so the scan can miss a wall the shot-time trace sees
-				const auto toBody = [&](float carried) {
-					return carried > 0.f ? Autowall::ScaleDamage(bestPoint->target->player, carried, m_rage_data->m_pWeaponInfo->m_flArmorRatio, bestPoint->hitgroup) : 0.f;
-				};
-				// the worst ray is also the prediction: logs dealt 67/63/70 where it said 72/67/71 and the centre
-				// ray said 133/83/100, so the centre reads walls thinner than the server does
 				m_rage_data->m_flScanDamage = bestPoint->damage;
 				m_rage_data->m_flCentreDamage = toBody(centre);
-				damage = toBody(worst);
+				damage = std::min(damage, m_rage_data->m_flCentreDamage);
 				bestPoint->damage = damage;
-				m_rage_data->m_flSpreadDamage = damage;
 			}
 		}
+		// the worst of four rays at 70% of the current cone, from the eye as it is now
+		const auto worstRay = [&]() {
+			const Vector eye = m_rage_data->m_vecEyePos;
+			float worst = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position);
+			const Vector toPoint = bestPoint->position - eye;
+			const float distance = toPoint.Length();
+			if (distance < 1.f)
+				return worst;
+			const Vector forward = toPoint / distance;
+			Vector right = forward.Cross(Vector(0.f, 0.f, 1.f));
+			right = right.Length() < 0.01f ? Vector(1.f, 0.f, 0.f) : right.Normalized();
+			const Vector up = right.Cross(forward);
+			const float offset = distance * std::tan(0.7f * (m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread));
+			for (const Vector& side : { right, right * -1.f, up, up * -1.f })
+				worst = std::min(worst, Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position + side * offset));
+			return worst;
+		};
 
 		bool result = false;
 		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp);
@@ -1689,7 +1701,17 @@ namespace Interfaces
 				m_rage_data->m_vecEyePos += m_rage_data->m_pLocal->m_vecOrigin() - originBefore;
 			}
 
-			const bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
+			bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
+			// wall shot, spread now settled: the worst ray is the prediction (logs dealt 67/63/70 where it said
+			// 72/67/71 and the centre said 133/83/100). Under min damage, hold fire: the cone keeps shrinking
+			if (accurate && throughWall) {
+				const float spreadDamage = toBody(worstRay());
+				m_rage_data->m_flSpreadDamage = spreadDamage;
+				if (spreadDamage < mindmg && spreadDamage < hp)
+					accurate = false;
+				else
+					bestPoint->damage = spreadDamage;
+			}
 
 			if (!m_rage_data->m_iReadyCommand)
 				m_rage_data->m_iReadyCommand = m_rage_data->m_pCmd->command_number;
@@ -2188,7 +2210,10 @@ namespace Interfaces
 
 			Engine::LagCompensation::Get()->IsRecordInBounds(record);
 			const float ahead = -g_Vars.globals.m_flLastLagCompMargin;
-			if (ahead <= 0.f || ahead > 0.1f)
+			// still inside the limits, only without room for ping jitter: shoot it as is rather than not at all
+			if (ahead <= 0.f)
+				return &record;
+			if (ahead > 0.1f)
 				return nullptr; // past 100 ms a straight line is too loose a guess
 
 			// shortcut: a straight line ignores walls and turns; good for the 20-50 ms a ~200 ms ping adds
