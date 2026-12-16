@@ -593,71 +593,100 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 	wpn_index = localWeapon;
 }
 
+// one segment drawn with a soft glow: the line, then fainter copies a pixel and two either side
+static void GlowLine(const Vector2D& a, const Vector2D& b, int r, int g, int bl, int alpha) {
+	const Vector2D along = b - a;
+	const float length = std::max(along.Length(), 0.001f);
+	const Vector2D side(-along.y / length, along.x / length);
+	for (const auto& [offset, share] : { std::pair{ 2.f, 0.12f }, { 1.f, 0.35f } }) {
+		Render::Engine::Line(a + side * offset, b + side * offset, Color(r, g, bl, int(alpha * share)));
+		Render::Engine::Line(a - side * offset, b - side * offset, Color(r, g, bl, int(alpha * share)));
+	}
+	Render::Engine::Line(a, b, Color(r, g, bl, alpha));
+}
+
+static void Ring(const Vector2D& at, float radius, float share, const Color& color, int segments = 32) {
+	const int count = std::max(1, int(segments * share));
+	for (int k = 0; k < count; ++k) {
+		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / count;
+		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / count;
+		Render::Engine::Line(Vector2D(at.x + std::cos(a0) * radius, at.y + std::sin(a0) * radius),
+			Vector2D(at.x + std::cos(a1) * radius, at.y + std::sin(a1) * radius), color);
+	}
+}
+
 void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 	const Vector2D screenSize = Render::GetScreenSize();
 	QAngle view;
 	Interfaces::m_pEngine->GetViewAngles(view);
+	const Vector eye = pLocal->GetEyePosition();
 
 	for (const auto& [index, warning] : warnings) {
 		const bool lethal = warning.type == WEAPON_HEGRENADE && warning.damage >= pLocal->m_iHealth();
 		// white: can't reach us; orange: can; red: would kill us
-		const int red = 255, green = !warning.threat ? 255 : lethal ? 60 : 170, blue = !warning.threat ? 255 : lethal ? 60 : 40;
-		const Color pathColor(red, green, blue, 220);
+		const int red = 255, green = !warning.threat ? 255 : lethal ? 60 : 110, blue = !warning.threat ? 255 : lethal ? 60 : 40;
 		const Vector landing = warning.path.back();
-		// share of the fuse still left: drives the path fade and the shrinking rings
+		// share of the fuse still left: drives the badge ring and the path fade
 		const float fuse = warning.type == WEAPON_HEGRENADE ? 1.5f
 			: g_Vars.molotov_throw_detonate_time ? g_Vars.molotov_throw_detonate_time->GetFloat() : 2.f;
 		const float share = std::clamp(warning.timeLeft / fuse, 0.f, 1.f);
 
-		// path: faint where the nade is now, full at the landing, and the whole line fading out as it goes off
+		// path: a glowing line, faint where the nade is now and full at the landing, fading out as it goes off
 		const float fadeOut = std::clamp(warning.timeLeft / 0.4f, 0.25f, 1.f);
 		Vector2D a, b;
 		for (size_t i = 1; i < warning.path.size(); ++i) {
 			const float along = float(i) / float(warning.path.size() - 1);
 			if (WorldToScreen(warning.path[i - 1], a) && WorldToScreen(warning.path[i], b))
-				Render::Engine::Line(a, b, Color(red, green, blue, int(220.f * fadeOut * (0.35f + 0.65f * along))));
+				GlowLine(a, b, red, green, blue, int(230.f * fadeOut * (0.4f + 0.6f * along)));
 		}
 
-		// landing area: HE damage field, molotov fire
-		if (warning.type == WEAPON_HEGRENADE)
-			DrawHeField(landing, warning.reach);
+		// where it lands: the area it will cover (HE damage bands when it reaches us, the fire's spread for a molotov)
+		if (warning.type == WEAPON_HEGRENADE) {
+			if (warning.threat)
+				DrawHeField(landing, warning.reach);
+			else
+				Render::Engine::WorldCircle(landing, 14.f, Color(red, green, blue, 200));
+		}
 		else
-			Render::Engine::WorldCircle(landing, 131.f, Color(red, green, blue, 140), Color(red, green, blue, 25));
+			Render::Engine::WorldCircle(landing, 131.f, Color(red, green, blue, 170), Color(red, green, blue, 30));
 
-		char label[48];
-		if (warning.type == WEAPON_HEGRENADE && !warning.threat)
-			snprintf(label, sizeof(label), "HE %.1fs", warning.timeLeft);
-		else if (warning.type == WEAPON_HEGRENADE)
-			snprintf(label, sizeof(label), "HE %.1fs -%d%s", warning.timeLeft, warning.damage, lethal ? " LETHAL" : "");
-		else
-			snprintf(label, sizeof(label), "FIRE %.1fs", warning.timeLeft);
-
-		Vector2D screen;
-		const bool onScreen = WorldToScreen(landing, screen)
-			&& screen.x >= 0.f && screen.y >= 0.f && screen.x <= screenSize.x && screen.y <= screenSize.y;
+		// the badge stands over the landing: icon, seconds left, a ring draining with the fuse, red when it can hurt
+		// us; off screen it sits on a ring round the crosshair with a pointer toward the landing
+		Vector2D at;
+		const Vector badgeSpot = landing + Vector(0.f, 0.f, 24.f);
+		const bool onScreen = WorldToScreen(badgeSpot, at) && at.x >= 0.f && at.y >= 0.f && at.x <= screenSize.x && at.y <= screenSize.y;
 		if (!onScreen && !warning.threat)
 			continue;
+		const float radius = 15.f;
+		float pointerYaw = 0.f;
 		if (!onScreen) {
-			// off screen: the label sits on a ring around the crosshair, pointing at the landing spot
-			const float yaw = DEG2RAD(Math::AngleNormalize(Math::CalcAngle(pLocal->GetEyePosition(), landing).y - view.y));
-			screen = Vector2D(screenSize.x * 0.5f - std::sin(yaw) * 160.f, screenSize.y * 0.5f - std::cos(yaw) * 160.f);
+			pointerYaw = DEG2RAD(Math::AngleNormalize(Math::CalcAngle(eye, landing).y - view.y));
+			const float ring = screenSize.y * 0.28f; // wide: clear of the crosshair, about 300 px at 1080p
+			at = Vector2D(screenSize.x * 0.5f - std::sin(pointerYaw) * ring, screenSize.y * 0.5f - std::cos(pointerYaw) * ring);
 		}
-
-		// three rings round the label's anchor, tightening as the fuse runs down; off screen they pulse
-		const float pulse = onScreen ? 1.f : 0.6f + 0.4f * std::sin(Interfaces::m_pGlobalVars->realtime * 8.f);
-		const int ringAlpha[] = { 150, 100, 50 };
-		for (int ring = 0; ring < 3; ++ring) {
-			const float radius = 8.f + (6.f + ring * 5.f) * share;
-			const Color ringColor(red, green, blue, int(ringAlpha[ring] * pulse));
-			for (int k = 0; k < 24; ++k) {
-				const float a0 = DirectX::XM_2PI * k / 24.f, a1 = DirectX::XM_2PI * (k + 1) / 24.f;
-				Render::Engine::Line(Vector2D(screen.x + std::cos(a0) * radius, screen.y + std::sin(a0) * radius),
-					Vector2D(screen.x + std::cos(a1) * radius, screen.y + std::sin(a1) * radius), ringColor);
-			}
+		const float pulse = onScreen ? 1.f : 0.65f + 0.35f * std::sin(Interfaces::m_pGlobalVars->realtime * 8.f);
+		const Color disc = warning.threat ? Color(190, 35, 35, int(215 * pulse)) : Color(22, 22, 28, int(215 * pulse));
+		Render::Engine::CircleFilled(at.x, at.y, radius + 1.f, 28, Color(0, 0, 0, int(120 * pulse)));
+		Render::Engine::CircleFilled(at.x, at.y, radius, 28, disc);
+		Ring(at, radius + 2.f, onScreen ? share : 1.f, Color(255, 255, 255, int(220 * pulse)));
+		if (!onScreen) {
+			// a small triangle on the outside of the disc, pointing where it lands
+			const Vector2D toward(-std::sin(pointerYaw), -std::cos(pointerYaw));
+			const Vector2D side(-toward.y, toward.x);
+			const Vector2D tip = at + toward * (radius + 9.f), base = at + toward * (radius + 3.f);
+			Render::Engine::FilledTriangle(tip, base + side * 4.f, base - side * 4.f, Color(255, 255, 255, int(230 * pulse)));
 		}
-		Render::Engine::CircleFilled(screen.x, screen.y, 7.f, 16, Color(26, 26, 30, int(210 * pulse)));
-
-		Render::Engine::segoe.string(screen.x, screen.y - 30.f, Color(red, green, blue, int(220 * pulse)), std::string(label), Render::Engine::ALIGN_CENTER);
+		const std::string icon = GetWeaponIcon(warning.type);
+		const auto iconSize = Render::Engine::cs.size(icon);
+		Render::Engine::cs.string(at.x, at.y - iconSize.m_height * 0.5f - 3.f, Color(255, 255, 255, int(235 * pulse)), icon, Render::Engine::ALIGN_CENTER);
+		char seconds[16];
+		snprintf(seconds, sizeof(seconds), "%.1fs", warning.timeLeft);
+		Render::Engine::pixel_reg.string(at.x, at.y + 3.f, Color(255, 255, 255, int(220 * pulse)), seconds, Render::Engine::ALIGN_CENTER);
+		if (warning.type == WEAPON_HEGRENADE && warning.threat) {
+			char damage[24];
+			snprintf(damage, sizeof(damage), lethal ? "-%d LETHAL" : "-%d", warning.damage);
+			Render::Engine::pixel_reg.string(at.x, at.y + radius + 5.f, Color(red, green, blue, int(230 * pulse)), damage, Render::Engine::ALIGN_CENTER);
+		}
 	}
 }
 

@@ -552,12 +552,18 @@ namespace Render::Engine {
 	int m_height;
 }
 
+// Smallest Pixel-7 (Style-7, "freeware for personal use only", so not shipped): used for the ESP's pixel text
+// when its file sits in vintage_fonts\ in the game folder, else the built-in Small Fonts / Pixel Operator 8
+static bool smallestPixel = false;
+
 void Render::Engine::Initialise() {
 	LoadFontFromResource(weaponicons, sizeof(weaponicons));
 	LoadFontFromResource(pixeloperator8, sizeof(pixeloperator8));
+	smallestPixel = AddFontResourceExA("vintage_fonts\\smallest_pixel-7.ttf", FR_PRIVATE, nullptr) > 0;
 
 	ScaleEspFonts(100);
-	pixel = Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
+	pixel = smallestPixel ? Font(XorStr("Smallest Pixel-7"), 10, FW_NORMAL, FONTFLAG_OUTLINE)
+		: Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
 	console = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
 	hud = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
 	cs_large = Font(XorStr("WeaponIcons"), 22, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
@@ -590,6 +596,8 @@ void Render::Engine::ScaleEspFonts(int percent) {
 	// snapped to a whole multiple of its 8 px grid (the only sizes it stays crisp at)
 	const int pixelMultiple = std::max(1, (percent + 50) / 100);
 	const auto pixelFont = [pixelMultiple]() {
+		if (smallestPixel)
+			return Font(XorStr("Smallest Pixel-7"), 10 * pixelMultiple, FW_NORMAL, FONTFLAG_OUTLINE); // a 10 px grid
 		return pixelMultiple == 1 ? Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE)
 			: Font(XorStr("Pixel Operator 8"), 8 * pixelMultiple, FW_NORMAL, FONTFLAG_OUTLINE);
 	};

@@ -692,6 +692,31 @@ namespace nade {
 			Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, alpha), icon, Render::Engine::ALIGN_CENTER);
 		}
 
+		// a stand spot's tag: a dark box with the nade's icon, a rule, and every lineup thrown from there
+		void SpotTag(const Vector2D& at, const std::string& icon, const std::vector<std::string>& names, Color kindColor, int alpha) {
+			auto& font = Render::Engine::esp;
+			const auto iconSize = Render::Engine::cs.size(icon);
+			const float line = float(font.m_size.m_height);
+			float widest = 0.f;
+			for (const auto& name : names)
+				widest = std::max(widest, float(font.size(name).m_width));
+			const float pad = 5.f, gap = 5.f;
+			const float height = std::max(float(iconSize.m_height), line * names.size()) + pad * 2.f;
+			const float width = pad + iconSize.m_width + gap + 1.f + gap + widest + pad;
+			const Vector2D corner(std::floor(at.x - width * 0.5f), std::floor(at.y - height));
+			Render::Engine::RectFilled(corner, Vector2D(width, height), Color(22, 22, 28, alpha * 190 / 255));
+			Render::Engine::Rect(int(corner.x), int(corner.y), int(width), int(height), Color(255, 255, 255, alpha * 22 / 255));
+			Render::Engine::cs.string(corner.x + pad + iconSize.m_width * 0.5f, corner.y + (height - iconSize.m_height) * 0.5f,
+				Color(kindColor.r(), kindColor.g(), kindColor.b(), alpha), icon, Render::Engine::ALIGN_CENTER);
+			const float rule = corner.x + pad + iconSize.m_width + gap;
+			Render::Engine::Line(Vector2D(rule, corner.y + pad), Vector2D(rule, corner.y + height - pad), Color(255, 255, 255, alpha * 90 / 255));
+			float y = corner.y + (height - line * names.size()) * 0.5f;
+			for (const auto& name : names) {
+				font.string(rule + 1.f + gap, y, Color(235, 235, 235, alpha), name);
+				y += line;
+			}
+		}
+
 		void Label(float x, float y, const std::string& text, Color color) {
 			Render::Engine::indi_desc.string(int(x) + 1, int(y) + 1, Color(0, 0, 0, color.a() * 3 / 4), text, Render::Engine::ALIGN_CENTER);
 			Render::Engine::indi_desc.string(int(x), int(y), color, text, Render::Engine::ALIGN_CENTER);
@@ -755,7 +780,7 @@ namespace nade {
 		Interfaces::m_pEngine->GetViewAngles(view);
 
 		// stand spots: lineups of the held nade, merged where they share one
-		std::vector<std::pair<int, int>> spots; // first lineup, how many
+		std::vector<std::pair<int, std::vector<std::string>>> spots; // first lineup, every name thrown from there
 		for (int i = 0; i < int(lineups.size()); ++i) {
 			if (lineups[i].kind != kind)
 				continue;
@@ -763,13 +788,13 @@ namespace nade {
 				return (ToVector(lineups[s.first].pos) - ToVector(lineups[i].pos)).Length() < SPOT_MERGE;
 			});
 			if (spot == spots.end())
-				spots.emplace_back(i, 1);
-			else
-				++spot->second;
+				spots.emplace_back(i, std::vector<std::string>{ lineups[i].name });
+			else if (spot->second.size() < 8)
+				spot->second.push_back(lineups[i].name);
 		}
 
 		const Lineup* standing = selected >= 0 && selected < int(lineups.size()) ? &lineups[selected] : nullptr;
-		for (const auto& [first, count] : spots) {
+		for (const auto& [first, names] : spots) {
 			const Lineup& l = lineups[first];
 			const Vector pos = ToVector(l.pos);
 			const float distance = (pos - origin).Length();
@@ -788,8 +813,7 @@ namespace nade {
 			Vector2D at;
 			if (!WorldToScreen(pos + Vector(0.f, 0.f, 40.f), at))
 				continue;
-			Badge(at, icon, KindColor(kind, alpha), alpha);
-			Label(at.x, at.y + 18.f, count > 1 ? l.name + "  +" + std::to_string(count - 1) : l.name, Color(235, 235, 235, alpha));
+			SpotTag(at, icon, names, KindColor(kind, 255), alpha);
 		}
 
 		if (!standing)
