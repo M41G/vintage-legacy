@@ -21,8 +21,11 @@ namespace vintage::host
 		bool ready = false;
 		bool released = false;
 		// ImGui isn't thread-safe: window messages queue input on the window thread while the frame, on the game's
-		// render thread when it draws queued, takes them off the same queue. Held only around those two moments
-		std::mutex imguiInput;
+		// render thread when it draws queued, takes them off the same queue. Held only around those two moments.
+		// Recursive: the window procedure re-enters itself (a click's SetCapture / ReleaseCapture sends
+		// WM_CAPTURECHANGED straight back into it), and locking a plain mutex twice on one thread throws, which
+		// inside a window procedure killed the game (0xC000041D) on the first click on the menu
+		std::recursive_mutex imguiInput;
 		float appliedScale = 1.0f;
 		IDirect3DDevice9* gameDevice = nullptr;
 
@@ -135,7 +138,7 @@ namespace vintage::host
 
 		ImGui_ImplDX9_NewFrame();
 		{
-			std::lock_guard<std::mutex> lock(imguiInput);
+			std::lock_guard<std::recursive_mutex> lock(imguiInput);
 			ImGui_ImplWin32_NewFrame();
 			ImGui::NewFrame();
 		}
@@ -250,7 +253,7 @@ namespace vintage::host
 			return false;
 
 		{
-			std::lock_guard<std::mutex> lock(imguiInput);
+			std::lock_guard<std::recursive_mutex> lock(imguiInput);
 			ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
 		}
 

@@ -745,7 +745,7 @@ namespace Interfaces
 			m_hurtAt[index] = -1.f;
 		}
 		m_lastMiss = 0;
-		g_Vars.globals.m_angLastReal = {}; // ideal tick falls back to the view angles until the anti-aim runs again
+		g_Vars.globals.m_angLastReal = QAngle(0.f, 0.f, 0.f); // (not `= {}`: that picks operator=(const float*) with null) ideal tick falls back to the view angles until the anti-aim runs again
 	}
 
 	// misses that waited 0.3 s without damage from that shooter become misses
