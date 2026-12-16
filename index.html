@@ -17,6 +17,19 @@
       <linearGradient id="markL" x1="0" y1="0" x2="1" y2="0.6">
         <stop offset="0" stop-color="#DDE8FF"/><stop offset="0.45" stop-color="#7FAEFF"/><stop offset="1" stop-color="#4C8DFF"/>
       </linearGradient>
+      <!-- the menu's icons, traced from its drawing code (menu.cpp DrawTabIcon and friends) -->
+      <symbol id="i-rage" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="50" r="32"/><path d="M50 2V20M50 80V98M2 50H20M80 50H98"/></g></symbol>
+      <symbol id="i-aa" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="50" r="42"/><path d="M30 70L70 30"/></g><path d="M72 28L55 30L70 45Z" fill="currentColor"/></symbol>
+      <symbol id="i-world" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="50" r="42"/><path d="M10 50H90M50 8C26 28 26 72 50 92M50 8C74 28 74 72 50 92"/></g></symbol>
+      <symbol id="i-players" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="26" r="20"/><path d="M12 94C16 58 84 58 88 94"/></g></symbol>
+      <symbol id="i-skins" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><rect x="8" y="16" width="84" height="74" rx="10"/><path d="M8 40H92M42 40V90"/></g></symbol>
+      <symbol id="i-misc" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><path d="M6 32H94M6 70H94"/></g><circle cx="68" cy="32" r="15" fill="currentColor"/><circle cx="34" cy="70" r="15" fill="currentColor"/></symbol>
+      <symbol id="i-style" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><path d="M50 6C90 46 86 92 50 94M50 6C10 46 14 92 50 94"/></g></symbol>
+      <symbol id="i-weapons" viewBox="-6 -6 112 112"><path fill="currentColor" d="M2 40h52l4-6h10v6h26v8h-30l-4 4H44l-6 22h-12l5-22H22l-6 10H6l4-10H2z"/></symbol>
+      <symbol id="i-gear" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round"><path d="M83.1 42.1 L96.3 41.9 L96.3 58.1 L83.1 57.9 L79.0 67.8 L88.5 77.0 L77.0 88.5 L67.8 79.0 L57.9 83.1 L58.1 96.3 L41.9 96.3 L42.1 83.1 L32.2 79.0 L23.0 88.5 L11.5 77.0 L21.0 67.8 L16.9 57.9 L3.7 58.1 L3.7 41.9 L16.9 42.1 L21.0 32.2 L11.5 23.0 L23.0 11.5 L32.2 21.0 L42.1 16.9 L41.9 3.7 L58.1 3.7 L57.9 16.9 L67.8 21.0 L77.0 11.5 L88.5 23.0 L79.0 32.2Z"/><circle cx="50" cy="50" r="15"/></g></symbol>
+      <symbol id="i-search" viewBox="0 0 34 34"><g fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="15.35" cy="15.35" r="5.5"/><path d="M19.20 19.20L24.15 24.15"/></g></symbol>
+      <symbol id="i-keys" viewBox="0 0 34 34"><rect x="8.16" y="10.54" width="17.68" height="12.92" rx="1" fill="none" stroke="currentColor"/><g fill="currentColor"><rect x="10.16" y="13.04" width="1.92" height="1.6"/><rect x="14.08" y="13.04" width="1.92" height="1.6"/><rect x="18.00" y="13.04" width="1.92" height="1.6"/><rect x="21.92" y="13.04" width="1.92" height="1.6"/><rect x="10.16" y="16.64" width="1.92" height="1.6"/><rect x="14.08" y="16.64" width="1.92" height="1.6"/><rect x="18.00" y="16.64" width="1.92" height="1.6"/><rect x="21.92" y="16.64" width="1.92" height="1.6"/><rect x="12.16" y="19.46" width="9.68" height="1.6"/></g></symbol>
+      <symbol id="i-exit" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-width="1.76"><path d="M15.68 9.60H8.64V22.40H15.68M15.04 16.0H23.36M20.16 13.12L23.36 16.0L20.16 18.88"/></g></symbol>
       <symbol id="mark" viewBox="0 0 150 70">
         <polygon points="0,0 24,0 47,50 70,0 86,0 54,70 34,70" fill="url(#markV)"/>
         <polygon points="96,0 112,0 85,56 150,56 143,70 63,70" fill="url(#markL)"/>
@@ -66,21 +79,21 @@
           <div class="menu-title">
             <svg class="menu-mark"><use href="#mark"/></svg>
             <span class="menu-page">Anti-aim</span><span class="menu-group">Aimbot</span>
-            <span class="menu-tools"><i class="tool search"></i><i class="tool keys"></i></span>
+            <span class="menu-tools"><i class="tool"><svg><use href="#i-search"/></svg></i><i class="tool"><svg><use href="#i-keys"/></svg></i></span>
           </div>
           <div class="menu-body">
             <aside class="menu-side">
               <span class="caption">AIMBOT</span>
-              <span class="tab"><i class="t-rage"></i>Rage</span>
-              <span class="tab"><i class="t-weapons"></i>Weapons</span>
-              <span class="tab active"><i class="t-aa"></i>Anti-aim</span>
+              <span class="tab"><svg><use href="#i-rage"/></svg>Rage</span>
+              <span class="tab"><svg><use href="#i-weapons"/></svg>Weapons</span>
+              <span class="tab active"><svg><use href="#i-aa"/></svg>Anti-aim</span>
               <span class="caption">VISUALS</span>
-              <span class="tab"><i class="t-players"></i>Players</span>
-              <span class="tab"><i class="t-world"></i>World</span>
-              <span class="tab"><i class="t-skins"></i>Skins</span>
+              <span class="tab"><svg><use href="#i-players"/></svg>Players</span>
+              <span class="tab"><svg><use href="#i-world"/></svg>World</span>
+              <span class="tab"><svg><use href="#i-skins"/></svg>Skins</span>
               <span class="caption">MISCELLANEOUS</span>
-              <span class="tab"><i class="t-misc"></i>Misc</span>
-              <span class="tab"><i class="t-style"></i>Style</span>
+              <span class="tab"><svg><use href="#i-misc"/></svg>Misc</span>
+              <span class="tab"><svg><use href="#i-style"/></svg>Style</span>
             </aside>
             <div class="menu-page-body">
               <div class="page-tabs">
@@ -146,7 +159,7 @@
               </div>
             </div>
           </div>
-          <div class="menu-foot"><span class="configs"><i class="gear"></i>Configs</span><span class="version">Vintage Legacy · 1.36.2.9</span><i class="exit"></i></div>
+          <div class="menu-foot"><span class="configs"><svg class="gear"><use href="#i-gear"/></svg>Configs</span><span class="version">Vintage Legacy · 1.36.2.9</span><i class="exit"><svg><use href="#i-exit"/></svg></i></div>
         </div>
       </div>
     </section>
