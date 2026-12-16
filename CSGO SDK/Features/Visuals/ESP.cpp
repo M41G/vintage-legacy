@@ -98,7 +98,6 @@ private:
 	bool Begin(C_CSPlayer* player);
 	bool ValidPlayer(C_CSPlayer* player);
 	void AmmoBar(C_CSPlayer* player, BBox_t bbox);
-	void RenderNades(C_WeaponCSBaseGun* nade);
 	void DrawBox(BBox_t bbox, const FloatColor& clr, C_CSPlayer* player);
 	void DrawHealthBar(C_CSPlayer* player, BBox_t bbox);
 	void DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info);
@@ -238,7 +237,8 @@ bool CEsp::ValidPlayer(C_CSPlayer* player) {
 			m_flAlpha[idx] = std::clamp(m_flAlpha[idx], 0.f, 0.6f);
 		}
 		else {
-			m_flAlpha[idx] -= (1.0f / 20.f) * Interfaces::m_pGlobalVars->frametime;
+			// held at its last spot: 1.0 down to 0.6 took 8 s, now 13 s (5 s longer), then the quick fade out
+			m_flAlpha[idx] -= (0.4f / 13.f) * Interfaces::m_pGlobalVars->frametime;
 		}
 	}
 	else {
@@ -793,7 +793,7 @@ static void DrawTimerBadge(const Vector2D& at, int weaponId, float share, float 
 	const std::string icon = GetWeaponIcon(weaponId);
 	const auto iconSize = Render::Engine::cs.size(icon);
 	const float radius = std::max(iconSize.m_width, iconSize.m_height) * 0.5f + 5.f;
-	Render::Engine::CircleFilled(at.x, at.y, radius, 24, Color(26, 26, 30, 210));
+	Render::Engine::SmoothCircle(at.x, at.y, radius, Color(26, 26, 30, 210));
 	share = std::clamp(share, 0.f, 1.f);
 	const int arcSegments = std::max(1, int(32 * share));
 	for (int k = 0; k < arcSegments; ++k) {
@@ -834,8 +834,9 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 	if (flames.empty())
 		return;
 
-	const Color fill = harmful ? Color(255, 90, 30, 34) : Color(210, 210, 210, 18);
-	Color edge = harmful ? Color(255, 140, 60, 235) : Color(220, 220, 220, 160);
+	Color theme = Render::Engine::Theme();
+	const Color fill = harmful ? Color(theme.r(), theme.g(), theme.b(), 70) : Color(210, 210, 210, 40);
+	Color edge = harmful ? Color(theme.r(), theme.g(), theme.b(), 235) : Color(220, 220, 220, 160);
 	const Color hiddenEdge(edge.r(), edge.g(), edge.b(), 70);
 
 	auto local = C_CSPlayer::GetLocalPlayer();
@@ -857,22 +858,10 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 	Vector centre;
 	for (const auto& flame : flames) {
 		centre += flame;
-		Vector2D middle, previous;
-		const bool middleOk = visible(flame) && project(flame, middle);
-		bool previousOk = false;
-		for (int k = 0; k <= SEGMENTS; ++k) {
+		for (int k = 0; k < SEGMENTS; ++k) {
 			const float angle = DirectX::XM_2PI * k / SEGMENTS;
-			const Vector point = flame + Vector(std::cos(angle) * FLAME_RADIUS, std::sin(angle) * FLAME_RADIUS, 0.f);
-			if (k < SEGMENTS) {
-				rim.push_back({ point.x, point.y });
-				rimHeight.push_back(flame.z);
-			}
-			Vector2D current;
-			const bool currentOk = project(point, current);
-			if (middleOk && previousOk && currentOk)
-				Render::Engine::FilledTriangle(middle, previous, current, fill);
-			previous = current;
-			previousOk = currentOk;
+			rim.push_back({ flame.x + std::cos(angle) * FLAME_RADIUS, flame.y + std::sin(angle) * FLAME_RADIUS });
+			rimHeight.push_back(flame.z);
 		}
 	}
 	centre /= float(flames.size());
@@ -886,6 +875,16 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 			++i;
 		corners.emplace_back(p.x, p.y, rimHeight[i] + 2.f);
 	}
+	// one solid fill over the whole burning area: a fan from its middle to each edge of the outline
+	Vector2D middle;
+	if (project(centre + Vector(0.f, 0.f, 2.f), middle)) {
+		for (size_t i = 0; i < corners.size(); ++i) {
+			Vector2D sa, sb;
+			if (project(corners[i], sa) && project(corners[(i + 1) % corners.size()], sb))
+				Render::Engine::FilledTriangle(middle, sa, sb, fill);
+		}
+	}
+
 	for (size_t i = 0; i < corners.size(); ++i) {
 		const Vector& a = corners[i];
 		const Vector& b = corners[(i + 1) % corners.size()];
@@ -940,8 +939,11 @@ static void DrawSmoke(C_BaseEntity* smoke, float timeLeft) {
 		DrawTimerBadge(badge, WEAPON_SMOKE, timeLeft / C_SmokeGrenadeProjectile::GetExpiryTime(), timeLeft, edge);
 }
 
+static int EspPercent();
+
 void CEsp::Main() {
-	Render::Engine::ScaleEspFonts(g_Vars.esp.esp_scale);
+	Render::Engine::SyncScreen();
+	Render::Engine::ScaleEspFonts(EspPercent());
 	if (g_Vars.esp.spec_window_enabled)
 		SpectatorList(true);
 
@@ -1055,6 +1057,39 @@ void CEsp::Main() {
 			continue;
 
 		if (g_Vars.esp.nades) {
+			// a grenade in the air: its icon on it and its name under it, no badge
+			{
+				const int classId = entity->GetClientClass()->m_ClassID;
+				int weapon = 0;
+				const char* name = nullptr;
+				if (classId == CBaseCSGrenadeProjectile) {
+					const model_t* model = entity->GetModel();
+					studiohdr_t* hdr = model ? Interfaces::m_pModelInfo->GetStudiomodel(model) : nullptr;
+					const bool flash = hdr && strstr(hdr->szName, "flash");
+					weapon = flash ? WEAPON_FLASHBANG : WEAPON_HEGRENADE;
+					name = flash ? "FLASH" : "NADE";
+				}
+				else if (classId == CMolotovProjectile) {
+					weapon = WEAPON_MOLOTOV;
+					name = "MOLLY";
+				}
+				else if (classId == CSmokeGrenadeProjectile && ((C_SmokeGrenadeProjectile*)entity)->m_nSmokeEffectTickBegin() <= 0) {
+					weapon = WEAPON_SMOKE;
+					name = "SMOKE";
+				}
+				else if (classId == CDecoyProjectile) {
+					weapon = WEAPON_DECOY;
+					name = "DECOY";
+				}
+				Vector2D at;
+				if (name && WorldToScreen(entity->GetAbsOrigin(), at)) {
+					const std::string icon = GetWeaponIcon(weapon);
+					const auto size = Render::Engine::cs_small.size(icon);
+					Render::Engine::cs_small.string(at.x, at.y - size.m_height, Color(255, 255, 255, 235), icon, Render::Engine::ALIGN_CENTER);
+					Render::Engine::pixel_reg.string(at.x, at.y + 1.f, Color(235, 235, 235, 220), name, Render::Engine::ALIGN_CENTER);
+				}
+			}
+
 			if (entity->GetClientClass()->m_ClassID == CInferno) {
 				auto thrower = (C_CSPlayer*)entity->m_hOwnerEntity().Get();
 				const float timeLeft = ((C_Inferno*)entity)->m_flSpawnTime() + C_Inferno::GetExpiryTime() - Interfaces::m_pGlobalVars->curtime;
@@ -1080,6 +1115,8 @@ void CEsp::Main() {
 			g_Vars.globals.m_vecTextInfo[i].clear();
 
 			if (Begin(player)) {
+				// a dormant player's ESP is all grey: no colour on anything we can't currently see
+				Render::Engine::greyscale = player->IsDormant();
 				if (g_Vars.esp.skeleton)
 					DrawSkeleton(player);
 
@@ -1098,6 +1135,7 @@ void CEsp::Main() {
 					AmmoBar(player, m_Data.bbox);
 
 				DrawBottomInfo(player, m_Data.bbox, m_Data.info);
+				Render::Engine::greyscale = false;
 			}
 		}
 
@@ -1106,8 +1144,6 @@ void CEsp::Main() {
 		// fog controller too; the controller itself has nothing to draw
 		if (entity->GetClientClass()->m_ClassID == CFogController)
 			continue;
-
-		RenderNades((C_WeaponCSBaseGun*)entity);
 
 		float distance{ };
 		distance = !m_LocalPlayer->IsDead() ? m_LocalPlayer->GetAbsOrigin().Distance(entity->m_vecOrigin()) : 0.f;
@@ -1279,14 +1315,19 @@ float CEsp::GetAlpha(int idx) {
 }
 
 #include "../Rage/Resolver.hpp"
+// the ESP size slider on top of the screen scale (1 at 1080 lines), so the ESP keeps its size on any resolution
+static int EspPercent() {
+	return int(std::round(g_Vars.esp.esp_scale * Render::Engine::UiScale()));
+}
+
 // ESP sizes follow the text scale, so bars and gaps keep their proportions to the text
 static int Px(int pixels) {
-	return std::max(1, int(std::round(pixels * g_Vars.esp.esp_scale / 100.f)));
+	return std::max(1, int(std::round(pixels * EspPercent() / 100.f)));
 }
 
 // from 150% the small text is the pixel font (Render.cpp); the name joins it so the two match
 static bool PixelEsp() {
-	return (g_Vars.esp.esp_scale + 50) / 100 >= 2;
+	return (EspPercent() + 50) / 100 >= 2;
 }
 
 void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
@@ -1330,12 +1371,14 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 			int bar = (int)std::round((bbox.w - 2) * scale);
 
 			// draw.
-			Render::Engine::RectFilled(bbox.x, bbox.y + bbox.h + Px(2), bbox.w, Px(4), Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
+			// a 1 px outline round a bar that scales (see the health bar)
+			const int thick = Px(2), barY = bbox.y + bbox.h + Px(3);
+			Render::Engine::RectFilled(bbox.x, barY - 1, bbox.w, thick + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
 
 			Color clr = g_Vars.esp.ammo_color.ToRegularColor();
 			clr.RGBA[3] *= this->m_flAlpha[player->EntIndex()];
 
-			Render::Engine::RectFilled(bbox.x + Px(1), bbox.y + bbox.h + Px(3), bar, Px(2), clr);
+			Render::Engine::RectFilled(bbox.x + 1, barY, bar, thick, clr);
 
 			// less then a 5th of the bullets left.
 			if (current < max || reloading) {
@@ -1360,105 +1403,13 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 		int bar = std::clamp((int)std::round((bbox.w - 2) * scale), 0, bbox.w - 2);
 
 		// draw.
-		Render::Engine::RectFilled(bbox.x, bbox.y + bbox.h + Px(2) + index, bbox.w, Px(4), Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
+		Render::Engine::RectFilled(bbox.x, bbox.y + bbox.h + Px(2) + index, bbox.w, Px(2) + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
 
 		Color clr = g_Vars.esp.lby_color.ToRegularColor();
 		clr.RGBA[3] *= this->m_flAlpha[player->EntIndex()];
 
-		Render::Engine::RectFilled(bbox.x + Px(1), bbox.y + bbox.h + Px(3) + index, bar, Px(2), clr);
+		Render::Engine::RectFilled(bbox.x + 1, bbox.y + bbox.h + Px(2) + index + 1, bar, Px(2), clr);
 	}
-}
-
-void CEsp::RenderNades(C_WeaponCSBaseGun* nade) {
-	if (!g_Vars.esp.nades)
-		return;
-
-	const model_t* model = nade->GetModel();
-	if (!model)
-		return;
-
-	studiohdr_t* hdr = Interfaces::m_pModelInfo->GetStudiomodel(model);
-	if (!hdr)
-		return;
-
-	int item_definition = 0;
-	bool dont_render = false;
-	C_SmokeGrenadeProjectile* pSmokeEffect = nullptr;
-	C_Inferno* pMolotov = nullptr;
-	Color Nadecolor;
-	std::string Name = hdr->szName;
-	switch (nade->GetClientClass()->m_ClassID) {
-	case ClassId_t::CBaseCSGrenadeProjectile:
-		if (Name[16] == 's') {
-			Name = XorStr("FLASH");
-			item_definition = WEAPON_FLASHBANG;
-		}
-		else {
-			Name = XorStr("FRAG");
-			item_definition = WEAPON_HEGRENADE;
-		}
-		break;
-	case ClassId_t::CSmokeGrenadeProjectile:
-		Name = XorStr("SMOKE");
-		item_definition = WEAPON_SMOKE;
-		pSmokeEffect = reinterpret_cast<C_SmokeGrenadeProjectile*>(nade);
-		if (pSmokeEffect) {
-			const auto spawn_time = TICKS_TO_TIME(pSmokeEffect->m_nSmokeEffectTickBegin());
-			const auto time = (spawn_time + C_SmokeGrenadeProjectile::GetExpiryTime()) - Interfaces::m_pGlobalVars->curtime;
-			const auto factor = ((spawn_time + C_SmokeGrenadeProjectile::GetExpiryTime()) - Interfaces::m_pGlobalVars->curtime) / C_SmokeGrenadeProjectile::GetExpiryTime();
-
-			if (factor > 0.0f)
-				dont_render = true;
-		}
-		else {
-			dont_render = false;
-		}
-		break;
-	case ClassId_t::CMolotovProjectile:
-		Name = XorStr("FIRE");
-		// bich
-		if (nade && (nade->m_hOwnerEntity().Get()) && ((C_CSPlayer*)(nade->m_hOwnerEntity().Get()))) {
-			item_definition = ((C_CSPlayer*)(nade->m_hOwnerEntity().Get()))->m_iTeamNum() == TEAM_CT ? WEAPON_FIREBOMB : WEAPON_MOLOTOV;
-		}
-		pMolotov = reinterpret_cast<C_Inferno*>(nade);
-		if (pMolotov) {
-			const auto spawn_time = pMolotov->m_flSpawnTime();
-			const auto time = ((spawn_time + C_Inferno::GetExpiryTime()) - Interfaces::m_pGlobalVars->curtime);
-
-			if (time <= 0.05f)
-				dont_render = true;
-		}
-		else {
-			dont_render = false;
-		}
-		break;
-	case ClassId_t::CDecoyProjectile:
-		Name = XorStr("DECOY");
-		item_definition = WEAPON_DECOY;
-		break;
-	default:
-		return;
-	}
-
-	Vector2D screen;
-	if (dont_render || !WorldToScreen(nade->GetAbsOrigin(), screen))
-		return;
-
-	// badge: dark disc with a white ring; "!" in red while an HE or fire could reach us from here
-	const float reach = item_definition == WEAPON_HEGRENADE ? 350.f
-		: (item_definition == WEAPON_MOLOTOV || item_definition == WEAPON_FIREBOMB) ? 250.f : 0.f;
-	const bool close = reach > 0.f && (nade->GetAbsOrigin() - m_LocalPlayer->WorldSpaceCenter()).Length() <= reach;
-	// the nade's own icon; "!" while it can reach us
-	const std::string icon = GetWeaponIcon(item_definition);
-	auto& font = close || icon.empty() ? Render::Engine::pixel : Render::Engine::cs;
-	const std::string label = close ? XorStr("!") : icon.empty() ? Name : icon;
-	const auto text = font.size(label);
-	const float radius = std::max(text.m_width, text.m_height) * 0.5f + 5.f;
-
-	Render::Engine::CircleFilled(screen.x, screen.y, radius + 1.f, 24, Color(255, 255, 255, 220));
-	Render::Engine::CircleFilled(screen.x, screen.y, radius, 24, Color(26, 26, 30, 210));
-	font.string(screen.x, screen.y - text.m_height * 0.5f, close ? Color(255, 60, 60, 255) : Color(255, 255, 255, 230),
-		label, Render::Engine::ALIGN_CENTER);
 }
 
 void CEsp::DrawBox(BBox_t bbox, const FloatColor& clr, C_CSPlayer* player) {
@@ -1492,16 +1443,18 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 	// get hp bar height.
 	int fill = (int)std::round(hp * h / 100.f);
 
-	// render background.
-	Render::Engine::RectFilled(bbox.x - Px(6), y - 1, Px(4), h + 2, Color(10, 10, 10, 180 * GetAlpha(player->EntIndex())));
+	// a 1 px outline round a bar that scales: scaling and rounding both widths made the dark border grow
+	// faster than the bar (6 px of black round a 3 px bar at 1600 lines)
+	const int bar = Px(2), barX = bbox.x - Px(4) - bar;
+	Render::Engine::RectFilled(barX - 1, y - 1, bar + 2, h + 2, Color(10, 10, 10, 180 * GetAlpha(player->EntIndex())));
 
 	// render actual bar.
-	Render::Engine::RectFilled(bbox.x - Px(5), y + h - fill, Px(2), fill, g_Vars.esp.health_override ? g_Vars.esp.health_color.ToRegularColor().OverrideAlpha(210 * GetAlpha(player->EntIndex()), true)
+	Render::Engine::RectFilled(barX, y + h - fill, bar, fill, g_Vars.esp.health_override ? g_Vars.esp.health_color.ToRegularColor().OverrideAlpha(210 * GetAlpha(player->EntIndex()), true)
 		: Color(r, g, b, 210 * GetAlpha(player->EntIndex())));
 
 	// show the number once they have taken a real hit
 	if (hp < 93)
-		Render::Engine::pixel_reg.string(bbox.x - Px(5), y + (h - fill) - Render::Engine::pixel_reg.m_size.m_height / 2, Color(255, 255, 255, 200 * GetAlpha(player->EntIndex())), std::to_string(hp), Render::Engine::ALIGN_CENTER);
+		Render::Engine::pixel_reg.string(barX + bar / 2, y + (h - fill) - Render::Engine::pixel_reg.m_size.m_height / 2, Color(255, 255, 255, 200 * GetAlpha(player->EntIndex())), std::to_string(hp), Render::Engine::ALIGN_CENTER);
 }
 
 void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) {
@@ -1633,7 +1586,7 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	int i = 0;
 	for (auto text : g_Vars.globals.m_vecTextInfo[player->EntIndex()]) {
 		Render::Engine::pixel_reg.string(bbox.x + bbox.w + Px(3), bbox.y + i, text.first.ToRegularColor(), text.second.c_str());
-		i += (Render::Engine::pixel_reg.m_size.m_height - 1);
+		i += Render::Engine::pixelLine;
 	}
 }
 
@@ -1972,29 +1925,59 @@ bool CEsp::GetBBox(C_BaseEntity* entity, Vector2D screen_points[], BBox_t& outRe
 		return false;
 
 	if (entity->IsPlayer()) {
-		Vector origin, mins, maxs;
-		Vector2D bottom, top;
 
-		// get interpolated origin.
-		origin = entity->GetAbsOrigin();
-
-		// get hitbox bounds.
-		entity->ComputeHitboxSurroundingBox(&mins, &maxs);
-
-		// correct x and y coordinates.
-		mins = { origin.x, origin.y, mins.z };
-		maxs = { origin.x, origin.y, maxs.z + 8.f };
-
-		if (!WorldToScreen(mins, bottom) || !WorldToScreen(maxs, top))
+		// fitted to the hitboxes themselves: each one's centre, with its radius above and below, plus the feet,
+		// projected. The corners of their 3D bounds put the box's depth into its width (far too wide from most
+		// angles); a fixed width = height / 2 on the origin slid off a leaning or running model
+		auto player = (C_CSPlayer*)entity;
+		const model_t* model = player->GetModel();
+		studiohdr_t* hdr = model ? Interfaces::m_pModelInfo->GetStudiomodel(model) : nullptr;
+		mstudiohitboxset_t* set = hdr ? hdr->pHitboxSet(player->m_nHitboxSet()) : nullptr;
+		matrix3x4_t* bones = player->m_CachedBoneData().Base();
+		if (!set || !bones || player->m_CachedBoneData().Count() <= 0)
 			return false;
 
-		// state the box bounds
-		outRect.h = bottom.y - top.y;
-		outRect.w = outRect.h / 2.f;
-		outRect.x = bottom.x - (outRect.w / 2.f);
-		outRect.y = bottom.y - outRect.h;
+		float left = FLT_MAX, right = -FLT_MAX, top_ = FLT_MAX, bottom_ = -FLT_MAX;
+		const Vector2D screenSize = Render::GetScreenSize();
+		// up close part of the body sits beside or behind the camera, and those points project far off the screen
+		// (the box shot across it): they are skipped, the rest still fit the box, and it stays on screen
+		const auto add = [&](const Vector& point) {
+			Vector2D screen;
+			if (!WorldToScreen(point, screen) || screen.x < -screenSize.x || screen.x > screenSize.x * 2.f
+				|| screen.y < -screenSize.y || screen.y > screenSize.y * 2.f)
+				return true;
+			left = std::min(left, screen.x);
+			right = std::max(right, screen.x);
+			top_ = std::min(top_, screen.y);
+			bottom_ = std::max(bottom_, screen.y);
+			return true;
+		};
+		// the box comes from the bones alone: they are what the model is drawn with. The origin can sit elsewhere
+		// (lag compensation moves it), and mixing the two stretched the box from the model to it
+		for (int i = 0; i < set->numhitboxes; ++i) {
+			const mstudiobbox_t* hitbox = set->pHitbox(i);
+			if (!hitbox || hitbox->bone < 0 || hitbox->bone >= player->m_CachedBoneData().Count())
+				continue;
+			const Vector centre = ((hitbox->bbmin + hitbox->bbmax) * 0.5f).Transform(bones[hitbox->bone]);
+			const float radius = std::max(hitbox->m_flRadius, 0.f) + (i == HITBOX_HEAD ? 2.f : 0.f);
+			add(centre + Vector(0.f, 0.f, radius));
+			add(centre - Vector(0.f, 0.f, radius + (i == HITBOX_LEFT_FOOT || i == HITBOX_RIGHT_FOOT ? 3.f : 0.f)));
+		}
 
-		return true;
+		if (left > right || top_ > bottom_)
+			return false;
+
+		// the limbs' centres sit inside the silhouette: a little room either side
+		const float pad = (bottom_ - top_) * 0.06f;
+		left = std::clamp(left - pad, 0.f, screenSize.x);
+		right = std::clamp(right + pad, 0.f, screenSize.x);
+		top_ = std::clamp(top_, 0.f, screenSize.y);
+		bottom_ = std::clamp(bottom_, 0.f, screenSize.y);
+		outRect.x = std::floor(left);
+		outRect.y = std::floor(top_);
+		outRect.w = std::ceil(right - left);
+		outRect.h = std::ceil(bottom_ - top_);
+		return outRect.w > 0.f && outRect.h > 0.f;
 	}
 	else {
 		auto min = collideable->OBBMins();

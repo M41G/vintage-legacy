@@ -7,6 +7,7 @@
 #include "../Rage/Autowall.h"
 #include "../../SDK/Displacement.hpp"
 #include <array>
+#include <tuple>
 #include <cstring>
 #include <map>
 
@@ -53,6 +54,7 @@ private:
 		int damage = 0;              // HE only, to the local player, after armor
 		HeReach reach{ };            // HE only: how far the blast gets along each ray
 		bool threat = false;         // can hurt us at all
+		bool own = false;            // our own throw: drawn as its real flight while the aim preview waits
 	};
 	std::map<int, Warning> warnings;  // threats to draw, by entity index
 	std::map<int, Warning> tracked;   // every damaging grenade in flight, threat or not
@@ -103,7 +105,8 @@ void CGrenadePrediction::View() {
 	}
 
 	// before the local throw: both share vecPath and wpn_index
-	if (g_Vars.esp.nade_warning)
+	// warnings, and our own nades in flight for the throw preview
+	if (g_Vars.esp.nade_warning || g_Vars.esp.NadePred)
 		UpdateWarnings(pLocal);
 	else
 		warnings.clear();
@@ -162,20 +165,59 @@ static bool ProjectAway(const Vector& world, Vector2D& screen) {
 	return (!local || (world - local->GetEyePosition()).Length() > 48.f) && WorldToScreen(world, screen);
 }
 
+// points this near the camera are skipped (they would stretch across the screen); small cells need less room
+static bool ProjectNear(const Vector& world, Vector2D& screen) {
+	auto local = C_CSPlayer::GetLocalPlayer();
+	return (!local || (world - local->GetEyePosition()).Length() > 12.f) && WorldToScreen(world, screen);
+}
+
+// a ground disc filled as rings of small cells (each ray's radius from `radiusOf`, each ring's alpha from `alphaOf`,
+// ring 1 innermost). Drawn as wedges from the middle, a wedge with a point under or behind the camera dropped out
+// whole and cut a slice to the edge; now only the cells there do
+template <typename Radius, typename Alpha>
+static void FillGroundDisc(const Vector& centre, int rays, int rings, Radius radiusOf, Alpha alphaOf, Color tint) {
+	std::vector<Vector2D> inner(rays), outer(rays);
+	std::vector<char> innerOk(rays), outerOk(rays);
+	Vector2D middle;
+	const bool middleOk = ProjectNear(centre, middle);
+	for (int ring = 1; ring <= rings; ++ring) {
+		for (int i = 0; i < rays; ++i) {
+			const float angle = DirectX::XM_2PI * i / rays;
+			const float r = radiusOf(i) * ring / rings;
+			outerOk[i] = ProjectNear(centre + Vector(std::cos(angle) * r, std::sin(angle) * r, 1.f), outer[i]);
+		}
+		const Color fill(tint.r(), tint.g(), tint.b(), alphaOf(ring));
+		for (int i = 0; i < rays; ++i) {
+			const int j = (i + 1) % rays;
+			if (!outerOk[i] || !outerOk[j])
+				continue;
+			if (ring == 1) {
+				if (middleOk)
+					Render::Engine::FilledTriangle(middle, outer[i], outer[j], fill);
+			}
+			else if (innerOk[i] && innerOk[j]) {
+				Render::Engine::FilledTriangle(inner[i], outer[i], outer[j], fill);
+				Render::Engine::FilledTriangle(inner[i], outer[j], inner[j], fill);
+			}
+		}
+		std::swap(inner, outer);
+		std::swap(innerOk, outerOk);
+	}
+}
+
 // a soft filled disc on the ground with a glowing edge: where fire spreads or smoke blooms
 static void DrawArea(const Vector& centre, float radius, Color tint) {
 	constexpr int SEGMENTS = 48;
-	const Color fill(tint.r(), tint.g(), tint.b(), 28), edge(tint.r(), tint.g(), tint.b(), 220), glow(tint.r(), tint.g(), tint.b(), 60);
-	Vector2D middle, previous;
-	const bool middleOk = ProjectAway(centre, middle);
+	FillGroundDisc(centre, SEGMENTS, 4, [&](int) { return radius; }, [](int) { return 45; }, tint);
+
+	const Color edge(tint.r(), tint.g(), tint.b(), 220), glow(tint.r(), tint.g(), tint.b(), 60);
+	Vector2D previous;
 	bool previousOk = false;
 	for (int k = 0; k <= SEGMENTS; ++k) {
 		const float angle = DirectX::XM_2PI * k / SEGMENTS;
 		Vector2D current;
-		const bool ok = ProjectAway(centre + Vector(std::cos(angle) * radius, std::sin(angle) * radius, 1.f), current);
+		const bool ok = ProjectNear(centre + Vector(std::cos(angle) * radius, std::sin(angle) * radius, 1.f), current);
 		if (ok && previousOk) {
-			if (middleOk)
-				Render::Engine::FilledTriangle(middle, previous, current, fill);
 			Render::Engine::Line(previous - Vector2D(0, 1), current - Vector2D(0, 1), glow);
 			Render::Engine::Line(previous + Vector2D(0, 1), current + Vector2D(0, 1), glow);
 			Render::Engine::Line(previous, current, edge);
@@ -186,31 +228,138 @@ static void DrawArea(const Vector& centre, float radius, Color tint) {
 }
 
 // the HE field as damage bands (1+, 20+, 50+ before armor), each cut off where a wall stops the blast
-static void DrawHeField(const Vector& blast, const HeReach& reach) {
-	Vector2D middle;
-	if (!ProjectAway(blast, middle))
-		return;
-
-	struct Band { float damage; Color fill; };
-	const Band bands[] = { { 1.f, Color(255, 210, 70, 35) }, { 20.f, Color(255, 140, 40, 45) }, { 50.f, Color(255, 60, 40, 60) } };
-	for (const auto& band : bands) {
-		const float radius = HeRadiusFor(band.damage);
-		Vector2D points[HE_RAYS];
-		bool valid[HE_RAYS];
+// the HE field: a soft fill that is strongest at the blast and fades to nothing at its reach, a glowing outer
+// edge, and one thin ring where it deals 50+ (before armor); every ray stops where a wall stops the blast.
+// Three solid stacked bands read heavy and blocky
+static void DrawHeField(const Vector& blast, const HeReach& reach, Color tint) {
+	const auto ringAt = [&](float radius, Vector2D (&points)[HE_RAYS], bool (&valid)[HE_RAYS]) {
 		for (int i = 0; i < HE_RAYS; ++i) {
 			const float angle = DirectX::XM_2PI * i / HE_RAYS;
 			const float r = std::min(reach[i], radius);
-			valid[i] = ProjectAway(blast + Vector(std::cos(angle) * r, std::sin(angle) * r, 0.f), points[i]);
+			valid[i] = ProjectNear(blast + Vector(std::cos(angle) * r, std::sin(angle) * r, 1.f), points[i]);
 		}
+	};
+
+	// fill: eight rings, most opaque at the blast and fading to nothing at its reach
+	const float outer = HeRadiusFor(1.f);
+	constexpr int RINGS = 8;
+	FillGroundDisc(blast, HE_RAYS, RINGS, [&](int i) { return std::min(reach[i], outer); },
+		[](int ring) { return 9 * (RINGS - ring + 1); }, tint);
+
+	// the outer edge, glowing, and the 50+ ring, thin
+	for (const auto& [radius, alpha, glow] : { std::tuple{ outer, 210, true }, { HeRadiusFor(50.f), 120, false } }) {
+		Vector2D points[HE_RAYS];
+		bool valid[HE_RAYS];
+		ringAt(radius, points, valid);
 		for (int i = 0; i < HE_RAYS; ++i) {
 			const int j = (i + 1) % HE_RAYS;
 			if (!valid[i] || !valid[j])
 				continue;
-			Render::Engine::FilledTriangle(middle, points[i], points[j], band.fill);
-			if (band.damage == 1.f)
-				Render::Engine::Line(points[i], points[j], Color(255, 150, 60, 200));
+			if (glow) {
+				Render::Engine::Line(points[i] - Vector2D(0, 1), points[j] - Vector2D(0, 1), Color(tint.r(), tint.g(), tint.b(), alpha / 4));
+				Render::Engine::Line(points[i] + Vector2D(0, 1), points[j] + Vector2D(0, 1), Color(tint.r(), tint.g(), tint.b(), alpha / 4));
+			}
+			Render::Engine::Line(points[i], points[j], Color(tint.r(), tint.g(), tint.b(), alpha));
 		}
 	}
+}
+
+// one segment drawn with a soft glow: the line, then fainter copies a pixel and two either side
+static void GlowLine(const Vector2D& a, const Vector2D& b, int r, int g, int bl, int alpha) {
+	const Vector2D along = b - a;
+	const float length = std::max(along.Length(), 0.001f);
+	const Vector2D side(-along.y / length, along.x / length);
+	for (const auto& [offset, share] : { std::pair{ 2.f, 0.12f }, { 1.f, 0.35f } }) {
+		Render::Engine::Line(a + side * offset, b + side * offset, Color(r, g, bl, int(alpha * share)));
+		Render::Engine::Line(a - side * offset, b - side * offset, Color(r, g, bl, int(alpha * share)));
+	}
+	Render::Engine::Line(a, b, Color(r, g, bl, alpha));
+}
+
+// an arc from 12 o'clock, clockwise over `share` of the circle, drawn twice half a pixel apart so it reads smooth
+static void Arc(const Vector2D& at, float radius, float share, Color color) {
+	constexpr int SEGMENTS = 48;
+	share = std::clamp(share, 0.f, 1.f);
+	const int count = std::max(1, int(SEGMENTS * share));
+	const Color soft(color.r(), color.g(), color.b(), color.a() / 3);
+	for (int k = 0; k < count; ++k) {
+		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / count;
+		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / count;
+		const Vector2D p0(std::cos(a0), std::sin(a0)), p1(std::cos(a1), std::sin(a1));
+		Render::Engine::Line(at + p0 * (radius + 0.7f), at + p1 * (radius + 0.7f), soft);
+		Render::Engine::Line(at + p0 * radius, at + p1 * radius, color);
+	}
+}
+
+// where a nade lands: its icon (75%, drop shadow) in a ring that drains as the fuse runs down, then its name,
+// the seconds until it goes off, and an optional line under that
+static void LandingMark(const Vector2D& at, int type, Color iconColor, float share, float seconds, const std::string& below, Color belowColor) {
+	const float k = Render::Engine::UiScale();
+	const std::string icon = GetWeaponIcon(type);
+	const auto size = Render::Engine::cs_small.size(icon);
+	const float radius = std::max(size.m_width, size.m_height) * 0.5f + 6.f * k;
+	// a dark disc behind it (feathered edge) so it reads on bright walls and sky
+	Render::Engine::SmoothCircle(at.x, at.y, radius - 0.5f, Color(14, 14, 18, iconColor.a() * 200 / 255));
+	Arc(at, radius, 1.f, Color(255, 255, 255, iconColor.a() / 4));
+	Arc(at, radius, share, Color(iconColor.r(), iconColor.g(), iconColor.b(), iconColor.a()));
+	Render::Engine::cs_small.string(at.x, at.y - size.m_height * 0.5f, iconColor, icon, Render::Engine::ALIGN_CENTER);
+
+	const char* name = type == WEAPON_HEGRENADE ? "NADE" : (type == WEAPON_MOLOTOV || type == WEAPON_FIREBOMB) ? "MOLLY"
+		: type == WEAPON_SMOKE ? "SMOKE" : type == WEAPON_FLASHBANG ? "FLASH" : "DECOY";
+	char time[16];
+	snprintf(time, sizeof(time), "%.1fs", std::max(seconds, 0.f));
+	float y = at.y + radius + 3.f * k;
+	Render::Engine::pixel_reg.string(at.x, y, Color(235, 235, 235, iconColor.a()), name, Render::Engine::ALIGN_CENTER);
+	y += Render::Engine::pixelLine;
+	Render::Engine::pixel_reg.string(at.x, y, Color(200, 200, 200, iconColor.a()), time, Render::Engine::ALIGN_CENTER);
+	if (!below.empty())
+		Render::Engine::pixel_reg.string(at.x, y + Render::Engine::pixelLine, belowColor, below, Render::Engine::ALIGN_CENTER);
+}
+
+// predictions are redone every tick from a noisy velocity, so the drawn path eases toward each new one instead
+// of jumping: resampled to fixed points along its length, each point slides a share of the way every frame
+constexpr int EASED_POINTS = 48;
+struct EasedPath {
+	std::array<Vector, EASED_POINTS> points{};
+	bool valid = false;
+	float last = 0.f;
+};
+
+static void Resample(const std::vector<Vector>& path, std::array<Vector, EASED_POINTS>& out) {
+	if (path.size() < 2) {
+		out.fill(path.empty() ? Vector() : path.front());
+		return;
+	}
+	std::vector<float> along(path.size(), 0.f);
+	for (size_t i = 1; i < path.size(); ++i)
+		along[i] = along[i - 1] + (path[i] - path[i - 1]).Length();
+	size_t segment = 1;
+	for (int k = 0; k < EASED_POINTS; ++k) {
+		const float want = along.back() * k / (EASED_POINTS - 1);
+		while (segment + 1 < path.size() && along[segment] < want)
+			++segment;
+		const float span = along[segment] - along[segment - 1];
+		const float t = span > 0.f ? std::clamp((want - along[segment - 1]) / span, 0.f, 1.f) : 1.f;
+		out[k] = path[segment - 1] + (path[segment] - path[segment - 1]) * t;
+	}
+}
+
+static const std::array<Vector, EASED_POINTS>& Ease(EasedPath& eased, const std::vector<Vector>& path) {
+	std::array<Vector, EASED_POINTS> target;
+	Resample(path, target);
+	const float now = Interfaces::m_pGlobalVars->realtime;
+	const float dt = now - eased.last;
+	eased.last = now;
+	// a fresh path, a long pause, or a landing that moved a room away: show the new one at once
+	if (!eased.valid || dt > 0.25f || dt < 0.f || (target.back() - eased.points.back()).Length() > 300.f) {
+		eased.points = target;
+		eased.valid = true;
+		return eased.points;
+	}
+	const float blend = 1.f - std::exp(-dt * 14.f); // ease-out, frame rate independent
+	for (int k = 0; k < EASED_POINTS; ++k)
+		eased.points[k] += (target[k] - eased.points[k]) * blend;
+	return eased.points;
 }
 
 void CGrenadePrediction::Paint() {
@@ -219,10 +368,12 @@ void CGrenadePrediction::Paint() {
 	if (!pLocal || pLocal->IsDead())
 		return;
 
-	if (g_Vars.esp.nade_warning)
+	// our own nade in the air is drawn from its real flight; the aim preview waits until it lands
+	const bool ownInFlight = std::any_of(warnings.begin(), warnings.end(), [](const auto& w) { return w.second.own; });
+	if (g_Vars.esp.nade_warning || ownInFlight)
 		PaintWarnings(pLocal);
 
-	if (!g_Vars.esp.NadePred)
+	if (!g_Vars.esp.NadePred || ownInFlight)
 		return;
 
 	auto pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();
@@ -298,55 +449,48 @@ void CGrenadePrediction::Paint() {
 			}
 		}
 
-		const Vector landing = vecPath.back();
+		static EasedPath ownPath;
+		const auto& eased = Ease(ownPath, vecPath);
+		const float flight = TICKS_TO_TIME(int(vecPath.size()) - 1);
+		const Vector landing = eased.back();
 		const bool lethal = target.second && target.first >= target.second->m_iHealth();
 		if (target.second)
 			g_Vars.globals.bReleaseGrenade = lethal;
 
 		// what it covers where it lands
+		// the same look as the warnings for enemy nades, in the menu's theme colour
+		Color theme = Render::Engine::Theme();
 		if (wpn_index == WEAPON_HEGRENADE)
-			DrawHeField(landing, TraceHeReach(landing));
+			DrawHeField(landing, TraceHeReach(landing), theme);
 		else if (wpn_index == WEAPON_MOLOTOV || wpn_index == WEAPON_FIREBOMB)
-			DrawArea(landing, 131.f, Color(255, 140, 50));
+			DrawArea(landing, 131.f, theme);
 		else if (wpn_index == WEAPON_SMOKE)
 			DrawArea(landing, 144.f, Color(200, 205, 220));
 
-		// the path: a shadow under a two-pixel line in the chosen colour
-		const Color pathColor = g_Vars.esp.nade_pred_color.ToRegularColor();
-		for (const auto& point : vecPath) {
-			if (ProjectAway(prev, ab) && ProjectAway(point, cd)) {
-				Render::Engine::Line(ab + Vector2D(1, 2), cd + Vector2D(1, 2), Color(0, 0, 0, 110));
-				Render::Engine::Line(ab, cd, pathColor);
-				Render::Engine::Line(ab + Vector2D(0, 1), cd + Vector2D(0, 1), pathColor);
-			}
-			prev = point;
+		// the path: a glowing line, faint at the hand and full at the landing
+		for (int i = 1; i < EASED_POINTS; ++i) {
+			const float along = float(i) / float(EASED_POINTS - 1);
+			if (ProjectAway(eased[i - 1], ab) && ProjectAway(eased[i], cd))
+				GlowLine(ab, cd, theme.r(), theme.g(), theme.b(), int(230.f * (0.4f + 0.6f * along)));
 		}
 
 		// every bounce on the way
 		for (size_t i = 0; i + 1 < vecBounces.size(); ++i) {
 			Vector2D at;
 			if (ProjectAway(vecBounces[i].first, at)) {
-				Render::Engine::CircleFilled(at.x, at.y, 4.f, 12, Color(0, 0, 0, 150));
-				Render::Engine::CircleFilled(at.x, at.y, 2.5f, 12, pathColor);
+				Render::Engine::SmoothCircle(at.x, at.y, 4.f, Color(0, 0, 0, 150));
+				Render::Engine::SmoothCircle(at.x, at.y, 2.5f, theme);
 			}
 		}
 
-		// where it lands: the nade's badge, with the damage or reach under it
+		// where it lands: the icon and name, and the damage or reach on the best target under them
 		Vector2D at;
-		if (ProjectAway(landing + Vector(0.f, 0.f, 20.f), at)) {
-			const std::string icon = GetWeaponIcon(wpn_index);
-			const auto size = Render::Engine::cs.size(icon);
-			const float radius = std::max(size.m_width, size.m_height) * 0.5f + 6.f;
-			Render::Engine::CircleFilled(at.x, at.y, radius + 2.f, 28, lethal ? Color(137, 255, 145) : pathColor);
-			Render::Engine::CircleFilled(at.x, at.y, radius, 28, Color(22, 22, 28, 225));
-			Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, 235), icon, Render::Engine::ALIGN_CENTER);
-
+		if (ProjectAway(landing + Vector(0.f, 0.f, 24.f), at)) {
 			std::string label;
 			if (target.second)
-				label = wpn_index == WEAPON_HEGRENADE ? "-" + std::to_string(int(target.first)) : "Reaches enemy";
-			if (!label.empty())
-				Render::Engine::segoe.string(at.x, at.y + radius + 4.f, lethal ? Color(137, 255, 145, 230) : Color(255, 255, 255, 220),
-					label, Render::Engine::ALIGN_CENTER);
+				label = wpn_index == WEAPON_HEGRENADE ? "-" + std::to_string(int(target.first)) : "REACHES ENEMY";
+			LandingMark(at, wpn_index, lethal ? Color(137, 255, 145, 240) : Color(255, 255, 255, 240), 1.f, flight, label,
+				lethal ? Color(137, 255, 145, 230) : Color(255, 255, 255, 220));
 		}
 	}
 }
@@ -381,7 +525,7 @@ void CGrenadePrediction::Setup(C_BasePlayer* pl, Vector& vecSrc, Vector& vecThro
 	float flVel = flThrowVelocity * 0.9f;
 
 	// clipped to [ 15, 750 ]
-	flVel = Math::Clamp(flVel, 15.f, 750.f); // returns the value; it was discarded
+	flVel = std::clamp(flVel, 15.f, 750.f);
 
 	//clamp the throw strength ranges just to be sure
 	float flClampedThrowStrength = flThrowStrength;
@@ -495,7 +639,7 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 			type = WEAPON_MOLOTOV;  // molotov and incendiary burn the same
 		}
 		else if (classId == ClassId_t::CBaseCSGrenadeProjectile) {
-			// flashbangs share this class but do no damage
+			// flashbangs share this class; smokes, flashes and decoys are never tracked, ours included
 			const model_t* model = entity->GetModel();
 			studiohdr_t* hdr = model ? Interfaces::m_pModelInfo->GetStudiomodel(model) : nullptr;
 			if (!hdr || strstr(hdr->szName, "flash"))
@@ -508,6 +652,7 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 
 		// teammates' grenades only hurt with friendly fire; our own always can
 		auto thrower = (C_CSPlayer*)entity->m_hOwnerEntity().Get();
+		const bool own = thrower == pLocal;
 		if (thrower && thrower != pLocal && thrower->IsTeammate(pLocal) && !friendlyFire)
 			continue;
 
@@ -517,6 +662,7 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 		warning.firstSeen = known ? previous->second.firstSeen : curtime;
 		warning.entity = entity;
 		warning.type = type;
+		warning.own = own;
 		warning.lastOrigin = entity->m_vecOrigin();
 		warning.lastSimTime = entity->m_flSimulationTime();
 		warning.velocity = known ? previous->second.velocity : Vector();
@@ -527,6 +673,9 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 		const float dt = known ? warning.lastSimTime - previous->second.lastSimTime : 0.f;
 		if (known && dt > 0.f) {
 			warning.velocity = (warning.lastOrigin - previous->second.lastOrigin) * (1.f / dt);
+			// that is the average over the gap; gravity (sv_gravity * 0.4 for grenades) took a further g * dt / 2
+			// off the climb by the newest position, which is where the simulation starts
+			warning.velocity.z -= g_Vars.sv_gravity->GetFloat() * 0.4f * dt * 0.5f;
 		}
 		else if (!known && Engine::Displacement.DT_BaseGrenade.m_vecVelocity) {
 			const Vector networked = *(Vector*)(uintptr_t(entity) + Engine::Displacement.DT_BaseGrenade.m_vecVelocity);
@@ -593,71 +742,54 @@ void CGrenadePrediction::UpdateWarnings(C_CSPlayer* pLocal) {
 	wpn_index = localWeapon;
 }
 
-// one segment drawn with a soft glow: the line, then fainter copies a pixel and two either side
-static void GlowLine(const Vector2D& a, const Vector2D& b, int r, int g, int bl, int alpha) {
-	const Vector2D along = b - a;
-	const float length = std::max(along.Length(), 0.001f);
-	const Vector2D side(-along.y / length, along.x / length);
-	for (const auto& [offset, share] : { std::pair{ 2.f, 0.12f }, { 1.f, 0.35f } }) {
-		Render::Engine::Line(a + side * offset, b + side * offset, Color(r, g, bl, int(alpha * share)));
-		Render::Engine::Line(a - side * offset, b - side * offset, Color(r, g, bl, int(alpha * share)));
-	}
-	Render::Engine::Line(a, b, Color(r, g, bl, alpha));
-}
-
-static void Ring(const Vector2D& at, float radius, float share, const Color& color, int segments = 32) {
-	const int count = std::max(1, int(segments * share));
-	for (int k = 0; k < count; ++k) {
-		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / count;
-		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / count;
-		Render::Engine::Line(Vector2D(at.x + std::cos(a0) * radius, at.y + std::sin(a0) * radius),
-			Vector2D(at.x + std::cos(a1) * radius, at.y + std::sin(a1) * radius), color);
-	}
-}
-
 void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 	const Vector2D screenSize = Render::GetScreenSize();
 	QAngle view;
 	Interfaces::m_pEngine->GetViewAngles(view);
 	const Vector eye = pLocal->GetEyePosition();
 
+	// one eased path per grenade; drop the ones that are gone
+	static std::map<int, EasedPath> easedPaths;
+	for (auto it = easedPaths.begin(); it != easedPaths.end();)
+		it = warnings.count(it->first) ? std::next(it) : easedPaths.erase(it);
+
 	for (const auto& [index, warning] : warnings) {
+		if (warning.own ? !g_Vars.esp.NadePred : !g_Vars.esp.nade_warning)
+			continue;
+		const auto& path = Ease(easedPaths[index], warning.path);
 		const bool lethal = warning.type == WEAPON_HEGRENADE && warning.damage >= pLocal->m_iHealth();
-		// white: can't reach us; orange: can; red: would kill us
-		const int red = 255, green = !warning.threat ? 255 : lethal ? 60 : 110, blue = !warning.threat ? 255 : lethal ? 60 : 40;
-		const Vector landing = warning.path.back();
-		// share of the fuse still left: drives the badge ring and the path fade
+		// the menu's theme colour, dimmer when it can't reach us; red only when it would kill us
+		Color tint = lethal ? Color(255, 60, 60) : Render::Engine::Theme();
+		const int red = tint.r(), green = tint.g(), blue = tint.b();
+		const Vector landing = path.back();
 		const float fuse = warning.type == WEAPON_HEGRENADE ? 1.5f
 			: g_Vars.molotov_throw_detonate_time ? g_Vars.molotov_throw_detonate_time->GetFloat() : 2.f;
-		const float share = std::clamp(warning.timeLeft / fuse, 0.f, 1.f);
-
 		// path: a glowing line, faint where the nade is now and full at the landing, fading out as it goes off
 		const float fadeOut = std::clamp(warning.timeLeft / 0.4f, 0.25f, 1.f);
 		Vector2D a, b;
-		for (size_t i = 1; i < warning.path.size(); ++i) {
-			const float along = float(i) / float(warning.path.size() - 1);
-			if (WorldToScreen(warning.path[i - 1], a) && WorldToScreen(warning.path[i], b))
+		for (int i = 1; i < EASED_POINTS; ++i) {
+			const float along = float(i) / float(EASED_POINTS - 1);
+			if (WorldToScreen(path[i - 1], a) && WorldToScreen(path[i], b))
 				GlowLine(a, b, red, green, blue, int(230.f * fadeOut * (0.4f + 0.6f * along)));
 		}
 
 		// where it lands: the area it will cover (HE damage bands when it reaches us, the fire's spread for a molotov)
 		if (warning.type == WEAPON_HEGRENADE) {
 			if (warning.threat)
-				DrawHeField(landing, warning.reach);
+				DrawHeField(landing, warning.reach, tint);
 			else
 				Render::Engine::WorldCircle(landing, 14.f, Color(red, green, blue, 200));
 		}
 		else
-			Render::Engine::WorldCircle(landing, 131.f, Color(red, green, blue, 170), Color(red, green, blue, 30));
+			DrawArea(landing, 131.f, tint);
 
-		// the badge stands over the landing: icon, seconds left, a ring draining with the fuse, red when it can hurt
-		// us; off screen it sits on a ring round the crosshair with a pointer toward the landing
+		// the mark stands over the landing; off screen it sits on a ring round the crosshair, pointing at the landing
 		Vector2D at;
 		const Vector badgeSpot = landing + Vector(0.f, 0.f, 24.f);
 		const bool onScreen = WorldToScreen(badgeSpot, at) && at.x >= 0.f && at.y >= 0.f && at.x <= screenSize.x && at.y <= screenSize.y;
 		if (!onScreen && !warning.threat)
 			continue;
-		const float radius = 15.f;
+		const float k = Render::Engine::UiScale(); // sizes are for 1080 lines, like the fonts drawn in them
 		float pointerYaw = 0.f;
 		if (!onScreen) {
 			pointerYaw = DEG2RAD(Math::AngleNormalize(Math::CalcAngle(eye, landing).y - view.y));
@@ -665,28 +797,20 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 			at = Vector2D(screenSize.x * 0.5f - std::sin(pointerYaw) * ring, screenSize.y * 0.5f - std::cos(pointerYaw) * ring);
 		}
 		const float pulse = onScreen ? 1.f : 0.65f + 0.35f * std::sin(Interfaces::m_pGlobalVars->realtime * 8.f);
-		const Color disc = warning.threat ? Color(190, 35, 35, int(215 * pulse)) : Color(22, 22, 28, int(215 * pulse));
-		Render::Engine::CircleFilled(at.x, at.y, radius + 1.f, 28, Color(0, 0, 0, int(120 * pulse)));
-		Render::Engine::CircleFilled(at.x, at.y, radius, 28, disc);
-		Ring(at, radius + 2.f, onScreen ? share : 1.f, Color(255, 255, 255, int(220 * pulse)));
+		// the icon in white, the theme colour when it can reach us, red when it would kill us
+		const Color iconColor = lethal ? Color(255, 60, 60, int(240 * pulse))
+			: warning.threat ? Color(red, green, blue, int(240 * pulse)) : Color(255, 255, 255, int(235 * pulse));
 		if (!onScreen) {
-			// a small triangle on the outside of the disc, pointing where it lands
+			// off screen: a small triangle beside the icon, pointing where it lands
 			const Vector2D toward(-std::sin(pointerYaw), -std::cos(pointerYaw));
 			const Vector2D side(-toward.y, toward.x);
-			const Vector2D tip = at + toward * (radius + 9.f), base = at + toward * (radius + 3.f);
-			Render::Engine::FilledTriangle(tip, base + side * 4.f, base - side * 4.f, Color(255, 255, 255, int(230 * pulse)));
+			const Vector2D tip = at + toward * (18.f * k), base = at + toward * (12.f * k);
+			Render::Engine::FilledTriangle(tip, base + side * 4.f * k, base - side * 4.f * k, Color(255, 255, 255, int(230 * pulse)));
 		}
-		const std::string icon = GetWeaponIcon(warning.type);
-		const auto iconSize = Render::Engine::cs.size(icon);
-		Render::Engine::cs.string(at.x, at.y - iconSize.m_height * 0.5f - 3.f, Color(255, 255, 255, int(235 * pulse)), icon, Render::Engine::ALIGN_CENTER);
-		char seconds[16];
-		snprintf(seconds, sizeof(seconds), "%.1fs", warning.timeLeft);
-		Render::Engine::pixel_reg.string(at.x, at.y + 3.f, Color(255, 255, 255, int(220 * pulse)), seconds, Render::Engine::ALIGN_CENTER);
-		if (warning.type == WEAPON_HEGRENADE && warning.threat) {
-			char damage[24];
-			snprintf(damage, sizeof(damage), lethal ? "-%d LETHAL" : "-%d", warning.damage);
-			Render::Engine::pixel_reg.string(at.x, at.y + radius + 5.f, Color(red, green, blue, int(230 * pulse)), damage, Render::Engine::ALIGN_CENTER);
-		}
+		std::string below;
+		if (warning.type == WEAPON_HEGRENADE && warning.threat)
+			below = lethal ? "-" + std::to_string(warning.damage) + " LETHAL" : "-" + std::to_string(warning.damage);
+		LandingMark(at, warning.type, iconColor, warning.timeLeft / fuse, warning.timeLeft, below, Color(red, green, blue, int(230 * pulse)));
 	}
 }
 
@@ -837,22 +961,32 @@ void CGrenadePrediction::ResolveFlyCollisionCustom(CGameTrace& tr, Vector& vecVe
 	PhysicsClipVelocity(vecVelocity, tr.plane.normal, vecAbsVelocity, 2.0f);
 	vecAbsVelocity *= flTotalElasticity;
 
-	// Stop completely once we move too slow
-	float flSpeedSqr = vecAbsVelocity.Length2DSquared();
-	static const float flMinSpeedSqr = 20.0f * 20.0f; // 30.0f * 30.0f in CSS
-	if (flSpeedSqr < flMinSpeedSqr) {
-		vecAbsVelocity.x = vecAbsVelocity.y = vecAbsVelocity.z = 0;
+	// as the 1.36.2.9 server runs it (server.dll 0x103a3e5f..0x103a412f): speed on all three axes; a floor is a
+	// normal steeper than 0.7, or than 0.1 while slower than 20 u/s; only a floor stops it (under 20 u/s), a wall
+	// never does; and a fast floor bounce (over ~310 u/s) heading steeply off the floor loses speed (x 1.5 - dot).
+	// We checked horizontal speed on every surface, so a nade dropping onto a floor died on its first bounce
+	const float flSpeedSqr = vecAbsVelocity.LengthSquared();
+	const bool floor = tr.plane.normal.z > 0.7f || (tr.plane.normal.z > 0.1f && flSpeedSqr < 400.f);
+	if (!floor) {
+		vecVelocity = vecAbsVelocity;
+		return;
 	}
 
-	// Stop if on ground
-	if (tr.plane.normal.z > 0.7f) {
-		vecVelocity = vecAbsVelocity;
-		vecAbsVelocity.Mul((1.0f - tr.fraction) * interval);
-		PushEntity(tr.endpos, vecAbsVelocity, tr);
+	if (flSpeedSqr > 96000.f) {
+		const float dot = vecAbsVelocity.Normalized().Dot(tr.plane.normal);
+		if (dot > 0.5f)
+			vecAbsVelocity *= 1.5f - dot;
 	}
-	else {
-		vecVelocity = vecAbsVelocity;
+
+	if (flSpeedSqr < 400.f) {
+		vecVelocity.Init();
+		return;
 	}
+
+	// the rest of this tick, at the bounced velocity
+	vecVelocity = vecAbsVelocity;
+	vecAbsVelocity.Mul((1.0f - tr.fraction) * interval);
+	PushEntity(tr.endpos, vecAbsVelocity, tr);
 }
 
 int CGrenadePrediction::PhysicsClipVelocity(const Vector& in, const Vector& normal, Vector& out, float overbounce) {

@@ -687,8 +687,8 @@ namespace nade {
 		void Badge(const Vector2D& at, const std::string& icon, Color ring, int alpha) {
 			const auto size = Render::Engine::cs.size(icon);
 			const float radius = std::max(size.m_width, size.m_height) * 0.5f + 6.f;
-			Render::Engine::CircleFilled(at.x, at.y, radius + 2.f, 28, ring);
-			Render::Engine::CircleFilled(at.x, at.y, radius, 28, Color(22, 22, 28, std::min(alpha, 225)));
+			Render::Engine::SmoothCircle(at.x, at.y, radius + 2.f, ring);
+			Render::Engine::SmoothCircle(at.x, at.y, radius, Color(22, 22, 28, std::min(alpha, 225)));
 			Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, alpha), icon, Render::Engine::ALIGN_CENTER);
 		}
 
@@ -837,8 +837,8 @@ namespace nade {
 			Color color = lined ? Color(137, 255, 145) : chosen ? Color(255, 255, 255) : Color(170, 170, 170, 170);
 			if (chosen && !lined)
 				Render::Engine::Line(centre, point, Color(255, 255, 255, 90));
-			Render::Engine::CircleFilled(point.x, point.y, chosen ? 7.f : 5.f, 20, Color(0, 0, 0, 140));
-			Render::Engine::CircleFilled(point.x, point.y, chosen ? 5.f : 3.f, 20, color);
+			Render::Engine::SmoothCircle(point.x, point.y, chosen ? 7.f : 5.f, Color(0, 0, 0, 140));
+			Render::Engine::SmoothCircle(point.x, point.y, chosen ? 5.f : 3.f, color);
 			Label(point.x, point.y + 10.f, l.name, color);
 			if (chosen)
 				Label(point.x, point.y + 10.f + Render::Engine::indi_desc.m_size.m_height, Describe(l), Color(color.r(), color.g(), color.b(), 170));

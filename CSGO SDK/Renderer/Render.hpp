@@ -145,10 +145,12 @@ namespace Render {
 		extern Font name_bold;
 		extern Font pixel;
 		extern Font pixel_reg;
+		extern int pixelLine; // line step for stacked pixel text: the font's tall box leaves gaps between lines
 		extern Font console;
 		extern Font hud;
 		extern Font segoe;
 		extern Font cs;
+		extern Font cs_small; // the weapon icons at 85%, for marks that sit in the world
 		extern Font cs_large;
 		extern Font damage;
 		extern Font icon;
@@ -163,6 +165,10 @@ namespace Render {
 		void Initialise();
 		// remakes the ESP fonts at `percent` of their normal size; does nothing while it is unchanged
 		void ScaleEspFonts(int percent);
+		// screen height / 1080, never below 1: every overlay (ESP, indicators, logs) is laid out for 1080 lines
+		float UiScale();
+		// once per frame: rebuilds the screen-scaled fonts when the resolution changed since they were made
+		void SyncScreen();
 		bool WorldToScreen(const Vector& world, Vector2D& screen);
 		void Line(Vector2D v0, Vector2D v1, Color color);
 		void Polygon(int count, Vertex_t* vertices, const Color& col);
@@ -174,6 +180,13 @@ namespace Render {
 		void RectFilled(Vector2D pos, Vector2D size, Color color);
 		void RectOutlined(int x, int y, int w, int h, Color color, Color color2);
 		void CircleFilled(int x, int y, float radius, int segments, Color color);
+		// a filled circle with a feathered edge (two fainter rims under it), a cheap anti-alias for the surface
+		void SmoothCircle(float x, float y, float radius, Color color);
+		// the menu's theme colour at this alpha
+		Color Theme(int alpha = 255);
+		// while set, every colour drawn becomes its grey (same brightness, same alpha): dormant players' ESP
+		extern bool greyscale;
+		Color Tone(Color color);
 		void Gradient(int x, int y, int w, int h, Color color, Color color2, bool horizontal = false);
 	}
 

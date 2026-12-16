@@ -508,7 +508,7 @@ void Render::Engine::Font::wstring(int x, int y, Color color, const std::wstring
 
 	Interfaces::m_pSurface->GetTextSize(m_handle, text.c_str(), w, h);
 	Interfaces::m_pSurface->DrawSetTextFont(m_handle);
-	Interfaces::m_pSurface->DrawSetTextColor(color);
+	Interfaces::m_pSurface->DrawSetTextColor(Tone(color));
 
 	if (flags & Render::Engine::ALIGN_RIGHT)
 		x -= w;
@@ -536,10 +536,12 @@ namespace Render::Engine {
 	Font name_bold;
 	Font pixel;
 	Font pixel_reg;
+	int pixelLine = 8;
 	Font console;
 	Font hud;
 	Font segoe;
 	Font cs;
+	Font cs_small;
 	Font cs_large;
 	Font damage;
 	Font icon;
@@ -564,20 +566,58 @@ void Render::Engine::Initialise() {
 	ScaleEspFonts(100);
 	pixel = smallestPixel ? Font(XorStr("Smallest Pixel-7"), 10, FW_NORMAL, FONTFLAG_OUTLINE)
 		: Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE);
-	console = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
-	hud = Font(XorStr("Lucida Console"), 10, FW_DONTCARE, FONTFLAG_DROPSHADOW);
-	cs_large = Font(XorStr("WeaponIcons"), 22, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	damage = Font(XorStr("Segoe UI"), 26, FW_THIN, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	indi = Font(XorStr("Verdana"), 26, FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
-	// indicator panels are laid out for 1080 lines and scale with the screen height
-	int screenWidth, screenHeight;
-	Interfaces::m_pEngine->GetScreenSize(screenWidth, screenHeight);
-	const float indicatorScale = std::max(screenHeight / 1080.f, 1.f);
-	indi_title = Font(XorStr("Calibri"), int(32 * indicatorScale), FW_BOLD, FONTFLAG_ANTIALIAS);
-	indi_desc = Font(XorStr("Calibri"), int(16 * indicatorScale), FW_NORMAL, FONTFLAG_ANTIALIAS);
-	watermark = Font(XorStr("Verdana"), 12, FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	SyncScreen();
+}
 
-	Interfaces::m_pEngine->GetScreenSize(m_width, m_height);
+void Render::Engine::SmoothCircle(float x, float y, float radius, Color color) {
+	constexpr int SEGMENTS = 48;
+	CircleFilled(int(x), int(y), radius + 1.f, SEGMENTS, Color(color.r(), color.g(), color.b(), color.a() / 5));
+	CircleFilled(int(x), int(y), radius + 0.5f, SEGMENTS, Color(color.r(), color.g(), color.b(), color.a() / 2));
+	CircleFilled(int(x), int(y), radius, SEGMENTS, color);
+}
+
+bool Render::Engine::greyscale = false;
+
+Color Render::Engine::Tone(Color color) {
+	if (!greyscale)
+		return color;
+	const int grey = int(color.r() * 0.299f + color.g() * 0.587f + color.b() * 0.114f);
+	return Color(grey, grey, grey, color.a());
+}
+
+Color Render::Engine::Theme(int alpha) {
+	Color c = g_Vars.menu.ascent.ToRegularColor();
+	return Color(c.r(), c.g(), c.b(), alpha);
+}
+
+float Render::Engine::UiScale() {
+	int width, height;
+	Interfaces::m_pEngine->GetScreenSize(width, height);
+	return std::max(height / 1080.f, 1.f);
+}
+
+// the fonts laid out against the screen: made at injection they stayed that size after a resolution change, while
+// the indicator panels re-measured the screen every frame, so text and panels drifted apart
+void Render::Engine::SyncScreen() {
+	int width, height;
+	Interfaces::m_pEngine->GetScreenSize(width, height);
+	static int builtFor = 0;
+	if (height <= 0 || height == builtFor)
+		return;
+	builtFor = height;
+	m_width = width;
+	m_height = height;
+
+	const float k = UiScale();
+	const auto at = [k](int size) { return std::max(1, int(std::round(size * k))); };
+	console = Font(XorStr("Lucida Console"), at(10), FW_DONTCARE, FONTFLAG_DROPSHADOW);
+	hud = Font(XorStr("Lucida Console"), at(10), FW_DONTCARE, FONTFLAG_DROPSHADOW);
+	cs_large = Font(XorStr("WeaponIcons"), at(22), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	damage = Font(XorStr("Segoe UI"), at(26), FW_THIN, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	indi = Font(XorStr("Verdana"), at(26), FW_BOLD, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	indi_title = Font(XorStr("Calibri"), at(32), FW_BOLD, FONTFLAG_ANTIALIAS);
+	indi_desc = Font(XorStr("Calibri"), at(16), FW_NORMAL, FONTFLAG_ANTIALIAS);
+	watermark = Font(XorStr("Verdana"), at(12), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }
 
 void Render::Engine::ScaleEspFonts(int percent) {
@@ -603,7 +643,10 @@ void Render::Engine::ScaleEspFonts(int percent) {
 	};
 	segoe = pixelFont();
 	pixel_reg = pixelFont();
+	// Smallest Pixel-7's glyphs stand 7 px in a box twice that tall: step by the glyphs, not the box
+	pixelLine = smallestPixel ? 9 * pixelMultiple : pixel_reg.m_size.m_height - 1;
 	cs = Font(XorStr("WeaponIcons"), scaled(14), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	cs_small = Font(XorStr("WeaponIcons"), std::max(1, scaled(14) * 17 / 20), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }
 
 bool Render::Engine::WorldToScreen(const Vector& world, Vector2D& screen) {
@@ -640,7 +683,7 @@ bool Render::Engine::WorldToScreen(const Vector& world, Vector2D& screen) {
 }
 
 void Render::Engine::Line(Vector2D v0, Vector2D v1, Color color) {
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawLine(v0.x, v0.y, v1.x, v1.y);
 }
 
@@ -650,7 +693,8 @@ void Render::Engine::Polygon(int count, Vertex_t* vertices, const Color& col) {
 	if (!Interfaces::m_pSurface->IsTextureIDValid(texture_id))
 		texture_id = Interfaces::m_pSurface->CreateNewTextureID();
 
-	Interfaces::m_pSurface->DrawSetColor(col.RGBA[0], col.RGBA[1], col.RGBA[2], col.RGBA[3]);
+	const Color toned = Tone(col);
+	Interfaces::m_pSurface->DrawSetColor(toned.RGBA[0], toned.RGBA[1], toned.RGBA[2], toned.RGBA[3]);
 	Interfaces::m_pSurface->DrawSetTexture(texture_id);
 	Interfaces::m_pSurface->DrawTexturedPolygon(count, vertices);
 }
@@ -686,17 +730,17 @@ void Render::Engine::WorldCircle(Vector origin, float radius, Color color, Color
 }
 
 void Render::Engine::Line(int x0, int y0, int x1, int y1, Color color) {
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawLine(x0, y0, x1, y1);
 }
 
 void Render::Engine::Rect(int x, int y, int w, int h, Color color) {
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawOutlinedRect(x, y, x + w, y + h);
 }
 
 void Render::Engine::RectFilled(int x, int y, int w, int h, Color color) {
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawFilledRect(x, y, x + w, y + h);
 }
 
@@ -716,7 +760,7 @@ void Render::Engine::CircleFilled(int x, int y, float radius, int segments, Colo
 	static int texture = Interfaces::m_pSurface->CreateNewTextureID(true);
 
 	Interfaces::m_pSurface->DrawSetTextureRGBA(texture, Color::White().RGBA, 1, 1);
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawSetTexture(texture);
 
 	std::vector< Vertex_t > vertices{ };
@@ -727,16 +771,16 @@ void Render::Engine::CircleFilled(int x, int y, float radius, int segments, Colo
 
 	Interfaces::m_pSurface->DrawTexturedPolygon(vertices.size(), vertices.data());
 
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawOutlinedCircle(x, y, radius, segments);
 }
 
 void Render::Engine::Gradient(int x, int y, int w, int h, Color color, Color color2, bool horizontal)
 {
-	Interfaces::m_pSurface->DrawSetColor(color);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color));
 	Interfaces::m_pSurface->DrawFilledRectFade(x, y, x + w, y + h, color.a(), color.a(), horizontal);
 
-	Interfaces::m_pSurface->DrawSetColor(color2);
+	Interfaces::m_pSurface->DrawSetColor(Tone(color2));
 	Interfaces::m_pSurface->DrawFilledRectFade(x, y, x + w, y + h, color2.a(), color2.a(), horizontal);
 }
 

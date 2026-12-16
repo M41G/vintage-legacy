@@ -1090,7 +1090,6 @@ namespace menu
 			MakeToggle("grenades", "Grenades", esp.nades),
 			MakeToggle("grenadePrediction", "Grenade prediction", esp.NadePred),
 			MakeToggle("grenadeWarning", "Grenade warning", esp.nade_warning),
-			BindColor("grenadePredictionColor", "Grenade prediction colour", esp.nade_pred_color),
 			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
 			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
 			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
