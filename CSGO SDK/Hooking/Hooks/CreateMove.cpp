@@ -301,10 +301,12 @@ namespace Hooked
 		// the shot. By type, since the weapon-data cycle-time offset is unverified for this build
 		const int type = weaponData.IsValid() ? weaponData->m_iWeaponType : -1;
 		const short id = weapon->m_iItemDefinitionIndex();
-		// the knife's swing cycle is longer than the shift, so it only teleports: the extras carry us at the enemy
-		const bool gun = type >= WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN;
+		// the knife's swing cycle is longer than the shift, so it only teleports: the extras carry us at the enemy.
+		// The Zeus is knife-typed in this build's weapon data but fires once: not a tick shift weapon
+		const bool knife = type == WEAPONTYPE_KNIFE && id != WEAPON_ZEUS;
+		const bool gun = knife || (type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN);
 		const bool autoSniper = id == WEAPON_SCAR20 || id == WEAPON_G3SG1;
-		const bool fastGun = gun && type != WEAPONTYPE_SHOTGUN
+		const bool fastGun = gun && !knife && type != WEAPONTYPE_SHOTGUN
 			&& (type != WEAPONTYPE_SNIPER_RIFLE || autoSniper)
 			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
 		g_DoubleTap.weaponOk = gun;
@@ -616,7 +618,8 @@ namespace Hooked
 
 			int nShotCmd = -1;
 
-			const bool knifeStab = weaponInfo->m_iWeaponType == WEAPONTYPE_KNIFE && (cmd->buttons & IN_ATTACK2);
+			const bool knifeStab = weaponInfo->m_iWeaponType == WEAPONTYPE_KNIFE && weapon->m_iItemDefinitionIndex() != WEAPON_ZEUS
+				&& (cmd->buttons & IN_ATTACK2);
 			if ((cmd->buttons & IN_ATTACK || knifeStab)
 				&& weapon->m_iItemDefinitionIndex() != WEAPON_C4
 				&& weaponInfo->m_iWeaponType >= WEAPONTYPE_KNIFE
@@ -741,7 +744,10 @@ namespace Hooked
 			g_Vars.globals.bBrokeLC = (cur - prev).LengthSquared() > 4096.f;
 			g_Vars.globals.delta = std::clamp((cur - prev).LengthSquared(), 0.f, 4096.f);
 
+			// only the last sent position is ever read; the list grew by one per packet for the whole session
 			m_net_pos.emplace_front(Interfaces::m_pGlobalVars->curtime, cur);
+			if (m_net_pos.size() > 1)
+				m_net_pos.pop_back();
 		}
 
 		g_Vars.globals.bFinalPacket = *bSendPacket;

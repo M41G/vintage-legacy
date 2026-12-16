@@ -73,12 +73,17 @@ namespace Interfaces
 
 		C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
 		if (!LocalPlayer || LocalPlayer->IsDead()) {
+			g_Vars.globals.m_bFakeLagChoking = false;
 			return;
 		}
 
 		if (!(*bSendPacket)) {
 			return;
 		}
+
+		// the cycle's first tick: until a choke is decided below, nothing is choked, except while fake-walking,
+		// which chokes on its own (the early returns below kept the previous cycle's answer)
+		g_Vars.globals.m_bFakeLagChoking = g_Vars.globals.Fakewalking;
 
 		if (!g_Vars.fakelag.enabled)
 			return;
@@ -145,12 +150,15 @@ namespace Interfaces
 			return;
 
 		fakelagData->m_iMaxChoke = 0;
+		// decided on the cycle's first (sendable) tick; the choked ticks after it return above and keep it
+		g_Vars.globals.m_bFakeLagChoking = false;
 		if (!AlternativeCondition(cmd, bSendPacket) && !MainCondition(cmd, bSendPacket)) {
 			return;
 		}
 
 		if (fakelagData->m_iMaxChoke < 1)
 			return;
+		g_Vars.globals.m_bFakeLagChoking = true;
 
 		RandomSeed(cmd->command_number);
 

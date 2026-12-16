@@ -31,6 +31,9 @@ namespace Hooked
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (local && pStruct == local)
 			g_Vars.globals.m_flServerLby = pData->m_Value.m_Float;
+		const int index = static_cast<C_BaseEntity*>(pStruct)->EntIndex();
+		if (index > 0 && index < 65)
+			g_Vars.globals.m_flReceivedLby[index] = pData->m_Value.m_Float;
 	}
 
 	void RecvProxy_m_flAbsYaw(CRecvProxyData* pData, void* pStruct, void* pOut) {

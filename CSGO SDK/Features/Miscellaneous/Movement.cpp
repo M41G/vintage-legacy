@@ -178,25 +178,6 @@ void RotateMovement(Encrypted_t<CUserCmd> cmd, QAngle wish_angle, QAngle old_ang
 		cmd->sidemove = cmd_right_norm.x * v24 + cmd_right_norm.y * v23 + cmd_right_norm.z * v25 + (cmd_right_norm.x * v22 + cmd_right_norm.y * v26 + cmd_right_norm.z * v28) + (cmd_right_norm.x * v29 + cmd_right_norm.y * v30 + cmd_right_norm.z * v27);
 		cmd->upmove = cmd_up_norm.x * v23 + cmd_up_norm.y * v24 + cmd_up_norm.z * v25 + (cmd_up_norm.x * v26 + cmd_up_norm.y * v22 + cmd_up_norm.z * v28) + (cmd_up_norm.x * v30 + cmd_up_norm.y * v29 + cmd_up_norm.z * v27);
 
-		// rolled (lean): the server flattens forward and right and moves along forward * fmove + right * smove, but
-		// with roll the flattened right is no longer square to forward, so projecting onto them steers us off.
-		// Solve the two moves exactly instead, scaled back inside 450 (checked for every pitch and roll +-50)
-		if (viewangles.z != 0.f) {
-			const float wantX = wish_forward_norm.x * movedata.x + wish_right_norm.x * movedata.y;
-			const float wantY = wish_forward_norm.y * movedata.x + wish_right_norm.y * movedata.y;
-			const float det = cmd_forward_norm.x * cmd_right_norm.y - cmd_forward_norm.y * cmd_right_norm.x;
-			if (std::fabs(det) > 0.05f) {
-				float forwardMove = (wantX * cmd_right_norm.y - wantY * cmd_right_norm.x) / det;
-				float sideMove = (cmd_forward_norm.x * wantY - cmd_forward_norm.y * wantX) / det;
-				const float biggest = std::max(std::fabs(forwardMove), std::fabs(sideMove));
-				if (biggest > 450.f) {
-					forwardMove *= 450.f / biggest;
-					sideMove *= 450.f / biggest;
-				}
-				cmd->forwardmove = forwardMove;
-				cmd->sidemove = sideMove;
-			}
-		}
 
 		/*
 		cmd->forwardmove = Math::Clamp( cmd->forwardmove, -g_Vars.cl_forwardspeed->GetFloat( ), g_Vars.cl_forwardspeed->GetFloat( ) );
@@ -493,10 +474,10 @@ namespace Interfaces
 
 		MoveExploit();
 
-		if (g_Vars.fakelag.enabled) {
-			if (!bDontFakelag)
-				Interfaces::FakeLag::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pCmd);
-		}
+		if (g_Vars.fakelag.enabled && !bDontFakelag)
+			Interfaces::FakeLag::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pCmd);
+		else
+			g_Vars.globals.m_bFakeLagChoking = false;
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 

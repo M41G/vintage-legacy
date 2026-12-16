@@ -4,6 +4,10 @@
 #include <variant>
 #include <map>
 #include <d3d9.h>
+#include <mutex>
+
+// guards g_Vars.globals.m_hitsounds between the menu's refresh and a hit playing one
+inline std::mutex& HitsoundsLock() { static std::mutex lock; return lock; }
 #include "../Libraries/json.h"
 #include "Valve/vector.hpp"
 #include "Valve/qangle.hpp"
@@ -497,7 +501,7 @@ public:
 		int m_iFiredShots = 0;
 		bool m_bFirstDoubleTapShot = false;
 		bool m_bSwitchJitter = false;
-		std::vector<std::string> m_hitsounds;
+		std::vector<std::string> m_hitsounds; // written by the menu's refresh (render thread), read on a hit: HitsoundsLock()
 
 		bool m_bRevolverReady = false;
 		bool m_bDraggingKeyBind = false;
@@ -513,6 +517,9 @@ public:
 		float m_flAnimTime;
 		float m_flBody;
 		float m_flServerLby = 0.f; // our LBY as the server last sent it (m_flBody is our prediction)
+		bool m_bFakeLagChoking = false; // fake lag chose to choke this cycle; kept through the cycle's choked ticks
+		QAngle m_angLastReal{};          // the angles the anti-aim last gave a real (choked or fake-lag-off) tick
+		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server (the shot log's check)
 		float m_flBodyPred;
 		float m_flNextLbyUpdate = 0.f; // the anti-aim's per-tick copy of the server's LBY timer (tickbase time)
 		bool  m_bUpdate;
@@ -843,10 +850,6 @@ public:
 	// Deatomizer; the config keys keep its old name so saved configs still load
 	config_option(bool, annihilator, false);
 	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)
-	config_option(bool, lean, false);    // roll the real model sideways (viewangles.z), its hitboxes with it
-	config_keybind(lean_bind);
-	config_option(int, lean_angle, 50);  // degrees of roll, -50..50 (the server's own limit)
-	config_option(bool, lean_freestand, true); // lean away from the side freestanding hides on
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
 	config_option(bool, freestand_disable_fakewalk, false);
@@ -1243,7 +1246,7 @@ public:
 	config_option(bool, indicator_breaklc, false);
 	config_option(bool, indicator_aimbot, false);
 	config_option(bool, indicator_fake_duck, false);
-	config_option(bool, indicator_bomb, false);
+	config_option(bool, indicator_bomb, true);
 	config_option(FloatColor, indicator_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, chams_on_death_enemy, false);

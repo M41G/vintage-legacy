@@ -425,10 +425,17 @@ namespace menu
 			hitsoundNames.clear();
 			const std::string directory = GetDocumentsDirectory().append("\\ams\\");
 
+			// never throws: the iterator steps with an error code, and a name outside ASCII (which PlaySoundA can't open
+			// anyway) is skipped instead of converted, which threw for names the code page can't hold
 			std::error_code error;
-			for (const auto& entry : std::filesystem::directory_iterator(directory, error))
-				if (entry.path().extension() == ".wav")
-					hitsoundNames.push_back(entry.path().filename().string());
+			for (auto it = std::filesystem::directory_iterator(directory, error); !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
+				const std::filesystem::path& path = it->path();
+				if (path.extension() != L".wav")
+					continue;
+				const std::wstring wide = path.filename().wstring();
+				if (std::all_of(wide.begin(), wide.end(), [](wchar_t c) { return c > 0 && c < 128; }))
+					hitsoundNames.emplace_back(wide.begin(), wide.end());
+			}
 
 			hitsoundOptions.clear();
 			for (const std::string& name : hitsoundNames)
@@ -436,7 +443,10 @@ namespace menu
 			if (hitsoundOptions.empty())
 				hitsoundOptions.push_back(NO_HITSOUNDS);
 
-			g_Vars.globals.m_hitsounds = hitsoundNames;
+			{
+				std::lock_guard<std::mutex> lock(HitsoundsLock());
+				g_Vars.globals.m_hitsounds = hitsoundNames;
+			}
 			const int last = static_cast<int>(hitsoundOptions.size()) - 1;
 			if (g_Vars.misc.hitsound_custom > last)
 				g_Vars.misc.hitsound_custom = last;
@@ -839,9 +849,6 @@ namespace menu
 			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS),
 			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
 			MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
-			MakeToggle("antiAimLean", "Lean (roll the real model)", g_Vars.antiaim.lean),
-			MakeSlider("antiAimLeanAngle", "Lean angle", g_Vars.antiaim.lean_angle, -50, 50, DEGREES),
-			MakeToggle("antiAimLeanFreestand", "Lean with freestanding", g_Vars.antiaim.lean_freestand),
 			MakeToggle("antiAimAtTargets", "At targets (aim from the nearest enemy)", g_Vars.antiaim.at_targets),
 			MakeToggle("antiAimLastMoveDecoy", "Last-move decoy", g_Vars.antiaim.last_move_decoy),
 			MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
@@ -1329,7 +1336,6 @@ namespace menu
 			{ &g_Vars.misc.extended_backtrack, &g_Vars.misc.extended_backtrack_key },
 			{ &g_Vars.rage.exploit, &g_Vars.rage.double_tap_bind },
 			{ &g_Vars.antiaim.annihilator, &g_Vars.antiaim.annihilator_bind },
-			{ &g_Vars.antiaim.lean, &g_Vars.antiaim.lean_bind },
 			{ &g_Vars.misc.slow_walk, &g_Vars.misc.slow_walk_bind },
 			{ &g_Vars.misc.third_person, &g_Vars.misc.third_person_bind },
 			{ &g_Vars.misc.move_exploit, &g_Vars.misc.move_exploit_key },

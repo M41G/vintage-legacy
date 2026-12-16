@@ -43,11 +43,11 @@ namespace
 				snprintf(flick, sizeof(flick), "%.2f s ago", snap->sinceFlick);
 			snprintf(line, sizeof(line),
 				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, choked %d\n"
-				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real, last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s, deatomizer %s\n"
+				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real (server's %+.0f), last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s, deatomizer %s\n"
 				"   shooter %+.0f from your real (0 = your face toward them, 180 = your back), %+.0f from your fake, %+.0f from your LBY",
 				attackerName, hitgroup, damage, latency * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "standing's settings",
 				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->choked,
-				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), flick, snap->stillFor, snap->untilUpdate,
+				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), rel(snap->serverLby, snap->real), flick, snap->stillFor, snap->untilUpdate,
 				snap->freestand ? "yes" : "no", snap->deatomizer ? "on" : "off",
 				rel(toShooter.y, snap->real), rel(toShooter.y, snap->fake), rel(toShooter.y, snap->lby));
 		}
@@ -256,7 +256,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					}
 
 					g_Vars.globals.m_bLocalPlayerHarmedThisTick = true;
-					Interfaces::AntiAimbot::Get()->OnHitTaken();
+					Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0);
 
 					if (g_Vars.misc.resolver_debug)
 						LogHitTaken(local, pAttacker, attacker_info.szName, dmg_to_health, HitgroupToString(hitgroup).data());
@@ -277,15 +277,16 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 				}
 
 				if (g_Vars.misc.hitsound) {
-					if (g_Vars.misc.hitsound_type && !g_Vars.globals.m_hitsounds.empty()) {
-						// DIRECTORY XD!!!
-						int idx = g_Vars.misc.hitsound_custom;
-						if (idx >= g_Vars.globals.m_hitsounds.size())
-							idx = g_Vars.globals.m_hitsounds.size() - 1;
-						else if (idx < 0)
-							idx = 0;
-
-						std::string curfile = g_Vars.globals.m_hitsounds[idx];
+					std::string curfile;
+					{
+						std::lock_guard<std::mutex> lock(HitsoundsLock());
+						const auto& sounds = g_Vars.globals.m_hitsounds;
+						if (!sounds.empty()) {
+							int idx = std::clamp(g_Vars.misc.hitsound_custom, 0, int(sounds.size()) - 1);
+							curfile = sounds[idx];
+						}
+					}
+					if (g_Vars.misc.hitsound_type && !curfile.empty()) {
 						if (!curfile.empty()) {
 							std::string dir = GetDocumentsDirectory().append(XorStr("\\ams\\")).append(curfile);
 
@@ -561,6 +562,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 	case hash_32_fnv1a_const("round_start"):
 	{
 		g_Vars.globals.Fakewalking = g_Vars.misc.fakeduck_bind.enabled = false;
+		Interfaces::AntiAimbot::Get()->OnRoundStart();
 
 		for (int i = 0; i < Interfaces::g_pDeathNotices->m_vecDeathNotices.Count(); i++) {
 			auto cur = &Interfaces::g_pDeathNotices->m_vecDeathNotices[i];

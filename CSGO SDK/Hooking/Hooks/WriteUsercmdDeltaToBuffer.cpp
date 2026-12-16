@@ -105,9 +105,15 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	}
 	else if (runExtras) {
 		// ideal tick releases on the shot command itself: copied as is, every extra would run with the aimbot's
-		// angles and, moving, update our LBY to face the enemy. They carry our anti-aim's real instead
+		// angles and, moving, update our LBY to face the enemy. They carry our anti-aim's last real instead
+		// (RegularAngles is the shot command's own angles when nothing was choked before it)
 		if (g_DoubleTap.idealTick)
-			toCmd.viewangles = g_Vars.globals.RegularAngles;
+		{
+			// the anti-aim's last real, once it has recorded one (zero angles: it hasn't run yet this session)
+			const QAngle& real = g_Vars.globals.m_angLastReal;
+			const bool haveReal = g_Vars.antiaim.enabled && (real.x != 0.f || real.y != 0.f);
+			toCmd.viewangles = haveReal ? real : g_Vars.globals.RegularAngles;
+		}
 		toCmd.forwardmove = g_DoubleTap.inputForward;
 		toCmd.sidemove = g_DoubleTap.inputSide;
 		RotateMovement(&toCmd, g_DoubleTap.inputAngles, toCmd.viewangles);
