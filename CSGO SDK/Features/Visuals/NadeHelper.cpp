@@ -544,7 +544,8 @@ namespace nade {
 
 				// a saved spot a hair inside a wall or prop can't be reached: 4 ticks pushing hard without moving,
 				// within 3 units, counts as there (logs: 165 ticks pushing 245 u/s at 0.81 units off)
-				blockedTicks = distance < 3.f && speed < 1.f && std::hypot(wishX, wishY) > 50.f ? blockedTicks + 1 : 0;
+				// the raw reading's speed: the walker's lag-stepped one adds back the push a wall swallowed
+				blockedTicks = distance < 3.f && velocity.Length2D() < 1.f && std::hypot(wishX, wishY) > 50.f ? blockedTicks + 1 : 0;
 
 				// crouch lineups crouch once on the spot, so the walk in isn't slowed; the throw waits for a full crouch
 				const bool onSpot = (distance < 0.4f && speed < 3.f) || blockedTicks >= 4;

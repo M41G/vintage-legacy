@@ -352,7 +352,8 @@ namespace Engine {
 				record->m_resolver_mode2 = XorStr("BRUTE");
 				const int step = pLagData->m_iLearnedStep[RESOLVE_BRUTEFORCE] + pLagData->m_iMissedShotsBrute;
 				float coverYaw;
-				const bool hasCover = CoverYaw(player, coverYaw);
+				// the cover trace is ~2000 point checks: only where freestand would read cover anyway
+				const bool hasCover = ShouldUseFreestand(player, record) && CoverYaw(player, coverYaw);
 				record->m_angEyeAngles.y = StandBruteYaw(step, angAway.y, record->m_flLowerBodyYawTarget,
 					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby, data.m_bFakeOnLby, data.m_bLbyHeld,
 					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw);
@@ -510,6 +511,7 @@ namespace Engine {
 			else if (player->m_flAnimationTime() >= Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate)
 			{
 				record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
+				record->m_bFlickGuessed = true;
 				record->m_resolver_mode = XorStr("flick");
 				record->m_resolver_mode2 = XorStr("FLICK");
 				Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 1.1f;

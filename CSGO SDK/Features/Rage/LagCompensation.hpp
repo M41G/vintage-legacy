@@ -59,6 +59,7 @@ namespace Engine
 		int m_iFlags;
 		int m_iLaggedTicks = 0;
 		int m_iResolverMode;
+		bool m_bFlickGuessed = false;
 		int m_iChokeTicks = 0;          // from the alive-loop layer (AnimationSystem)
 		float m_flLowerBodyYaw = 0.f;
 		float m_flNetworkedEyeYaw = 0.f; // what they sent; m_flEyeYaw is our resolved guess

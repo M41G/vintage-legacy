@@ -608,6 +608,8 @@ namespace Engine
 		const bool movementLayerPlays = record->m_serverAnimOverlays[6].m_flPlaybackRate != 0.0f;
 		const Vector startVelocity = previous_record->m_vecVelocity;
 
+		// an Update that returned early leaves its ticks behind; replayed ahead of these they ran time backward
+		pThis->m_vecSimulationData.clear();
 		for (int tick = 1; tick <= chokeTicks; ++tick) {
 			const float step = StepFraction(tick, chokeTicks);
 			C_SimulationInfo& data = pThis->m_vecSimulationData.emplace_back();

@@ -31,13 +31,14 @@ namespace {
 	// Sun shadows (cascaded shadow maps) through the engine's own cl_csm_ cvars: rot_override points the sun our
 	// way (x = height above the horizon, y = direction), max_shadow_dist sets how far shadows draw. The map's
 	// distance is saved first and put back, with the override off, when this is turned off.
-	void ApplyShadows() {
+	// off: turned off in the menu, or unloading (the overrides would outlast us until the game restarts)
+	void ApplyShadows(bool off) {
 		static bool active = false;
 		static float savedDistance = -1.f, lastPitch = -1e9f, lastYaw = -1e9f, lastDistance = -1e9f;
 		if (!g_Vars.cl_csm_rot_override || !g_Vars.cl_csm_rot_x || !g_Vars.cl_csm_rot_y || !g_Vars.cl_csm_max_shadow_dist)
 			return;
 
-		if (!g_Vars.esp.shadow_override) {
+		if (off || !g_Vars.esp.shadow_override) {
 			if (active) {
 				g_Vars.cl_csm_rot_override->SetValue(0);
 				if (savedDistance >= 0.f)
@@ -64,17 +65,23 @@ namespace {
 	// World fog through the engine's own fog cvars: fog_override makes it ignore the map's fog controller, so this
 	// works on every map, including ones that have none. Written only when a value changes; turning it off hands
 	// fog back to the map. Set from code (cheat-flagged cvars only refuse the console).
-	void ApplyFog() {
+	void ApplyFog(bool off) {
 		static bool active = false;
 		static int lastStart = -1, lastEnd = -1, lastDensity = -1;
 		static int64_t lastColour = -1;
+		static int saved3dSky = 1, savedEnable = 0;
+		static float savedHdrScale = 1.f;
 		if (!g_Vars.fog_override || !g_Vars.fog_enable || !g_Vars.fog_start || !g_Vars.fog_end || !g_Vars.fog_maxdensity || !g_Vars.fog_color)
 			return;
 
-		if (!g_Vars.esp.fog_effect) {
+		if (off || !g_Vars.esp.fog_effect) {
 			if (active) {
+				// back to the player's own values, not defaults
 				g_Vars.fog_override->SetValue(0);
-				g_Vars.r_3dsky->SetValue(1);
+				g_Vars.r_3dsky->SetValue(saved3dSky);
+				g_Vars.fog_enable->SetValue(savedEnable);
+				if (g_Vars.fog_hdrcolorscale)
+					g_Vars.fog_hdrcolorscale->SetValueFloat(savedHdrScale);
 				active = false;
 				lastStart = lastEnd = lastDensity = -1;
 				lastColour = -1;
@@ -90,6 +97,10 @@ namespace {
 		const uint32_t colour = uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16);
 
 		if (!active) {
+			saved3dSky = g_Vars.r_3dsky->GetInt();
+			savedEnable = g_Vars.fog_enable->GetInt();
+			if (g_Vars.fog_hdrcolorscale)
+				savedHdrScale = g_Vars.fog_hdrcolorscale->GetFloat();
 			g_Vars.fog_override->SetValue(1);
 			g_Vars.fog_enable->SetValue(1);
 			// with HDR the colour is multiplied by this scale, which otherwise comes from the map's fog controller
@@ -255,8 +266,8 @@ namespace Hooked
 		}
 
 		if (stage == FRAME_RENDER_START && Interfaces::m_pEngine->IsConnected() && local) {
-			ApplyFog();
-			ApplyShadows();
+			ApplyFog(g_Vars.globals.hackUnload);
+			ApplyShadows(g_Vars.globals.hackUnload);
 
 			if (g_Vars.r_rainalpha->fnChangeCallback.m_Size != 0)
 				g_Vars.r_rainalpha->fnChangeCallback.m_Size = 0;

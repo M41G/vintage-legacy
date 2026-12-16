@@ -61,6 +61,7 @@ struct DoubleTap_t {
 	static constexpr int MAX_NEW_COMMANDS = 16;
 
 	int charged = 0;      // ticks the server owes us
+	int lastChargeCommand = 0; // newest dropped command: until the server acks it, our predicted origin runs ahead of where it holds us
 	bool weaponOk = false; // held gun can use the charge (for the indicator)
 	bool teleport = false; // slow gun: the charge moves us after the shot instead of a second shot
 	bool idealTick = false; // teleport goes toward auto peek start instead of current movement

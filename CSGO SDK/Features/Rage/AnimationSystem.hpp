@@ -75,6 +75,7 @@ namespace Engine
 		float m_flFeetCycle;
 
 		int m_iResolverMode;
+		bool m_bFlickGuessed = false; // LBY_UPDATE from the 1.1 s timer alone, no LBY change seen
 		std::string m_resolver_mode;
 		std::string m_resolver_mode2;
 		C_AnimationLayer m_serverAnimOverlays[13];

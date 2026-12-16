@@ -242,6 +242,7 @@ namespace Engine
 		record->m_iLaggedTicks = TIME_TO_TICKS(anim_data->m_flSimulationTime - anim_data->m_flOldSimulationTime);
 		record->m_bResolved = anim_record->m_bResolved;
 		record->m_iResolverMode = anim_record->m_iResolverMode;
+		record->m_bFlickGuessed = anim_record->m_bFlickGuessed;
 		record->m_iChokeTicks = anim_record->m_iChokeTicks;
 		record->m_flLowerBodyYaw = anim_record->m_flLowerBodyYawTarget;
 

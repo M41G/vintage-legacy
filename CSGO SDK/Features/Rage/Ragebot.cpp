@@ -777,9 +777,12 @@ namespace Interfaces
 		switch (record->m_iResolverMode) {
 		case Engine::RESOLVE_NONE:       // no fake: the sent angles are real
 		case Engine::RESOLVE_WALK:       // moving: LBY is the real yaw
-		case Engine::RESOLVE_LBY_UPDATE: // flicked: LBY is the real yaw
 		case Engine::RESOLVE_SHOT:
 			return true;
+		case Engine::RESOLVE_LBY_UPDATE: // a flick we saw: LBY is the real yaw; one guessed from the timer may not be
+			if (!record->m_bFlickGuessed)
+				return true;
+			break;
 		default:
 			break;
 		}
@@ -1067,6 +1070,9 @@ namespace Interfaces
 			const Vector toTarget = centerTrans - m_rage_data->m_vecEyePos;
 			const Vector viewRight = toTarget.Cross(Vector(0.f, 0.f, 1.f)).Normalized();
 			const auto addSides = [&](const Vector& base, float offset) {
+				// a spread cone wider than the box clamps the scale to 0: both sides would be the base point again
+				if (offset < 0.5f)
+					return;
 				AddPoint(player, record, side, points, base + viewRight * offset, hitbox, hitboxSet, true);
 				AddPoint(player, record, side, points, base - viewRight * offset, hitbox, hitboxSet, true);
 			};
@@ -1666,6 +1672,7 @@ namespace Interfaces
 
 						if (g_Vars.esp.hitmatrix)
 							IChams::Get()->AddHitmatrix(bestPoint->target->player, bestPoint->target->record->GetBoneMatrix());
+						IEsp::Get()->AddSkeletonMatrix(bestPoint->target->player, bestPoint->target->record->GetBoneMatrix());
 
 						if (g_Vars.esp.draw_hitboxes) {
 							auto matrix = bestPoint->target->record->GetBoneMatrix();

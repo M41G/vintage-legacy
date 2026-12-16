@@ -95,8 +95,9 @@ namespace Engine
 			if (Math::IntersectSegmentToSegment(vecEyePos, vecEnd, rotate(boxMin, turn), rotate(boxMax, turn), pHitbox->m_flRadius))
 				crossed[crossedCount++] = float(yaw);
 		}
-		// crossed at every yaw (a box near their origin, like the pelvis): the miss says nothing about yaw
-		if (crossedCount == 360 / YAW_STEP)
+		// crossed at most yaws (a box near their origin: chest, stomach, pelvis): the miss says little about yaw,
+		// and adding 18-23 of 24 filled the shared list and hid the real yaw until they moved
+		if (crossedCount > (360 / YAW_STEP) / 2)
 			return 0;
 
 		const int before = ruled.count;

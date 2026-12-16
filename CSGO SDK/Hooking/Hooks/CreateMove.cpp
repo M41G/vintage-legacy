@@ -393,8 +393,11 @@ namespace Hooked
 		IAutoBuy::Get()->Think();
 
 		if (!DoubleTapActive(weapon)) {
-			// switched off while charged: hand the server its ticks back
-			if (g_DoubleTap.charged > 0) {
+			// switched off while charged: hand the server its ticks back. Not on a weapon switch: the charge stays
+			// good on the server, and handing it back ran 14 ticks of friction at once (~33 units at full speed)
+			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled)
+				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled);
+			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
 				// hand them back as commands that run with no input: skipped (far-future) ones weren't counted by the
@@ -420,7 +423,7 @@ namespace Hooked
 		// peak hover: with air jump held, don't recharge on the way up. Charge ticks freeze us on the server,
 		// so starting at the top of the jump hangs us at full height for the charge (~0.22 s)
 		else if (g_DoubleTap.charged == 0 && g_DoubleTap.shiftAmount == 0 && g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled
-			&& !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_vecVelocity().z > 0.f) {
+			&& !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK && pLocal->m_vecVelocity().z > 0.f) {
 			const char* wait = "rising: air jump holds the charge for the peak";
 			if (wait != g_DoubleTap.lastWait)
 				DoubleTapLog("charge paused at 0: %s (cmd %d, %.0f u/s up)", wait, _cmd->command_number, pLocal->m_vecVelocity().z);
@@ -447,6 +450,7 @@ namespace Hooked
 			}
 			g_DoubleTap.lastWait = nullptr;
 			++g_DoubleTap.charged;
+			g_DoubleTap.lastChargeCommand = _cmd->command_number;
 			DoubleTapLog("  charge %d/%d: cmd %d dropped (tick_count INT_MAX), tickbase %d, sent with %d choked", g_DoubleTap.charged,
 				DoubleTap_t::MAX_CHARGE, _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
 			if (g_DoubleTap.charged == DoubleTap_t::MAX_CHARGE)
@@ -475,8 +479,11 @@ namespace Hooked
 
 		// air jump: once the ground is within the charge, spend it so the server runs our fall, lands us and
 		// jumps again in one tick (VeryElusive's real-command shift). Not a jump in mid-air: it can't fire higher up
+		// waits for the charge's acks: before them our prediction has run the dropped commands the server held us
+		// through (after a peak hover, up to ~19 units below where it has us), so the landing math would be short
 		if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && g_DoubleTap.charged > 0 && g_DoubleTap.shiftAmount == 0
-			&& !g_DoubleTap.idealPending && !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK) {
+			&& !g_DoubleTap.idealPending && !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK
+			&& Interfaces::m_pClientState->m_nLastCommandAck() >= g_DoubleTap.lastChargeCommand) {
 			auto collidable = pLocal->GetCollideable();
 			const Vector origin = pLocal->m_vecOrigin();
 			Ray_t ray;

@@ -144,10 +144,8 @@ private:
 	void SpectatorList(bool window = false);
 
 	struct C_HitMatrixEntry {
-		float m_flTime = 0.0f;
-		float m_flAlpha = 0.0f;
-
-		C_CSPlayer* m_pEntity = nullptr;
+		float m_flTime = 0.0f;               // when the hold ends and the 1 s fade starts
+		const model_t* m_pModel = nullptr;  // the model, not the player: they may disconnect while it shows
 		matrix3x4_t pBoneToWorld[128] = { };
 	};
 
@@ -155,17 +153,13 @@ private:
 };
 
 void CEsp::AddSkeletonMatrix(C_CSPlayer* player, matrix3x4_t* bones) {
-	if (!player || !bones)
+	if (!g_Vars.esp.hitskeleton || !player || !bones || !player->GetModel())
 		return;
 
-	C_HitMatrixEntry info;
-
+	C_HitMatrixEntry& info = m_Hitmatrix.emplace_back();
 	info.m_flTime = Interfaces::m_pGlobalVars->realtime + g_Vars.esp.hitskeleton_time;
-	info.m_flAlpha = 1.f;
-	info.m_pEntity = player;
+	info.m_pModel = player->GetModel();
 	std::memcpy(info.pBoneToWorld, bones, std::min(player->m_CachedBoneData().Count(), 128) * sizeof(matrix3x4_t));
-
-	m_Hitmatrix.push_back(info);
 }
 
 void CEsp::BloomEffect() {
@@ -1849,21 +1843,16 @@ void CEsp::DrawHitSkeleton() {
 		return;
 
 	// faded entries go: the list used to grow by one 6 KB entry per hit until disconnect
+	const float now = Interfaces::m_pGlobalVars->realtime;
 	m_Hitmatrix.erase(std::remove_if(m_Hitmatrix.begin(), m_Hitmatrix.end(),
-		[](const auto& hit) { return hit.m_flAlpha <= 0.0f; }), m_Hitmatrix.end());
+		[now](const auto& hit) { return now >= hit.m_flTime + 1.0f; }), m_Hitmatrix.end());
 
 	Vector2D bone1, bone2;
 	for (size_t i{ }; i < m_Hitmatrix.size(); ++i) {
-		auto delta = Interfaces::m_pGlobalVars->realtime - m_Hitmatrix[i].m_flTime;
-		if (delta > 0.0f && delta < 1.0f) {
-			m_Hitmatrix[i].m_flAlpha -= delta;
-		}
+		// from the time, not stepped per frame: the fade lasted 0.12 s at 144 fps
+		const float alpha = std::clamp(1.0f - (now - m_Hitmatrix[i].m_flTime), 0.0f, 1.0f);
 
-		if (m_Hitmatrix[i].m_flAlpha <= 0.0f || !m_Hitmatrix[i].pBoneToWorld || !m_Hitmatrix[i].m_pEntity || !m_Hitmatrix[i].m_pEntity->GetModel()) {
-			continue;
-		}
-
-		auto* model = Interfaces::m_pModelInfo->GetStudiomodel(m_Hitmatrix[i].m_pEntity->GetModel());
+		auto* model = Interfaces::m_pModelInfo->GetStudiomodel(m_Hitmatrix[i].m_pModel);
 		if (!model) {
 			continue;
 		}
@@ -1887,7 +1876,7 @@ void CEsp::DrawHitSkeleton() {
 				continue;
 			}
 
-			Render::Engine::Line(bone1, bone2, g_Vars.esp.hitskeleton_color.ToRegularColor().OverrideAlpha(220 * m_Hitmatrix[i].m_flAlpha, true));
+			Render::Engine::Line(bone1, bone2, g_Vars.esp.hitskeleton_color.ToRegularColor().OverrideAlpha(220 * alpha, true));
 		}
 	}
 }

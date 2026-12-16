@@ -111,6 +111,10 @@ namespace Interfaces
 			s = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 
+		// unloading: put every material back, or the tint stays until the game restarts
+		if (g_Vars.globals.hackUnload)
+			w = p = s = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
+
 		if (walls != w || props != p || skybox != s) {
 			walls = w;
 			props = p;
