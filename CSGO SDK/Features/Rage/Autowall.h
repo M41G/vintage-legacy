@@ -39,6 +39,13 @@ namespace Autowall
 		CCSWeaponInfo* m_WeaponData = nullptr;
 
 		surfacedata_t* m_EnterSurfaceData;
+
+		// every wall the bullet met, for the shot log: where it entered (units from the eye), how thick we
+		// measured it (-1: no exit found), the damage it cost and the damage carried in, and the entry material
+		struct Wall { float at, thickness, lost, carried; int material; };
+		Wall m_Walls[4];
+		int m_iWalls = 0;
+		Vector m_vecEye; // where the bullet left: wall entries are logged as straight distances from it
 	};
 
 	bool IsBreakable(C_BaseEntity* entity);

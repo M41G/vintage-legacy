@@ -47,7 +47,7 @@ namespace menu
 			"Auto snipers", "Sub machines", "Heavys", "Shotguns" };
 		constexpr int WEAPON_TYPE_COUNT = IM_ARRAYSIZE(WEAPON_TYPE_OPTIONS);
 		const char* const KNIFE_BOT_OPTIONS[]   = { "Default", "Backstab", "Quick" };
-		const char* const AUTOSTOP_OPTIONS[]    = { "Between shots", "Full stop", "Duck" }; // bit order = AUTOSTOP_* in Movement.hpp
+		const char* const AUTOSTOP_OPTIONS[]    = { "Between shots", "Full stop", "Duck", "Early" }; // bit order = AUTOSTOP_* in Movement.hpp
 
 		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
 		const char* const YAW_OPTIONS[]         = { "Off", "180", "180z", "Jitter" };

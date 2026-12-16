@@ -350,6 +350,11 @@ namespace Engine
 
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+
+					char extra[480];
+					snprintf(extra, sizeof(extra), "   autostop: %s\n   walls: %s", shot.stopNote, shot.wallNote);
+					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", extra);
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", extra);
 				};
 
 				if (!did_hit) {

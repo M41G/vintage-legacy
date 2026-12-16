@@ -267,7 +267,9 @@ void Autowall::ClipTraceToPlayers(const Vector& vecAbsStart, const Vector& vecAb
 }
 
 bool Autowall::TraceToExit(CGameTrace* pEnterTrace, Vector vecStartPos, Vector vecDirection, CGameTrace* pExitTrace) {
-	constexpr float flMaxDistance = 90.f, flStepSize = 1.f;
+	// 1.36.2.9 client.dll 0x103a536a: the exit search steps 4 units (to 90), not 1; a finer step finds air
+	// gaps inside layered walls that the game skips, so we measured walls thinner than the server does
+	constexpr float flMaxDistance = 90.f, flStepSize = 4.f;
 	float flCurrentDistance = 0.f;
 
 	int iFirstContents = 0;
@@ -373,8 +375,11 @@ bool Autowall::HandleBulletPenetration(Encrypted_t<C_FireBulletData> data) {
 	CGameTrace ExitTrace = { };
 	if (!TraceToExit(&data->m_EnterTrace, data->m_EnterTrace.endpos, data->m_vecDirection, &ExitTrace)) {
 		// ended in solid
-		if ((Interfaces::m_pEngineTrace->GetPointContents(data->m_EnterTrace.endpos, MASK_SHOT_HULL) & MASK_SHOT_HULL) == 0)
+		if ((Interfaces::m_pEngineTrace->GetPointContents(data->m_EnterTrace.endpos, MASK_SHOT_HULL) & MASK_SHOT_HULL) == 0) {
+			if (data->m_iWalls < 4)
+				data->m_Walls[data->m_iWalls++] = { (data->m_EnterTrace.endpos - data->m_vecEye).Length(), -1.f, data->m_flCurrentDamage, data->m_flCurrentDamage, iEnterMaterial };
 			return true;
+		}
 	}
 
 	const surfacedata_t* pExitSurfaceData = Interfaces::m_pPhysSurface->GetSurfaceData(ExitTrace.surface.surfaceProps);
@@ -459,11 +464,14 @@ bool Autowall::HandleBulletPenetration(Encrypted_t<C_FireBulletData> data) {
 		// calculate damage  
 		const float flTraceDistance = (ExitTrace.endpos - data->m_EnterTrace.endpos).Length();
 		const float flPenetrationMod = fmaxf(1.0 / flPenetrationModifier, 0.0f);
-		const float flTotalLostDamage = (fmaxf(3.f / data->m_WeaponData->m_flPenetration, 0.f) *
+		// 1.36.2.9 client.dll 0x103a7b40: the weapon term is (3 / penetration) * 1.25
+		const float flTotalLostDamage = (fmaxf(3.f / data->m_WeaponData->m_flPenetration * 1.25f, 0.f) *
 			(flPenetrationMod * 3.f) + (data->m_flCurrentDamage * flDamageModifier)) +
 			(((flTraceDistance * flTraceDistance) * flPenetrationMod) / 24);
 
 		const float flClampedLostDamage = fmaxf(flTotalLostDamage, 0.f);
+		if (data->m_iWalls < 4)
+			data->m_Walls[data->m_iWalls++] = { (data->m_EnterTrace.endpos - data->m_vecEye).Length(), flTraceDistance, flClampedLostDamage, data->m_flCurrentDamage, iEnterMaterial };
 
 		if (flClampedLostDamage > data->m_flCurrentDamage)
 			return true;
@@ -554,6 +562,7 @@ float Autowall::FireBullets(Encrypted_t<C_FireBulletData> data) {
 
 	data->m_flTraceLength = 0.f;
 	data->m_flCurrentDamage = static_cast<float>(data->m_WeaponData->m_iWeaponDamage);
+	data->m_vecEye = data->m_vecStart;
 
 	CTraceFilter TraceFilter;
 	TraceFilter.pSkip = data->m_Player;
@@ -673,7 +682,8 @@ float Autowall::DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, co
 
 		const float travelled = data.m_EnterTrace.fraction * remaining;
 		data.m_flTraceLength += travelled;
-		data.m_flCurrentDamage *= powf(weaponData->m_flRangeModifier, travelled * 0.002f);
+		// the game compounds: every segment applies the falloff for the whole distance so far (as FireBullets does)
+		data.m_flCurrentDamage *= powf(weaponData->m_flRangeModifier, data.m_flTraceLength * 0.002f);
 
 		// nothing more in the way: the bullet arrives
 		if (data.m_EnterTrace.fraction == 1.f) {

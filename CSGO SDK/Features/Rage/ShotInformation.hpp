@@ -65,6 +65,8 @@ namespace Engine
 		int scanTargets = 0;
 		int waitTicks = 0;         // commands between a point first passing minimum damage and the shot
 		int waitGun = 0, waitSpeed = 0, waitHitchance = 0; // of those, ticks blocked by each reason
+		char stopNote[160] = "none";  // auto stop before this shot: kind, length, speeds
+		char wallNote[240] = "none";  // each wall our autowall went through for the aimed point
 	};
 
 	struct PlayerHurt_t {

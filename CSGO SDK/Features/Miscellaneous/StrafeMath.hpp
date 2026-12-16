@@ -120,6 +120,25 @@ inline void StepGroundVelocity(float& vx, float& vy, float wishX, float wishY, f
 	vy += dy * step;
 }
 
+// How far Brake carries us from `speed` until we are at or under `targetSpeed`: each tick pushes straight back
+// as BrakeWishSpeed asks, friction then acceleration, and the move uses the speed after both, as the game does.
+// `ticks`, when given, gets how many ticks that takes.
+inline float BrakeDistance(float speed, float targetSpeed, float friction, float stopSpeed, float accelerate,
+	float surfaceFriction, float interval, float maxSpeed, int* ticks = nullptr) {
+	float distance = 0.f;
+	int tick = 0;
+	for (; tick < 128 && speed > targetSpeed; ++tick) {
+		const float wish = BrakeWishSpeed(speed, targetSpeed, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed);
+		float vx = speed, vy = 0.f;
+		StepGroundVelocity(vx, vy, -wish, 0.f, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed);
+		speed = std::fmax(vx, 0.f);
+		distance += speed * interval;
+	}
+	if (ticks)
+		*ticks = tick;
+	return distance;
+}
+
 // The velocity to have after this tick on the way to a spot (dx, dy) away: the braking curve
 // speed^2 = 2 * brake * distance, capped at max speed, and close in a fraction (`gain`) of what would land on
 // it next tick; less than all of it keeps a reading a few ticks old from swinging us across the spot.

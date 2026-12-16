@@ -23,7 +23,7 @@ class C_AnimationLayer;
 namespace Interfaces
 {
 	// auto stop mode bits, in the order of AUTOSTOP_OPTIONS in Vintage/defs.cpp
-	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2 };
+	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2, AUTOSTOP_EARLY = 1 << 3 };
 
 	class __declspec(novtable) Movement : public NonCopyable {
 	public:

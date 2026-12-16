@@ -632,13 +632,6 @@ namespace Interfaces
 		if (g_Vars.globals.Fakewalking || !(local->m_fFlags() & FL_ONGROUND))
 			return;
 
-		if (!(modes & AUTOSTOP_BETWEEN_SHOTS) && !local->CanShoot())
-			return;
-
-		// auto peek is taking us back after a shot: braking between shots would pin us in the open
-		if (g_Vars.globals.WasShootingInPeek && !local->CanShoot())
-			return;
-
 		auto weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get();
 		if (!weapon)
 			return;
@@ -648,6 +641,29 @@ namespace Interfaces
 
 		// the gun is fully accurate under 34% of its max speed; aim a little under
 		const float accurateSpeed = 0.33f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
+
+		if (!local->CanShoot()) {
+			if (!(modes & AUTOSTOP_BETWEEN_SHOTS))
+				return;
+
+			// auto peek is taking us back after a shot: braking between shots would pin us in the open
+			if (g_Vars.globals.WasShootingInPeek)
+				return;
+
+			// between shots: brake only once the gun will be ready by the time we are slow. Braking through a
+			// scout or AWP's whole bolt (1-1.5 s) just stands us still in the open; an empty clip has no next shot
+			if (weapon->m_iClip1() < 1 && !local->IsReloading())
+				return;
+			static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+			static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+			const float interval = Interfaces::m_pGlobalVars->interval_per_tick;
+			int brakeTicks = 0;
+			BrakeDistance(local->m_vecVelocity().Length2D(), accurateSpeed, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
+				g_Vars.sv_accelerate->GetFloat(), 1.f, interval, local->GetMaxSpeed(), &brakeTicks);
+			const float readyIn = std::max(local->m_flNextAttack(), weapon->m_flNextPrimaryAttack()) - TICKS_TO_TIME(local->m_nTickBase());
+			if (readyIn > (brakeTicks + 2) * interval)
+				return;
+		}
 		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) ? 0.f : accurateSpeed);
 
 		if ((modes & AUTOSTOP_DUCK) && !m_movement_data->m_bFakeducking && local->m_vecVelocity().Length2D() <= accurateSpeed)
