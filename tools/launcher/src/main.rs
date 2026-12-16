@@ -3,6 +3,7 @@
 // The same steps as scripts/play.ps1, in a window. No downloads, no updates, no stealth.
 #![windows_subsystem = "windows"]
 
+mod deps;
 mod game;
 mod inject;
 
@@ -11,6 +12,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const BUILD: &str = "1.36.2.9";
+
+// common 4:3, 16:10 and 16:9 sizes; the game runs borderless at the one picked
+const RESOLUTIONS: [(u32, u32); 12] = [
+    (1024, 768), (1280, 720), (1280, 960), (1280, 1024), (1366, 768), (1440, 900),
+    (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440), (3840, 2160),
+];
 
 // the Vintage menu's palette
 const BG: Color32 = Color32::from_rgb(0x0F, 0x11, 0x16);
@@ -28,7 +35,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Vintage")
-            .with_inner_size([460.0, 300.0])
+            .with_inner_size([460.0, 404.0])
             .with_decorations(false)
             .with_resizable(false),
         ..Default::default()
@@ -40,6 +47,7 @@ struct Launcher {
     settings: game::Settings,
     game_ok: bool,
     dll_ok: bool,
+    deps_ok: bool,
     status: Arc<Mutex<(String, bool)>>, // message, is error
     busy: Arc<Mutex<bool>>,
 }
@@ -55,6 +63,7 @@ impl Launcher {
         let mut launcher = Self {
             game_ok: false,
             dll_ok: false,
+            deps_ok: false,
             settings,
             status: Arc::new(Mutex::new((String::new(), false))),
             busy: Arc::new(Mutex::new(false)),
@@ -66,10 +75,13 @@ impl Launcher {
     fn refresh(&mut self) {
         self.game_ok = game::is_legacy(&self.settings.game);
         self.dll_ok = self.settings.dll.is_file();
+        self.deps_ok = self.game_ok && deps::check(&self.settings.game).ok();
         let message = if !self.game_ok {
             format!("Couldn't find the {BUILD} client. Browse to its csgo.exe.")
         } else if !self.dll_ok {
             "Couldn't find Vintage.dll. Put it next to the launcher or browse to it.".to_owned()
+        } else if !self.deps_ok {
+            "Dependencies are missing: press Install.".to_owned()
         } else {
             "Ready. Steam must be running.".to_owned()
         };
@@ -189,11 +201,37 @@ impl eframe::App for Launcher {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Resolution").color(TEXT));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let height = ui.add(egui::DragValue::new(&mut self.settings.height).range(480..=4320));
-                            ui.label(RichText::new("×").color(DIM));
-                            let width = ui.add(egui::DragValue::new(&mut self.settings.width).range(640..=7680));
-                            if height.changed() || width.changed() {
-                                self.settings.save();
+                            let current = (self.settings.width, self.settings.height);
+                            egui::ComboBox::from_id_salt("resolution")
+                                .selected_text(format!("{} × {}", current.0, current.1))
+                                .width(130.0)
+                                .show_ui(ui, |ui| {
+                                    for (w, h) in RESOLUTIONS {
+                                        if ui.selectable_label(current == (w, h), format!("{w} × {h}")).clicked() && current != (w, h) {
+                                            self.settings.width = w;
+                                            self.settings.height = h;
+                                            self.settings.save();
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 20.0), Sense::hover());
+                        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "Extras", FontId::proportional(14.0), TEXT);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let install = ui.add_enabled(self.game_ok && !busy, egui::Button::new(RichText::new("Install").size(12.0))
+                                .fill(Color32::from_rgb(0x1B, 0x20, 0x29)).stroke(Stroke::new(1.0, RING)).corner_radius(CornerRadius::same(6)));
+                            ui.label(RichText::new(if self.deps_ok { "installed" } else { "missing" }).size(12.0).color(if self.deps_ok { GOOD } else { BAD }));
+                            ui.label(RichText::new("ESP font, d3dx9_43.dll").size(11.0).color(DIM));
+                            if install.clicked() {
+                                let result = deps::install(&self.settings.game);
+                                self.refresh();
+                                match result {
+                                    Ok(message) => Self::set_status(&self.status, message, false),
+                                    Err(message) => Self::set_status(&self.status, message, true),
+                                }
                             }
                         });
                     });
@@ -204,7 +242,8 @@ impl eframe::App for Launcher {
                     Some(_) => "INJECT INTO RUNNING GAME",
                     None => "LAUNCH",
                 };
-                let ready = self.game_ok && self.dll_ok && !busy;
+                // injecting into a running game never uses the saved game path
+                let ready = (self.game_ok || running.is_some()) && self.dll_ok && !busy;
                 // painted by hand so the label sits centred and the face lifts on hover
                 let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0),
                     if ready { Sense::click() } else { Sense::hover() });
@@ -219,6 +258,14 @@ impl eframe::App for Launcher {
                 ui.add_space(10.0);
                 let (message, error) = self.status.lock().unwrap().clone();
                 ui.label(RichText::new(message).size(12.0).color(if error { BAD } else { DIM }));
+
+                // font credits, pinned to the bottom
+                let credits = "Fonts: Smallest Pixel-7 by Style-7 (Sizenko Alexander), freeware for personal use. \
+                    Pixel Operator by Jayvee Enaguas (CC0). Weapon icons from CS:GO, by Valve. d3dx9_43.dll by Microsoft.";
+                let area = egui::Rect::from_min_max(Pos2::new(body.left(), full.bottom() - 48.0), Pos2::new(body.right(), full.bottom() - 4.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+                    ui.label(RichText::new(credits).size(10.0).color(Color32::from_rgb(0x5A, 0x63, 0x74)));
+                });
             });
         });
 

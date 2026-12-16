@@ -34,6 +34,7 @@ pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
             if remote.is_null() {
                 return Err("Couldn't allocate memory in the game.".to_owned());
             }
+            let mut still_loading = false;
             let outcome = (|| {
                 if WriteProcessMemory(process, remote, path.as_ptr().cast(), bytes, std::ptr::null_mut()) == 0 {
                     return Err("Couldn't write the DLL path into the game.".to_owned());
@@ -49,6 +50,7 @@ pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
                 GetExitCodeThread(thread, &mut module);
                 CloseHandle(thread);
                 if waited != WAIT_OBJECT_0 {
+                    still_loading = true;
                     return Err("The game didn't finish loading Vintage in 15 s.".to_owned());
                 }
                 // the thread's exit code is LoadLibraryW's return: the module base, 0 when it failed
@@ -57,7 +59,10 @@ pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
                 }
                 Ok(())
             })();
-            VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+            // still running: LoadLibraryW may not have read the path yet, so the few bytes stay allocated
+            if !still_loading {
+                VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+            }
             outcome
         })();
         CloseHandle(process);

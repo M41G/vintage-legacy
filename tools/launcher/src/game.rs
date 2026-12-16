@@ -204,13 +204,13 @@ pub fn running() -> Option<Running> {
     })
 }
 
-// the process list is slow to read; refresh it twice a second for the button label
+// the process list is slow to read; refresh it every 2 s for the button label
 pub fn running_cached(ctx: &eframe::egui::Context) -> Option<Running> {
     static CACHE: Mutex<Option<(Instant, Option<Running>)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap();
-    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_millis(500)) {
+    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(2)) {
         *cache = Some((Instant::now(), running()));
     }
-    ctx.request_repaint_after(Duration::from_millis(500));
+    ctx.request_repaint_after(Duration::from_secs(2));
     cache.as_ref().and_then(|(_, r)| r.clone())
 }
