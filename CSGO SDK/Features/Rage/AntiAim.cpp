@@ -68,6 +68,8 @@ namespace Interfaces
 
 		float  m_freestandReal = 0.f;  // least exposed head yaw, the real
 		float  m_freestandFake = 0.f;  // most exposed yaw away from the real, the fake
+		float  m_freestandYaws[12] = {}; // every yaw freestanding scored, and whether it counts as safe
+		bool   m_freestandSafe[12] = {};
 		bool   m_freestandValid = false;
 		int    m_freestandPrevious = -1;
 		int    m_freestandNextTick = 0;
@@ -89,30 +91,37 @@ namespace Interfaces
 		constexpr float FREESTAND_JITTER_LIMIT = 15.f;  // jitter around a hidden yaw stays within this, or it swings out
 		constexpr float FREESTAND_PEEK_TIME = 0.2f;     // enemies are also checked where they will be
 		constexpr int   FREESTAND_INTERVAL_TICKS = 4;   // rescan rate; autowall is not free
-		constexpr float FREESTAND_KEEP_MARGIN = 5.f;    // damage a new yaw must save to replace the old
+		constexpr float FREESTAND_TIE = 10.f;           // damage within which two yaws count as equally safe
 
 		float AngleDistance(float a, float b) {
 			return std::fabs(std::remainder(a - b, 360.f));
 		}
 	}
 
-	// Real: the least exposed yaw (ties go to the one nearest `preferredYaw`), kept as `previousReal`
-	// unless another saves more than FREESTAND_KEEP_MARGIN damage. Fake: the most exposed yaw at
+	// Real: of the yaws within FREESTAND_TIE of the least exposed, the one nearest `preferredYaw` (straight back);
+	// `previousReal` is kept while it stays that safe and that near. Fake: the most exposed yaw at
 	// least 90 degrees from the real (ties go to the one furthest from it), so the head enemies
 	// see sits out in the open while the real one hides.
 	struct FreestandPick { int real; int fake; };
 
 	FreestandPick PickFreestandYaws(const float* exposure, const float* yaws, int count, float preferredYaw, int previousReal) {
-		int real = 0;
-		for (int i = 1; i < count; ++i) {
-			const bool lessExposed = exposure[i] < exposure[real];
-			const bool tieButCloser = exposure[i] == exposure[real] &&
-				AngleDistance(yaws[i], preferredYaw) < AngleDistance(yaws[real], preferredYaw);
-			if (lessExposed || tieButCloser)
+		// within FREESTAND_TIE of the safest yaw counts as just as safe, and of those the one nearest straight back
+		// wins: in the open every yaw is about equally hittable, and small damage differences picked sideways heads
+		float safest = exposure[0];
+		for (int i = 1; i < count; ++i)
+			safest = std::min(safest, exposure[i]);
+		int real = -1;
+		for (int i = 0; i < count; ++i) {
+			if (exposure[i] > safest + FREESTAND_TIE)
+				continue;
+			if (real < 0 || AngleDistance(yaws[i], preferredYaw) < AngleDistance(yaws[real], preferredYaw))
 				real = i;
 		}
 
-		if (previousReal >= 0 && previousReal < count && exposure[previousReal] <= exposure[real] + FREESTAND_KEEP_MARGIN)
+		// keep the last pick only while it is still among the safest and no further from straight back (left/right
+		// mirror images): kept merely for being within the margin, an old sideways pick outlived the open ground
+		if (previousReal >= 0 && previousReal < count && exposure[previousReal] <= safest + FREESTAND_TIE
+			&& AngleDistance(yaws[previousReal], preferredYaw) <= AngleDistance(yaws[real], preferredYaw) + 1.f)
 			real = previousReal;
 
 		int fake = -1;
@@ -139,15 +148,23 @@ namespace Interfaces
 		std::vector<Threat> threats;
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
 			auto player = C_CSPlayer::GetPlayerByIndex(i);
-			if (!player || player->IsDead() || player->IsDormant() || player->IsTeammate(local))
+			if (!player || player->IsDead() || player->IsTeammate(local))
 				continue;
 
+			// dormant ones count too, from where we last knew them: they still know where we are. Their weapon may
+			// not be networked while dormant, so ours stands in for its damage and penetration
+			const bool dormant = player->IsDormant();
+			if (dormant && player->m_vecOrigin().IsZero()) // never seen this life: no position to go on
+				continue;
 			auto weapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
+			if (!weapon || !weapon->GetCSWeaponData().IsValid())
+				weapon = dormant ? (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get() : nullptr;
 			if (!weapon || !weapon->GetCSWeaponData().IsValid())
 				continue;
 
-			const Vector eye = player->GetEyePosition();
-			threats.push_back({ player, weapon, { eye, eye + player->m_vecVelocity() * FREESTAND_PEEK_TIME } });
+			const Vector eye = dormant ? player->m_vecOrigin() + player->m_vecViewOffset() : player->GetEyePosition();
+			const Vector peek = dormant ? eye : eye + player->m_vecVelocity() * FREESTAND_PEEK_TIME;
+			threats.push_back({ player, weapon, { eye, peek } });
 		}
 
 		m_freestandValid = !threats.empty();
@@ -169,11 +186,29 @@ namespace Interfaces
 				for (const Threat& threat : threats)
 					for (const Vector& from : threat.eyes)
 						exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, from, eye + direction * offset));
+
+			// a wall right beside the head is cover too, but only where no enemy reaches the head anyway: with
+			// nobody able to hit any yaw, the head goes into the wall. With enemies in the open seeing every yaw,
+			// the wall must not pull the head sideways (logs: sideways head, all enemies visible)
+			if (exposure[i] <= 0.f) {
+				CTraceFilterWorldAndPropsOnly filter;
+				CGameTrace trace;
+				Autowall::TraceLine(eye, eye + direction * 48.f, MASK_SHOT_HULL, &filter, &trace);
+				exposure[i] -= (1.f - trace.fraction) * (FREESTAND_TIE + 3.f);
+			}
 		}
 
 		const FreestandPick pick = PickFreestandYaws(exposure, yaws, FREESTAND_YAWS, Math::AngleNormalize(viewYaw + 180.f), m_freestandPrevious);
 		m_freestandPrevious = pick.real;
 		m_freestandReal = yaws[pick.real];
+		static_assert(FREESTAND_YAWS == 12, "m_freestandYaws and m_freestandSafe hold 12");
+		float safest = exposure[0];
+		for (int i = 1; i < FREESTAND_YAWS; ++i)
+			safest = std::min(safest, exposure[i]);
+		for (int i = 0; i < FREESTAND_YAWS; ++i) {
+			m_freestandYaws[i] = yaws[i];
+			m_freestandSafe[i] = exposure[i] <= safest + FREESTAND_TIE;
+		}
 		m_freestandFake = yaws[pick.fake];
 		return true;
 	}
@@ -396,7 +431,10 @@ namespace Interfaces
 		}
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
-		if (!*bSendPacket || !*bFinalPacket) {
+		// the fake rides sent ticks and the real choked ones; with nothing choked (fake lag off) every tick is sent,
+		// so the fake was all the server ever saw: head forward with Fake yaw Static. No choke, no fake: send the real
+		const bool choking = Interfaces::m_pClientState->m_nChokedCommands() > 0;
+		if (!*bSendPacket || !*bFinalPacket || !choking) {
 			cmd->viewangles.y = flYaw;
 		}
 		else {
@@ -808,6 +846,22 @@ namespace Interfaces
 			bGenerate = true;
 		}
 
+		// with freestanding hiding the head, the full sway or spin still runs, but it jumps over the yaws freestanding
+		// found unsafe: a distorted yaw whose nearest scored yaw is unsafe goes to the nearest safe one instead
+		const bool hiding = g_Vars.antiaim.freestand && m_freestandValid && g_Vars.globals.manual_aa == -1;
+		const auto skipUnsafe = [&](float yaw) {
+			if (!hiding)
+				return yaw;
+			int nearest = 0, nearestSafe = -1;
+			for (int i = 0; i < FREESTAND_YAWS; ++i) {
+				if (AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearest]))
+					nearest = i;
+				if (m_freestandSafe[i] && (nearestSafe < 0 || AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearestSafe])))
+					nearestSafe = i;
+			}
+			return m_freestandSafe[nearest] || nearestSafe < 0 ? yaw : m_freestandYaws[nearestSafe];
+		};
+
 		if (!g_Vars.antiaim.distort_spin) {
 			if (bDoDistort) {
 
@@ -815,7 +869,7 @@ namespace Interfaces
 					// speed 1 sways once every 2 s, 10 five times a second
 					float flDistortion = std::sin(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * DirectX::XM_PI);
 
-					cmd->viewangles.y += g_Vars.antiaim.distort_range * flDistortion;
+					cmd->viewangles.y = skipUnsafe(Math::AngleNormalize(cmd->viewangles.y + g_Vars.antiaim.distort_range * flDistortion));
 					return;
 				}
 
@@ -837,7 +891,8 @@ namespace Interfaces
 
 			if (bDoDistort) {
 				if (true)
-					cmd->viewangles.y += std::fmod(Interfaces::m_pGlobalVars->realtime * (g_Vars.antiaim.distort_speed * 2) * 100, 360.f);
+					cmd->viewangles.y = skipUnsafe(Math::AngleNormalize(cmd->viewangles.y
+						+ std::fmod(Interfaces::m_pGlobalVars->realtime * (g_Vars.antiaim.distort_speed * 2) * 100, 360.f)));
 			}
 		}
 	}
