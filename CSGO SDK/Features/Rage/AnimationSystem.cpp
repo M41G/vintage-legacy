@@ -596,9 +596,10 @@ namespace Engine
 
 		int landTick = 0;
 		if (chokeTicks > 1) {
-			const auto& landLayer = record->m_serverAnimOverlays[4];
+			// landing restarts layer 5 (LAND_OR_CLIMB) at cycle 0; layer 4 is jump/fall (1.36.2.9 client.dll 0x103b73d0)
+			const auto& landLayer = record->m_serverAnimOverlays[5];
 			if (landLayer.m_flCycle < 0.5f && landLayer.m_flPlaybackRate > 0.0f
-				&& (!(record->m_fFlags & FL_ONGROUND) || !(previous_record->m_fFlags & FL_ONGROUND)))
+				&& (record->m_fFlags & FL_ONGROUND) && !(previous_record->m_fFlags & FL_ONGROUND))
 				landTick = LandTick(record->m_flSimulationTime - landLayer.m_flCycle / landLayer.m_flPlaybackRate,
 					previous_record->m_flSimulationTime, interval, chokeTicks);
 		}
