@@ -65,7 +65,7 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Anti-aim** | Per-condition settings (standing, moving, air, crouching, fake-walking), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, and the standing real never within 35° of your LBY, measured against the flick you actually use (Deatomizer's and break logic's included). Whenever fake lag chokes nothing, the real is what gets sent. Distortion skips the yaws freestanding finds unsafe. |
+| **Anti-aim** | Per-condition settings (a Global set, with moving, air, crouching and fake-walking overrides), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, and the standing real never within 35° of your LBY, measured against the flick you actually use (Deatomizer's and break logic's included). Whenever fake lag chokes nothing, the real is what gets sent. Distortion skips the yaws freestanding finds unsafe. |
 | **Hide in last miss** | Every enemy miss near your head is confirmed (no damage from them within 0.3 s), measured against where the server had you, and sorted by what they aimed at: your real (the real switches sides), your LBY (the real moves at least 60° off it), your fake (left alone, it's working) or none of those (the real waits where the bullet went). Tracked per enemy, on the ground at any speed, cleared each round. |
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
@@ -261,6 +261,10 @@ damage, lineups) lives in small headers that are self-tested on their own.
   real-command shift behind air jump.
 - [emilyinure/solace-csgo](https://github.com/emilyinure/solace-csgo): safe points, view-relative multipoints,
   miss elimination on every hitbox, and the move-layer speed formula.
+- Fatality 2018 by philip015, with DucaRii (Lua/scripting) and Jewls (visuals), released by philip015 as CC0
+  ([source of an older version](https://github.com/UnsereKleineHacker/fatality2018)): ideas for the freestanding
+  peek sweep, sticky target selection, the automatic body-aim rules and dormant ESP that follows sound. Studied
+  as source only and rewritten here; none of its code is included.
 - supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for
   the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
 - Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's FamilyHook handling.

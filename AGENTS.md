@@ -41,9 +41,12 @@ how the owner's own client presents itself to the server (tickbase, choke, angle
 
 **Sources.** Usable for ideas (author-released): csgo-legacy, Pandora, supremacy-reborn, Haskihook,
 Vader.tech, Mutiny, Panguins/OneTap v1, solace-csgo, VeryElusive/game-hack (2023, concepts only; credit in
+README once anything lands). Fatality-2018 (CC0 from 2026-12-01 per philip015's fatality.win posts; source of an
+older version at UnsereKleineHacker/fatality2018, user's copy in Desktop\fatality; ideas only, never build or run
+it; nothing from its self-erasing init/loader/HWID/licensing/protection; credit philip015, DucaRii and Jewls in
 README once anything lands). FamilyHook (author allowed study; ideas only, no copied code) and Jake's
 Synergy add-on (ideas only; its licensing/loader/patch code is off limits). **Not usable:** the leaked 2018
-Valve source, the onetap byte-array repos, Fatality-2018, prebuilt forum downloads, the gamesense-menu
+Valve source, the onetap byte-array repos, prebuilt forum downloads, the gamesense-menu
 rebuild, any DLL from strangers.
 
 ## Working rules

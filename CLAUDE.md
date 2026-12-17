@@ -59,11 +59,20 @@ csgo-legacy, Pandora, supremacy-reborn, Haskihook, Vader.tech, Mutiny, Panguins/
 emilyinure/solace-csgo.
 VeryElusive/game-hack (2023 CS:GO, so concepts only, re-verified against the 2018 client; credit it
 in README.md as soon as anything from it lands).
+Fatality-2018: released as public domain (CC0) from 2026-12-01 by its coder philip015 (fatality.win
+thread 22231), and in thread 22458 (2026-12-02) he pointed at the source of an older version,
+github.com/UnsereKleineHacker/fatality2018, as a starting point. Both seen as the user's screenshots on
+2026-12-17; not opened first-hand. The user's copy is `Desktop\fatality` (source only, safety-checked
+2026-12-17: no binaries, no network code). It differs from the GitHub copy: it adds `tickbase_shift` and a
+reworked anti-aim by someone else (2021), so check an idea against the GitHub copy before crediting it.
+Read for ideas, re-verified against the 2018 client, written in Vintage's own code. Never build, run or
+inject it or any Fatality DLL. Off limits: its self-erasing init (`erase_fn`/`erase_end`), loader, HWID,
+licensing, protection or evasion code. Credit philip015, DucaRii (Lua/scripting) and Jewls (visuals) in
+README.md as soon as anything from it lands.
 
 Not usable:
 - The leaked 2018 Valve engine source (taken from Valve, not released).
 - The onetap "byte array" repos (dumped binaries, nothing readable, unverifiable).
-- Fatality-2018 (the product still operates).
 - Prebuilt cheat downloads from forums (unreadable, possible malware).
 
 ## Build
