@@ -34,6 +34,8 @@ namespace vintage::host
 		IDirect3DTexture9* blurChain[5] = {};
 		UINT blurWidth = 0, blurHeight = 0;
 		IDirect3DTexture9* logoTexture = nullptr;
+		// a logo replaced this frame: this frame's draw list still points at it, so it is released after the draw
+		IDirect3DTexture9* retiredLogo = nullptr;
 
 		void ReleaseBlur()
 		{
@@ -174,6 +176,10 @@ namespace vintage::host
 		}
 		if (backBuffer)
 			backBuffer->Release();
+		if (retiredLogo) {
+			retiredLogo->Release();
+			retiredLogo = nullptr;
+		}
 	}
 
 	void BeforeReset()
@@ -187,7 +193,9 @@ namespace vintage::host
 	void* LoadLogo(const wchar_t* path, int& width, int& height)
 	{
 		if (logoTexture) {
-			logoTexture->Release();
+			if (retiredLogo)
+				retiredLogo->Release();
+			retiredLogo = logoTexture;
 			logoTexture = nullptr;
 		}
 		width = height = 0;
@@ -283,6 +291,10 @@ namespace vintage::host
 		if (logoTexture) {
 			logoTexture->Release();
 			logoTexture = nullptr;
+		}
+		if (retiredLogo) {
+			retiredLogo->Release();
+			retiredLogo = nullptr;
 		}
 		ImGui_ImplDX9_Shutdown();
 		ImGui_ImplWin32_Shutdown();

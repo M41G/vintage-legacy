@@ -590,11 +590,50 @@ namespace menu
 				return look;
 			}
 
+			bool IsLookField(const void* address)
+			{
+				return false
+#define IS_FIELD(field) || address == static_cast<const void*>(&g_Vars.esp.field)
+					WORLD_LOOK(IS_FIELD)
+#undef IS_FIELD
+					;
+			}
+
+			// The menu's colour and multi-select rows hold their own copy of what they edit, and SyncToCheat writes it
+			// over the cheat's value every frame. For the look's fields the two are brought into line here: to the rows
+			// after a look is applied (or the row's old value came straight back and the map's look never showed), to
+			// the cheat's values before a look is captured from them.
+			void SyncLookRows(bool toRows)
+			{
+				for (ColorBinding& binding : colorBindings) {
+					if (!IsLookField(binding.target))
+						continue;
+					FloatColor& target = *binding.target;
+					float* row = binding.value.primary;
+					if (toRows)
+						row[0] = target.r, row[1] = target.g, row[2] = target.b, row[3] = target.a;
+					else
+						target.r = row[0], target.g = row[1], target.b = row[2], target.a = row[3];
+				}
+				for (FlagsBinding& binding : flagsBindings)
+					for (size_t bit = 0; bit < binding.targets.size(); ++bit) {
+						if (!IsLookField(binding.targets[bit]))
+							continue;
+						if (!toRows)
+							*binding.targets[bit] = (binding.mask >> bit) & 1;
+						else if (*binding.targets[bit])
+							binding.mask |= 1 << bit;
+						else
+							binding.mask &= ~(1 << bit);
+					}
+			}
+
 			void Apply(const Look& look)
 			{
 #define APPLY(field) g_Vars.esp.field = look.field;
 				WORLD_LOOK(APPLY)
 #undef APPLY
+				SyncLookRows(true);
 			}
 
 			// shortcut: a profile is the raw bytes of Look, so adding a field drops every saved map (size check); fine while the list is stable
@@ -681,6 +720,7 @@ namespace menu
 					return;
 				}
 
+				SyncLookRows(false); // this frame's edits to the colour and flag rows count too
 				const Look now = Capture();
 				if (own) {
 					Look& mine = saved[map];
@@ -705,6 +745,7 @@ namespace menu
 				if (before)
 					Apply(global);
 				else {
+					SyncLookRows(false); // a load filled the rows; the cheat's values follow before they are read
 					global = Capture();
 					Apply(saved[current]);
 				}
@@ -727,18 +768,24 @@ namespace menu
 				files.clear();
 				std::error_code error;
 				std::filesystem::create_directory(FOLDER, error);
-				for (const auto& entry : std::filesystem::directory_iterator(FOLDER, error)) {
-					std::wstring extension = entry.path().extension().wstring();
+				// never throws: stepped with an error code, and the label is built by hand (path::string() threw for a
+				// name the code page can't hold, which crashed the game on every inject with such a file in the folder)
+				for (auto it = std::filesystem::directory_iterator(FOLDER, error); !error && it != std::filesystem::directory_iterator(); it.increment(error)) {
+					std::wstring extension = it->path().extension().wstring();
 					for (wchar_t& c : extension)
 						c = towlower(c);
 					if (extension == L".png" || extension == L".jpg" || extension == L".jpeg" || extension == L".bmp")
-						files.push_back(entry.path().wstring());
+						files.push_back(it->path().wstring());
 				}
 				std::sort(files.begin(), files.end());
 
 				names.assign(1, "Vintage");
-				for (const std::wstring& file : files)
-					names.push_back(std::filesystem::path(file).stem().string());
+				for (const std::wstring& file : files) {
+					std::string label;
+					for (wchar_t c : std::filesystem::path(file).stem().wstring())
+						label += c > 0 && c < 128 ? static_cast<char>(c) : '?';
+					names.push_back(label);
+				}
 				options.clear();
 				for (const std::string& name : names)
 					options.push_back(name.c_str());
@@ -1192,16 +1239,17 @@ namespace menu
 			MakeToggle("nadeAssist", "Auto throw", misc.nade_assist),
 			MakeToggle("nadeRecord", "Record throws", misc.nade_record),
 			MakeAction("nadeImport", "Import v3_helper.data", nade::ImportOtc),
-			MakeText("nadeName", "Name", nadeEditor.name),
+			// the editor rows below show the lineup you stand on; saved in a config, loading it wrote stale values over that lineup
+			Transient(MakeText("nadeName", "Name", nadeEditor.name)),
 			MakeAction("nadeRename", "Rename this lineup", nade::RenameSelected),
-			MakeSlider("nadePitch", "Pitch", nadeEditor.pitch, -89.0f, 89.0f, 2),
-			MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2),
-			MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS),
-			MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 0, 64, " ticks"),
-			MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS),
-			MakeToggle("nadeJump", "Jump", nadeEditor.jump),
-			MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks"),
-			MakeToggle("nadeDuck", "Crouch", nadeEditor.duck),
+			Transient(MakeSlider("nadePitch", "Pitch", nadeEditor.pitch, -89.0f, 89.0f, 2)),
+			Transient(MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2)),
+			Transient(MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS)),
+			Transient(MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 0, 64, " ticks")),
+			Transient(MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS)),
+			Transient(MakeToggle("nadeJump", "Jump", nadeEditor.jump)),
+			Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks")),
+			Transient(MakeToggle("nadeDuck", "Crouch", nadeEditor.duck)),
 			MakeAction("nadeMoveHere", "Set to my spot and aim", nade::MoveSelectedHere),
 			MakeAction("nadeDelete", "Delete this lineup", nade::DeleteSelected),
 		};

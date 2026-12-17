@@ -542,10 +542,29 @@ namespace menu::config
          * pointer to them; here they are handed straight to WriteAssignment,
          * which finishes with them before returning.
          */
-        void WriteControl(std::FILE* file, int depth, const Control& control)
+        void WriteControl(std::FILE* file, int depth, const Control& live)
         {
             char value[160];
             char comment[192];
+
+            // A row a bind is holding right now is saved as the value it goes back to, not the held one: a save
+            // landing while fake-walk was held wrote "on" as its base, and after a restart the key released to "on"
+            Control control = live;
+            bool heldToggle = false;
+            int heldInt = 0;
+            float heldFloat = 0.0f;
+            if (const Hotkey* hotkey = hotkeys::Find(&live); hotkey && hotkey->engaged && hotkey->hasPreviousValue)
+            {
+                switch (live.type)
+                {
+                case ControlType::Toggle:      heldToggle = hotkey->previousValue >= 0.5f; control.value = &heldToggle; break;
+                case ControlType::SliderFloat: heldFloat = hotkey->previousValue;          control.value = &heldFloat;  break;
+                case ControlType::SliderInt:
+                case ControlType::Dropdown:
+                case ControlType::MultiSelect: heldInt = static_cast<int>(hotkey->previousValue); control.value = &heldInt; break;
+                default: break;
+                }
+            }
 
             switch (control.type)
             {
