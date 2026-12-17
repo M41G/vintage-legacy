@@ -108,5 +108,11 @@ namespace menu
 
         /** The cheat's status pills, left side of the screen: blurred glass, a glowing icon, bold title and value. */
         void Indicators(const Fonts& fonts, const IndicatorRow* rows, int count);
+
+        /**
+         * Two arrows on a small ring round the crosshair: the real (solid, in the accent) and the fake (hollow,
+         * white). Angles are degrees from the view, positive to the left; they turn smoothly and fade in and out.
+         */
+        void Arrows(ImU32 accentColor, float realFromView, float fakeFromView, bool shown);
     }
 }

@@ -25,7 +25,33 @@ void Hitmarkers::AddWorldHitmarker(float flPosX, float flPosY, float flPosZ) {
 	info.m_flTime = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime;
 
 	std::lock_guard<std::mutex> guard(m_hitmarkerLock);
+	// damage that arrived first and is still waiting for its position
+	const float now = Interfaces::m_pGlobalVars->realtime;
+	while (!m_pendingDamage.empty() && std::fabs(now - m_pendingDamage.front().time) > PAIR_WINDOW)
+		m_pendingDamage.erase(m_pendingDamage.begin());
+	if (!m_pendingDamage.empty()) {
+		info.m_flDamage = m_pendingDamage.front().damage;
+		info.m_uColor = m_pendingDamage.front().color;
+		m_pendingDamage.erase(m_pendingDamage.begin());
+	}
 	m_vecWorldHitmarkers.push_back(info);
+}
+
+void Hitmarkers::AddDamage(int damage, Color color) {
+	std::lock_guard<std::mutex> guard(m_hitmarkerLock);
+	// a marker that arrived first and has no number yet: the oldest such one from the last moment
+	if (Interfaces::m_pPrediction->GetUnpredictedGlobals()) {
+		const float curtime = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime;
+		for (auto& marker : m_vecWorldHitmarkers) {
+			if (marker.m_flDamage > 0.f || std::fabs(curtime - marker.m_flTime) > PAIR_WINDOW)
+				continue;
+			marker.m_flDamage = float(damage);
+			marker.m_uColor = color;
+			return;
+		}
+	}
+	if (m_pendingDamage.size() < 8)
+		m_pendingDamage.push_back({ Interfaces::m_pGlobalVars->realtime, float(damage), color });
 }
 
 void Hitmarkers::RenderWorldHitmarkers() {

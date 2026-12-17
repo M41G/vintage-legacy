@@ -8,6 +8,12 @@ public:
 	// Call before and after ESP.
 	void Start() override;
 	void Finish() override;
+	bool Heard(int index) const override {
+		for (const auto& player : m_arRestorePlayers)
+			if (player.playerindex == index && player.m_bDormant)
+				return true;
+		return false;
+	}
 
 private:
 	void AdjustPlayerBegin(C_CSPlayer* player);

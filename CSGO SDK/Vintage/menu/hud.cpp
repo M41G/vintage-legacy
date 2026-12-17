@@ -670,6 +670,53 @@ namespace menu::hud
                  movable, "vintage_spectators.txt", place);
     }
 
+    void Arrows(ImU32 accentColor, float realFromView, float fakeFromView, bool shown)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f);
+        const float follow = 1.0f - std::exp(-io.DeltaTime * 18.0f);
+
+        // eased the short way round, so a flick sweeps instead of jumping and -179 to 179 doesn't go the long way
+        static float real = 0.0f, fake = 0.0f, alpha = 0.0f;
+        constexpr float TURN = 6.2831853f;
+        const float toRadians = TURN / 360.0f;
+        if (alpha <= 0.0f)
+            real = realFromView * toRadians, fake = fakeFromView * toRadians; // appearing: start where they are
+        real += std::remainder(realFromView * toRadians - real, TURN) * follow;
+        fake += std::remainder(fakeFromView * toRadians - fake, TURN) * follow;
+        alpha += ((shown ? 1.0f : 0.0f) - alpha) * follow;
+        if (alpha < 0.01f)
+        {
+            alpha = 0.0f;
+            return;
+        }
+
+        const ImVec2 centre(std::floor(io.DisplaySize.x * 0.5f), std::floor(io.DisplaySize.y * 0.5f));
+        ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+        // straight ahead is up the screen; yaw grows to the left
+        const auto arrow = [&](float angle, float radius, ImU32 color, bool solid) {
+            const ImVec2 out(-std::sin(angle), -std::cos(angle)), across(-out.y, out.x);
+            const float length = 12.0f * k, half = 6.5f * k;
+            const ImVec2 base(centre.x + out.x * radius, centre.y + out.y * radius);
+            const ImVec2 tip(base.x + out.x * length, base.y + out.y * length);
+            const ImVec2 left(base.x + across.x * half, base.y + across.y * half), right(base.x - across.x * half, base.y - across.y * half);
+            const ImU32 shade = IM_COL32(0, 0, 0, static_cast<int>(150 * alpha));
+            if (solid)
+            {
+                drawList->AddTriangle(tip, left, right, shade, 3.0f * k); // dark edge, so it reads on bright walls
+                drawList->AddTriangleFilled(tip, left, right, WithAlpha(color, alpha));
+            }
+            else
+            {
+                drawList->AddTriangle(tip, left, right, shade, 3.6f * k);
+                drawList->AddTriangle(tip, left, right, WithAlpha(color, alpha), 1.6f * k);
+            }
+        };
+        // the fake a step further out, so the two stay apart when they point the same way
+        arrow(fake, 46.0f * k, IM_COL32(235, 238, 244, 255), false);
+        arrow(real, 30.0f * k, accentColor, true);
+    }
+
     void Indicators(const Fonts& fonts, const IndicatorRow* rows, int count)
     {
         ImFont* titleFont = fonts.indicator;

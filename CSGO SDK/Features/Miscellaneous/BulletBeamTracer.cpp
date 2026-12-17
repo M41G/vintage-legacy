@@ -8,9 +8,18 @@ class CBulletBeamTracer : public IBulletBeamTracer {
 public:
 	void Main() override;
 	void PushBeamInfo(BulletImpactInfo beam_info) override;
+	void NoteLocalEye(const Vector& eye) override;
+	void NoteLocalShot() override { ++m_shotSerial; }
+	void PushLocalImpact(const Vector& hit) override;
 private:
 	void DrawBeam();
 	std::vector<BulletImpactInfo> bulletImpactInfo;
+
+	struct EyeSample { float time; Vector eye; };
+	static constexpr int EYE_SAMPLES = 128; // two seconds of commands: more than any round trip we play at
+	EyeSample m_eyes[EYE_SAMPLES] = { };
+	int m_eyeHead = 0;
+	int m_shotSerial = 0;
 };
 
 Encrypted_t<IBulletBeamTracer> IBulletBeamTracer::Get() {
@@ -24,6 +33,32 @@ void CBulletBeamTracer::Main() {
 
 void CBulletBeamTracer::PushBeamInfo(BulletImpactInfo beam_info) {
 	bulletImpactInfo.emplace_back(beam_info);
+}
+
+void CBulletBeamTracer::NoteLocalEye(const Vector& eye) {
+	m_eyeHead = (m_eyeHead + 1) % EYE_SAMPLES;
+	m_eyes[m_eyeHead] = { Interfaces::m_pGlobalVars->realtime, eye };
+}
+
+void CBulletBeamTracer::PushLocalImpact(const Vector& hit) {
+	C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+	if (!local)
+		return;
+
+	// the impact reaches us one round trip after the command that fired it: the eye sample from then
+	auto channel = Interfaces::m_pEngine->GetNetChannelInfo();
+	const float shotTime = Interfaces::m_pGlobalVars->realtime
+		- (channel ? channel->GetLatency(FLOW_OUTGOING) + channel->GetLatency(FLOW_INCOMING) : 0.f);
+	Vector eye = local->GetEyePosition();
+	for (int back = 0; back < EYE_SAMPLES; ++back) {
+		const EyeSample& sample = m_eyes[(m_eyeHead - back + EYE_SAMPLES) % EYE_SAMPLES];
+		if (sample.time <= 0.f)
+			break; // never filled
+		eye = sample.eye;
+		if (sample.time <= shotTime)
+			break;
+	}
+	bulletImpactInfo.push_back({ Interfaces::m_pGlobalVars->curtime, eye, hit, Color(), local->EntIndex(), m_shotSerial });
 }
 
 const unsigned short INVALID_STRING_INDEX = (unsigned short)-1;
@@ -47,32 +82,17 @@ void CBulletBeamTracer::DrawBeam() {
 		return;
 
 	float time = Interfaces::m_pGlobalVars->curtime;
-	bool       is_final_impact;
-
-	for (size_t i{ }; i < bulletImpactInfo.size() && !bulletImpactInfo.empty(); ++i) {
-		auto& tr = bulletImpactInfo[i];
-
-		if (tr.m_nIndex == LocalPlayer->EntIndex()) {
-			// is this the final impact?
-			// last impact in the vector, it's the final impact.
-			if (i == (bulletImpactInfo.size() - 1))
-				is_final_impact = true;
-
-			// the current impact's tickbase is different than the next, it's the final impact.
-			else if ((i + 1) < bulletImpactInfo.size() && tr.m_nTickbase != bulletImpactInfo.operator[ ](i + 1).m_nTickbase)
-				is_final_impact = true;
-
-			else
-				is_final_impact = false;
-
-			if (!is_final_impact) {
-				bulletImpactInfo.erase(bulletImpactInfo.begin() + i);
-			}
-		}
-
-		float delta = time - tr.m_flExpTime;
-		if (delta > 1.0f)
+	// A bullet reports every surface it passes: of our own shots only each one's last impact stays (same shot
+	// serial as the next entry = not the last). Expired ones go too. The index only moves on when nothing was
+	// erased: the old loop erased and stepped, skipping an entry and reading the one it had just removed.
+	for (size_t i = 0; i < bulletImpactInfo.size();) {
+		const auto& tr = bulletImpactInfo[i];
+		const bool passedThrough = tr.m_nIndex == LocalPlayer->EntIndex() && i + 1 < bulletImpactInfo.size()
+			&& tr.m_nTickbase == bulletImpactInfo[i + 1].m_nTickbase;
+		if (passedThrough || time - tr.m_flExpTime > 1.0f)
 			bulletImpactInfo.erase(bulletImpactInfo.begin() + i);
+		else
+			++i;
 	}
 
 	if (!bulletImpactInfo.empty()) {

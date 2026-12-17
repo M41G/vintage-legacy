@@ -18,4 +18,10 @@ namespace menu
     };
 
     void SetIndicators(const IndicatorRow* rows, int count);
+
+    /**
+     * The two arrows round the crosshair: where the real and the fake point, in degrees from the camera's view
+     * (0 = the way we look, positive = to our left, as yaw runs). `shown` false hides them.
+     */
+    void SetArrows(float realFromView, float fakeFromView, bool shown);
 }

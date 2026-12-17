@@ -424,6 +424,14 @@ void CEsp::Indicators() {
 	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
 		Color(175, 170, 255, 255), "DEATOMIZER", "" });
 
+	// the real and fake arrows round the crosshair: both yaws as the camera sees them
+	{
+		QAngle view;
+		Interfaces::m_pEngine->GetViewAngles(view);
+		const bool shown = g_Vars.esp.aa_arrows && g_Vars.antiaim.enabled && !pLocal->IsDead();
+		menu::SetArrows(Math::AngleNormalize(g_Vars.globals.m_angLastReal.y - view.y), Math::AngleNormalize(g_Vars.globals.m_FakeAngles.y - view.y), shown);
+	}
+
 	// dead or spectating, only the bomb's pill is ours to show; the rest are published off, which fades them out
 	if (pLocal->IsDead())
 		for (auto& ind : list)
@@ -998,8 +1006,10 @@ void CEsp::Main() {
 
 	m_LocalPlayer = C_CSPlayer::GetLocalPlayer();
 	// one publish per paint, never clear-then-refill: the overlay copies on the render thread and would catch the empty list
-	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
+	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame()) {
 		menu::SetIndicators(nullptr, 0);
+		menu::SetArrows(0.f, 0.f, false);
+	}
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		return;
 
@@ -1013,32 +1023,38 @@ void CEsp::Main() {
 
 	Indicators(); // dead too: the rows go out switched off (the bomb's stays), so the pills fade instead of vanishing
 
-	// draw the damage at the latest pos we hit an enemy at
-	Hitmarkers::Hitmarkers_t info;
-	bool haveHit = false;
-	{
-		std::lock_guard<std::mutex> guard(Hitmarkers::m_hitmarkerLock); // a copy, not a reference into the shared list
-		if (!Hitmarkers::m_vecWorldHitmarkers.empty()) {
-			info = Hitmarkers::m_vecWorldHitmarkers.back();
-			haveHit = true;
+	// a damage number at each place we hit an enemy: every hit keeps its own, so two quick hits show two numbers
+	if (g_Vars.esp.visualize_damage && Interfaces::m_pPrediction->GetUnpredictedGlobals()) {
+		std::vector<Hitmarkers::Hitmarkers_t> hits;
+		{
+			std::lock_guard<std::mutex> guard(Hitmarkers::m_hitmarkerLock); // copies, not references into the shared list
+			hits = Hitmarkers::m_vecWorldHitmarkers;
 		}
-	}
-	if (g_Vars.esp.visualize_damage && haveHit && Interfaces::m_pPrediction->GetUnpredictedGlobals()) {
-		Vector2D vecPos;
-		if (WorldToScreen(Vector(info.m_flPosX, info.m_flPosY, info.m_flPosZ), vecPos)) {
-			// held 0.5 s, then fades over 1 s while drifting up 30 px; timed off the clock, not per frame
-			constexpr float HOLD = 0.5f, FADE = 1.0f, RISE = 30.0f;
-			const float age = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime - info.m_flTime;
+		// held 0.5 s, then fades over 1 s while drifting up 30 px; timed off the clock, not per frame
+		constexpr float HOLD = 0.5f, FADE = 1.0f, RISE = 30.0f;
+		const float now = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime;
+		float previousTime = -1.f;
+		int stacked = 0;
+		for (const auto& info : hits) {
+			if (info.m_flDamage <= 0.f)
+				continue;
+			const float age = now - info.m_flTime;
 			const float alpha = std::clamp(1.0f - (age - HOLD) / FADE, 0.0f, 1.0f);
-			const float rise = RISE * std::clamp(age / (HOLD + FADE), 0.0f, 1.0f);
-
-			const std::string text = std::to_string(Hitmarkers::m_nLastDamageData.second);
-			auto vecTextSize = Render::Engine::name_bold.size(text);
-			Vector2D vecRenderPos = vecPos - Vector2D(vecTextSize.m_width / 2, 8 + vecTextSize.m_height + rise);
 			// age < 0: the hit is from before a map change (curtime restarted), not a fresh one
-			if (alpha > 0.0f && age >= 0.0f)
-				Render::Engine::name_bold.string(vecRenderPos.x, vecRenderPos.y,
-					Hitmarkers::m_nLastDamageData.first.OverrideAlpha(int(255 * alpha)), text);
+			if (alpha <= 0.0f || age < 0.0f)
+				continue;
+			// hits from the same moment (double tap) rise together: the later one sits a line higher
+			stacked = std::fabs(info.m_flTime - previousTime) < 0.15f ? stacked + 1 : 0;
+			previousTime = info.m_flTime;
+
+			Vector2D vecPos;
+			if (!WorldToScreen(Vector(info.m_flPosX, info.m_flPosY, info.m_flPosZ), vecPos))
+				continue;
+			const float rise = RISE * std::clamp(age / (HOLD + FADE), 0.0f, 1.0f);
+			const std::string text = std::to_string(int(info.m_flDamage));
+			auto vecTextSize = Render::Engine::name_bold.size(text);
+			Vector2D vecRenderPos = vecPos - Vector2D(vecTextSize.m_width / 2, 8 + vecTextSize.m_height * (1 + stacked) + rise);
+			Render::Engine::name_bold.string(vecRenderPos.x, vecRenderPos.y, Color(info.m_uColor).OverrideAlpha(int(255 * alpha)), text);
 		}
 	}
 
@@ -1167,7 +1183,7 @@ void CEsp::Main() {
 
 			if (Begin(player)) {
 				// a dormant player's ESP is all grey: no colour on anything we can't currently see
-				Render::Engine::greyscale = player->IsDormant();
+				Render::Engine::greyscale = player->IsDormant() || IExtendedEsp::Get()->Heard(i);
 				if (g_Vars.esp.skeleton)
 					DrawSkeleton(player);
 
@@ -1749,7 +1765,8 @@ void CEsp::DrawSkeleton(C_CSPlayer* player) {
 	if (!model)
 		return;
 
-	if (player->IsDormant())
+	// heard only: the bones are still where we last saw them, not where the sound came from
+	if (player->IsDormant() || IExtendedEsp::Get()->Heard(player->EntIndex()))
 		return;
 
 	auto* hdr = Interfaces::m_pModelInfo->GetStudiomodel(model);
@@ -1866,8 +1883,13 @@ void CEsp::Offscreen() {
 	auto m_width = Render::GetScreenSize().x, m_height = Render::GetScreenSize().y;
 	for (auto i = 1; i <= Interfaces::m_pGlobalVars->maxClients; i++) {
 		auto entity = C_CSPlayer::GetPlayerByIndex(i);
-		if (!entity || !entity->IsPlayer() || entity == LocalPlayer || entity->IsDormant() || entity->IsDead()
+		if (!entity || !entity->IsPlayer() || entity == LocalPlayer || entity->IsDead()
 			|| (g_Vars.esp.team_check && entity->m_iTeamNum() == LocalPlayer->m_iTeamNum()))
+			continue;
+		// dormant enemies keep their arrow while their ESP is still held (GetAlpha fades with it), grey and pulsing:
+		// it points at where they were last seen or heard, not at where they are
+		const bool dormant = entity->IsDormant() || IExtendedEsp::Get()->Heard(i);
+		if (dormant && GetAlpha(i) <= 0.f)
 			continue;
 
 		// get the player's center screen position.
@@ -1905,14 +1927,20 @@ void CEsp::Offscreen() {
 			static unsigned char buf[4] = { 255, 255, 255, 255 };
 
 			Color clr = g_Vars.esp.offscreen_color.ToRegularColor();
+			float fade = GetAlpha(i);
+			if (dormant) {
+				// these draw straight to the surface, past the renderer's greyscale switch
+				clr = Color(170, 170, 170, clr.a());
+				fade *= 0.6f + 0.4f * std::sin(Interfaces::m_pGlobalVars->realtime * 5.f); // 0.2 to 1, about 0.8 times a second
+			}
 
 			// fill
-			Interfaces::m_pSurface.Xor()->DrawSetColor(clr.r(), clr.g(), clr.b(), (clr.a() * 0.4f) * GetAlpha(i));
+			Interfaces::m_pSurface.Xor()->DrawSetColor(clr.r(), clr.g(), clr.b(), (clr.a() * 0.4f) * fade);
 			Interfaces::m_pSurface.Xor()->DrawSetTexture(texture_id);
 			Interfaces::m_pSurface.Xor()->DrawTexturedPolygon(3, vertices.data());
 
 			// outline
-			Interfaces::m_pSurface.Xor()->DrawSetColor(clr.r(), clr.g(), clr.b(), (clr.a()) * GetAlpha(i));
+			Interfaces::m_pSurface.Xor()->DrawSetColor(clr.r(), clr.g(), clr.b(), (clr.a()) * fade);
 			Interfaces::m_pSurface.Xor()->DrawSetTexture(texture_id);
 			Interfaces::m_pSurface.Xor()->DrawTexturedPolyLine(vertices.data(), 3);
 		}
@@ -1951,11 +1979,29 @@ bool CEsp::GetBBox(C_BaseEntity* entity, Vector2D screen_points[], BBox_t& outRe
 		studiohdr_t* hdr = model ? Interfaces::m_pModelInfo->GetStudiomodel(model) : nullptr;
 		mstudiohitboxset_t* set = hdr ? hdr->pHitboxSet(player->m_nHitboxSet()) : nullptr;
 		matrix3x4_t* bones = player->m_CachedBoneData().Base();
+		const Vector2D screenSize = Render::GetScreenSize();
+		// dormant: the bones stay where we last saw them, while the origin follows what we hear. A box from the
+		// bones sat at the old spot for the whole hold, so a dormant player's box stands on the origin instead
+		if (player->IsDormant() || IExtendedEsp::Get()->Heard(player->EntIndex())) {
+			const Vector feet = player->m_vecOrigin();
+			const float tall = (player->m_fFlags() & FL_DUCKING) ? 54.f : 72.f;
+			Vector2D bottom, top;
+			if (!WorldToScreen(feet, bottom) || !WorldToScreen(feet + Vector(0.f, 0.f, tall), top))
+				return false;
+			const float h = bottom.y - top.y;
+			const float w = h * 0.45f; // a standing model is about 32 wide and 72 tall
+			if (h < 1.f || top.y > screenSize.y || bottom.y < 0.f || top.x + w * 0.5f < 0.f || top.x - w * 0.5f > screenSize.x)
+				return false;
+			outRect.x = std::floor((top.x + bottom.x) * 0.5f - w * 0.5f);
+			outRect.y = std::floor(top.y);
+			outRect.w = std::ceil(w);
+			outRect.h = std::ceil(h);
+			return true;
+		}
 		if (!set || !bones || player->m_CachedBoneData().Count() <= 0)
 			return false;
 
 		float left = FLT_MAX, right = -FLT_MAX, top_ = FLT_MAX, bottom_ = -FLT_MAX;
-		const Vector2D screenSize = Render::GetScreenSize();
 		// up close part of the body sits beside or behind the camera, and those points project far off the screen
 		// (the box shot across it): they are skipped, the rest still fit the box, and it stays on screen
 		const auto add = [&](const Vector& point) {

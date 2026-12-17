@@ -284,18 +284,22 @@ static void GlowLine(const Vector2D& a, const Vector2D& b, int r, int g, int bl,
 	Render::Engine::Line(a, b, Color(r, g, bl, alpha));
 }
 
-// an arc from 12 o'clock, clockwise over `share` of the circle, drawn twice half a pixel apart so it reads smooth
-static void Arc(const Vector2D& at, float radius, float share, Color color) {
+// an arc from 12 o'clock, clockwise over `share` of the circle, `thickness` px wide outward from `radius`: lines
+// a pixel apart, with a faint one just past each edge so it reads smooth
+static void Arc(const Vector2D& at, float radius, float share, Color color, float thickness) {
 	constexpr int SEGMENTS = 48;
 	share = std::clamp(share, 0.f, 1.f);
 	const int count = std::max(1, int(SEGMENTS * share));
+	const int lines = std::max(1, int(std::lround(thickness)));
 	const Color soft(color.r(), color.g(), color.b(), color.a() / 3);
 	for (int k = 0; k < count; ++k) {
 		const float a0 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * k / count;
 		const float a1 = -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share * (k + 1) / count;
 		const Vector2D p0(std::cos(a0), std::sin(a0)), p1(std::cos(a1), std::sin(a1));
-		Render::Engine::Line(at + p0 * (radius + 0.7f), at + p1 * (radius + 0.7f), soft);
-		Render::Engine::Line(at + p0 * radius, at + p1 * radius, color);
+		Render::Engine::Line(at + p0 * (radius - 0.7f), at + p1 * (radius - 0.7f), soft);
+		Render::Engine::Line(at + p0 * (radius + lines - 0.3f), at + p1 * (radius + lines - 0.3f), soft);
+		for (int line = 0; line < lines; ++line)
+			Render::Engine::Line(at + p0 * (radius + line), at + p1 * (radius + line), color);
 	}
 }
 
@@ -308,15 +312,16 @@ static void LandingMark(const Vector2D& at, int type, Color iconColor, float sha
 	const float radius = std::max(size.m_width, size.m_height) * 0.5f + 7.f * k;
 	// a dark disc behind it (feathered edge) so it reads on bright walls and sky
 	Render::Engine::SmoothCircle(at.x, at.y, radius - 0.5f, Color(14, 14, 18, iconColor.a() * 200 / 255));
-	Arc(at, radius, 1.f, Color(255, 255, 255, iconColor.a() / 4));
-	Arc(at, radius, share, Color(iconColor.r(), iconColor.g(), iconColor.b(), iconColor.a()));
+	const float thickness = 3.f * k; // was a single line: the time left was hard to read at a glance
+	Arc(at, radius, 1.f, Color(255, 255, 255, iconColor.a() / 4), thickness);
+	Arc(at, radius, share, Color(iconColor.r(), iconColor.g(), iconColor.b(), iconColor.a()), thickness);
 	Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, iconColor, icon, Render::Engine::ALIGN_CENTER);
 
 	const char* name = type == WEAPON_HEGRENADE ? "NADE" : (type == WEAPON_MOLOTOV || type == WEAPON_FIREBOMB) ? "MOLLY"
 		: type == WEAPON_SMOKE ? "SMOKE" : type == WEAPON_FLASHBANG ? "FLASH" : "DECOY";
 	char time[16];
 	snprintf(time, sizeof(time), "%.1fs", std::max(seconds, 0.f));
-	float y = at.y + radius + 3.f * k;
+	float y = at.y + radius + thickness + 3.f * k;
 	Render::Engine::pixel_reg.string(at.x, y, Color(235, 235, 235, iconColor.a()), name, Render::Engine::ALIGN_CENTER);
 	y += Render::Engine::pixelLine;
 	Render::Engine::pixel_reg.string(at.x, y, Color(200, 200, 200, iconColor.a()), time, Render::Engine::ALIGN_CENTER);

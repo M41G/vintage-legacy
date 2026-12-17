@@ -45,7 +45,7 @@ namespace
 				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, choked %d\n"
 				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real (server's %+.0f), last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s, deatomizer %s\n"
 				"   shooter %+.0f from your real (0 = your face toward them, 180 = your back), %+.0f from your fake, %+.0f from your LBY",
-				attackerName, hitgroup, damage, latency * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "standing's settings",
+				attackerName, hitgroup, damage, latency * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "the Global settings",
 				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->choked,
 				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), rel(snap->serverLby, snap->real), flick, snap->stillFor, snap->untilUpdate,
 				snap->freestand ? "yes" : "no", snap->deatomizer ? "on" : "off",
@@ -155,6 +155,13 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 		g_Vars.globals.BobmActivityIndex = -1;
 		break; // fell through into bullet_impact with entity 0 (the world) as the shooter
 	}
+	case hash_32_fnv1a_const("weapon_fire"):
+	{
+		// each of our bullets: its impacts follow, and the beam keeps the last of them
+		if (LocalPlayer && Interfaces::m_pEngine->GetPlayerForUserID(pEvent->GetInt(XorStr("userid"))) == LocalPlayer->EntIndex())
+			IBulletBeamTracer::Get()->NoteLocalShot();
+		break;
+	}
 	case hash_32_fnv1a_const("bullet_impact"):
 	{
 		auto ent = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntity(Interfaces::m_pEngine->GetPlayerForUserID(pEvent->GetInt(XorStr("userid"))));
@@ -166,7 +173,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 			float x = pEvent->GetFloat(XorStr("x")), y = pEvent->GetFloat(XorStr("y")), z = pEvent->GetFloat(XorStr("z"));
 			if (g_Vars.esp.beam_enabled) {
 				if (bCameFromLocal) {
-					IBulletBeamTracer::Get()->PushBeamInfo({ Interfaces::m_pGlobalVars->curtime, LocalPlayer->GetEyePosition(), Vector(x, y, z), Color(), ent->EntIndex(), LocalPlayer->m_nTickBase() });
+					IBulletBeamTracer::Get()->PushLocalImpact(Vector(x, y, z));
 				}
 				else if (bCameFromEnemy) {
 					if (!ent->IsDormant())
@@ -356,7 +363,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					}
 				}
 
-				Hitmarkers::m_nLastDamageData = { hitgroup == Hitgroup_Head ? Color(255, 0, 00) : Color(255, 255, 255), dmg_to_health };
+				Hitmarkers::AddDamage(dmg_to_health, hitgroup == Hitgroup_Head ? Color(255, 0, 00) : Color(255, 255, 255));
 				Hitmarkers::AddScreenHitmarker(hitgroup == Hitgroup_Head ? Color(0, 150, 255) : Color(255, 255, 255));
 			}
 		}
