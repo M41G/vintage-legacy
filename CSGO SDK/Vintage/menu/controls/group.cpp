@@ -190,11 +190,11 @@ namespace menu
                                          cardBottomRight.y + Scaled(layout.padding)));
     }
 
-    void BeginGrid(int columnCount)
+    void BeginGrid(int columnCount, float reservedRight)
     {
         const float columnGap = Scaled(layout.padding);
         gridColumnIndex = 0;
-        gridColumnWidth = (ImGui::GetContentRegionAvail().x - columnGap * (columnCount - 1)) /
+        gridColumnWidth = (ImGui::GetContentRegionAvail().x - reservedRight - columnGap * (columnCount - 1)) /
                           columnCount;
 
         ImGui::BeginChild("##col0", ImVec2(gridColumnWidth, 0.0f), COLUMN_CHILD, COLUMN_WINDOW);

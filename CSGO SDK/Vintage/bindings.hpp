@@ -1,5 +1,8 @@
 #pragma once
 
+struct ImDrawList;
+struct ImVec2;
+
 namespace menu
 {
 	// Pushes the menu-side values that have no direct g_Vars storage (colours,
@@ -9,4 +12,10 @@ namespace menu
 
 	// The "Menu scale" setting as a factor: 1.0 for 100%, 1.25 for 125%, and so on.
 	float MenuScale();
+
+	// the Players tab's page: 0 enemy, 1 local, 2 viewmodel
+	extern int playersView;
+
+	// the Players tab's pane: a figure wearing the ESP, chams and glow settings as they stand
+	void DrawPlayersPreview(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight);
 }

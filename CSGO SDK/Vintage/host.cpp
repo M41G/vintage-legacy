@@ -2,6 +2,7 @@
 #include "bindings.hpp"
 
 #include "menu.h"
+#include "pixels.hpp"
 
 #include "imgui.h"
 #include "backends/imgui_impl_dx9.h"
@@ -9,7 +10,9 @@
 #include "../source.hpp"
 
 #include <wincodec.h>
+#include <cstring>
 #include <mutex>
+#include <vector>
 #pragma comment(lib, "windowscodecs.lib")
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -36,6 +39,7 @@ namespace vintage::host
 		IDirect3DTexture9* logoTexture = nullptr;
 		// a logo replaced this frame: this frame's draw list still points at it, so it is released after the draw
 		IDirect3DTexture9* retiredLogo = nullptr;
+		std::vector<IDirect3DTexture9*> pictures; // LoadTrimmed's, kept until Shutdown
 
 		void ReleaseBlur()
 		{
@@ -190,6 +194,67 @@ namespace vintage::host
 			ImGui_ImplDX9_InvalidateDeviceObjects();
 	}
 
+	namespace
+	{
+		// Decodes an image (PNG, JPG, BMP) to 32-bit BGRA with straight alpha: from a file when `path` is given, from
+		// `data` otherwise. False when it will not decode or is wider or taller than MAX_IMAGE_SIDE.
+		bool Decode(const wchar_t* path, const unsigned char* data, UINT size, std::vector<BYTE>& image, UINT& width, UINT& height)
+		{
+			constexpr UINT MAX_IMAGE_SIDE = 2048;
+
+			const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // S_FALSE / RPC_E_CHANGED_MODE: COM already up on this thread
+			IWICImagingFactory* factory = nullptr;
+			IWICStream* stream = nullptr;
+			IWICBitmapDecoder* decoder = nullptr;
+			IWICBitmapFrameDecode* frame = nullptr;
+			IWICFormatConverter* converter = nullptr;
+			width = height = 0;
+			bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+			if (ok && path)
+				ok = SUCCEEDED(factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder));
+			else if (ok)
+				ok = SUCCEEDED(factory->CreateStream(&stream))
+					&& SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(data), size)) // WIC only reads it
+					&& SUCCEEDED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder));
+			ok = ok && SUCCEEDED(decoder->GetFrame(0, &frame))
+				&& SUCCEEDED(factory->CreateFormatConverter(&converter))
+				&& SUCCEEDED(converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))
+				&& SUCCEEDED(converter->GetSize(&width, &height))
+				&& width > 0 && height > 0 && width <= MAX_IMAGE_SIDE && height <= MAX_IMAGE_SIDE;
+			if (ok) {
+				image.resize(size_t(width) * height * 4);
+				ok = SUCCEEDED(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(image.size()), image.data()));
+			}
+
+			if (converter) converter->Release();
+			if (frame) frame->Release();
+			if (decoder) decoder->Release();
+			if (stream) stream->Release();
+			if (factory) factory->Release();
+			if (SUCCEEDED(com))
+				CoUninitialize();
+			return ok;
+		}
+
+		// A texture holding that image, or null. D3DPOOL_MANAGED survives a device Reset, so it needs no rebuilding.
+		IDirect3DTexture9* Upload(const std::vector<BYTE>& image, UINT width, UINT height)
+		{
+			IDirect3DTexture9* texture = nullptr;
+			if (!gameDevice || FAILED(gameDevice->CreateTexture(width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr)))
+				return nullptr;
+			D3DLOCKED_RECT locked;
+			if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) {
+				texture->Release();
+				return nullptr;
+			}
+			// row by row: the texture's rows can be wider apart than the image's
+			for (UINT row = 0; row < height; ++row)
+				std::memcpy(static_cast<BYTE*>(locked.pBits) + size_t(locked.Pitch) * row, &image[size_t(row) * width * 4], size_t(width) * 4);
+			texture->UnlockRect(0);
+			return texture;
+		}
+	}
+
 	void* LoadLogo(const wchar_t* path, int& width, int& height)
 	{
 		if (logoTexture) {
@@ -199,48 +264,34 @@ namespace vintage::host
 			logoTexture = nullptr;
 		}
 		width = height = 0;
-		if (!gameDevice)
-			return nullptr;
 
-		const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // S_FALSE / RPC_E_CHANGED_MODE: COM already up on this thread
-		IWICImagingFactory* factory = nullptr;
-		IWICBitmapDecoder* decoder = nullptr;
-		IWICBitmapFrameDecode* frame = nullptr;
-		IWICFormatConverter* converter = nullptr;
+		std::vector<BYTE> image;
 		UINT w = 0, h = 0;
-		bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))
-			&& SUCCEEDED(factory->CreateDecoderFromFilename(path, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))
-			&& SUCCEEDED(decoder->GetFrame(0, &frame))
-			&& SUCCEEDED(factory->CreateFormatConverter(&converter))
-			&& SUCCEEDED(converter->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))
-			&& SUCCEEDED(converter->GetSize(&w, &h))
-			&& w > 0 && h > 0 && w <= 2048 && h <= 2048;
-
-		// D3DPOOL_MANAGED survives a device Reset, so the logo needs no rebuilding
-		D3DLOCKED_RECT locked;
-		ok = ok && SUCCEEDED(gameDevice->CreateTexture(w, h, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &logoTexture, nullptr))
-			&& SUCCEEDED(logoTexture->LockRect(0, &locked, nullptr, 0));
-		if (ok) {
-			ok = SUCCEEDED(converter->CopyPixels(nullptr, locked.Pitch, locked.Pitch * h, static_cast<BYTE*>(locked.pBits)));
-			logoTexture->UnlockRect(0);
-		}
-
-		if (converter) converter->Release();
-		if (frame) frame->Release();
-		if (decoder) decoder->Release();
-		if (factory) factory->Release();
-		if (SUCCEEDED(com))
-			CoUninitialize();
-
-		if (!ok) {
-			if (logoTexture)
-				logoTexture->Release();
-			logoTexture = nullptr;
+		if (!gameDevice || !Decode(path, nullptr, 0, image, w, h))
 			return nullptr;
-		}
+		logoTexture = Upload(image, w, h);
+		if (!logoTexture)
+			return nullptr;
 		width = static_cast<int>(w);
 		height = static_cast<int>(h);
 		return static_cast<ImTextureID>(logoTexture);
+	}
+
+	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height)
+	{
+		width = height = 0;
+		std::vector<BYTE> image;
+		UINT w = 0, h = 0;
+		if (!gameDevice || !Decode(nullptr, data, size, image, w, h))
+			return nullptr;
+		pixels::TrimAndHalve(image, w, h);
+		IDirect3DTexture9* texture = Upload(image, w, h);
+		if (!texture)
+			return nullptr;
+		pictures.push_back(texture);
+		width = static_cast<int>(w);
+		height = static_cast<int>(h);
+		return static_cast<ImTextureID>(texture);
 	}
 
 	void AfterReset()
@@ -296,6 +347,9 @@ namespace vintage::host
 			retiredLogo->Release();
 			retiredLogo = nullptr;
 		}
+		for (IDirect3DTexture9* picture : pictures)
+			picture->Release();
+		pictures.clear();
 		ImGui_ImplDX9_Shutdown();
 		ImGui_ImplWin32_Shutdown();
 		ImGui::DestroyContext();

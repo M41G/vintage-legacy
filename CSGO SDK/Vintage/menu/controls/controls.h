@@ -64,6 +64,11 @@
  */
 namespace menu
 {
+    struct Control;
+
+    /** Width of a Checkbox's switch, for whatever shares its row. */
+    constexpr float TOGGLE_TRACK_WIDTH = 32.0f;
+
     /**
      * Opens a titled card. Everything submitted until the matching EndCard is
      * drawn inside it, and PushItemWidth is set to the card's inner width, so
@@ -89,7 +94,7 @@ namespace menu
      * Each column is a separate ImGui child window with its own scrolling and
      * its own draw list, so a card must open and close within one column.
      */
-    void BeginGrid(int columnCount);
+    void BeginGrid(int columnCount, float reservedRight = 0.0f);
     void NextGridColumn();
     void EndGrid();
 
@@ -171,7 +176,8 @@ namespace menu
      * Swatch on the row that previews the whole ColorValue (both gradients and
      * the pulse, not just the first stop), plus the picker popup behind it.
      */
-    bool ColorSwatch(const char* label, ColorValue* value);
+    bool ColorSwatch(const char* label, ColorValue* value, const Control* extras = nullptr,
+                     int extrasCount = 0, const ImVec2* inlineTopRight = nullptr);
 
     /**
      * Free-text row: label left, an editable field right. The caller's buffer

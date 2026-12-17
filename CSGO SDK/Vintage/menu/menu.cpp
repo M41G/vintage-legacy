@@ -66,6 +66,17 @@ namespace menu
     std::atomic<int> brandPing{ -1 }; // set from the game's paint, read where the HUD draws
 
     void SetPing(int milliseconds) { brandPing = milliseconds; }
+
+    // the anti-aim arrows: set from the game's paint, read where the HUD draws
+    std::atomic<float> arrowReal{ 0.0f }, arrowFake{ 0.0f };
+    std::atomic<bool>  arrowsShown{ false };
+
+    void SetArrows(float realFromView, float fakeFromView, bool shown)
+    {
+        arrowReal = realFromView;
+        arrowFake = fakeFromView;
+        arrowsShown = shown;
+    }
     ImTextureID backdrop = nullptr;
     ImTextureID logo = nullptr;
     ImVec2      logoSize;
@@ -1052,6 +1063,7 @@ namespace menu
         }
 
         hud::Indicators(fonts, shownIndicators.data(), static_cast<int>(shownIndicators.size()));
+        hud::Arrows(hudAccent, arrowReal, arrowFake, arrowsShown);
 
         if (!isOpen)
             return;
@@ -1698,11 +1710,30 @@ namespace menu
             if (ImGui::IsItemClicked())
             {
                 pendingTabIndex = matches[rowIndex].tabIndex;
-                if (const Group* group = matches[rowIndex].group; group->selector)
+                const Group*   group  = matches[rowIndex].group;
+                const Control* target = matches[rowIndex].control;
+
+                // a control that lives in a colour's picker has no row of its own, and its group is never drawn (its
+                // selector must stay unset, or the group shows up as a card). Go to the row of the colour instead: the
+                // toggle the swatch sits on, or the colour's own row.
+                int tabTotal = 0;
+                const Tab& hitTab = Tabs(tabTotal)[matches[rowIndex].tabIndex];
+                for (int g = 0; g < hitTab.groupCount; ++g)
+                    for (int c = 0; c < hitTab.groups[g].controlCount; ++c)
+                    {
+                        const Control& owner = hitTab.groups[g].controls[c];
+                        if (owner.extras && target >= owner.extras && target < owner.extras + owner.extrasCount)
+                        {
+                            group  = &hitTab.groups[g];
+                            target = owner.inlined && c > 0 ? &owner - 1 : &owner;
+                        }
+                    }
+
+                if (group->selector)
                     *group->selector = group->selectorValue;
                 // not selector2: it is a real setting (the jitter card's Yaw), only read to show or hide the card;
                 // writing it turned a condition's yaw to Jitter just by clicking a search result
-                highlightedControl = matches[rowIndex].control;
+                highlightedControl = target;
                 highlightSecondsLeft = HIGHLIGHT_SECONDS;
                 scrollToHighlightFrames = 3;
                 searchText[0] = '\0';
@@ -1764,7 +1795,8 @@ namespace menu
          *                        caller must return immediately
          */
         bool BeginModal(const char* id, ImVec2 panelTopLeft, ImVec2 panelBottomRight,
-                        ImVec2 dialogSize, ImVec2& outTopLeft, ImVec2& outBottomRight)
+                        ImVec2 dialogSize, ImVec2& outTopLeft, ImVec2& outBottomRight,
+                        const ImVec2* anchorBottomLeft = nullptr)
         {
             ImGui::SetNextWindowPos(panelTopLeft);
             ImGui::SetNextWindowSize(ImVec2(panelBottomRight.x - panelTopLeft.x,
@@ -1801,11 +1833,14 @@ namespace menu
              * rect, so it has to end where the panel ends or it lays square
              * corners over the panel's rounded ones.
              */
-            drawList->AddRectFilled(panelTopLeft, panelBottomRight, Hex(0x040406, 200),
+            // a popup hung from a button dims the panel less than a dialog that takes it over
+            drawList->AddRectFilled(panelTopLeft, panelBottomRight, Hex(0x040406, anchorBottomLeft ? 110 : 200),
                                     Scaled(panelRadius));
 
             outTopLeft = ImVec2((panelTopLeft.x + panelBottomRight.x - dialogSize.x) * 0.5f,
                                 (panelTopLeft.y + panelBottomRight.y - dialogSize.y) * 0.5f);
+            if (anchorBottomLeft)
+                outTopLeft = ImVec2(std::floor(anchorBottomLeft->x), std::floor(anchorBottomLeft->y - dialogSize.y));
             outBottomRight = ImVec2(outTopLeft.x + dialogSize.x, outTopLeft.y + dialogSize.y);
 
             /*
@@ -1933,59 +1968,24 @@ namespace menu
         config::Entry configList[MAX_LISTED_CONFIGS];
         int           configListCount = 0;
 
-        /**
-         * The counts shown in the detail pane, and the name they were taken
-         * for.
-         *
-         * config::Describe reads and parses a whole file, so it is called when
-         * the selected name changes and not once a frame. Keyed on the NAME and
-         * not on the selected index: List returns newest first, so saving any
-         * config can reorder the rows under a fixed index while the file behind
-         * it stays the same.
-         *
-         * describedOk false means that read failed, which the pane says out
-         * loud rather than drawing the previous config's numbers as if they
-         * belonged to this one.
-         */
-        char            describedName[config::MAX_CONFIG_NAME] = "";
-        config::Summary describedSummary{};
-        bool            describedOk = false;
 
-        /**
-         * Re-reads the directory and drops the description cache.
-         *
-         * The cache has to go with it: a name that survives a refresh can mean
-         * a file of a different size, and one that does not is stale outright.
-         */
+        /** Re-reads the config directory, newest first. */
         void RefreshConfigList()
         {
-            configListCount  = config::List(configList, MAX_LISTED_CONFIGS);
-            describedName[0] = '\0';
-            describedOk      = false;
+            configListCount = config::List(configList, MAX_LISTED_CONFIGS);
         }
 
         /**
-         * Moves the selection onto the row holding `name`, or leaves it alone
-         * when nothing matches.
-         *
-         * Every action that writes to disk has to call this after refreshing,
-         * because config::List is newest-first: saving a config moves it to the
-         * top and shifts every row that was above it, so an index kept across a
-         * refresh silently names a different config. That is how a SAVE
-         * followed by a DELETE destroys a config the user never selected.
-         *
-         * Compared case-insensitively because Windows filenames are: a config
-         * spelled "Default" on disk and "default" in the panel is one config,
-         * and treating them as two lets DELETE remove the active one.
+         * Whether `text` holds `part`, ignoring case. An empty `part` is in
+         * everything, which is what makes an empty search show every config.
          */
-        void SelectConfigByName(const char* name, int& selection)
+        bool ContainsNoCase(const char* text, const char* part)
         {
-            for (int index = 0; index < configListCount; ++index)
-                if (_stricmp(configList[index].name, name) == 0)
-                {
-                    selection = index;
-                    return;
-                }
+            const size_t length = std::strlen(part);
+            for (; *text; ++text)
+                if (_strnicmp(text, part, length) == 0)
+                    return true;
+            return length == 0;
         }
 
         /** Clamps to [low, high]. std::clamp would want <algorithm> for this. */
@@ -1998,22 +1998,8 @@ namespace menu
     void Panel::DrawConfigManager()
     {
         /*
-         * Last frame's row click, applied before anything is measured or drawn,
-         * so the list and the detail pane flip to the new selection together.
-         * This is the same deferral the sidebar uses, and it is here for the
-         * same reason: a selection written mid-frame is seen by whatever is
-         * drawn after it and not by whatever was drawn before.
-         */
-        if (pendingConfigIndex >= 0)
-        {
-            selectedConfigIndex = pendingConfigIndex;
-            pendingConfigIndex  = -1;
-            configStatus[0]     = '\0';
-        }
-
-        /*
          * The panel rect is rebuilt from position with the same floor
-         * SetNextWindowPos applies, not read back with GetWindowPos: the modal
+         * SetNextWindowPos applies, not read back with GetWindowPos: the popup
          * is a separate window, and half a pixel of disagreement leaves the dim
          * short of one panel edge as a bright seam.
          */
@@ -2021,215 +2007,135 @@ namespace menu
         const ImVec2 panelBottomRight(panelTopLeft.x + Scaled(layout.windowWidth),
                                       panelTopLeft.y + Scaled(layout.windowHeight));
 
+        constexpr int MAX_VISIBLE_ROWS = 6;
+        const float pad = Scaled(8.0f), headerHeight = Scaled(34.0f), fieldHeight = Scaled(28.0f);
+        const float rowHeight = Scaled(32.0f), rowGap = Scaled(2.0f), drawerHeight = Scaled(28.0f);
+        const float iconSize = Scaled(22.0f), unit = Scaled(1.0f);
+        ImFont*     monoFont = fonts.monospace;
+        const float statusHeight = configStatus[0] != '\0' ? monoFont->FontSize + Scaled(8.0f) : 0.0f;
+
+        /*
+         * Which rows the search leaves and how tall they stand, worked out
+         * before the window opens: the popup hangs by its bottom edge above
+         * the Configs button and grows upward, so its size comes first.
+         *
+         * The list is not re-read anywhere below this point. Every action is
+         * recorded and run after the rows are drawn, because a refresh in the
+         * middle would leave `shown` indexing a list that has changed under it.
+         */
+        int   shown[MAX_LISTED_CONFIGS];
+        int   shownCount    = 0;
+        float contentHeight = 0.0f;
+        for (int index = 0; index < configListCount; ++index)
+        {
+            if (!configNewOpen && !ContainsNoCase(configList[index].name, configFilter))
+                continue;
+            shown[shownCount++] = index;
+            contentHeight += rowHeight + (_stricmp(configList[index].name, configMenuName) == 0 ? drawerHeight : 0.0f);
+        }
+        const float  tallest    = rowHeight * MAX_VISIBLE_ROWS + drawerHeight;
+        const float  listHeight = Clamp(contentHeight, rowHeight, tallest);
+        const ImVec2 size(Scaled(280.0f), headerHeight + fieldHeight + pad + listHeight + statusHeight + pad);
+        const ImVec2 anchor(panelTopLeft.x + Scaled(16.0f),
+                            panelBottomRight.y - Scaled(layout.footerHeight) - Scaled(6.0f));
+
         ImVec2 dialogTopLeft, dialogBottomRight;
-        if (!BeginModal("##configs", panelTopLeft, panelBottomRight,
-                        ImVec2(Scaled(520.0f), Scaled(322.0f)), dialogTopLeft, dialogBottomRight))
+        if (!BeginModal("##configs", panelTopLeft, panelBottomRight, size, dialogTopLeft, dialogBottomRight, &anchor))
             return;
 
         ImDrawList* drawList = ImGui::GetWindowDrawList();
-        if (ModalHeader(dialogTopLeft, dialogBottomRight, "CONFIG MANAGER"))
-        {
-            /*
-             * The NEW field is dropped with the dialog, and not merely hidden
-             * with it. Draw pauses the autosave while it is open, so a field
-             * left logically open behind a closed dialog would hold every
-             * later change off disk with nothing on screen to explain it.
-             */
+        bool        refresh  = false;
+
+        /*
+         * The NEW field is dropped with the popup, and not merely hidden with
+         * it. Draw pauses the autosave while it is open, so a field left
+         * logically open behind a closed popup would hold every later change
+         * off disk with nothing on screen to explain it.
+         */
+        const auto close = [this]() {
             activeModal   = MODAL_NONE;
             configNewOpen = false;
-        }
+        };
 
-        const float headerHeight = Scaled(32.0f);
-        const float listWidth = Scaled(200.0f);
-        const ImVec2 listTopLeft(dialogTopLeft.x, dialogTopLeft.y + headerHeight);
-        const ImVec2 listBottomRight(dialogTopLeft.x + listWidth, dialogBottomRight.y);
-        drawList->AddRectFilled(listTopLeft, listBottomRight, Hex(0x0D0D10));
-        drawList->AddLine(ImVec2(listBottomRight.x, listTopLeft.y),
-                          ImVec2(listBottomRight.x, listBottomRight.y), OUTLINE);
+        // a square hit area with a chip that fades in under the pointer; the caller draws the glyph over it
+        const auto iconButton = [&](const char* id, ImVec2 centre, float& hover) {
+            const ImVec2 topLeft(centre.x - iconSize * 0.5f, centre.y - iconSize * 0.5f);
+            ImGui::SetCursorScreenPos(topLeft);
+            ImGui::InvisibleButton(id, ImVec2(iconSize, iconSize));
+            hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            if (hover > 0.0f)
+                drawList->AddRectFilled(topLeft, ImVec2(topLeft.x + iconSize, topLeft.y + iconSize),
+                                        Mix(SELECTED_BG & 0x00FFFFFFu, SELECTED_BG, hover), Scaled(5.0f));
+            return ImGui::IsItemClicked();
+        };
+        const auto at = [unit](ImVec2 centre, float x, float y) { return ImVec2(centre.x + x * unit, centre.y + y * unit); };
 
-        ImFont* monoFont = fonts.monospace;
-        ImFont* boldFont = fonts.tabLabel;
-        const float rowHeight = ImGui::GetFontSize() + monoFont->FontSize + Scaled(14.0f);
+        /* Header: the title, then refresh and new on the right. */
+        ImFont* capsFont = fonts.groupHeader;
+        drawList->AddText(capsFont, capsFont->FontSize,
+                          ImVec2(dialogTopLeft.x + Scaled(12.0f),
+                                 std::floor(dialogTopLeft.y + (headerHeight - capsFont->FontSize) * 0.5f)),
+                          TEXT_DIALOG_TITLE, "CONFIGS");
 
-        /*
-         * The scroll, resolved before a row is emitted.
-         *
-         * Hand-rolled rather than an ImGui child's own scrolling, because the
-         * rows below are placed at absolute screen positions: a child scrolls by
-         * moving its cursor, so rows put down with SetCursorScreenPos ignore the
-         * offset entirely while the wheel still grows the child's ContentSize.
-         * The list then looks scrollable, scrolls nothing, and the rows past the
-         * bottom edge stay unreachable. The hotkey manager's list uses the same
-         * hand-rolled offset for the same reason.
-         *
-         * The wheel is read outside the clip rect pushed below, so the test is
-         * against the list rectangle and nothing else.
-         */
-        const float listHeight   = listBottomRight.y - listTopLeft.y;
-        const float contentHeight = rowHeight * configListCount;
-        const float maxScroll    = contentHeight > listHeight ? contentHeight - listHeight : 0.0f;
-        if (ImGui::IsMouseHoveringRect(listTopLeft, listBottomRight))
-            configScroll -= ImGui::GetIO().MouseWheel * rowHeight;
-        configScroll = Clamp(configScroll, 0.0f, maxScroll);
-
-        /*
-         * Clips the drawing AND the hit testing. ImGui::PushClipRect narrows the
-         * window's own clip rectangle, not merely the draw list's, so a row
-         * scrolled past the top or bottom edge is culled by ItemAdd and cannot
-         * be clicked through the dialog body. A bare draw-list clip would hide
-         * those rows while leaving them clickable.
-         */
-        ImGui::PushClipRect(listTopLeft, listBottomRight, true);
-
-        /*
-         * The click is recorded and promoted after the loop, never written here.
-         * Writing selectedConfigIndex mid-loop leaves every row already emitted
-         * painted from the old value and every row after it from the new one, so
-         * the frame of the click shows two rows selected at once.
-         */
-        int clickedRow = -1;
-
-        /*
-         * Resolved BEFORE the loop, not after it. The clamp used to run below,
-         * so the first frame after a DELETE shortened the list drew every row
-         * against an index that no longer existed and nothing was highlighted.
-         *
-         * selectedIndex is -1 when there is nothing on disk at all, which every
-         * read below is guarded on: an empty directory is a normal state on a
-         * first run, not an error.
-         */
-        const int selectedIndex =
-            (configListCount > 0)
-                ? (selectedConfigIndex < configListCount ? selectedConfigIndex
-                                                         : configListCount - 1)
-                : -1;
-        selectedConfigIndex = selectedIndex < 0 ? 0 : selectedIndex;
-
-        for (int rowIndex = 0; rowIndex < configListCount; ++rowIndex)
+        float        hover = 0.0f;
+        const ImVec2 plusCentre(dialogBottomRight.x - pad - iconSize * 0.5f, dialogTopLeft.y + headerHeight * 0.5f);
+        if (iconButton("##new", plusCentre, hover))
         {
-            const ImVec2 rowTopLeft(listTopLeft.x,
-                                    listTopLeft.y + rowHeight * rowIndex - configScroll);
-            const ImVec2 rowBottomRight(listBottomRight.x - 1.0f, rowTopLeft.y + rowHeight);
-            if (rowBottomRight.y < listTopLeft.y || rowTopLeft.y > listBottomRight.y)
-                continue;
-
-            ImGui::SetCursorScreenPos(rowTopLeft);
-            ImGui::PushID(rowIndex);
-            ImGui::InvisibleButton("##cfg", ImVec2(rowBottomRight.x - rowTopLeft.x, rowHeight));
-            const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
-            if (ImGui::IsItemClicked())
-                clickedRow = rowIndex;
-            ImGui::PopID();
-
-            const bool selected = (selectedIndex == rowIndex);
-            if (selected)
-            {
-                drawList->AddRectFilled(rowTopLeft, rowBottomRight, SELECTED_BG);
-                drawList->AddRectFilled(rowTopLeft,
-                                        ImVec2(rowTopLeft.x + Scaled(3.0f), rowBottomRight.y),
-                                        accent);
-            }
-            else
-            {
-                /*
-                 * The selected branch stays instant: a selection answers which
-                 * config is armed, and easing it would leave the list with no
-                 * highlighted row for the length of the ramp.
-                 */
-                drawList->AddRectFilled(rowTopLeft, rowBottomRight,
-                                        Mix(HoverBgFade(), HOVER_BG, hoverAmount));
-            }
-
-            drawList->AddText(boldFont, boldFont->FontSize,
-                              ImVec2(rowTopLeft.x + Scaled(10.0f), rowTopLeft.y + Scaled(7.0f)),
-                              selected ? TEXT_ROW_SELECTED : TEXT_GROUP,
-                              configList[rowIndex].name);
-
-            char rowMeta[48];
-            std::snprintf(rowMeta, sizeof(rowMeta), "%.1f kb - %s",
-                          static_cast<double>(configList[rowIndex].bytes) / 1024.0,
-                          configList[rowIndex].modified);
-            drawList->AddText(monoFont, monoFont->FontSize,
-                              ImVec2(rowTopLeft.x + Scaled(10.0f),
-                                     rowTopLeft.y + Scaled(7.0f) + ImGui::GetFontSize() +
-                                         Scaled(2.0f)),
-                              TEXT_META, rowMeta);
-
-            /*
-             * Which config the panel is actually holding, as an accent dot on
-             * the name line. Selection and active are different questions and
-             * the answer to each has to be readable while the other is true,
-             * which is why this is a mark of its own and not the row's text
-             * colour: the selected row already spends that.
-             */
-            if (_stricmp(configList[rowIndex].name, configName) == 0)
-                drawList->AddCircleFilled(
-                    ImVec2(rowBottomRight.x - Scaled(9.0f),
-                           rowTopLeft.y + Scaled(7.0f) + boldFont->FontSize * 0.5f),
-                    Scaled(3.0f), accent, 12);
-
-            drawList->AddLine(ImVec2(rowTopLeft.x, rowBottomRight.y),
-                              ImVec2(rowBottomRight.x, rowBottomRight.y), ROW_RULE);
+            configNewOpen        = true;
+            configNewName[0]     = '\0';
+            configStatus[0]      = '\0';
+            configNewFocusFrames = 2;
         }
+        ImU32 tint = Mix(TEXT_META, TEXT_TITLE, hover);
+        drawList->AddLine(at(plusCentre, -4.5f, 0.0f), at(plusCentre, 4.5f, 0.0f), tint, unit * 1.4f);
+        drawList->AddLine(at(plusCentre, 0.0f, -4.5f), at(plusCentre, 0.0f, 4.5f), tint, unit * 1.4f);
 
-        ImGui::PopClipRect();
-
-        /*
-         * The click lands in a pending slot and is promoted at the top of the
-         * next frame, the same rule the sidebar and the search list follow.
-         * Applying it here instead would leave the rows above already drawn
-         * against the old selection while the detail pane below drew against
-         * the new one, so the list and the pane would disagree for a frame.
-         *
-         * A one-shot: -1 means nothing is waiting, so the actions that move the
-         * selection by NAME after a save are not overwritten by a stale click.
-         */
-        if (clickedRow >= 0)
-            pendingConfigIndex = clickedRow;
-
-        /* Detail pane. */
-
-        /*
-         * One Describe per selected NAME, not one per frame: it opens and parses
-         * the whole file, and doing that sixty times a second for a pane that
-         * cannot change between frames is a file read per frame for as long as
-         * the dialog is up.
-         */
-        if (selectedIndex >= 0 &&
-            std::strcmp(describedName, configList[selectedIndex].name) != 0)
+        const ImVec2 refreshCentre(plusCentre.x - iconSize - Scaled(2.0f), plusCentre.y);
+        if (iconButton("##refresh", refreshCentre, hover))
         {
-            describedOk = config::Describe(configList[selectedIndex].name, describedSummary);
-            std::snprintf(describedName, sizeof(describedName), "%s",
-                          configList[selectedIndex].name);
+            refresh         = true;
+            configStatus[0] = '\0';
+        }
+        {
+            // most of a circle, with an arrowhead where it stops
+            constexpr float ARC_START = 0.9f, ARC_END = 5.9f; // radians
+            const float     radius = unit * 4.5f;
+            tint = Mix(TEXT_META, TEXT_TITLE, hover);
+            drawList->PathArcTo(refreshCentre, radius, ARC_START, ARC_END, 20);
+            drawList->PathStroke(tint, 0, unit * 1.4f);
+            const ImVec2 radial(std::cos(ARC_END), std::sin(ARC_END)), along(-radial.y, radial.x);
+            const ImVec2 end(refreshCentre.x + radial.x * radius, refreshCentre.y + radial.y * radius);
+            drawList->AddTriangleFilled(ImVec2(end.x + along.x * unit * 3.5f, end.y + along.y * unit * 3.5f),
+                                        ImVec2(end.x + radial.x * unit * 2.6f, end.y + radial.y * unit * 2.6f),
+                                        ImVec2(end.x - radial.x * unit * 2.6f, end.y - radial.y * unit * 2.6f), tint);
         }
 
-        const float padding = Scaled(14.0f);
-        const float detailX = listBottomRight.x + padding;
-        const float detailWidth = dialogBottomRight.x - detailX - padding;
-        float       detailY = listTopLeft.y + padding;
-
-        ImFont* titleFont = fonts.title;
+        /*
+         * One field under the header. It searches the list, and NEW borrows it
+         * for the name: the name is typed where the search was, so the list
+         * under it shows every config while a name is being chosen.
+         */
+        const ImVec2 fieldTopLeft(dialogTopLeft.x + pad, dialogTopLeft.y + headerHeight);
+        const ImVec2 fieldBottomRight(dialogBottomRight.x - pad, fieldTopLeft.y + fieldHeight);
+        FramedRect(drawList, fieldTopLeft, fieldBottomRight, SUNKEN_BG,
+                   configNewOpen ? Mix(INPUT_RING, accent, 0.6f) : INPUT_RING);
+        const ImVec2 fieldGlyph(fieldTopLeft.x + Scaled(14.0f), fieldTopLeft.y + fieldHeight * 0.5f);
         if (configNewOpen)
         {
-            /*
-             * NEW takes over the title slot rather than opening a dialog of its
-             * own: the name being typed is what the title will read once it
-             * exists, so it is typed where it will end up.
-             */
-            const ImVec2 fieldTopLeft(detailX, detailY);
-            const ImVec2 fieldBottomRight(detailX + detailWidth,
-                                          detailY + titleFont->FontSize + Scaled(4.0f));
-            FramedRect(drawList, fieldTopLeft, fieldBottomRight, SUNKEN_BG, INPUT_RING);
+            drawList->AddLine(at(fieldGlyph, -4.0f, 0.0f), at(fieldGlyph, 4.0f, 0.0f), accent, unit * 1.4f);
+            drawList->AddLine(at(fieldGlyph, 0.0f, -4.0f), at(fieldGlyph, 0.0f, 4.0f), accent, unit * 1.4f);
+        }
+        else
+            Magnifier(drawList, at(fieldGlyph, 1.0f, 1.0f), Scaled(4.0f), TEXT_META, Scaled(1.4f));
 
-            ImGui::SetCursorScreenPos(
-                ImVec2(fieldTopLeft.x + Scaled(6.0f),
-                       fieldTopLeft.y + (fieldBottomRight.y - fieldTopLeft.y -
-                                         ImGui::GetFontSize()) * 0.5f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
-            ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
-            ImGui::SetNextItemWidth(detailWidth - Scaled(12.0f));
-
+        ImGui::SetCursorScreenPos(ImVec2(fieldTopLeft.x + Scaled(26.0f),
+                                         std::floor(fieldTopLeft.y + (fieldHeight - ImGui::GetFontSize()) * 0.5f)));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+        ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
+        ImGui::SetNextItemWidth(fieldBottomRight.x - fieldTopLeft.x - Scaled(34.0f));
+        if (configNewOpen)
+        {
             /*
              * SetKeyboardFocusHere grants focus on the FOLLOWING frame, so the
              * request is repeated for a couple of frames rather than issued
@@ -2243,13 +2149,8 @@ namespace menu
                 ImGui::SetKeyboardFocusHere();
                 --configNewFocusFrames;
             }
-            const bool submitted =
-                ImGui::InputText("##newconfig", configNewName, sizeof(configNewName),
-                                 ImGuiInputTextFlags_EnterReturnsTrue);
-            ImGui::PopStyleColor(2);
-            ImGui::PopStyleVar();
-
-            if (submitted)
+            if (ImGui::InputTextWithHint("##newconfig", "Name, then Enter", configNewName, sizeof(configNewName),
+                                         ImGuiInputTextFlags_EnterReturnsTrue))
             {
                 /*
                  * Every refusal says which one it was. A create that silently
@@ -2259,260 +2160,316 @@ namespace menu
                 if (configNewName[0] == '\0')
                     std::snprintf(configStatus, sizeof(configStatus), "name cannot be empty");
                 else if (config::Exists(configNewName))
-                    std::snprintf(configStatus, sizeof(configStatus),
-                                  "\"%s\" already exists", configNewName);
+                    std::snprintf(configStatus, sizeof(configStatus), "\"%s\" already exists", configNewName);
                 else if (!config::Save(configNewName))
-                    std::snprintf(configStatus, sizeof(configStatus),
-                                  "\"%s\" was refused as a name", configNewName);
+                    std::snprintf(configStatus, sizeof(configStatus), "\"%s\" was refused as a name", configNewName);
                 else
                 {
-                    RefreshConfigList();
-                    SelectConfigByName(configNewName, selectedConfigIndex);
+                    refresh         = true;
                     configNewOpen   = false;
                     configStatus[0] = '\0';
                 }
                 if (configNewOpen)
                     configNewFocusFrames = 2;
             }
+        }
+        else
+            ImGui::InputTextWithHint("##filter", "Search", configFilter, sizeof(configFilter));
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar();
 
-            /* Escape backs out, leaving the list and the selection alone. */
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        /*
+         * The scroll, resolved before a row is emitted.
+         *
+         * Hand-rolled rather than an ImGui child's own scrolling, because the
+         * rows below are placed at absolute screen positions: a child scrolls by
+         * moving its cursor, so rows put down with SetCursorScreenPos ignore the
+         * offset entirely while the wheel still grows the child's ContentSize.
+         * The hotkey manager's list uses the same hand-rolled offset.
+         */
+        const ImVec2 listTopLeft(dialogTopLeft.x + pad, fieldBottomRight.y + pad);
+        const ImVec2 listBottomRight(dialogBottomRight.x - pad, listTopLeft.y + listHeight);
+        const float  maxScroll = contentHeight > listHeight ? contentHeight - listHeight : 0.0f;
+        if (ImGui::IsMouseHoveringRect(listTopLeft, listBottomRight))
+            configScroll -= ImGui::GetIO().MouseWheel * rowHeight;
+        configScroll = Clamp(configScroll, 0.0f, maxScroll);
+
+        /*
+         * What was clicked, and on which config, by NAME: the name is copied
+         * out because it points into configList, which the refresh after the
+         * action overwrites in place.
+         */
+        enum class Act { None, Primary, Menu, SaveHere, Delete };
+        Act  act = Act::None;
+        char actName[config::MAX_CONFIG_NAME] = "";
+        const auto record = [&](Act what, const char* name) {
+            act = what;
+            std::snprintf(actName, sizeof(actName), "%s", name);
+        };
+
+        /*
+         * Clips the drawing AND the hit testing. ImGui::PushClipRect narrows the
+         * window's own clip rectangle, not merely the draw list's, so a row
+         * scrolled past the top or bottom edge is culled by ItemAdd and cannot
+         * be clicked through the popup.
+         */
+        ImGui::PushClipRect(listTopLeft, listBottomRight, true);
+        ImFont* nameFont = fonts.body;
+        float   rowY     = listTopLeft.y - configScroll;
+        for (int slot = 0; slot < shownCount; ++slot)
+        {
+            const config::Entry& entry = configList[shown[slot]];
+            const bool active = _stricmp(entry.name, configName) == 0; // the config the panel holds
+            const bool opened = _stricmp(entry.name, configMenuName) == 0;
+
+            const ImVec2 rowTopLeft(listTopLeft.x, rowY);
+            const ImVec2 rowBottomRight(listBottomRight.x, rowY + rowHeight + (opened ? drawerHeight : 0.0f));
+            rowY = rowBottomRight.y;
+            if (rowBottomRight.y < listTopLeft.y || rowTopLeft.y > listBottomRight.y)
+                continue;
+
+            const ImVec2 faceBottomRight(rowBottomRight.x, rowBottomRight.y - rowGap);
+            const float  lineMidY = rowTopLeft.y + (rowHeight - rowGap) * 0.5f;
+            const ImVec2 moreCentre(rowBottomRight.x - Scaled(15.0f), lineMidY);
+            const ImVec2 primaryCentre(moreCentre.x - Scaled(28.0f), lineMidY);
+
+            /*
+             * The row is its primary action: save for the config in use, load
+             * for any other. It stops short of the "more" button, so the two
+             * never overlap and neither needs to win a click from the other.
+             */
+            ImGui::PushID(shown[slot]);
+            ImGui::SetCursorScreenPos(rowTopLeft);
+            ImGui::InvisibleButton("##row", ImVec2(rowBottomRight.x - rowTopLeft.x - Scaled(30.0f), rowHeight - rowGap));
+            const float rowHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            if (ImGui::IsItemClicked())
+                record(Act::Primary, entry.name);
+
+            if (active)
+            {
+                drawList->AddRectFilled(rowTopLeft, faceBottomRight, SELECTED_BG, Scaled(6.0f));
+                drawList->AddRect(rowTopLeft, faceBottomRight, (accent & 0x00FFFFFFu) | 0x8C000000u, Scaled(6.0f));
+            }
+            else
+                drawList->AddRectFilled(rowTopLeft, faceBottomRight,
+                                        Mix(HoverBgFade(), HOVER_BG, opened ? 1.0f : rowHover), Scaled(6.0f));
+
+            drawList->PushClipRect(rowTopLeft, ImVec2(primaryCentre.x - Scaled(12.0f), faceBottomRight.y), true);
+            drawList->AddText(nameFont, nameFont->FontSize,
+                              ImVec2(rowTopLeft.x + Scaled(10.0f), std::floor(lineMidY - nameFont->FontSize * 0.5f)),
+                              active ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, rowHover), entry.name);
+            drawList->PopClipRect();
+
+            tint = active ? accent : Mix(TEXT_META, TEXT_TITLE, rowHover);
+            if (active)
+            {
+                // a floppy disk: body, shutter, label
+                drawList->AddRect(at(primaryCentre, -5.0f, -5.0f), at(primaryCentre, 5.0f, 5.0f), tint, unit * 1.5f, 0, unit * 1.3f);
+                drawList->AddRectFilled(at(primaryCentre, -2.5f, -5.0f), at(primaryCentre, 2.5f, -1.5f), tint);
+                drawList->AddRect(at(primaryCentre, -3.0f, 1.5f), at(primaryCentre, 3.0f, 5.0f), tint, 0.0f, 0, unit * 1.3f);
+            }
+            else
+            {
+                // an arrow down into a tray
+                drawList->AddLine(at(primaryCentre, 0.0f, -5.0f), at(primaryCentre, 0.0f, 2.0f), tint, unit * 1.4f);
+                drawList->AddLine(at(primaryCentre, -3.5f, -1.5f), at(primaryCentre, 0.0f, 2.0f), tint, unit * 1.4f);
+                drawList->AddLine(at(primaryCentre, 3.5f, -1.5f), at(primaryCentre, 0.0f, 2.0f), tint, unit * 1.4f);
+                drawList->AddLine(at(primaryCentre, -5.0f, 5.0f), at(primaryCentre, 5.0f, 5.0f), tint, unit * 1.4f);
+            }
+
+            if (iconButton("##more", moreCentre, hover))
+                record(Act::Menu, entry.name);
+            tint = opened ? TEXT_TITLE : Mix(TEXT_META, TEXT_TITLE, hover);
+            for (float x = -4.0f; x <= 4.0f; x += 4.0f)
+                drawList->AddCircleFilled(at(moreCentre, x, 0.0f), unit * 1.3f, tint, 8);
+
+            if (opened)
+            {
+                /* The drawer: when it was last written, and what else can be done with it. */
+                const float drawerMidY = rowTopLeft.y + rowHeight - rowGap + drawerHeight * 0.5f - Scaled(2.0f);
+                drawList->AddText(monoFont, monoFont->FontSize,
+                                  ImVec2(rowTopLeft.x + Scaled(10.0f), std::floor(drawerMidY - monoFont->FontSize * 0.5f)),
+                                  TEXT_META, entry.modified);
+
+                const float chipHeight = Scaled(22.0f), deleteWidth = Scaled(66.0f), saveWidth = Scaled(56.0f);
+                const float chipRight  = rowBottomRight.x - Scaled(6.0f);
+                if (active)
+                {
+                    // nothing to offer: its save is the row itself, and the config in use is never deleted
+                    const char* note      = "in use";
+                    const float noteWidth = monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, note).x;
+                    drawList->AddText(monoFont, monoFont->FontSize,
+                                      ImVec2(chipRight - noteWidth, std::floor(drawerMidY - monoFont->FontSize * 0.5f)),
+                                      accent, note);
+                }
+                else
+                {
+                    ImGui::SetCursorScreenPos(ImVec2(chipRight - deleteWidth, drawerMidY - chipHeight * 0.5f));
+                    if (DangerButton(configDeleteArmed ? "SURE?" : "DELETE", ImVec2(deleteWidth, chipHeight)))
+                        record(Act::Delete, entry.name);
+                    ImGui::SetCursorScreenPos(ImVec2(chipRight - deleteWidth - Scaled(4.0f) - saveWidth,
+                                                     drawerMidY - chipHeight * 0.5f));
+                    if (Button("SAVE", ImVec2(saveWidth, chipHeight)))
+                        record(Act::SaveHere, entry.name);
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::PopClipRect();
+
+        /* An empty directory is a normal state on a first run, not an error. */
+        if (shownCount == 0)
+            drawList->AddText(ImVec2(listTopLeft.x + Scaled(10.0f),
+                                     std::floor(listTopLeft.y + (rowHeight - ImGui::GetFontSize()) * 0.5f)),
+                              TEXT_DIM, configListCount == 0 ? "No configs yet" : "No match");
+
+        /* Whatever the last action refused to do, under the list. */
+        if (statusHeight > 0.0f)
+            drawList->AddText(monoFont, monoFont->FontSize,
+                              ImVec2(listTopLeft.x + Scaled(2.0f), listBottomRight.y + Scaled(5.0f)),
+                              DANGER_TEXT, configStatus);
+
+        if (act != Act::None)
+        {
+            const bool wasArmed = configDeleteArmed;
+            configDeleteArmed   = act == Act::Delete && !wasArmed; // the first click arms it, anything else disarms
+            const bool active   = _stricmp(actName, configName) == 0;
+
+            if (act == Act::Menu)
+            {
+                if (_stricmp(configMenuName, actName) == 0)
+                    configMenuName[0] = '\0';
+                else
+                    std::snprintf(configMenuName, sizeof(configMenuName), "%s", actName);
+            }
+            else if (act == Act::Primary && active)
+            {
+                if (SaveActiveConfig())
+                {
+                    refresh         = true; // the row's date
+                    configStatus[0] = '\0';
+                }
+                else
+                    std::snprintf(configStatus, sizeof(configStatus), "save failed");
+            }
+            else if (act == Act::Primary)
+            {
+                /*
+                 * Flush first, against the OLD name, which is still the right
+                 * one at this point. An edit made inside the three second
+                 * countdown is still only in memory, and config::Load is about
+                 * to overwrite every live setting: without this the edit is
+                 * destroyed and never reaches any file.
+                 *
+                 * And the load is REFUSED when that flush is refused, because
+                 * the flush only matters if it landed. Reported through
+                 * configStatus like the two load failures below, so a load that
+                 * does nothing is never mistaken for a dead row.
+                 */
+                const bool flushed = !configDirty || SaveActiveConfig();
+                if (!flushed)
+                {
+                    std::snprintf(configStatus, sizeof(configStatus), "unsaved changes could not be written");
+                }
+                else
+                {
+                    /*
+                     * The active name moves only on an Ok. On a NotFound or an
+                     * Unreadable nothing was read and nothing was changed, so
+                     * pointing configName at that config would leave the panel
+                     * claiming to hold settings it never got, and the next
+                     * autosave would write the settings still on screen over a
+                     * file the user did not choose.
+                     */
+                    const config::LoadResult result = config::Load(actName);
+                    if (result == config::LoadResult::Ok)
+                    {
+                        std::snprintf(configName, sizeof(configName), "%s", actName);
+                        configStatus[0] = '\0';
+                        if (FILE* file = std::fopen(ACTIVE_CONFIG_FILE, "w")) // remembered for the next inject (Init)
+                        {
+                            std::fprintf(file, "%s\n", configName);
+                            std::fclose(file);
+                        }
+
+                        /*
+                         * Deliberately NOT routed through OnChanged. A load is
+                         * the one event that makes memory match the file, so it
+                         * is the opposite of a change: arming the countdown here
+                         * would write the live settings back over the config
+                         * three seconds later, with the user having touched
+                         * nothing.
+                         */
+                        configDirty     = false;
+                        autosaveSeconds = 0.0f;
+                        std::printf("[menu] config loaded\n");
+                    }
+                    else
+                    {
+                        std::snprintf(configStatus, sizeof(configStatus), "%s",
+                                      result == config::LoadResult::NotFound ? "no longer on disk" : "could not be read");
+                        refresh = true;
+                    }
+                }
+            }
+            else if (act == Act::SaveHere)
+            {
+                /* Writes the LIVE settings into that name: "copy what is on screen into this config". */
+                if (config::Save(actName))
+                {
+                    refresh         = true;
+                    configStatus[0] = '\0';
+                }
+                else
+                    std::snprintf(configStatus, sizeof(configStatus), "save failed");
+            }
+            else if (act == Act::Delete && wasArmed)
+            {
+                /*
+                 * The active config is refused, out loud. config::Remove would
+                 * do it happily, and what it would leave behind is a panel
+                 * holding settings with no file under them: the next autosave
+                 * would recreate the config the user just asked to be rid of.
+                 */
+                if (active)
+                    std::snprintf(configStatus, sizeof(configStatus), "\"%s\" is the active config", actName);
+                else if (!config::Remove(actName))
+                    std::snprintf(configStatus, sizeof(configStatus), "delete failed");
+                else
+                {
+                    refresh           = true;
+                    configStatus[0]   = '\0';
+                    configMenuName[0] = '\0';
+                }
+            }
+        }
+
+        if (refresh)
+            RefreshConfigList();
+
+        /* Escape backs out of NEW first, leaving the list alone, and closes the popup otherwise. */
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        {
+            if (configNewOpen)
             {
                 configNewOpen   = false;
                 configStatus[0] = '\0';
             }
-        }
-        else
-        {
-            drawList->AddText(titleFont, titleFont->FontSize * 0.85f, ImVec2(detailX, detailY),
-                              TEXT_TITLE,
-                              selectedIndex >= 0 ? configList[selectedIndex].name : "no configs");
-        }
-        detailY += titleFont->FontSize + Scaled(6.0f);
-
-        char detailMeta[48] = "";
-        if (configNewOpen)
-            std::snprintf(detailMeta, sizeof(detailMeta), "enter to create, escape to cancel");
-        else if (selectedIndex >= 0)
-            std::snprintf(detailMeta, sizeof(detailMeta), "%.1f kb - %s",
-                          static_cast<double>(configList[selectedIndex].bytes) / 1024.0,
-                          configList[selectedIndex].modified);
-        drawList->AddText(monoFont, monoFont->FontSize, ImVec2(detailX, detailY), TEXT_DIM,
-                          detailMeta);
-        detailY += monoFont->FontSize + Scaled(12.0f);
-        drawList->AddLine(ImVec2(detailX, detailY), ImVec2(detailX + detailWidth, detailY),
-                          DETAIL_RULE);
-        detailY += Scaled(10.0f);
-
-        if (selectedIndex < 0)
-        {
-            drawList->AddText(ImVec2(detailX, detailY), TEXT_KEY, "nothing saved yet");
-        }
-        else if (!describedOk)
-        {
-            /*
-             * Said out loud, because the alternative is three rows of the
-             * previously described config's numbers under this config's name.
-             */
-            drawList->AddText(ImVec2(detailX, detailY), DANGER_TEXT, "could not be read");
-        }
-        else
-        {
-            char settingsText[16];
-            char hotkeysText[16];
-            char scriptsText[24];
-            std::snprintf(settingsText, sizeof(settingsText), "%d", describedSummary.settings);
-            std::snprintf(hotkeysText, sizeof(hotkeysText), "%d", describedSummary.hotkeys);
-            std::snprintf(scriptsText, sizeof(scriptsText), "%d of %d", describedSummary.loaded,
-                          describedSummary.scripts);
-
-            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Controls saved",
-                      settingsText);
-            detailY += ImGui::GetFontSize() + Scaled(6.0f);
-            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Keybinds", hotkeysText);
-            detailY += ImGui::GetFontSize() + Scaled(6.0f);
-            DetailRow(drawList, ImVec2(detailX, detailY), detailWidth, "Scripts loaded",
-                      scriptsText);
+            else
+                close();
         }
 
         /*
-         * Actions, pinned to the bottom as in the reference.
-         *
-         * All four act on the SELECTED config, which is the row the list is
-         * showing and not configName, the one the panel currently holds. The two
-         * are the same only until the user clicks another row.
-         */
-        const float buttonHeight = Scaled(26.0f);
-        const float buttonY = dialogBottomRight.y - padding - buttonHeight;
-        float       buttonX = detailX;
-
-        /* Whatever the last action refused to do, in the gap above the row. */
-        if (configStatus[0] != '\0')
-            drawList->AddText(monoFont, monoFont->FontSize,
-                              ImVec2(detailX, buttonY - monoFont->FontSize - Scaled(7.0f)),
-                              DANGER_TEXT, configStatus);
-
-        /*
-         * The name every button acts on, borrowed straight out of the list
-         * rather than copied, and so only valid until the next
-         * RefreshConfigList: each branch below finishes with it before it
-         * refreshes.
-         *
-         * The `&& pickedName` on three of the four buttons guards the ACTION,
-         * not the drawing: && evaluates left to right, so the button is always
-         * submitted and only the body is skipped when the list is empty and
-         * there is no row to act on.
-         */
-        const char* pickedName = (selectedIndex >= 0) ? configList[selectedIndex].name : nullptr;
-
-        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
-        if (AccentButton("LOAD", ImVec2(Scaled(72.0f), buttonHeight)) && pickedName)
-        {
-            /*
-             * The active name moves only on an Ok. On a NotFound or an
-             * Unreadable nothing was read and nothing was changed, so pointing
-             * configName at that config would leave the panel claiming to hold
-             * settings it never got, and the next autosave would write the
-             * settings still on screen over a file the user did not choose.
-             */
-            /*
-             * Flush first, against the OLD name, which is still the right one
-             * at this point. An edit made inside the three second countdown is
-             * still only in memory, and config::Load is about to overwrite
-             * every live setting: without this the edit is destroyed and never
-             * reaches any file.
-             *
-             * And the load is REFUSED when that flush is refused, because the
-             * flush only matters if it landed. Ignore the result and the load
-             * runs anyway, overwriting the live settings with the picked file,
-             * which destroys the pending edit exactly as if the flush had never
-             * been written at all: the one path this guard exists to close.
-             * Reported through configStatus like the two load failures below,
-             * so a LOAD that does nothing is never mistaken for a dead button.
-             */
-            const bool flushed = !configDirty || SaveActiveConfig();
-            if (!flushed)
-            {
-                std::snprintf(configStatus, sizeof(configStatus),
-                              "unsaved changes could not be written");
-            }
-            else
-            {
-                const config::LoadResult result = config::Load(pickedName);
-                if (result == config::LoadResult::Ok)
-                {
-                    std::snprintf(configName, sizeof(configName), "%s", pickedName);
-                    configStatus[0] = '\0';
-                    if (FILE* file = std::fopen(ACTIVE_CONFIG_FILE, "w")) // remembered for the next inject (Init)
-                    {
-                        std::fprintf(file, "%s\n", configName);
-                        std::fclose(file);
-                    }
-
-                    /*
-                     * Deliberately NOT routed through OnChanged. A load is the
-                     * one event that makes memory match the file, so it is the
-                     * opposite of a change: arming the countdown here would
-                     * write the live settings back over the config three
-                     * seconds later, with the user having touched nothing.
-                     */
-                    configDirty     = false;
-                    autosaveSeconds = 0.0f;
-                    std::printf("[menu] config loaded\n");
-                }
-                else
-                {
-                    std::snprintf(configStatus, sizeof(configStatus), "%s",
-                                  result == config::LoadResult::NotFound ? "no longer on disk"
-                                                                         : "could not be read");
-                    RefreshConfigList();
-                }
-            }
-        }
-        buttonX += Scaled(72.0f) + Scaled(5.0f);
-
-        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
-        if (Button("SAVE", ImVec2(Scaled(66.0f), buttonHeight)) && pickedName)
-        {
-            /*
-             * Writes the LIVE settings into the selected name, so this doubles
-             * as "copy what is on screen into that config". The refresh is what
-             * updates the size and the date the row and the pane are showing.
-             */
-            /*
-             * Copied, not borrowed. pickedName points into configList, and
-             * RefreshConfigList overwrites that array in place, so reading it
-             * afterwards would name whatever config landed at the old slot.
-             */
-            char savedName[config::MAX_CONFIG_NAME];
-            std::snprintf(savedName, sizeof(savedName), "%s", pickedName);
-
-            if (config::Save(savedName))
-            {
-                RefreshConfigList();
-                configStatus[0] = '\0';
-
-                /*
-                 * The write moved this config to the top of a newest-first
-                 * list, so the old index now names a different one. Follow the
-                 * name rather than the row: leave the index alone and the very
-                 * next DELETE destroys a config the user never selected.
-                 */
-                SelectConfigByName(savedName, selectedConfigIndex);
-            }
-            else
-            {
-                std::snprintf(configStatus, sizeof(configStatus), "save failed");
-            }
-        }
-        buttonX += Scaled(66.0f) + Scaled(5.0f);
-
-        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
-        if (Button("NEW", ImVec2(Scaled(72.0f), buttonHeight)))
-        {
-            configNewOpen        = true;
-            configNewName[0]     = '\0';
-            configStatus[0]      = '\0';
-            configNewFocusFrames = 2;
-        }
-        buttonX += Scaled(72.0f) + Scaled(5.0f);
-
-        ImGui::SetCursorScreenPos(ImVec2(buttonX, buttonY));
-        if (DangerButton("DELETE", ImVec2(Scaled(72.0f), buttonHeight)) && pickedName)
-        {
-            /*
-             * The active config is refused, out loud. config::Remove would do it
-             * happily, and what it would leave behind is a panel holding
-             * settings with no file under them: the next autosave would recreate
-             * the config the user just asked to be rid of.
-             */
-            if (_stricmp(pickedName, configName) == 0)
-                std::snprintf(configStatus, sizeof(configStatus),
-                              "\"%s\" is the active config", pickedName);
-            else if (!config::Remove(pickedName))
-                std::snprintf(configStatus, sizeof(configStatus), "delete failed");
-            else
-            {
-                RefreshConfigList();
-                configStatus[0] = '\0';
-            }
-        }
-
-        /*
-         * Clicking the dimmed area outside the dialog dismisses it. Tested
-         * against the dialog rect rather than by hover, because the dim is not
-         * an item and has nothing to hover.
+         * Clicking outside the popup dismisses it. Tested against the popup
+         * rect rather than by hover, because the dim is not an item and has
+         * nothing to hover.
          */
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsAnyItemHovered())
         {
             const ImVec2 mouse = ImGui::GetIO().MousePos;
             if (mouse.x < dialogTopLeft.x || mouse.x > dialogBottomRight.x ||
                 mouse.y < dialogTopLeft.y || mouse.y > dialogBottomRight.y)
-            {
-                /* Same reason as the X above: the field cannot outlive the dialog. */
-                activeModal   = MODAL_NONE;
-                configNewOpen = false;
-            }
+                close();
         }
 
         EndModal();
@@ -3206,6 +3163,18 @@ namespace menu
          */
         const bool hasFixturePane = IsScriptsTab(tab) || IsPlayerListTab(tab);
 
+        // a tab with a pane keeps its right side for it: the cards run down one column on the left and scroll, and
+        // the pane, placed from the window and not the cursor, stays where it is
+        constexpr float PANE_WIDTH = 250.0f;
+        const float paneReserve = tab.pane ? Scaled(PANE_WIDTH) + Scaled(layout.padding) : 0.0f;
+        if (tab.pane)
+        {
+            const float  right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            const ImVec2 window = ImGui::GetWindowPos();
+            tab.pane(ImGui::GetWindowDrawList(), ImVec2(right - Scaled(PANE_WIDTH), window.y),
+                     ImVec2(right, window.y + ImGui::GetWindowSize().y));
+        }
+
         if (IsScriptsTab(tab))
             DrawScriptDirectory();
 
@@ -3255,10 +3224,10 @@ namespace menu
                         picker = &candidate;
             }
         if (picker && !hasFixturePane)
-            DrawPageTabs(tab, *picker);
+            DrawPageTabs(tab, *picker, paneReserve);
 
-        const int columns = hasFixturePane ? 1 : 2;
-        BeginGrid(columns);
+        const int columns = hasFixturePane || tab.pane ? 1 : 2;
+        BeginGrid(columns, paneReserve);
         for (int column = 0; column < columns; ++column)
         {
             if (column > 0)
@@ -3293,8 +3262,8 @@ namespace menu
                  * bytes and compiles without complaint.
                  */
                 const Control& control = group.controls[controlIndex];
-                if (&control == picker)
-                    continue;
+                if (&control == picker || control.inlined)
+                    continue; // an inlined colour was drawn on the toggle's row above
 
                 /*
                  * The row's screen rect, captured before the widget and closed
@@ -3319,6 +3288,16 @@ namespace menu
                 switch (control.type)
                 {
                 case ControlType::Toggle:
+                    // the colour that belongs to this toggle sits left of its switch. Submitted first: the toggle's
+                    // click area is the whole row, and the first item under the mouse is the one that takes the click
+                    if (controlIndex + 1 < group.controlCount && group.controls[controlIndex + 1].inlined)
+                    {
+                        const Control& swatch = group.controls[controlIndex + 1];
+                        const ImVec2 swatchTopRight(rowTopLeft.x + rowWidth - Scaled(TOGGLE_TRACK_WIDTH + 8.0f), rowTopLeft.y);
+                        if (ColorSwatch(swatch.label, static_cast<ColorValue*>(swatch.value), swatch.extras,
+                                        swatch.extrasCount, &swatchTopRight))
+                            OnChanged(swatch.id);
+                    }
                     changed = Checkbox(control.label, static_cast<bool*>(control.value));
                     break;
                 case ControlType::SliderInt:
@@ -3349,8 +3328,8 @@ namespace menu
                                               control.options, control.optionCount);
                     break;
                 case ControlType::Color:
-                    changed = ColorSwatch(control.label,
-                                          static_cast<ColorValue*>(control.value));
+                    changed = ColorSwatch(control.label, static_cast<ColorValue*>(control.value),
+                                          control.extras, control.extrasCount);
                     break;
                 case ControlType::Text:
                     changed = TextBox(control.label, static_cast<char*>(control.value),
@@ -3406,6 +3385,45 @@ namespace menu
                     }
                     break;
                 }
+                // an (i) mark after the label: hovering it explains what the control is for
+                if (control.info)
+                {
+                    const float  radius = Scaled(6.5f);
+                    const ImVec2 centre(std::floor(rowTopLeft.x + ImGui::CalcTextSize(control.label).x + Scaled(8.0f) + radius),
+                                        std::floor(rowTopLeft.y + Scaled(layout.rowHeight) * 0.5f));
+                    const ImVec2 reach(radius + Scaled(3.0f), radius + Scaled(3.0f));
+                    const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+                        && ImGui::IsMouseHoveringRect(ImVec2(centre.x - reach.x, centre.y - reach.y),
+                                                      ImVec2(centre.x + reach.x, centre.y + reach.y));
+                    const ImU32 ink = hovered ? accent : TEXT_DIM;
+                    ImDrawList* drawList = ImGui::GetWindowDrawList();
+                    drawList->AddCircle(centre, radius, ink, 24, Scaled(1.2f));
+                    // the letter, drawn: a dot over a stem, so it stays centred at any font or scale
+                    drawList->AddCircleFilled(ImVec2(centre.x, centre.y - radius * 0.46f), Scaled(1.1f), ink, 8);
+                    drawList->AddLine(ImVec2(centre.x, centre.y - radius * 0.12f), ImVec2(centre.x, centre.y + radius * 0.56f),
+                                      ink, Scaled(1.6f));
+
+                    if (hovered)
+                    {
+                        const float  pad  = Scaled(10.0f);
+                        const float  wrap = Scaled(280.0f);
+                        const ImVec2 size = ImGui::CalcTextSize(control.info, nullptr, false, wrap);
+                        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+                        ImVec2 boxMin(centre.x + radius + Scaled(8.0f), centre.y + radius + Scaled(6.0f));
+                        if (boxMin.x + size.x + pad * 2.0f > screen.x)
+                            boxMin.x = screen.x - size.x - pad * 2.0f;
+                        if (boxMin.y + size.y + pad * 2.0f > screen.y)
+                            boxMin.y = centre.y - radius - Scaled(6.0f) - size.y - pad * 2.0f;
+                        const ImVec2 boxMax(boxMin.x + size.x + pad * 2.0f, boxMin.y + size.y + pad * 2.0f);
+                        // over everything, cards and scroll clip included
+                        ImDrawList* top = ImGui::GetForegroundDrawList();
+                        top->AddRectFilled(boxMin, boxMax, POPUP_BG, Scaled(6.0f));
+                        top->AddRect(boxMin, boxMax, POPUP_RING, Scaled(6.0f));
+                        top->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(boxMin.x + pad, boxMin.y + pad), TEXT_ON,
+                                     control.info, nullptr, wrap);
+                    }
+                }
+
                 // every row ends one full gap above the next, so the hairline sits clear of it: a toggle
                 // leaves that gap itself, the other controls stop right at their bottom edge
                 {
@@ -3502,6 +3520,9 @@ namespace menu
         }
         EndGrid();
 
+        if (tab.body)
+            tab.body();
+
         // a search jump brings its row into view, a third of the way down the page (the columns don't scroll
         // themselves, so this is the page's own scroll)
         if (scrollToHighlightFrames > 0)
@@ -3515,12 +3536,12 @@ namespace menu
             ImGui::EndChild();
     }
 
-    void Panel::DrawPageTabs(const Tab& tab, const Control& picker)
+    void Panel::DrawPageTabs(const Tab& tab, const Control& picker, float reservedRight)
     {
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         int* value = static_cast<int*>(picker.value);
         const ImVec2 topLeft = ImGui::GetCursorScreenPos();
-        const float width  = ImGui::GetContentRegionAvail().x - Scaled(layout.padding);
+        const float width  = ImGui::GetContentRegionAvail().x - Scaled(layout.padding) - reservedRight;
         const float height = Scaled(32.0f), inner = Scaled(3.0f);
         const ImVec2 bottomRight(topLeft.x + width, topLeft.y + height);
         drawList->AddRectFilled(topLeft, bottomRight, SUNKEN_BG, Scaled(cardRadius));
@@ -3836,9 +3857,12 @@ namespace menu
         const auto openConfigs = [this]() {
             activeModal = MODAL_CONFIGS;
             RefreshConfigList();
-            configScroll    = 0.0f;
-            configStatus[0] = '\0';
-            configNewOpen   = false;
+            configScroll      = 0.0f;
+            configStatus[0]   = '\0';
+            configNewOpen     = false;
+            configFilter[0]   = '\0';
+            configMenuName[0] = '\0';
+            configDeleteArmed = false;
         };
         const float  buttonHeight = Scaled(32.0f);
         ImFont*      buttonFont   = fonts.tabLabel;

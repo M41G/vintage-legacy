@@ -1,0 +1,140 @@
+// Reads single files out of a Valve pak (VPK version 1 or 2), such as the game's csgo/pak01_dir.vpk.
+//
+// A pak is a directory file (..._dir.vpk) naming every file it holds, and numbered archives (..._000.vpk,
+// ..._001.vpk) holding the bytes. The directory is a tree of NUL-terminated strings, extension first, then
+// folder, then file name, each name followed by an 18-byte record saying which archive the bytes are in.
+//
+// Header-only and free of the game's headers, so it is tested on its own against the real pak
+// (scratchpad vpk_test.cpp). Everything read is bounds-checked: the file comes from disk, not from this code.
+
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace vpk
+{
+	struct Directory
+	{
+		std::vector<unsigned char> bytes; // the whole directory file; empty until Open succeeds
+		size_t treeStart = 0, treeEnd = 0;
+		std::string archivePrefix;        // the directory's path without "dir.vpk"
+
+		// `path` ends in "dir.vpk"
+		bool Open(const std::string& path)
+		{
+			constexpr uint32_t SIGNATURE = 0x55AA1234;
+			constexpr size_t   HEADER_V1 = 12, HEADER_V2 = 28;
+			constexpr char     SUFFIX[] = "dir.vpk";
+			constexpr size_t   SUFFIX_LENGTH = sizeof(SUFFIX) - 1;
+
+			bytes.clear();
+			if (path.size() < SUFFIX_LENGTH || path.compare(path.size() - SUFFIX_LENGTH, SUFFIX_LENGTH, SUFFIX) != 0)
+				return false;
+
+			std::FILE* file = std::fopen(path.c_str(), "rb");
+			if (!file)
+				return false;
+			std::fseek(file, 0, SEEK_END);
+			const long size = std::ftell(file);
+			std::fseek(file, 0, SEEK_SET);
+			std::vector<unsigned char> read(size > 0 ? size_t(size) : 0);
+			const bool whole = !read.empty() && std::fread(read.data(), 1, read.size(), file) == read.size();
+			std::fclose(file);
+			if (!whole || read.size() < HEADER_V2)
+				return false;
+
+			uint32_t signature, version, treeSize;
+			std::memcpy(&signature, &read[0], 4);
+			std::memcpy(&version, &read[4], 4);
+			std::memcpy(&treeSize, &read[8], 4);
+			if (signature != SIGNATURE || (version != 1 && version != 2))
+				return false;
+			treeStart = version == 2 ? HEADER_V2 : HEADER_V1;
+			treeEnd   = treeStart + treeSize;
+			if (treeEnd > read.size())
+				return false;
+
+			archivePrefix = path.substr(0, path.size() - SUFFIX_LENGTH);
+			bytes = std::move(read);
+			return true;
+		}
+
+		// `file` is the full path inside the pak, lower case with forward slashes: "resource/flash/x.png".
+		// False when the pak does not hold it or its bytes cannot be read; `out` is then left empty.
+		bool Read(const std::string& file, std::vector<unsigned char>& out) const
+		{
+			constexpr size_t   RECORD_SIZE = 18;            // crc u32, preload u16, archive u16, offset u32, length u32, end u16
+			constexpr uint16_t IN_DIRECTORY = 0x7FFF;       // the bytes follow the tree instead of sitting in an archive
+			constexpr uint32_t LARGEST_FILE = 64u << 20;    // nothing read here is near this; a corrupt length is
+
+			out.clear();
+			const size_t dot = file.rfind('.'), slash = file.rfind('/');
+			if (bytes.empty() || dot == std::string::npos || slash == std::string::npos || slash > dot)
+				return false;
+			const std::string wantExtension = file.substr(dot + 1);
+			const std::string wantFolder    = file.substr(0, slash);
+			const std::string wantName      = file.substr(slash + 1, dot - slash - 1);
+
+			size_t at = treeStart;
+			// the string at `at`, stepping past its NUL; null when the tree ends first
+			const auto text = [&]() -> const char* {
+				const void* end = at < treeEnd ? std::memchr(&bytes[at], 0, treeEnd - at) : nullptr;
+				if (!end)
+					return nullptr;
+				const char* start = reinterpret_cast<const char*>(&bytes[at]);
+				at = size_t(static_cast<const unsigned char*>(end) - bytes.data()) + 1;
+				return start;
+			};
+
+			// three nested lists, each ended by an empty string
+			for (const char* extension = text(); extension && *extension; extension = text())
+				for (const char* folder = text(); folder && *folder; folder = text())
+					for (const char* name = text(); name && *name; name = text()) {
+						if (at + RECORD_SIZE > treeEnd)
+							return false;
+						uint16_t preload, archive;
+						uint32_t offset, length;
+						std::memcpy(&preload, &bytes[at + 4], 2);
+						std::memcpy(&archive, &bytes[at + 6], 2);
+						std::memcpy(&offset, &bytes[at + 8], 4);
+						std::memcpy(&length, &bytes[at + 12], 4);
+						at += RECORD_SIZE;
+						const size_t preloadAt = at;
+						at += preload;
+						if (at > treeEnd)
+							return false;
+						if (wantExtension != extension || wantFolder != folder || wantName != name)
+							continue;
+
+						if (length > LARGEST_FILE)
+							return false;
+						out.assign(bytes.begin() + preloadAt, bytes.begin() + preloadAt + preload); // a file's first bytes can sit in the tree
+						if (length == 0)
+							return true;
+						out.resize(preload + size_t(length));
+						bool read = false;
+						if (archive == IN_DIRECTORY) {
+							read = treeEnd + size_t(offset) + length <= bytes.size();
+							if (read)
+								std::memcpy(&out[preload], &bytes[treeEnd + offset], length);
+						}
+						else {
+							char number[16];
+							std::snprintf(number, sizeof(number), "%03u.vpk", unsigned(archive));
+							if (std::FILE* data = std::fopen((archivePrefix + number).c_str(), "rb")) {
+								read = std::fseek(data, long(offset), SEEK_SET) == 0 && std::fread(&out[preload], 1, length, data) == length;
+								std::fclose(data);
+							}
+						}
+						if (!read)
+							out.clear();
+						return read;
+					}
+			return false;
+		}
+	};
+}

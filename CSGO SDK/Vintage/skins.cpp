@@ -1,0 +1,581 @@
+// The Skins tab: which skin each weapon wears, picked from a grid of the game's own weapon pictures.
+//
+// One item is "viewed" at a time: its saved values are copied out to the editor's variables, edited there, and
+// copied back by Sync once they have been still for a moment. vintage_skins.txt keeps every item.
+
+#include "skins.hpp"
+#include "bindings.hpp"
+#include "host.hpp"
+#include "vpk.hpp"
+
+#include "defs.h"
+#include "style.h"
+#include "fonts.h"
+#include "menu.h"
+#include "imgui.h"
+#include "controls/controls.h"
+
+#include "../SDK/CVariables.hpp"
+#include "../source.hpp"
+#include "../Features/Miscellaneous/KitParser.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace menu::skins
+{
+	using namespace menu::theme;
+
+	const char* const PLACEHOLDER[1] = { "Loading..." };
+	bool     active = false;
+	int      knife = 0;
+	Control* knifeRow = nullptr;
+
+	namespace
+	{
+		struct Item { int id; const char* name; std::string picture; }; // picture: the item's own name, which its image file carries
+
+		const char* const FILE_NAME = "vintage_skins.txt";
+
+		// the game's item schema is read at load (initialize_kits): these lists are filled on the first frame after it
+		// no gloves: CSkinChanger::GloveChanger returns before doing anything, so glove rows would be inert
+		std::vector<Item> guns, knives;
+		std::vector<const char*> knifeNames, kitNames;
+		std::vector<int> kitIds;
+		std::string unlistedKit; // a saved kit this item's list doesn't offer, kept so viewing doesn't drop it
+
+		// what the editor shows; weapon 0 is the chosen knife, then every gun
+		bool enabled = false;
+		int weapon = 0, kit = 0, seed = 0, statTrak = 0;
+		float wear = 0.0f;
+
+		int SelectedItem()
+		{
+			return weapon == 0 ? knives[knife].id : guns[weapon - 1].id;
+		}
+
+		CVariables::skin_changer_data* DataFor(int id)
+		{
+			auto& all = g_Vars.m_skin_changer;
+			for (size_t i = 0; id && i < all.Size(); ++i)
+				if (all[i]->m_definition_index == id)
+					return all[i];
+			return nullptr;
+		}
+
+		int IndexOf(const std::vector<Item>& list, int id)
+		{
+			for (size_t i = 0; i < list.size(); ++i)
+				if (list[i].id == id)
+					return int(i);
+			return 0;
+		}
+
+		void Point(Control* row, std::vector<const char*>& names)
+		{
+			row->options = names.data();
+			row->optionCount = int(names.size());
+		}
+
+		// item -> editor: its paint kits become the skin list, its saved values the editor's
+		void ViewItem()
+		{
+			kitNames.assign(1, "-");
+			kitIds.assign(1, 0);
+			const int id = SelectedItem();
+			for (const auto& item : weapon_skins)
+				if (item.id == id)
+					for (size_t i = 1; i < item.m_kits.size(); ++i) {
+						kitNames.push_back(item.m_kits[i].name.c_str());
+						kitIds.push_back(item.m_kits[i].id);
+					}
+			const auto* data = DataFor(id);
+			if (data && data->m_paint_kit && std::find(kitIds.begin(), kitIds.end(), data->m_paint_kit) == kitIds.end()) {
+				unlistedKit = "Kit #" + std::to_string(data->m_paint_kit);
+				kitNames.push_back(unlistedKit.c_str());
+				kitIds.push_back(data->m_paint_kit);
+			}
+			enabled = data && data->m_enabled;
+			kit = 0;
+			for (size_t i = 0; data && i < kitIds.size(); ++i)
+				if (kitIds[i] == data->m_paint_kit)
+					kit = int(i);
+			wear = data && std::isfinite(data->m_wear) ? std::clamp(data->m_wear, 0.0f, 1.0f) : 0.0f;
+			seed = data ? int(data->m_seed) : 0;
+			statTrak = data ? int(data->m_stat_trak) : 0;
+		}
+
+		void StoreGlobal()
+		{
+			auto& global = g_Vars.m_global_skin_changer;
+			global.m_active = active;
+			global.m_knife_idx = knives[knife].id;
+			global.m_knife_changer = knife > 0;
+			global.m_gloves_idx = 0;
+			global.m_glove_changer = false;
+		}
+
+		// editor -> the item it was showing
+		void StoreItem(int id)
+		{
+			if (auto* data = DataFor(id)) {
+				data->m_enabled = enabled;
+				data->m_filter_paint_kits = true;
+				data->m_paint_kit = kitIds[std::clamp(kit, 0, int(kitIds.size()) - 1)];
+				data->m_wear = std::max(wear, std::numeric_limits<float>::min());
+				data->m_seed = float(seed);
+				data->m_stat_trak = float(statTrak);
+			}
+		}
+
+		void Save()
+		{
+			std::FILE* file = std::fopen(FILE_NAME, "w");
+			if (!file)
+				return;
+			const auto& global = g_Vars.m_global_skin_changer;
+			std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak>\n");
+			std::fprintf(file, "active %d\nknife %d\n", int(global.m_active), global.m_knife_idx);
+			auto& all = g_Vars.m_skin_changer;
+			for (size_t i = 0; i < all.Size(); ++i)
+				if (all[i]->m_enabled || all[i]->m_paint_kit)
+					std::fprintf(file, "item %d %d %d %.4f %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
+						all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak));
+			std::fclose(file);
+		}
+
+		void Load()
+		{
+			std::FILE* file = std::fopen(FILE_NAME, "r");
+			if (!file)
+				return;
+			char line[160];
+			while (std::fgets(line, sizeof(line), file)) {
+				int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0;
+				float wearValue = 0.0f;
+				if (std::sscanf(line, "active %d", &a) == 1)
+					active = a != 0;
+				else if (std::sscanf(line, "knife %d", &id) == 1)
+					knife = IndexOf(knives, id);
+				else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6)
+					if (auto* data = DataFor(id)) {
+						data->m_enabled = on != 0;
+						data->m_filter_paint_kits = true;
+						data->m_paint_kit = paintKit;
+						data->m_wear = std::isfinite(wearValue) ? std::clamp(wearValue, std::numeric_limits<float>::min(), 1.0f)
+							: std::numeric_limits<float>::min();
+						data->m_seed = float(seedValue);
+						data->m_stat_trak = float(statTrakValue);
+					}
+			}
+			std::fclose(file);
+		}
+
+		bool Ready()
+		{
+			if (!knives.empty())
+				return true;
+			if (weapon_skins.empty() || !g_Vars.m_skin_changer.Size() || !knifeRow)
+				return false;
+
+			knives.push_back({ 0, "Default", "weapon_knife" });
+			for (const auto& item : weapon_skins)
+				if (!item.glove)
+					(item.knife ? knives : guns).push_back({ item.id, item.display_name.c_str(), std::string(item.name) });
+
+			for (const auto& item : knives) knifeNames.push_back(item.name);
+			Point(knifeRow, knifeNames);
+
+			Load();
+			StoreGlobal();
+			ViewItem();
+			g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
+			return true;
+		}
+
+		/* ---- pictures: the game's own inventory image of each base weapon, read out of its pak ---- */
+
+		struct Picture { ImTextureID texture{}; int width = 0, height = 0; bool tried = false; };
+		std::map<int, Picture> pictures; // by item id
+		vpk::Directory pak;
+		bool pakMissing = false;
+		bool picturesPending = false; // some tile is still waiting for its picture this frame
+
+		// At most one picture is decoded a frame, so opening the tab costs a few milliseconds a frame for under a
+		// second instead of one long hitch. Until its turn comes, a tile shows its name alone.
+		const Picture& PictureOf(const Item& item)
+		{
+			static int decodedOnFrame = -1;
+			Picture& picture = pictures[item.id];
+			if (picture.tried || pakMissing)
+				return picture;
+			picturesPending = true;
+			if (decodedOnFrame == ImGui::GetFrameCount())
+				return picture;
+			if (pak.bytes.empty() && !pak.Open("csgo/pak01_dir.vpk")) { // relative to the game's folder, like the config files
+				pakMissing = true;
+				return picture;
+			}
+			decodedOnFrame = ImGui::GetFrameCount();
+			picture.tried = true;
+			std::vector<unsigned char> file;
+			if (pak.Read("resource/flash/econ/weapons/base_weapons/" + item.picture + ".png", file))
+				picture.texture = static_cast<ImTextureID>(
+					vintage::host::LoadTrimmed(file.data(), static_cast<unsigned>(file.size()), picture.width, picture.height));
+			return picture;
+		}
+
+		/* ---- the grid ---- */
+
+		constexpr float TILE_HEIGHT = 96.0f, TILE_GAP = 6.0f, PICTURE_HEIGHT = 44.0f; // 8 pad, picture, 5, two text lines (15 + 2 + 14), 8 pad
+
+		const Item& ItemAt(int slot)
+		{
+			return slot == 0 ? knives[std::clamp(knife, 0, int(knives.size()) - 1)] : guns[slot - 1];
+		}
+
+		// The skin an item wears, null for none, and whether it is switched on. The viewed item's comes from the
+		// editor's live values: what is saved for it lags them until Sync stores them.
+		const char* SkinOf(int slot, const Item& item, bool& custom)
+		{
+			if (slot == weapon) {
+				const int index = std::clamp(kit, 0, int(kitIds.size()) - 1);
+				custom = enabled && kitIds[index] != 0;
+				return kitIds[index] ? kitNames[index] : nullptr;
+			}
+			const auto* data = DataFor(item.id);
+			custom = data && data->m_enabled && data->m_paint_kit;
+			if (!data || !data->m_paint_kit)
+				return nullptr;
+			for (const auto& entry : weapon_skins)
+				if (entry.id == item.id)
+					for (const auto& paintKit : entry.m_kits)
+						if (paintKit.id == data->m_paint_kit)
+							return paintKit.name.c_str();
+			return "Custom";
+		}
+
+		// One weapon: its picture, its name, the skin it wears. True when clicked.
+		bool Tile(int slot, ImVec2 topLeft, float width, bool editing)
+		{
+			ImDrawList*  drawList = ImGui::GetWindowDrawList();
+			const Fonts& fonts    = Panel::GetFonts();
+			const Item&  item     = ItemAt(slot);
+			const ImVec2 bottomRight(topLeft.x + width, topLeft.y + Scaled(TILE_HEIGHT));
+			const float  pad = Scaled(8.0f);
+
+			ImGui::PushID(slot);
+			ImGui::SetCursorScreenPos(topLeft);
+			ImGui::InvisibleButton("##tile", ImVec2(width, Scaled(TILE_HEIGHT)));
+			const float hover   = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+			const bool  clicked = ImGui::IsItemClicked();
+			ImGui::PopID();
+
+			FramedRect(drawList, topLeft, bottomRight, Mix(CARD_BG, SELECTED_BG, hover),
+			           editing ? accent : Mix(CARD_RING, accent, hover * 0.5f));
+
+			// the picture, as large as its box allows
+			const ImVec2   boxMin(topLeft.x + pad, topLeft.y + pad), boxMax(bottomRight.x - pad, topLeft.y + pad + Scaled(PICTURE_HEIGHT));
+			const Picture& picture = PictureOf(item);
+			if (picture.texture) {
+				const float  scale = (std::min)((boxMax.x - boxMin.x) / picture.width, (boxMax.y - boxMin.y) / picture.height);
+				const ImVec2 size(picture.width * scale, picture.height * scale);
+				const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
+				drawList->AddImage(picture.texture, min, ImVec2(min.x + size.x, min.y + size.y));
+			}
+
+			bool        custom = false;
+			const char* skin   = SkinOf(slot, item, custom);
+			const float nameY  = boxMax.y + Scaled(5.0f);
+			drawList->PushClipRect(ImVec2(boxMin.x, nameY), ImVec2(boxMax.x, bottomRight.y), true);
+			drawList->AddText(fonts.body, fonts.body->FontSize, ImVec2(boxMin.x, std::floor(nameY)), Mix(TEXT_LABEL, TEXT_TITLE, hover), item.name);
+			drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(boxMin.x, std::floor(nameY + fonts.body->FontSize + Scaled(2.0f))),
+			                  custom ? accent : TEXT_DIM, skin ? skin : "Default");
+			drawList->PopClipRect();
+
+			if (custom) // the mark of a tile that changes something in game
+				drawList->AddRectFilled(ImVec2(topLeft.x + Scaled(10.0f), bottomRight.y - Scaled(2.0f)),
+				                        ImVec2(bottomRight.x - Scaled(10.0f), bottomRight.y), accent, Scaled(1.0f));
+			return clicked;
+		}
+
+		/* ---- the editor: a popup beside the clicked tile ---- */
+
+		ImVec2 editorAnchorMin, editorAnchorMax; // the clicked tile
+		char   editorSearch[48] = "";
+		bool   editorOpenNext = false;
+		float  editorHeight = 0.0f;              // measured as it is drawn; a guess on the frame it opens
+
+		bool ContainsNoCase(const char* text, const char* part)
+		{
+			const size_t length = std::strlen(part);
+			for (; *text; ++text)
+				if (_strnicmp(text, part, length) == 0)
+					return true;
+			return length == 0;
+		}
+
+		void DrawEditor(bool justOpened)
+		{
+			constexpr int   VISIBLE_KITS = 8;
+			constexpr float FIRST_GUESS  = 430.0f;
+
+			const Fonts& fonts = Panel::GetFonts();
+			const float  pad = Scaled(10.0f), width = Scaled(250.0f), inner = width - pad * 2.0f;
+			const float  gap = Scaled(layout.controlGap), fieldHeight = Scaled(28.0f);
+			const float  kitHeight = Scaled(24.0f), listHeight = kitHeight * VISIBLE_KITS;
+			const float  height = editorHeight > 0.0f ? editorHeight : Scaled(FIRST_GUESS);
+
+			// beside the tile, on whichever side has the room, and kept on screen
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			const float  edge = Scaled(4.0f);
+			ImVec2 position(editorAnchorMax.x + Scaled(6.0f), editorAnchorMin.y);
+			if (position.x + width > display.x - edge)
+				position.x = editorAnchorMin.x - Scaled(6.0f) - width;
+			position.x = (std::max)(position.x, 0.0f);
+			position.y = std::clamp(position.y, 0.0f, (std::max)(0.0f, display.y - edge - height));
+			ImGui::SetNextWindowPos(position);
+			ImGui::SetNextWindowSize(ImVec2(width, height));
+
+			// popped once after the popup, so no early return between here and there
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+			if (ImGui::BeginPopup("##skin", ImGuiWindowFlags_NoBackground)) {
+				ImDrawList*  drawList = ImGui::GetWindowDrawList();
+				const ImVec2 topLeft = ImGui::GetWindowPos();
+				const ImVec2 bottomRight(topLeft.x + width, topLeft.y + height);
+				drawList->AddRectFilled(topLeft, bottomRight, POPUP_BG, Scaled(panelRadius));
+				drawList->AddRect(topLeft, bottomRight, POPUP_RING, Scaled(panelRadius));
+
+				const float x = topLeft.x + pad;
+				float       y = topLeft.y + pad;
+				// a control advances the cursor by its own height: the next row starts a full gap under it
+				const auto below = [&]() { y = (std::max)(ImGui::GetItemRectMax().y + gap, ImGui::GetCursorScreenPos().y); };
+
+				drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize, ImVec2(x, y), TEXT_TITLE, ItemAt(weapon).name);
+				y += fonts.tabLabel->FontSize + gap;
+
+				ImGui::PushItemWidth(inner);
+				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				Checkbox("Custom skin", &enabled);
+				below();
+
+				const ImVec2 fieldMin(x, y), fieldMax(x + inner, y + fieldHeight);
+				FramedRect(drawList, fieldMin, fieldMax, SUNKEN_BG, INPUT_RING);
+				ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + Scaled(8.0f), std::floor(fieldMin.y + (fieldHeight - ImGui::GetFontSize()) * 0.5f)));
+				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+				ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
+				ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
+				ImGui::SetNextItemWidth(inner - Scaled(16.0f));
+				ImGui::InputTextWithHint("##search", "Search skins", editorSearch, sizeof(editorSearch));
+				ImGui::PopStyleColor(2);
+				ImGui::PopStyleVar();
+				y = fieldMax.y + gap;
+
+				// the skins this item can wear; an ImGui child, so the wheel and the scrollbar are its own
+				const ImVec2 listMin(x, y), listMax(x + inner, y + listHeight);
+				FramedRect(drawList, listMin, listMax, SUNKEN_BG, INPUT_RING);
+				ImGui::SetCursorScreenPos(ImVec2(listMin.x + 1.0f, listMin.y + 1.0f));
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+				ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+				if (ImGui::BeginChild("##kits", ImVec2(inner - 2.0f, listHeight - 2.0f))) {
+					ImDrawList* listDraw = ImGui::GetWindowDrawList();
+					for (int index = 0; index < int(kitNames.size()); ++index) {
+						const char* name = kitIds[index] ? kitNames[index] : "Default"; // the first entry is no skin at all
+						if (!ContainsNoCase(name, editorSearch))
+							continue;
+
+						const ImVec2 rowMin = ImGui::GetCursorScreenPos();
+						const ImVec2 rowMax(rowMin.x + ImGui::GetContentRegionAvail().x, rowMin.y + kitHeight);
+						ImGui::PushID(index);
+						ImGui::InvisibleButton("##kit", ImVec2(rowMax.x - rowMin.x, kitHeight));
+						const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+						if (ImGui::IsItemClicked()) {
+							kit = index;
+							if (kitIds[index])
+								enabled = true; // picking a skin means wanting to see it
+						}
+						ImGui::PopID();
+
+						const bool chosen = index == kit;
+						if (chosen) {
+							listDraw->AddRectFilled(rowMin, rowMax, SELECTED_BG);
+							listDraw->AddRectFilled(rowMin, ImVec2(rowMin.x + Scaled(2.0f), rowMax.y), accent);
+							if (justOpened)
+								ImGui::SetScrollHereY(0.5f);
+						}
+						else if (hover > 0.0f)
+							listDraw->AddRectFilled(rowMin, rowMax, Mix(HOVER_BG & 0x00FFFFFFu, HOVER_BG, hover));
+						listDraw->AddText(ImVec2(rowMin.x + Scaled(9.0f), std::floor(rowMin.y + (kitHeight - ImGui::GetFontSize()) * 0.5f)),
+						                  chosen ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hover), name);
+					}
+				}
+				ImGui::EndChild();
+				ImGui::PopStyleColor();
+				ImGui::PopStyleVar();
+				y = listMax.y + gap;
+
+				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				Slider("Wear", &wear, 0.0f, 1.0f, 2);
+				below();
+				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				Slider("Pattern seed", &seed, 0, 1000);
+				below();
+				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				Slider("StatTrak (0 = off)", &statTrak, 0, 9999);
+				below();
+				ImGui::PopItemWidth();
+
+				editorHeight = y - gap + pad - topLeft.y;
+				ImGui::EndPopup();
+			}
+			ImGui::PopStyleVar();
+		}
+	}
+
+	void Sync()
+	{
+		if (!Ready())
+			return;
+
+		struct View {
+			bool active, enabled; int item, knife, kit, seed, statTrak; float wear;
+			bool operator==(const View&) const = default;
+		};
+		static bool first = true;
+		static View last{};
+		static bool pending = false;
+		static double changedAt = 0.0;
+
+		View now{ active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+		if (first) {
+			// Ready() already loaded and queued the update: start from here, not from a zeroed view
+			first = false;
+			last = now;
+			return;
+		}
+		if (now.item != last.item) {
+			// another item shown: keep the old one's rows, show the new one's. Browsing alone changes
+			// nothing; picking another knife model does, so that one still applies
+			StoreItem(last.item);
+			ViewItem();
+			if (now.knife != last.knife || now.active != last.active)
+				pending = true, changedAt = ImGui::GetTime();
+			now = { active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+		}
+		else if (!(now == last)) {
+			pending = true;
+			changedAt = ImGui::GetTime();
+		}
+		last = now;
+
+		// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
+		if (pending && ImGui::GetTime() - changedAt > 0.4) {
+			StoreGlobal();
+			StoreItem(now.item);
+			Save();
+			g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
+			pending = false;
+		}
+	}
+
+	void DrawGrid()
+	{
+		ImDrawList*  drawList = ImGui::GetWindowDrawList();
+		const Fonts& fonts    = Panel::GetFonts();
+		const ImVec2 origin   = ImGui::GetCursorScreenPos();
+
+		// Sync fills the lists on the first frame after the game's item schema is read
+		if (knives.empty()) {
+			drawList->AddText(origin, TEXT_DIM, PLACEHOLDER[0]);
+			ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize()));
+			return;
+		}
+
+		// which guns stand in which column, by definition index, in buy-menu order
+		constexpr int COLUMNS = 3;
+		static const char* const TITLES[COLUMNS] = { "PISTOLS", "SMGS AND HEAVY", "RIFLES" };
+		static const std::vector<int> COLUMN_ITEMS[COLUMNS] = {
+			{ 4, 32, 61, 2, 36, 30, 3, 63, 1, 64 },             // Glock, P2000, USP-S, Dualies, P250, Tec-9, Five-SeveN, CZ75, Deagle, R8
+			{ 17, 34, 33, 24, 19, 26, 35, 25, 29, 27, 14, 28 }, // MAC-10, MP9, MP7, UMP, P90, Bizon, Nova, XM1014, Sawed-Off, MAG-7, M249, Negev
+			{ 13, 10, 7, 16, 60, 39, 8, 40, 9, 11, 38 },        // Galil, FAMAS, AK, M4A4, M4A1-S, SG 553, AUG, SSG 08, AWP, G3SG1, SCAR-20
+		};
+		static std::vector<int> columns[COLUMNS]; // indices into guns
+		static bool placed = false;
+		if (!placed) {
+			placed = true;
+			std::vector<bool> listed(guns.size());
+			for (int column = 0; column < COLUMNS; ++column)
+				for (const int id : COLUMN_ITEMS[column])
+					for (size_t gun = 0; gun < guns.size(); ++gun)
+						if (guns[gun].id == id) {
+							columns[column].push_back(int(gun));
+							listed[gun] = true;
+						}
+			for (size_t gun = 0; gun < guns.size(); ++gun)
+				if (!listed[gun])
+					columns[COLUMNS - 1].push_back(int(gun)); // an item the lists above don't know still gets a tile
+		}
+
+		const float gap         = Scaled(layout.padding);
+		const float columnWidth = std::floor((ImGui::GetContentRegionAvail().x - gap * (COLUMNS - 1)) / COLUMNS);
+		const float titleHeight = Scaled(layout.groupHeaderHeight);
+
+		// a click opens the editor a frame late: Sync, which runs after this draw, is what points it at the new item
+		const bool justOpened = editorOpenNext;
+		const bool editorOpen = justOpened || ImGui::IsPopupOpen("##skin");
+		if (editorOpenNext) {
+			ImGui::OpenPopup("##skin");
+			editorOpenNext = false;
+		}
+
+		picturesPending = false;
+		float bottom = origin.y;
+		int clickedSlot = -1; // applied after the tiles: mid-loop, the tiles after it would read the editor's values as the new item's
+		ImVec2 at;
+		const auto title = [&](const char* text) {
+			drawList->AddText(fonts.groupHeader, fonts.groupHeader->FontSize,
+			                  ImVec2(std::floor(at.x + Scaled(2.0f)), std::floor(at.y + titleHeight - fonts.groupHeader->FontSize - Scaled(7.0f))),
+			                  TEXT_CARD_TITLE, text);
+			at.y += titleHeight;
+		};
+		const auto tile = [&](int slot) {
+			if (Tile(slot, at, columnWidth, editorOpen && slot == weapon)) {
+				clickedSlot     = slot;
+				editorAnchorMin = at;
+				editorAnchorMax = ImVec2(at.x + columnWidth, at.y + Scaled(TILE_HEIGHT));
+				editorSearch[0] = '\0';
+				editorOpenNext  = true;
+			}
+			at.y += Scaled(TILE_HEIGHT + TILE_GAP);
+		};
+		for (int column = 0; column < COLUMNS; ++column) {
+			at = ImVec2(origin.x + (columnWidth + gap) * column, origin.y);
+			title(TITLES[column]);
+			for (const int gun : columns[column])
+				tile(gun + 1);
+			if (column == 0) {
+				title("KNIFE");
+				tile(0);
+			}
+			bottom = (std::max)(bottom, at.y);
+		}
+		if (clickedSlot >= 0)
+			weapon = clickedSlot;
+
+		// the pak's directory is several megabytes: let it go once every tile has its picture
+		if (!picturesPending)
+			pak = {};
+
+		// the cursor ends under the last tile, on an item, so the page knows how far it scrolls
+		ImGui::SetCursorScreenPos(ImVec2(origin.x, bottom - Scaled(TILE_GAP)));
+		ImGui::Dummy(ImVec2(0.0f, 0.0f));
+
+		DrawEditor(justOpened);
+	}
+}

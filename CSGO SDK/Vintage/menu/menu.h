@@ -222,7 +222,7 @@ namespace menu
         void DrawSidebar(float height);
         void DrawContent();
         /** A page picker dropdown drawn as tabs across the top of the page, with a dot on options using their own settings. */
-        void DrawPageTabs(const Tab& tab, const Control& picker);
+        void DrawPageTabs(const Tab& tab, const Control& picker, float reservedRight = 0.0f);
         void DrawFooter(float width);
 
         /**
@@ -292,33 +292,6 @@ namespace menu
         int  activeModal = 0;
 
         /**
-         * The config manager's list selection, as an index into the file-local
-         * array menu.cpp fills from config::List. Every one of the four buttons
-         * acts on this row, not on configName.
-         *
-         * Clicks never write it directly. They land in pendingConfigIndex below
-         * and are promoted at the top of the next frame, and it is clamped
-         * against the list length before the row loop, because a delete or a
-         * refresh can shorten the list under it.
-         */
-        int  selectedConfigIndex = 0;
-
-        /**
-         * A row click waiting to become the selection, or -1 when nothing is
-         * waiting.
-         *
-         * The same deferral the sidebar uses. Applied in the middle of the row
-         * loop, a click would leave the rows drawn before it showing the old
-         * selection and the rows after it showing the new one, so two would
-         * light at once, and the detail pane below would disagree with both.
-         *
-         * A one-shot rather than a mirror: SAVE and NEW move the selection by
-         * NAME after refreshing the list, and a stale click left sitting here
-         * would overwrite that on the following frame.
-         */
-        int  pendingConfigIndex = -1;
-
-        /**
          * How far the config list is scrolled, in device pixels from the top of
          * the first row.
          *
@@ -333,7 +306,7 @@ namespace menu
 
         /**
          * The manager's NEW state: whether the name field has taken over the
-         * detail pane title, what is being typed into it, and how many more
+         * search field, what is being typed into it, and how many more
          * frames to keep asking for keyboard focus.
          *
          * The focus counter exists because SetKeyboardFocusHere grants focus on
@@ -357,6 +330,19 @@ namespace menu
          * button otherwise.
          */
         char configStatus[96] = "";
+
+        /**
+         * The config popup's search text, the config whose row is opened to
+         * show its drawer, and whether that drawer's DELETE has had the first
+         * of its two clicks.
+         *
+         * The opened row is kept by NAME and not by index: config::List is
+         * newest-first, so any save reorders the rows under a fixed index and
+         * the drawer, with its DELETE, would move to a config nobody opened.
+         */
+        char configFilter[64] = "";
+        char configMenuName[64] = "";
+        bool configDeleteArmed = false;
 
         /**
          * Raised by ToggleVisibility and by OnChanged, and cleared by the write.

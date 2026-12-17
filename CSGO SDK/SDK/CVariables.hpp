@@ -675,6 +675,10 @@ public:
 	config_keybind(override_reoslver);
 	config_keybind(override_reoslver_lock);
 	config_option(bool, override_resolver_flicks, false);
+	// "body aim when": body before head on these targets, even when only a head shot would kill
+	config_option(bool, body_aim_air, false);
+	config_option(bool, body_aim_unsure, false);
+	config_option(bool, body_aim_missed, false);
 
 	// temporary here
 	config_option(bool, hide_shots, false);
@@ -1247,6 +1251,7 @@ public:
 	config_option(bool, indicator_aimbot, false);
 	config_option(bool, indicator_fake_duck, false);
 	config_option(bool, indicator_bomb, true);
+	config_option(bool, aa_arrows, true); // the real and fake arrows round the crosshair
 	config_option(FloatColor, indicator_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(bool, chams_on_death_enemy, false);

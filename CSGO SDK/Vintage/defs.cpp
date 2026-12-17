@@ -15,6 +15,7 @@
 #include "controls/controls.h"
 
 #include "bindings.hpp"
+#include "skins.hpp"
 #include "host.hpp"
 #include "../SDK/CVariables.hpp"
 #include "../source.hpp"
@@ -52,12 +53,13 @@ namespace menu
 		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
 		const char* const YAW_OPTIONS[]         = { "Off", "180", "180z", "Jitter" };
 		const char* const JITTER_OPTIONS[]      = { "Random", "Center" };
-		const char* const AA_CONDITION_OPTIONS[] = { "Standing", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
+		const char* const AA_CONDITION_OPTIONS[] = { "Global", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
 		constexpr int AA_CONDITION_COUNT = IM_ARRAYSIZE(AA_CONDITION_OPTIONS);
 		constexpr int YAW_JITTER = 3; // YAW_OPTIONS index of "Jitter"
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Static", "Default", "Freestand (exposed)" };
 		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic", "Pre-flick" };
 		const char* const DISTORT_OFF_OPTIONS[] = { "Fakewalking", "Running", "Airborne" };
+		const char* const BODY_AIM_OPTIONS[]    = { "In air", "Yaw is a guess", "After a miss" };
 		const char* const LAG_WHEN_OPTIONS[]    = { "Moving", "In air", "On shot", "On peek", "LBY update", "Break LC" };
 		const char* const LAG_TYPE_OPTIONS[]    = { "Maximum", "Dynamic", "Fluctuate" };
 
@@ -94,6 +96,29 @@ namespace menu
 		Control MakeToggle(const char* id, const char* label, bool& value)
 		{
 			return { ControlType::Toggle, id, label, &value };
+		}
+
+		/* Wraps any factory: Info(MakeToggle(...), "what it is for") puts an (i) mark with that text on the row. */
+		Control Info(Control control, const char* text)
+		{
+			control.info = text;
+			return control;
+		}
+
+		// a colour drawn on the row of the toggle right above it
+		Control Inline(Control control)
+		{
+			control.inlined = true;
+			return control;
+		}
+
+		// a colour whose picker also holds these controls: what the colour is tied to (a material, its shine)
+		template <int N>
+		Control Extras(Control control, const Control (&extras)[N])
+		{
+			control.extras = extras;
+			control.extrasCount = N;
+			return control;
 		}
 
 		Control MakeSlider(const char* id, const char* label, int& value, int minValue, int maxValue,
@@ -142,231 +167,12 @@ namespace menu
 				0.0f, 0.0f, 0, "", action };
 		}
 
-		/* ---- Skins: the rows show one item's skin_changer_data; vintage_skins.txt keeps every item ---- */
+		// a control the config file skips: its value is saved elsewhere (skins.cpp) or not at all (a page's view)
 
 		Control Transient(Control control)
 		{
 			control.transient = true;
 			return control;
-		}
-
-		namespace skins
-		{
-			struct Item { int id; const char* name; };
-
-			const char* const PLACEHOLDER[] = { "Loading..." };
-			const char* const FILE_NAME = "vintage_skins.txt";
-
-			// the game's item schema is read at load (initialize_kits): these lists are filled on the first frame after it
-			// no gloves: CSkinChanger::GloveChanger returns before doing anything, so glove rows would be inert
-			std::vector<Item> guns, knives;
-			std::vector<const char*> weaponNames, knifeNames, kitNames;
-			std::vector<int> kitIds;
-			std::string unlistedKit; // a saved kit this item's list doesn't offer, kept so viewing doesn't drop it
-			Control* weaponRow = nullptr;
-			Control* knifeRow = nullptr;
-			Control* kitRow = nullptr;
-
-			// what the rows edit; weapon 0 is the chosen knife, then every gun
-			bool active = false, enabled = false;
-			int weapon = 0, knife = 0, kit = 0, seed = 0, statTrak = 0;
-			float wear = 0.0f;
-
-			int SelectedItem()
-			{
-				return weapon == 0 ? knives[knife].id : guns[weapon - 1].id;
-			}
-
-			CVariables::skin_changer_data* DataFor(int id)
-			{
-				auto& all = g_Vars.m_skin_changer;
-				for (size_t i = 0; id && i < all.Size(); ++i)
-					if (all[i]->m_definition_index == id)
-						return all[i];
-				return nullptr;
-			}
-
-			int IndexOf(const std::vector<Item>& list, int id)
-			{
-				for (size_t i = 0; i < list.size(); ++i)
-					if (list[i].id == id)
-						return int(i);
-				return 0;
-			}
-
-			void Point(Control* row, std::vector<const char*>& names)
-			{
-				row->options = names.data();
-				row->optionCount = int(names.size());
-			}
-
-			// item -> rows: its paint kits become the Skin list, its saved values the rows
-			void ViewItem()
-			{
-				kitNames.assign(1, "-");
-				kitIds.assign(1, 0);
-				const int id = SelectedItem();
-				for (const auto& item : weapon_skins)
-					if (item.id == id)
-						for (size_t i = 1; i < item.m_kits.size(); ++i) {
-							kitNames.push_back(item.m_kits[i].name.c_str());
-							kitIds.push_back(item.m_kits[i].id);
-						}
-				const auto* data = DataFor(id);
-				if (data && data->m_paint_kit && std::find(kitIds.begin(), kitIds.end(), data->m_paint_kit) == kitIds.end()) {
-					unlistedKit = "Kit #" + std::to_string(data->m_paint_kit);
-					kitNames.push_back(unlistedKit.c_str());
-					kitIds.push_back(data->m_paint_kit);
-				}
-				Point(kitRow, kitNames);
-
-				enabled = data && data->m_enabled;
-				kit = 0;
-				for (size_t i = 0; data && i < kitIds.size(); ++i)
-					if (kitIds[i] == data->m_paint_kit)
-						kit = int(i);
-				wear = data && std::isfinite(data->m_wear) ? std::clamp(data->m_wear, 0.0f, 1.0f) : 0.0f;
-				seed = data ? int(data->m_seed) : 0;
-				statTrak = data ? int(data->m_stat_trak) : 0;
-			}
-
-			void StoreGlobal()
-			{
-				auto& global = g_Vars.m_global_skin_changer;
-				global.m_active = active;
-				global.m_knife_idx = knives[knife].id;
-				global.m_knife_changer = knife > 0;
-				global.m_gloves_idx = 0;
-				global.m_glove_changer = false;
-			}
-
-			// rows -> the item they were showing
-			void StoreItem(int id)
-			{
-				if (auto* data = DataFor(id)) {
-					data->m_enabled = enabled;
-					data->m_filter_paint_kits = true;
-					data->m_paint_kit = kitIds[std::clamp(kit, 0, int(kitIds.size()) - 1)];
-					data->m_wear = std::max(wear, std::numeric_limits<float>::min());
-					data->m_seed = float(seed);
-					data->m_stat_trak = float(statTrak);
-				}
-			}
-
-			void Save()
-			{
-				std::FILE* file = std::fopen(FILE_NAME, "w");
-				if (!file)
-					return;
-				const auto& global = g_Vars.m_global_skin_changer;
-				std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak>\n");
-				std::fprintf(file, "active %d\nknife %d\n", int(global.m_active), global.m_knife_idx);
-				auto& all = g_Vars.m_skin_changer;
-				for (size_t i = 0; i < all.Size(); ++i)
-					if (all[i]->m_enabled || all[i]->m_paint_kit)
-						std::fprintf(file, "item %d %d %d %.4f %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
-							all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak));
-				std::fclose(file);
-			}
-
-			void Load()
-			{
-				std::FILE* file = std::fopen(FILE_NAME, "r");
-				if (!file)
-					return;
-				char line[160];
-				while (std::fgets(line, sizeof(line), file)) {
-					int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0;
-					float wearValue = 0.0f;
-					if (std::sscanf(line, "active %d", &a) == 1)
-						active = a != 0;
-					else if (std::sscanf(line, "knife %d", &id) == 1)
-						knife = IndexOf(knives, id);
-					else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6)
-						if (auto* data = DataFor(id)) {
-							data->m_enabled = on != 0;
-							data->m_filter_paint_kits = true;
-							data->m_paint_kit = paintKit;
-							data->m_wear = std::isfinite(wearValue) ? std::clamp(wearValue, std::numeric_limits<float>::min(), 1.0f)
-								: std::numeric_limits<float>::min();
-							data->m_seed = float(seedValue);
-							data->m_stat_trak = float(statTrakValue);
-						}
-				}
-				std::fclose(file);
-			}
-
-			bool Ready()
-			{
-				if (!knives.empty())
-					return true;
-				if (weapon_skins.empty() || !g_Vars.m_skin_changer.Size() || !kitRow)
-					return false;
-
-				knives.push_back({ 0, "Default" });
-				for (const auto& item : weapon_skins)
-					if (!item.glove)
-						(item.knife ? knives : guns).push_back({ item.id, item.display_name.c_str() });
-
-				weaponNames = { "Knife" };
-				for (const auto& item : guns) weaponNames.push_back(item.name);
-				for (const auto& item : knives) knifeNames.push_back(item.name);
-				Point(weaponRow, weaponNames);
-				Point(knifeRow, knifeNames);
-
-				Load();
-				StoreGlobal();
-				ViewItem();
-				g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
-				return true;
-			}
-
-			// called every frame after the menu draws
-			void Sync()
-			{
-				if (!Ready())
-					return;
-
-				struct View {
-					bool active, enabled; int item, knife, kit, seed, statTrak; float wear;
-					bool operator==(const View&) const = default;
-				};
-				static bool first = true;
-				static View last{};
-				static bool pending = false;
-				static double changedAt = 0.0;
-
-				View now{ active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
-				if (first) {
-					// Ready() already loaded and queued the update: start from here, not from a zeroed view
-					first = false;
-					last = now;
-					return;
-				}
-				if (now.item != last.item) {
-					// another item shown: keep the old one's rows, show the new one's. Browsing alone changes
-					// nothing; picking another knife model does, so that one still applies
-					StoreItem(last.item);
-					ViewItem();
-					if (now.knife != last.knife || now.active != last.active)
-						pending = true, changedAt = ImGui::GetTime();
-					now = { active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
-				}
-				else if (!(now == last)) {
-					pending = true;
-					changedAt = ImGui::GetTime();
-				}
-				last = now;
-
-				// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
-				if (pending && ImGui::GetTime() - changedAt > 0.4) {
-					StoreGlobal();
-					StoreItem(now.item);
-					Save();
-					g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
-					pending = false;
-				}
-			}
 		}
 
 		/* ---- bindings: menu-side values pushed into g_Vars by SyncToCheat ---- */
@@ -461,7 +267,8 @@ namespace menu
 
 		int aaCondition = 0;
 
-		/* Standing keeps the old ids so old configs load; it has no override row since the others fall back to it. */
+		/* Global (standing, and every condition without its own settings) keeps the old ids so old configs load; it
+		   has no override row since the others fall back to it. */
 		struct AntiAimCards
 		{
 			std::array<Control, 8> main;
@@ -473,7 +280,7 @@ namespace menu
 		{
 			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
 			AntiAimCards cards{ { {
-				MakeToggle(id("Override"), "Use even when all Off (else standing's)", state.override_stand),
+				MakeToggle(id("Override"), "Use even when all Off (else Global's)", state.override_stand),
 				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
 				MakeDropdown(id("Yaw"), "Yaw", state.base_yaw, YAW_OPTIONS),
 				MakeSlider(id("YawAddition"), "Yaw addition", state.yaw_addition, -180, 180, DEGREES),
@@ -839,6 +646,8 @@ namespace menu
 			MakeToggle("extendedBacktrack", "Extended backtrack", g_Vars.misc.extended_backtrack),
 			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 1.0f, 2, " s"),
 			MakeToggle("forceBodyAim", "Force body aim", g_Vars.rage.prefer_body.enabled),
+			BindFlags("bodyAimWhen", "Body aim when", { &g_Vars.rage.body_aim_air, &g_Vars.rage.body_aim_unsure,
+				&g_Vars.rage.body_aim_missed }, BODY_AIM_OPTIONS),
 			MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
 			MakeToggle("overrideResolver", "Override resolver", g_Vars.rage.override_reoslver.enabled),
@@ -897,7 +706,11 @@ namespace menu
 			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
 			MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
 			MakeToggle("antiAimAtTargets", "At targets (aim from the nearest enemy)", g_Vars.antiaim.at_targets),
-			MakeToggle("antiAimLastMoveDecoy", "Last-move decoy", g_Vars.antiaim.last_move_decoy),
+			Info(MakeToggle("antiAimLastMoveDecoy", "Last-move decoy", g_Vars.antiaim.last_move_decoy),
+				"When you stop moving, most resolvers shoot your last moving LBY first.\n\n"
+				"This turns your head 90\xC2\xB0 away as you slow to a stop, so that first shot goes where your "
+				"head isn't.\n\n"
+				"Safe with freestanding: it only turns to a side that's still behind cover."),
 			MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
@@ -914,7 +727,7 @@ namespace menu
 			"CROUCHING", "AIR CROUCH" };
 		static Control antiAimManual[] = {
 			MakeToggle("antiAimManual", "Manual", g_Vars.antiaim.manual),
-			BindColor("antiAimManualColor", "Manual colour", g_Vars.antiaim.manual_color),
+			Inline(BindColor("antiAimManualColor", "Manual colour", g_Vars.antiaim.manual_color)),
 			MakeToggle("antiAimManualLeft", "Left", manualLeft),
 			MakeToggle("antiAimManualBack", "Back", manualBack),
 			MakeToggle("antiAimManualRight", "Right", manualRight),
@@ -966,30 +779,30 @@ namespace menu
 			MakeSlider("espScale", "Text scale", esp.esp_scale, 50, 300, "%"),
 			MakeToggle("espDormant", "Dormant", esp.fade_esp),
 			MakeToggle("espBox", "Box", esp.box),
-			BindColor("espBoxColor", "Box colour", esp.box_color),
+			Inline(BindColor("espBoxColor", "Box colour", esp.box_color)),
 			MakeToggle("espOffscreen", "Offscreen", esp.offscren_enabled),
-			BindColor("espOffscreenColor", "Offscreen colour", esp.offscreen_color),
+			Inline(BindColor("espOffscreenColor", "Offscreen colour", esp.offscreen_color)),
 			MakeSlider("espOffscreenDistance", "Offscreen distance", esp.offscren_distance, 10.0f, 100.0f, 0, "%"),
 			MakeSlider("espOffscreenSize", "Offscreen size", esp.offscren_size, 4.0f, 16.0f, 0, " px"),
 			MakeToggle("espName", "Name", esp.name),
-			BindColor("espNameColor", "Name colour", esp.name_color),
+			Inline(BindColor("espNameColor", "Name colour", esp.name_color)),
 			MakeToggle("espNameBold", "Bold name", esp.name_bold),
 			MakeToggle("espHealth", "Health", esp.health),
 			MakeToggle("espHealthOverride", "Health colour override", esp.health_override),
-			BindColor("espHealthColor", "Health colour", esp.health_color),
+			Inline(BindColor("espHealthColor", "Health colour", esp.health_color)),
 			MakeToggle("espSkeleton", "Skeleton", esp.skeleton),
-			BindColor("espSkeletonColor", "Skeleton colour", esp.skeleton_color),
+			Inline(BindColor("espSkeletonColor", "Skeleton colour", esp.skeleton_color)),
 			MakeToggle("espHitSkeleton", "On-shot skeleton", esp.hitskeleton),
-			BindColor("espHitSkeletonColor", "On-shot skeleton colour", esp.hitskeleton_color),
+			Inline(BindColor("espHitSkeletonColor", "On-shot skeleton colour", esp.hitskeleton_color)),
 			MakeSlider("espHitSkeletonTime", "On-shot skeleton duration", esp.hitskeleton_time, 0.5f, 10.0f, 1, "s"),
 			MakeToggle("espAmmo", "Ammo", esp.draw_ammo_bar),
-			BindColor("espAmmoColor", "Ammo colour", esp.ammo_color),
+			Inline(BindColor("espAmmoColor", "Ammo colour", esp.ammo_color)),
 			MakeToggle("espLbyTimer", "LBY timer", esp.draw_lby_bar),
-			BindColor("espLbyTimerColor", "LBY timer colour", esp.lby_color),
+			Inline(BindColor("espLbyTimerColor", "LBY timer colour", esp.lby_color)),
 			MakeToggle("espWeapon", "Weapon", esp.weapon),
-			BindColor("espWeaponColor", "Weapon colour", esp.weapon_color),
+			Inline(BindColor("espWeaponColor", "Weapon colour", esp.weapon_color)),
 			MakeToggle("espWeaponIcon", "Weapon icon", esp.weapon_icon),
-			BindColor("espWeaponIconColor", "Weapon icon colour", esp.weapon_icon_color),
+			Inline(BindColor("espWeaponIconColor", "Weapon icon colour", esp.weapon_icon_color)),
 			BindFlags("espFlags", "Flags", { &esp.draw_scoped, &esp.draw_flashed, &esp.draw_money, &esp.draw_armor,
 				&esp.draw_bombc4, &esp.draw_defusing, &esp.draw_distance, &esp.draw_grenade_pin, &esp.draw_resolver, &esp.draw_lethal, &esp.draw_hitchance,
 				&esp.draw_fake }, FLAG_OPTIONS),
@@ -1005,100 +818,125 @@ namespace menu
 		};
 		hitsoundControl = &playersHits[3];
 
-		static Control playersEnemyChams[] = {
+		// What a chams colour is tied to. These are drawn inside that colour's picker: the Colors as tabs next to
+		// it, the rest as rows under it. Their ids are the ones they had as rows, so saved configs still load.
+		static Control enemyMaterial[] = {
+			MakeDropdown("enemyChamsMaterial", "Material", esp.enemy_chams_mat, SHINY_MAT_OPTIONS),
+			MakeSlider("enemyShine", "Shine (shiny)", esp.chams_enemy_shine, 0.0f, 100.0f, 0),
+			MakeSlider("enemyPearlescence", "Pearl (shiny)", esp.chams_enemy_pearlescence, 0.0f, 100.0f, 0),
+			BindColor("enemyPearlescenceColor", "Pearl", esp.chams_enemy_pearlescence_color),
+			MakeToggle("enemyOutline", "Inner glow", esp.chams_enemy_outline),
+			BindColor("enemyOutlineColor", "Inner glow", esp.chams_enemy_outline_color),
+			MakeSlider("enemyOutlineStrength", "Glow strength", esp.chams_enemy_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("enemyOutlineWireframe", "Glow wireframe", esp.chams_enemy_outline_wireframe),
+		};
+		static Control localMaterial[] = {
+			MakeDropdown("localChamsMaterial", "Material", esp.chams_local_mat, SHINY_MAT_OPTIONS),
+			MakeSlider("localShine", "Shine (shiny)", esp.chams_local_shine, 0.0f, 100.0f, 0),
+			MakeSlider("localPearlescence", "Pearl (shiny)", esp.chams_local_pearlescence, 0.0f, 100.0f, 0),
+			BindColor("localPearlescenceColor", "Pearl", esp.chams_local_pearlescence_color),
+			MakeToggle("localOutline", "Inner glow", esp.chams_local_outline),
+			BindColor("localOutlineColor", "Inner glow", esp.chams_local_outline_color),
+			MakeSlider("localOutlineStrength", "Glow strength", esp.chams_local_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("localOutlineWireframe", "Glow wireframe", esp.chams_local_outline_wireframe),
+		};
+		static Control ghostMaterial[] = {
+			MakeDropdown("ghostChamsMaterial", "Material", esp.chams_desync_mat, SHINY_MAT_OPTIONS),
+			MakeToggle("ghostOutline", "Inner glow", esp.chams_ghost_outline),
+			BindColor("ghostOutlineColor", "Inner glow", esp.chams_ghost_outline_color),
+			MakeSlider("ghostOutlineStrength", "Glow strength", esp.chams_ghost_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("ghostOutlineWireframe", "Glow wireframe", esp.chams_ghost_outline_wireframe),
+		};
+		static Control historyMaterial[] = {
+			MakeDropdown("historyChamsMaterial", "Material", esp.chams_history_mat, MATERIAL_OPTIONS),
+		};
+		static Control weaponMaterial[] = {
+			MakeDropdown("weaponChamsMaterial", "Material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
+			MakeToggle("weaponOutline", "Inner glow", esp.chams_weapon_outline),
+			BindColor("weaponOutlineColor", "Inner glow", esp.chams_weapon_outline_color),
+			MakeSlider("weaponOutlineStrength", "Glow strength", esp.chams_weapon_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("weaponOutlineWireframe", "Glow wireframe", esp.chams_weapon_outline_wireframe),
+		};
+		static Control handMaterial[] = {
+			MakeDropdown("handChamsMaterial", "Material", esp.hands_chams_mat, MATERIAL_OPTIONS),
+			MakeToggle("handOutline", "Inner glow", esp.chams_hands_outline),
+			BindColor("handOutlineColor", "Inner glow", esp.chams_hands_outline_color),
+			MakeSlider("handOutlineStrength", "Glow strength", esp.chams_hands_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("handOutlineWireframe", "Glow wireframe", esp.chams_hands_outline_wireframe),
+		};
+		static Control attachmentMaterial[] = {
+			MakeDropdown("attachmentChamsMaterial", "Material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
+			MakeToggle("attachmentOutline", "Inner glow", esp.chams_attachments_outline),
+			BindColor("attachmentOutlineColor", "Inner glow", esp.chams_attachments_outline_color),
+			MakeSlider("attachmentOutlineStrength", "Glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
+			MakeToggle("attachmentOutlineWireframe", "Glow wireframe", esp.chams_attachments_outline_wireframe),
+		};
+
+		static Control playersEnemy[] = {
 			MakeToggle("enemyChams", "Enemy chams", esp.chams_enemy),
 			MakeToggle("enemyChamsVisible", "Visible chams", esp.enemy_chams_vis),
-			BindColor("enemyChamsVisibleColor", "Visible colour", esp.enemy_chams_color_vis),
+			Extras(Inline(BindColor("enemyChamsVisibleColor", "Visible chams", esp.enemy_chams_color_vis)), enemyMaterial),
 			MakeToggle("enemyChamsHidden", "Behind wall chams", esp.enemy_chams_xqz),
-			BindColor("enemyChamsHiddenColor", "Behind wall colour", esp.enemy_chams_color_xqz),
-			MakeDropdown("enemyChamsMaterial", "Material", esp.enemy_chams_mat, SHINY_MAT_OPTIONS),
-			MakeSlider("enemyPearlescence", "Pearlescence (shiny)", esp.chams_enemy_pearlescence, 0.0f, 100.0f, 0),
-			BindColor("enemyPearlescenceColor", "Pearlescence colour", esp.chams_enemy_pearlescence_color),
-			MakeSlider("enemyShine", "Shine (shiny)", esp.chams_enemy_shine, 0.0f, 100.0f, 0),
-		};
-		static Control playersEnemyGlow[] = {
-			MakeToggle("enemyGlow", "Glow", esp.glow_enemy),
-			BindColor("enemyGlowColor", "Glow colour", esp.glow_enemy_color),
-			MakeDropdown("glowStyle", "Glow style", esp.glow_type, GLOW_STYLE_OPTIONS),
-			MakeToggle("enemyOutline", "Add glow", esp.chams_enemy_outline),
-			BindColor("enemyOutlineColor", "Add glow colour", esp.chams_enemy_outline_color),
-			MakeToggle("enemyOutlineWireframe", "Wireframe", esp.chams_enemy_outline_wireframe),
-			MakeSlider("enemyOutlineStrength", "Glow strength", esp.chams_enemy_outline_value, 1.0f, 100.0f, 0),
+			Extras(Inline(BindColor("enemyChamsHiddenColor", "Behind wall chams", esp.enemy_chams_color_xqz)), enemyMaterial),
+			MakeToggle("enemyGlow", "Glow outline", esp.glow_enemy),
+			Inline(BindColor("enemyGlowColor", "Glow outline", esp.glow_enemy_color)),
+			MakeDropdown("glowStyle", "Glow outline style", esp.glow_type, GLOW_STYLE_OPTIONS),
 		};
 		static Control playersLocal[] = {
-			MakeToggle("localGlow", "Local glow", esp.glow_local),
-			BindColor("localGlowColor", "Local glow colour", esp.glow_local_color),
 			MakeToggle("localChams", "Local chams", esp.chams_local),
-			BindColor("localChamsColor", "Local chams colour", esp.chams_local_color),
-			MakeDropdown("localChamsMaterial", "Material", esp.chams_local_mat, SHINY_MAT_OPTIONS),
-			MakeSlider("localPearlescence", "Pearlescence (shiny)", esp.chams_local_pearlescence, 0.0f, 100.0f, 0),
-			BindColor("localPearlescenceColor", "Pearlescence colour", esp.chams_local_pearlescence_color),
-			MakeSlider("localShine", "Shine (shiny)", esp.chams_local_shine, 0.0f, 100.0f, 0),
-			MakeToggle("localOutline", "Add glow", esp.chams_local_outline),
-			BindColor("localOutlineColor", "Add glow colour", esp.chams_local_outline_color),
-			MakeToggle("localOutlineWireframe", "Wireframe", esp.chams_local_outline_wireframe),
-			MakeSlider("localOutlineStrength", "Glow strength", esp.chams_local_outline_value, 1.0f, 100.0f, 0),
+			Extras(Inline(BindColor("localChamsColor", "Local chams", esp.chams_local_color)), localMaterial),
+			MakeToggle("localGlow", "Local glow outline", esp.glow_local),
+			Inline(BindColor("localGlowColor", "Local glow outline", esp.glow_local_color)),
 			MakeToggle("scopeTransparency", "Transparency in scope", esp.blur_in_scoped),
 			MakeSlider("scopeTransparencyValue", "Transparency", esp.blur_in_scoped_value, 0.0f, 100.0f, 0, "%"),
 		};
 		static Control playersGhost[] = {
 			MakeToggle("ghostChams", "Ghost chams (third person)", esp.chams_ghost),
+			Extras(Inline(BindColor("ghostChamsColor", "Ghost chams", esp.chams_desync_color)), ghostMaterial),
 			MakeDropdown("ghostChamsMode", "Ghost shows", esp.chams_ghost_mode, GHOST_MODE_OPTIONS),
-			BindColor("ghostChamsColor", "Ghost colour", esp.chams_desync_color),
-			MakeDropdown("ghostChamsMaterial", "Ghost material", esp.chams_desync_mat, SHINY_MAT_OPTIONS),
-			MakeToggle("ghostOutline", "Ghost add glow", esp.chams_ghost_outline),
-			BindColor("ghostOutlineColor", "Ghost glow colour", esp.chams_ghost_outline_color),
-			MakeToggle("ghostOutlineWireframe", "Ghost wireframe", esp.chams_ghost_outline_wireframe),
-			MakeSlider("ghostOutlineStrength", "Ghost glow strength", esp.chams_ghost_outline_value, 1.0f, 100.0f, 0),
 		};
 		static Control playersHistory[] = {
 			MakeToggle("historyChams", "Backtrack chams", esp.chams_history),
-			BindColor("historyChamsColor", "Backtrack chams colour", esp.chams_history_color),
-			MakeDropdown("historyChamsMaterial", "Backtrack chams material", esp.chams_history_mat, MATERIAL_OPTIONS),
+			Extras(Inline(BindColor("historyChamsColor", "Backtrack chams", esp.chams_history_color)), historyMaterial),
 			MakeToggle("shotChams", "Shot chams", esp.hitmatrix),
-			BindColor("shotChamsColor", "Shot chams colour", esp.hitmatrix_color),
+			Inline(BindColor("shotChamsColor", "Shot chams", esp.hitmatrix_color)),
 			MakeSlider("shotChamsTime", "Expire time", esp.hitmatrix_time, 1.0f, 10.0f, 0, " s"),
 			MakeToggle("shotCapsules", "Shot capsules", esp.draw_hitboxes),
-			BindColor("shotCapsulesColor", "Shot capsules colour", esp.hitboxes_color),
+			Inline(BindColor("shotCapsulesColor", "Shot capsules", esp.hitboxes_color)),
 		};
-		static Control playersWeapon[] = {
+		static Control playersViewmodel[] = {
 			MakeToggle("weaponChams", "Weapon chams", esp.chams_weapon),
-			BindColor("weaponChamsColor", "Weapon colour", esp.weapon_chams_color),
-			MakeDropdown("weaponChamsMaterial", "Weapon material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
-			MakeToggle("weaponOutline", "Weapon add glow", esp.chams_weapon_outline),
-			BindColor("weaponOutlineColor", "Weapon glow colour", esp.chams_weapon_outline_color),
-			MakeToggle("weaponOutlineWireframe", "Weapon wireframe", esp.chams_weapon_outline_wireframe),
-			MakeSlider("weaponOutlineStrength", "Weapon glow strength", esp.chams_weapon_outline_value, 1.0f, 100.0f, 0),
-		};
-		static Control playersHands[] = {
+			Extras(Inline(BindColor("weaponChamsColor", "Weapon chams", esp.weapon_chams_color)), weaponMaterial),
 			MakeToggle("handChams", "Hand chams", esp.chams_hands),
-			BindColor("handChamsColor", "Hand colour", esp.hands_chams_color),
-			MakeDropdown("handChamsMaterial", "Hand material", esp.hands_chams_mat, MATERIAL_OPTIONS),
-			MakeToggle("handOutline", "Hand add glow", esp.chams_hands_outline),
-			BindColor("handOutlineColor", "Hand glow colour", esp.chams_hands_outline_color),
-			MakeToggle("handOutlineWireframe", "Hand wireframe", esp.chams_hands_outline_wireframe),
-			MakeSlider("handOutlineStrength", "Hand glow strength", esp.chams_hands_outline_value, 1.0f, 100.0f, 0),
-		};
-		static Control playersAttachments[] = {
+			Extras(Inline(BindColor("handChamsColor", "Hand chams", esp.hands_chams_color)), handMaterial),
 			MakeToggle("attachmentChams", "Attachment chams", esp.chams_attachments),
-			BindColor("attachmentChamsColor", "Attachment colour", esp.attachments_chams_color),
-			MakeDropdown("attachmentChamsMaterial", "Attachment material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
-			MakeToggle("attachmentOutline", "Attachment add glow", esp.chams_attachments_outline),
-			BindColor("attachmentOutlineColor", "Attachment glow colour", esp.chams_attachments_outline_color),
-			MakeToggle("attachmentOutlineWireframe", "Attachment wireframe", esp.chams_attachments_outline_wireframe),
-			MakeSlider("attachmentOutlineStrength", "Attachment glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
+			Extras(Inline(BindColor("attachmentChamsColor", "Attachment chams", esp.attachments_chams_color)), attachmentMaterial),
 		};
+		// a selector that never matches: these groups are never drawn as cards, only listed, so configs, keybinds
+		// and the search still reach the controls a picker holds
+		static int inPicker = 0;
+		// whose settings the page shows, drawn as tabs across its top; the preview pane follows it. Not saved.
+		static const char* const PLAYERS_VIEW_OPTIONS[] = { "Enemy", "Local", "Viewmodel" };
+		static Control playersViewPicker[] = {
+			Transient(MakeDropdown("playersView", "View", playersView, PLAYERS_VIEW_OPTIONS)),
+		};
+		enum { VIEW_ENEMY, VIEW_LOCAL, VIEW_VIEWMODEL };
 		static Group players[] = {
-			{ "ESP",          playersEsp,         IM_ARRAYSIZE(playersEsp) },
-			{ "HITS",         playersHits,        IM_ARRAYSIZE(playersHits) },
-			{ "ENEMY CHAMS",  playersEnemyChams,  IM_ARRAYSIZE(playersEnemyChams) },
-			{ "ENEMY GLOW",   playersEnemyGlow,   IM_ARRAYSIZE(playersEnemyGlow) },
-			{ "LOCAL",        playersLocal,       IM_ARRAYSIZE(playersLocal) },
-			{ "FAKE GHOST",   playersGhost,       IM_ARRAYSIZE(playersGhost) },
-			{ "HISTORY",      playersHistory,     IM_ARRAYSIZE(playersHistory) },
-			{ "WEAPON",       playersWeapon,      IM_ARRAYSIZE(playersWeapon) },
-			{ "HANDS",        playersHands,       IM_ARRAYSIZE(playersHands) },
-			{ "ATTACHMENTS",  playersAttachments, IM_ARRAYSIZE(playersAttachments) },
+			{ "VIEW",         playersViewPicker, IM_ARRAYSIZE(playersViewPicker) },
+			{ "ENEMY MODEL",  playersEnemy,     IM_ARRAYSIZE(playersEnemy),     &playersView, VIEW_ENEMY },
+			{ "ESP",          playersEsp,       IM_ARRAYSIZE(playersEsp),       &playersView, VIEW_ENEMY },
+			{ "HISTORY",      playersHistory,   IM_ARRAYSIZE(playersHistory),   &playersView, VIEW_ENEMY },
+			{ "HITS",         playersHits,      IM_ARRAYSIZE(playersHits),      &playersView, VIEW_ENEMY },
+			{ "LOCAL MODEL",  playersLocal,     IM_ARRAYSIZE(playersLocal),     &playersView, VIEW_LOCAL },
+			{ "FAKE GHOST",   playersGhost,     IM_ARRAYSIZE(playersGhost),     &playersView, VIEW_LOCAL },
+			{ "VIEWMODEL",    playersViewmodel, IM_ARRAYSIZE(playersViewmodel), &playersView, VIEW_VIEWMODEL },
+			{ "ENEMY CHAMS COLOUR",      enemyMaterial,      IM_ARRAYSIZE(enemyMaterial),      &inPicker, 1 },
+			{ "LOCAL CHAMS COLOUR",      localMaterial,      IM_ARRAYSIZE(localMaterial),      &inPicker, 1 },
+			{ "GHOST CHAMS COLOUR",      ghostMaterial,      IM_ARRAYSIZE(ghostMaterial),      &inPicker, 1 },
+			{ "BACKTRACK CHAMS COLOUR",  historyMaterial,    IM_ARRAYSIZE(historyMaterial),    &inPicker, 1 },
+			{ "WEAPON CHAMS COLOUR",     weaponMaterial,     IM_ARRAYSIZE(weaponMaterial),     &inPicker, 1 },
+			{ "HAND CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
+			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial, IM_ARRAYSIZE(attachmentMaterial), &inPicker, 1 },
 		};
 
 		/* ---- World ---- */
@@ -1116,7 +954,7 @@ namespace menu
 			MakeDropdown("skyboxChanger", "Skybox changer", esp.sky_changer, SKYBOX_OPTIONS),
 			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
 			MakeToggle("ambientLighting", "Ambient lighting", esp.ambient_ligtning),
-			BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color),
+			Inline(BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color)),
 		};
 		static Control worldFog[] = {
 			MakeToggle("fogOverride", "Override fog", esp.fog_effect),
@@ -1141,7 +979,7 @@ namespace menu
 		};
 		static Control worldEsp[] = {
 			MakeToggle("bomb", "Bomb", esp.draw_c4_bar),
-			BindColor("bombColor", "Bomb colour", esp.c4_color),
+			Inline(BindColor("bombColor", "Bomb colour", esp.c4_color)),
 			BindFlags("droppedWeapons", "Dropped weapons", { &esp.dropped_weapons, &esp.dropped_weapons_ammo }, DROPPED_OPTIONS),
 			BindColor("droppedWeaponsColor", "Dropped weapons colour", esp.dropped_weapons_color),
 			MakeToggle("grenades", "Grenades", esp.nades),
@@ -1151,11 +989,11 @@ namespace menu
 			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
 			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
 			MakeToggle("clientImpacts", "Client bullet impacts", g_Vars.misc.impacts_spoof),
-			BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts),
+			Inline(BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts)),
 			MakeToggle("serverImpacts", "Server bullet impacts", g_Vars.misc.server_impacts_spoof),
-			BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts),
+			Inline(BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts)),
 			MakeToggle("taserRange", "Taser range", esp.zeus_distance),
-			BindColor("taserRangeColor", "Taser range colour", esp.zeus_distance_color),
+			Inline(BindColor("taserRangeColor", "Taser range colour", esp.zeus_distance_color)),
 		};
 		static Control worldView[] = {
 			MakeSlider("overrideFov", "Override FOV", esp.world_fov, 0.0f, 200.0f, 0, DEGREES),
@@ -1198,7 +1036,7 @@ namespace menu
 			MakeToggle("moveExploit", "Move exploit", misc.move_exploit),
 			MakeToggle("autoPeek", "Auto peek", misc.autopeek),
 			MakeToggle("autoPeekVisualise", "Auto peek visualise", misc.autopeek_visualise),
-			BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color),
+			Inline(BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color)),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),
 			MakeToggle("edgeJump", "Edge jump", misc.edgejump),
 			MakeToggle("airJump", "Air jump (needs double tap)", misc.air_jump),
@@ -1215,10 +1053,11 @@ namespace menu
 			MakeToggle("watermark", "Watermark", settings.screenWatermark),
 			BindFlags("indicators", "Indicators", { &esp.indicator_exploits, &esp.indicator_dmg, &esp.indicator_baim,
 				&esp.indicator_lby, &esp.indicator_breaklc, &esp.indicator_side, &esp.indicator_bomb }, INDICATOR_OPTIONS),
+			MakeToggle("antiAimArrows", "Real and fake arrows", esp.aa_arrows),
 			BindFlags("notifications", "Notifications", { &esp.event_bomb, &esp.event_dmg, &esp.event_harm,
 				&esp.event_buy, &esp.event_resolver }, EVENT_OPTIONS),
 			MakeToggle("overrideLogColor", "Override log colour", misc.print_color),
-			BindColor("logColor", "Log colour", misc.log_color),
+			Inline(BindColor("logColor", "Log colour", misc.log_color)),
 			MakeToggle("resolverDebug", "Resolver debug log", misc.resolver_debug),
 		};
 		static Control miscBuyBot[] = {
@@ -1305,22 +1144,15 @@ namespace menu
 
 		static Control skinsGeneral[] = {
 			Transient(MakeToggle("skinChanger", "Skin changer", skins::active)),
-			Transient(MakeDropdown("skinKnife", "Knife", skins::knife, skins::PLACEHOLDER)),
 		};
-		static Control skinsItem[] = {
-			Transient(MakeDropdown("skinWeapon", "Weapon", skins::weapon, skins::PLACEHOLDER)),
-			Transient(MakeToggle("skinEnabled", "Custom skin", skins::enabled)),
-			Transient(MakeDropdown("skinKit", "Skin", skins::kit, skins::PLACEHOLDER)),
-			Transient(MakeSlider("skinWear", "Wear", skins::wear, 0.0f, 1.0f, 2)),
-			Transient(MakeSlider("skinSeed", "Pattern seed", skins::seed, 0, 1000)),
-			Transient(MakeSlider("skinStatTrak", "StatTrak (0 = off)", skins::statTrak, 0, 9999)),
+		static Control skinsKnife[] = {
+			Transient(MakeDropdown("skinKnife", "Model", skins::knife, skins::PLACEHOLDER)),
 		};
-		skins::knifeRow = &skinsGeneral[1];
-		skins::weaponRow = &skinsItem[0];
-		skins::kitRow = &skinsItem[2];
+		skins::knifeRow = &skinsKnife[0];
+		// the weapons themselves are the grid under these two cards (skins::DrawGrid)
 		static Group skinsTab[] = {
-			{ "SKINS",       skinsGeneral, IM_ARRAYSIZE(skinsGeneral) },
-			{ "WEAPON SKIN", skinsItem,    IM_ARRAYSIZE(skinsItem) },
+			{ "SKINS", skinsGeneral, IM_ARRAYSIZE(skinsGeneral) },
+			{ "KNIFE", skinsKnife,   IM_ARRAYSIZE(skinsKnife) },
 		};
 
 		// no Braces or List icon: those ask menu.cpp for the script and player list panes
@@ -1328,9 +1160,9 @@ namespace menu
 			{ "Rage",     rage,     IM_ARRAYSIZE(rage),     TabIcon::Crosshair },
 			{ "Weapons",  weapons,  IM_ARRAYSIZE(weapons),  TabIcon::Rifle },
 			{ "Anti-aim", antiAim,  IM_ARRAYSIZE(antiAim),  TabIcon::Compass },
-			{ "Players",  players,  IM_ARRAYSIZE(players),  TabIcon::Person },
+			{ "Players",  players,  IM_ARRAYSIZE(players),  TabIcon::Person, DrawPlayersPreview },
 			{ "World",    world,    IM_ARRAYSIZE(world),    TabIcon::Globe },
-			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate },
+			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate, nullptr, skins::DrawGrid },
 			{ "Misc",     miscTab,  IM_ARRAYSIZE(miscTab),  TabIcon::Sliders },
 			{ "Style",    style,    IM_ARRAYSIZE(style),    TabIcon::Droplet },
 		};

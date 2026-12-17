@@ -9,6 +9,8 @@
  * rebuilt whenever a single default in vars.h changed.
  */
 struct Settings;
+struct ImDrawList;
+struct ImVec2;
 
 /**
  * The menu described as data, exactly the way the design reference describes
@@ -185,6 +187,18 @@ namespace menu
          * After `capacity` for the same positional-initialiser reason.
          */
         bool               transient = false;
+
+        /**
+         * What the control is for, shown from an (i) mark after its label when
+         * hovered. Null for none. After `capacity` like `transient`, so the
+         * positional factories are untouched; set through Info() in defs.cpp.
+         */
+        const char*        info = nullptr;
+        /** A Color drawn on the Toggle row directly above it, left of the switch, instead of on a row of its own. */
+        bool               inlined = false;
+        /** A Color's picker also holds these: the Colors among them as tabs, the rest as rows under the picker. */
+        const Control*     extras = nullptr;
+        int                extrasCount = 0;
     };
 
     /**
@@ -248,6 +262,18 @@ namespace menu
         const Group* groups;
         int          groupCount;
         TabIcon      icon = TabIcon::Sliders;
+        /**
+         * Draws a pane that stays put right of the cards while they scroll: a
+         * preview of what the page's controls change. Null for a page of cards only.
+         */
+        void       (*pane)(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight) = nullptr;
+
+        /**
+         * Draws whatever the page shows under its cards that is not a list of
+         * controls (the Skins tab's weapon grid), at the cursor and across the
+         * page's width, leaving the cursor under it. Null for a page of cards only.
+         */
+        void       (*body)() = nullptr;
     };
 
     /**

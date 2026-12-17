@@ -118,7 +118,7 @@ namespace menu
                           TEXT_ON, label);
 
         const float  trackHeight = Scaled(18.0f);
-        const float  trackWidth  = Scaled(32.0f);
+        const float  trackWidth  = Scaled(TOGGLE_TRACK_WIDTH);
         const float  trackRadius = trackHeight * 0.5f;
         const ImVec2 trackMin(std::floor(rowOrigin.x + rowWidth - trackWidth),
                               std::floor(rowOrigin.y + (rowHeight - trackHeight) * 0.5f));

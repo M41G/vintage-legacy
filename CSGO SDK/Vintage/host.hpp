@@ -26,6 +26,10 @@ namespace vintage::host
 	// Decodes a PNG/JPG/BMP into a texture for the title-bar logo (replacing the last one); null on failure.
 	void* LoadLogo(const wchar_t* path, int& width, int& height); // an ImTextureID; imgui.h isn't on every includer's path
 
+	// Decodes image bytes (PNG/JPG/BMP) into a texture kept until Shutdown, its transparent border cut off and the
+	// rest shown at half size; null on failure. For small pictures in the menu, such as a weapon's. An ImTextureID.
+	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height);
+
 	// Per Present while unloading: the first call stops the menu taking input, a later one releases its
 	// DirectX objects and the ImGui context (a window message already inside it has returned by then).
 	void Shutdown();

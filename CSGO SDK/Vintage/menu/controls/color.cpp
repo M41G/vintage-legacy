@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "../defs.h"
 #include "../style.h"
 #include "../menu.h"
 
@@ -156,6 +157,10 @@ namespace menu
             const void* owner = nullptr;
             /** Which stop is under edit: 0 primary, 1 secondary, 2 tertiary. */
             int   stop = 0;
+            /** Which colour is under edit: 0 the row's own, then the Colors among its extras. */
+            int   tab = 0;
+            /** Height of the extras rows as measured on the last frame they were drawn. */
+            float extrasHeight = 0.0f;
             /** How the readout is written: 0 hex, 1 rgb. */
             int   format = 0;
             /** The authoritative colour while the picker is open. */
@@ -421,7 +426,8 @@ namespace menu
         return Pack(blend);
     }
 
-    bool ColorSwatch(const char* label, ColorValue* value)
+    bool ColorSwatch(const char* label, ColorValue* value, const Control* extras, int extrasCount,
+                     const ImVec2* inlineTopRight)
     {
         /*
          * `color` is a reference, which makes it another name for the caller's
@@ -431,11 +437,15 @@ namespace menu
         ColorValue&  color     = *value;
         ImDrawList*  drawList  = ImGui::GetWindowDrawList();
         const float  rowWidth  = ImGui::CalcItemWidth();
-        const ImVec2 origin    = ImGui::GetCursorScreenPos();
+        const ImVec2 cursor    = ImGui::GetCursorScreenPos();
+        /* On another control's row the swatch ends at the corner given, and that row draws the label. */
+        const ImVec2 origin    = inlineTopRight ? ImVec2(inlineTopRight->x - rowWidth, inlineTopRight->y)
+                                                : cursor;
         const float  rowHeight = Scaled(layout.rowHeight);
 
-        drawList->AddText(ImVec2(origin.x, origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
-                          TEXT_LABEL, label);
+        if (!inlineTopRight)
+            drawList->AddText(ImVec2(origin.x, origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
+                              TEXT_LABEL, label);
 
         /* Swatch previews the mode, not just the first stop. */
         const ImVec2 swatchMin(origin.x + rowWidth - Scaled(SWATCH_WIDTH),
@@ -485,6 +495,8 @@ namespace menu
         {
             pickerState.owner = value;
             pickerState.stop = 0;
+            pickerState.tab = 0;
+            pickerState.extrasHeight = 0.0f;
             pickerState.editing = false;
             AdoptStop(color);
             ImGui::OpenPopup("##picker");
@@ -495,34 +507,75 @@ namespace menu
          * Panel::DrawContent builds for the right-click hotkey editor covers the
          * row and not just the strip below the swatch.
          */
-        ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + rowHeight));
+        ImGui::SetCursorScreenPos(inlineTopRight ? cursor : ImVec2(origin.x, origin.y + rowHeight));
 
         bool changed = false;
+        bool extrasChanged = false;
+
+        /*
+         * What the picker can edit: the row's own colour, then every Color among
+         * the extras, as tabs. `edited` is bound once per frame, so on the frame
+         * a tab is clicked the body still draws the previous tab's colour.
+         */
+        constexpr int MAX_TABS = 4;
+        ColorValue* tabColors[MAX_TABS] = { value };
+        const char* tabNames[MAX_TABS]  = { "Colour" };
+        int         tabCount = 1;
+        for (int i = 0; i < extrasCount && tabCount < MAX_TABS; ++i)
+            if (extras[i].type == ControlType::Color)
+            {
+                tabColors[tabCount] = static_cast<ColorValue*>(extras[i].value);
+                tabNames[tabCount++] = extras[i].label;
+            }
+        const int   extraRowCount = extrasCount - (tabCount - 1);
+        const bool  open = pickerState.owner == value;
+        ColorValue& edited = *tabColors[open && pickerState.tab < tabCount ? pickerState.tab : 0];
 
         /*
          * The panel has no layout engine: its height is added up by hand from
          * the rows the current mode will show, because SetNextWindowSize has to
-         * be called before BeginPopup. The body below reads color.mode live, so
+         * be called before BeginPopup. The body below reads edited.mode live, so
          * on the frame a mode chip is clicked the two disagree for one frame.
          * Switching to Pulse adds a speed row this sum never budgeted for, and
          * the recent-swatch row spills past the panel background until the next
          * frame catches up.
          */
-        const int   stopCount  = COLOR_MODE_STOP_COUNTS[color.mode < 0 || color.mode > 3
-                                                            ? 0 : color.mode];
+        const int   stopCount  = COLOR_MODE_STOP_COUNTS[edited.mode < 0 || edited.mode > 3
+                                                            ? 0 : edited.mode];
         const float panelWidth = Scaled(POPUP_WIDTH);
         const float innerWidth = panelWidth - Scaled(POPUP_PADDING) * 2.0f;
         const float panelHeight =
             Scaled(POPUP_HEADER_HEIGHT) + Scaled(POPUP_PADDING) +
             Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) +                          /* mode row */
             (stopCount > 1 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) + /* stop row */
-            (color.mode == 3 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) + /* speed */
+            (edited.mode == 3 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) + /* speed */
             Scaled(PICKER_FIELD_HEIGHT) + Scaled(POPUP_GAP) +
             Scaled(STRIP_HEIGHT) + Scaled(POPUP_GAP) + Scaled(STRIP_HEIGHT) + Scaled(POPUP_GAP) +
             Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) +                        /* readout row */
-            Scaled(SWATCH_HEIGHT) + Scaled(POPUP_PADDING);                         /* recent row */
+            Scaled(SWATCH_HEIGHT) + Scaled(POPUP_PADDING) +                        /* recent row */
+            (tabCount > 1 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) +  /* tab row */
+            /*
+             * The extras are ordinary rows whose heights only they know (a slider
+             * stacks under a long label), so the sum uses what they measured last
+             * frame, and a guess on the frame the popup opens.
+             */
+            (extraRowCount == 0 ? 0.0f
+                 : Scaled(POPUP_GAP) * 2.0f +
+                       (open && pickerState.extrasHeight > 0.0f
+                            ? pickerState.extrasHeight
+                            : extraRowCount * (Scaled(layout.rowHeight) + Scaled(layout.controlGap)) -
+                                  Scaled(layout.controlGap)));
 
-        ImGui::SetNextWindowPos(ImVec2(swatchMax.x - panelWidth, swatchMax.y + Scaled(4.0f)));
+        /* Under the swatch, right edges level, but kept on screen: with extras the panel is tall. */
+        ImVec2 panelPos(swatchMax.x - panelWidth, swatchMax.y + Scaled(4.0f));
+        const float screenBottom = ImGui::GetIO().DisplaySize.y - Scaled(4.0f);
+        if (panelPos.y + panelHeight > screenBottom)
+            panelPos.y = screenBottom - panelHeight;
+        if (panelPos.y < 0.0f)
+            panelPos.y = 0.0f;
+        if (panelPos.x < 0.0f)
+            panelPos.x = 0.0f;
+        ImGui::SetNextWindowPos(panelPos);
         ImGui::SetNextWindowSize(ImVec2(panelWidth, panelHeight));
         /*
          * Pushed on both paths and popped once after the if/else, so there must
@@ -531,6 +584,7 @@ namespace menu
          * ImGui's end-of-frame assert in debug and silently mis-pads every
          * window submitted afterwards in release.
          */
+        const ImVec2 cardPadding = ImGui::GetStyle().WindowPadding;
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
                 /*
          * NoBackground because the body below is hand-drawn at
@@ -551,7 +605,8 @@ namespace menu
             {
                 pickerState.owner = value;
                 pickerState.stop = 0;
-                AdoptStop(color);
+                pickerState.tab = 0;
+                AdoptStop(edited);
             }
 
             ImDrawList*  popupDrawList = ImGui::GetWindowDrawList();
@@ -598,6 +653,29 @@ namespace menu
             const float contentLeft = windowTopLeft.x + Scaled(POPUP_PADDING);
             float       rowTop      = headerMax.y + Scaled(POPUP_PADDING);
 
+            /* ---- colour tabs, only when the extras bring colours of their own ---- */
+            if (tabCount > 1)
+            {
+                const float tabWidth = (innerWidth - Scaled(3.0f) * (tabCount - 1)) / tabCount;
+                for (int i = 0; i < tabCount; ++i)
+                {
+                    const ImVec2 chipTopLeft(contentLeft + (tabWidth + Scaled(3.0f)) * i, rowTop);
+                    const ImVec2 chipBottomRight(chipTopLeft.x + tabWidth,
+                                                 rowTop + Scaled(POPUP_ROW_HEIGHT));
+                    ImGui::PushID(400 + i);
+                    if (Chip("##tab", chipTopLeft, chipBottomRight, tabNames[i],
+                             pickerState.tab == i))
+                    {
+                        /* An external write to PickerState, like a stop change: adopt the new colour. */
+                        pickerState.tab = i;
+                        pickerState.stop = 0;
+                        AdoptStop(*tabColors[i]);
+                    }
+                    ImGui::PopID();
+                }
+                rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
+            }
+
             /* ---- mode row ---- */
             const float modeChipWidth = (innerWidth - Scaled(3.0f) * 3.0f) / 4.0f;
             for (int i = 0; i < 4; ++i)
@@ -607,9 +685,9 @@ namespace menu
                                              rowTop + Scaled(POPUP_ROW_HEIGHT));
                 ImGui::PushID(i);
                 if (Chip("##mode", chipTopLeft, chipBottomRight, COLOR_MODE_NAMES[i],
-                         color.mode == i))
+                         edited.mode == i))
                 {
-                    color.mode = i;
+                    edited.mode = i;
                     /*
                      * Solid has one stop; leaving the selection on stop 3 after
                      * a switch down would point the whole picker at a stop the
@@ -618,7 +696,7 @@ namespace menu
                     if (pickerState.stop >= COLOR_MODE_STOP_COUNTS[i])
                     {
                         pickerState.stop = 0;
-                        AdoptStop(color);
+                        AdoptStop(edited);
                     }
                     changed = true;
                 }
@@ -646,12 +724,12 @@ namespace menu
                          * the next drag publishes stop 1's hue onto stop 2.
                          */
                         pickerState.stop = i;
-                        AdoptStop(color);
+                        AdoptStop(edited);
                     }
                     ImGui::PopID();
 
                     /* A dot of the stop's own colour, so the numbers mean something. */
-                    const float* stopRgba = StopOf(color, i);
+                    const float* stopRgba = StopOf(edited, i);
                     popupDrawList->AddRectFilled(
                         ImVec2(chipTopLeft.x + Scaled(3.0f), chipBottomRight.y - Scaled(5.0f)),
                         ImVec2(chipBottomRight.x - Scaled(3.0f), chipBottomRight.y - Scaled(2.0f)),
@@ -661,15 +739,15 @@ namespace menu
             }
 
             /* ---- pulse speed ---- */
-            if (color.mode == 3)
+            if (edited.mode == 3)
             {
                 const ImVec2 barTopLeft(contentLeft, rowTop);
                 const ImVec2 barBottomRight(contentLeft + innerWidth,
                                             rowTop + Scaled(POPUP_ROW_HEIGHT));
-                float speedFraction = (color.speed - 0.1f) / 9.9f;
+                float speedFraction = (edited.speed - 0.1f) / 9.9f;
                 if (DragArea("##speed", barTopLeft, barBottomRight, &speedFraction, nullptr))
                 {
-                    color.speed = 0.1f + speedFraction * 9.9f;
+                    edited.speed = 0.1f + speedFraction * 9.9f;
                     changed = true;
                 }
                 FramedRect(popupDrawList, barTopLeft, barBottomRight, SUNKEN_BG, SUNKEN_RING);
@@ -680,7 +758,7 @@ namespace menu
                     accent);
                 char speedText[24];
                 std::snprintf(speedText, sizeof(speedText), "speed %.1f/s",
-                              static_cast<double>(color.speed));
+                              static_cast<double>(edited.speed));
                 ImFont* monoFont = Panel::GetFonts().monospace;
                 popupDrawList->AddText(monoFont, monoFont->FontSize,
                                        ImVec2(barTopLeft.x + Scaled(7.0f),
@@ -768,11 +846,11 @@ namespace menu
              * the whole gesture.
              */
             if (changed)
-                PublishStop(color);
+                PublishStop(edited);
 
             /* ---- format, editable readout, copy, paste ---- */
             rowTop = alphaMax.y + Scaled(POPUP_GAP);
-            const float* liveStop = StopOf(color, pickerState.stop);
+            const float* liveStop = StopOf(edited, pickerState.stop);
             /*
              * Only refilled while the field is idle. Refill unconditionally and
              * every keystroke is overwritten by the formatted current colour,
@@ -828,10 +906,10 @@ namespace menu
                      * happen after the PublishStop above, or this frame's HSV
                      * overwrites the typed value before anyone sees it.
                      */
-                    float* stopRgba = StopOf(color, pickerState.stop);
+                    float* stopRgba = StopOf(edited, pickerState.stop);
                     for (int i = 0; i < 4; ++i)
                         stopRgba[i] = parsed[i];
-                    AdoptStop(color);
+                    AdoptStop(edited);
                     changed = true;
                 }
             }
@@ -860,10 +938,10 @@ namespace menu
                 if (clipboard && ParseColor(clipboard, parsed))
                 {
                     /* AdoptStop again, for the same reason as the text parse. */
-                    float* stopRgba = StopOf(color, pickerState.stop);
+                    float* stopRgba = StopOf(edited, pickerState.stop);
                     for (int i = 0; i < 4; ++i)
                         stopRgba[i] = parsed[i];
-                    AdoptStop(color);
+                    AdoptStop(edited);
                     changed = true;
                 }
             }
@@ -893,10 +971,10 @@ namespace menu
                          * the old hue, discarding the swatch a frame later.
                          */
                         const ImVec4 picked = ImGui::ColorConvertU32ToFloat4(recentColors[i]);
-                        float* stopRgba = StopOf(color, pickerState.stop);
+                        float* stopRgba = StopOf(edited, pickerState.stop);
                         stopRgba[0] = picked.x; stopRgba[1] = picked.y;
                         stopRgba[2] = picked.z; stopRgba[3] = picked.w;
-                        AdoptStop(color);
+                        AdoptStop(edited);
                         changed = true;
                     }
                     ImGui::PopID();
@@ -923,8 +1001,61 @@ namespace menu
             if (pickerState.dirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
                 !pickerState.editing)
             {
-                RememberColor(Pack(StopOf(color, pickerState.stop)));
+                RememberColor(Pack(StopOf(edited, pickerState.stop)));
                 pickerState.dirty = false;
+            }
+
+            /*
+             * ---- extras: what the colour is tied to (a material, its shine) ----
+             * Drawn by the same controls a card uses, at the popup's width. Kept
+             * out of `changed`, which would file a recent colour for every drag
+             * of a slider down here.
+             */
+            if (extraRowCount > 0)
+            {
+                rowTop += Scaled(SWATCH_HEIGHT) + Scaled(POPUP_GAP);
+                popupDrawList->AddLine(ImVec2(windowTopLeft.x, rowTop),
+                                       ImVec2(windowBottomRight.x, rowTop), OUTLINE);
+                rowTop += Scaled(POPUP_GAP);
+                ImGui::PushItemWidth(innerWidth);
+                /* A dropdown down here opens its own popup, which wants the padding this one zeroed. */
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, cardPadding);
+                ImGui::SetCursorScreenPos(ImVec2(contentLeft, rowTop));
+                for (int i = 0; i < extrasCount; ++i)
+                {
+                    const Control& extra = extras[i];
+                    switch (extra.type)
+                    {
+                    case ControlType::Toggle:
+                        extrasChanged |= Checkbox(extra.label, static_cast<bool*>(extra.value));
+                        break;
+                    case ControlType::SliderInt:
+                        extrasChanged |= Slider(extra.label, static_cast<int*>(extra.value),
+                                                static_cast<int>(extra.minValue),
+                                                static_cast<int>(extra.maxValue), extra.unit);
+                        break;
+                    case ControlType::SliderFloat:
+                        extrasChanged |= Slider(extra.label, static_cast<float*>(extra.value),
+                                                extra.minValue, extra.maxValue, extra.decimals,
+                                                extra.unit);
+                        break;
+                    case ControlType::Dropdown:
+                        extrasChanged |= Dropdown(extra.label, static_cast<int*>(extra.value),
+                                                  extra.options, extra.optionCount);
+                        break;
+                    default:
+                        continue; /* Colors are the tabs above; nothing else belongs in a picker */
+                    }
+                    /* One full gap under each row, as between the rows of a card. */
+                    const float rowBottom = ImGui::GetItemRectMax().y + Scaled(layout.controlGap);
+                    const float cursorY   = ImGui::GetCursorScreenPos().y;
+                    ImGui::SetCursorScreenPos(
+                        ImVec2(contentLeft, cursorY > rowBottom ? cursorY : rowBottom));
+                }
+                ImGui::PopStyleVar();
+                ImGui::PopItemWidth();
+                /* Less the gap under the last row: the panel's own padding follows it. */
+                pickerState.extrasHeight = ImGui::GetCursorScreenPos().y - rowTop - Scaled(layout.controlGap);
             }
 
             ImGui::EndPopup();
@@ -936,14 +1067,13 @@ namespace menu
              * dismissing the popup mid-drag never reaches the release test.
              */
             if (pickerState.dirty)
-                RememberColor(Pack(StopOf(color, pickerState.stop)));
+                RememberColor(Pack(StopOf(edited, pickerState.stop)));
             pickerState.dirty = false;
             pickerState.owner = nullptr;
             pickerState.editing = false;
         }
         ImGui::PopStyleVar();
         ImGui::PopID();
-
-        return changed;
+        return changed || extrasChanged;
     }
 }
