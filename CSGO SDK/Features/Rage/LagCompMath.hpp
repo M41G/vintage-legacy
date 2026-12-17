@@ -18,4 +18,17 @@ namespace Engine {
 			return arrival - correct;
 		return std::max(simTime, std::trunc(arrival - maxUnlag));
 	}
+	// The interpolation time the server uses for us (public SDK, CBasePlayer::ClientSettingsChanged): our
+	// cl_updaterate and cl_interp_ratio held to the server's limits first. Unclamped, a config outside those limits
+	// (cl_updaterate 128 on a 64-rate server) gave half the server's lerp and every backtracked shot aimed a tick
+	// off. A ratio limit of -1 means "no limit"; a ratio of 0 counts as 1.
+	inline float LerpTime(float interp, float ratio, float updateRate, float minRatio, float maxRatio, float minRate, float maxRate) {
+		if (minRate > 0.f && maxRate >= minRate)
+			updateRate = std::clamp(updateRate, minRate, maxRate);
+		if (ratio == 0.f)
+			ratio = 1.f;
+		if (minRatio != -1.f && maxRatio >= minRatio)
+			ratio = std::clamp(ratio, minRatio, maxRatio);
+		return updateRate > 0.f ? std::max(interp, ratio / updateRate) : interp;
+	}
 }

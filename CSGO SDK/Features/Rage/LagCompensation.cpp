@@ -60,7 +60,9 @@ namespace Engine
 
 
 		virtual float GetLerp() const {
-			return std::max(g_Vars.cl_interp->GetFloat(), g_Vars.cl_interp_ratio->GetFloat() / g_Vars.cl_updaterate->GetFloat());
+			return LerpTime(g_Vars.cl_interp->GetFloat(), g_Vars.cl_interp_ratio->GetFloat(), g_Vars.cl_updaterate->GetFloat(),
+				g_Vars.sv_client_min_interp_ratio->GetFloat(), g_Vars.sv_client_max_interp_ratio->GetFloat(),
+				g_Vars.sv_minupdaterate->GetFloat(), g_Vars.sv_maxupdaterate->GetFloat());
 		}
 
 		virtual void ClearLagData() {
@@ -154,7 +156,7 @@ namespace Engine
 
 
 	float GetClientInterpAmount() {
-		return std::max(g_Vars.cl_interp->GetFloat(), g_Vars.cl_interp_ratio->GetFloat() / g_Vars.cl_updaterate->GetFloat());
+		return Engine::LagCompensation::Get()->GetLerp();
 	}
 
 	void C_LagCompensation::SetupLerpTime() {

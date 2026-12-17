@@ -38,7 +38,7 @@ namespace Interfaces
 
 		virtual bool IsEnabled(Encrypted_t<CUserCmd> cmd, Encrypted_t<CVariables::ANTIAIM_STATE> settings);
 
-		// the settings for what we're doing now; a condition without its own settings uses standing's
+		// the settings for what we're doing now; a condition without its own settings uses Global's (the standing set)
 		CVariables::ANTIAIM_STATE* ConditionSettings(C_CSPlayer* local);
 		const AntiAimSnapshot* SnapshotAt(int tick) override;
 		void Record(C_CSPlayer* local, Encrypted_t<CUserCmd> cmd, bool sent, bool deatomize, bool realOnEveryTick);
@@ -60,7 +60,7 @@ namespace Interfaces
 		int   m_lastMiss = 0;
 		float m_hurtAt[65] = {};   // when each enemy last hit us (realtime, like every time the miss tracking keeps)
 		int   m_flickSide = 1;                                       // which side the next LBY flick goes
-		int   m_airSide = 1;                                         // which side of our movement the air real sits
+		int   m_airSide = 1;                                         // which side of straight back the air real sits 
 		bool  m_wasOnGround = true;
 
 		static constexpr int SNAPSHOTS = 128;
@@ -115,47 +115,6 @@ namespace Interfaces
 		}
 	}
 
-	// Real: of the yaws within FREESTAND_TIE of the least exposed, the one nearest `preferredYaw` (straight back);
-	// `previousReal` is kept while it stays that safe and that near. Fake: the most exposed yaw at
-	// least 90 degrees from the real (ties go to the one furthest from it), so the head enemies
-	// see sits out in the open while the real one hides.
-	struct FreestandPick { int real; int fake; };
-
-	FreestandPick PickFreestandYaws(const float* exposure, const float* yaws, int count, float preferredYaw, int previousReal) {
-		// within FREESTAND_TIE of the safest yaw counts as just as safe, and of those the one nearest straight back
-		// wins: in the open every yaw is about equally hittable, and small damage differences picked sideways heads
-		float safest = exposure[0];
-		for (int i = 1; i < count; ++i)
-			safest = std::min(safest, exposure[i]);
-		int real = -1;
-		for (int i = 0; i < count; ++i) {
-			if (exposure[i] > safest + FREESTAND_TIE)
-				continue;
-			if (real < 0 || AngleDistance(yaws[i], preferredYaw) < AngleDistance(yaws[real], preferredYaw))
-				real = i;
-		}
-
-		// keep the last pick only while it is still among the safest and no further from straight back (left/right
-		// mirror images): kept merely for being within the margin, an old sideways pick outlived the open ground
-		if (previousReal >= 0 && previousReal < count && exposure[previousReal] <= safest + FREESTAND_TIE
-			&& AngleDistance(yaws[previousReal], preferredYaw) <= AngleDistance(yaws[real], preferredYaw) + 1.f)
-			real = previousReal;
-
-		int fake = -1;
-		for (int i = 0; i < count; ++i) {
-			const float away = AngleDistance(yaws[i], yaws[real]);
-			if (away < 90.f)
-				continue;
-
-			const bool moreExposed = fake < 0 || exposure[i] > exposure[fake];
-			const bool tieButFurther = fake >= 0 && exposure[i] == exposure[fake] && away > AngleDistance(yaws[fake], yaws[real]);
-			if (moreExposed || tieButFurther)
-				fake = i;
-		}
-
-		return { real, fake < 0 ? real : fake };
-	}
-
 	bool C_AntiAimbot::UpdateFreestand(C_CSPlayer* local, float viewYaw) {
 		if (Interfaces::m_pGlobalVars->tickcount < m_freestandNextTick)
 			return m_freestandValid;
@@ -198,20 +157,84 @@ namespace Interfaces
 			return false;
 		}
 
-		const Vector eye = local->GetEyePosition();
+		// scored from where we will be halfway to the next scan: running at 250 u/s we cover 16 units between
+		// scans, and a head scored from the scan-time spot stood out past the cover's edge for the ticks after it
+		Vector eye = local->GetEyePosition();
+		{
+			Vector step = local->m_vecVelocity() * (Interfaces::m_pGlobalVars->interval_per_tick * FREESTAND_INTERVAL_TICKS * 0.5f);
+			step.z = 0.f;
+			CTraceFilterWorldAndPropsOnly filter;
+			CGameTrace walk;
+			Autowall::TraceLine(eye, eye + step, MASK_SHOT_HULL, &filter, &walk);
+			if (walk.fraction >= 1.f) // into a wall: stay with where we are
+				eye += step;
+		}
 		float yaws[FREESTAND_YAWS], exposure[FREESTAND_YAWS];
+		Vector directions[FREESTAND_YAWS];
+		bool covered = true;
 		for (int i = 0; i < FREESTAND_YAWS; ++i) {
 			yaws[i] = Math::AngleNormalize(viewYaw + 180.f + i * (360.f / FREESTAND_YAWS));
 
 			const float radians = DEG2RAD(yaws[i]);
-			const Vector direction(std::cos(radians), std::sin(radians), 0.f);
+			directions[i] = Vector(std::cos(radians), std::sin(radians), 0.f);
 
 			exposure[i] = 0.f;
 			for (const float offset : FREESTAND_HEAD_OFFSETS)
 				for (const Threat& threat : threats)
 					for (int e = 0; e < threat.eyeCount; ++e)
-						exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, threat.eyes[e], eye + direction * offset));
+						exposure[i] = std::max(exposure[i], Autowall::DamageToPoint(threat.player, threat.weapon, threat.eyes[e], eye + directions[i] * offset));
+			covered = covered && exposure[i] <= 0.f;
+		}
 
+		// Nobody can hit any head position from where they stand, or from where their speed puts them in 0.2 s:
+		// against a still enemy behind a wall every yaw scored 0 and the head went to the nearest wall, whichever
+		// side they would come out. So the nearest enemies are stepped sideways, as far as they can walk, until
+		// some head position opens, and the yaws are scored from there: the head hides from the first peek.
+		// (idea: Fatality 2018's freestanding, philip015)
+		if (covered) {
+			constexpr float PEEK_STEPS[] = { 48.f, 112.f, 176.f }; // nearest first: the first that opens is the peek that comes first
+			constexpr size_t PEEKERS = 2;                          // each step costs 24 damage traces per enemy
+			std::sort(threats.begin(), threats.end(), [&](const Threat& a, const Threat& b) {
+				return (a.eyes[0] - eye).LengthSquared() < (b.eyes[0] - eye).LengthSquared();
+			});
+			const float outer = FREESTAND_HEAD_OFFSETS[std::size(FREESTAND_HEAD_OFFSETS) - 1];
+			bool opened = false;
+			for (const float step : PEEK_STEPS) {
+				for (size_t t = 0; t < std::min(PEEKERS, threats.size()); ++t) {
+					const Threat& threat = threats[t];
+					Vector toUs = eye - threat.eyes[0];
+					toUs.z = 0.f;
+					const float distance = toUs.Length();
+					if (distance < 1.f)
+						continue;
+					const Vector side(-toUs.y / distance, toUs.x / distance, 0.f);
+					for (const float sign : { 1.f, -1.f }) {
+						CTraceFilterWorldAndPropsOnly filter;
+						CGameTrace walk;
+						Autowall::TraceLine(threat.eyes[0], threat.eyes[0] + side * (sign * step), MASK_SHOT_HULL, &filter, &walk);
+						if (walk.fraction * step < 24.f)
+							continue; // a wall right beside them: no stepping out that way
+						const Vector peek = threat.eyes[0] + side * (sign * (walk.fraction * step - 8.f)); // eye a little off the wall
+						for (int i = 0; i < FREESTAND_YAWS; ++i) {
+							const float damage = Autowall::DamageToPoint(threat.player, threat.weapon, peek, eye + directions[i] * outer);
+							exposure[i] = std::max(exposure[i], damage);
+							opened = opened || damage > 0.f;
+						}
+					}
+				}
+				if (opened)
+					break;
+			}
+		}
+
+		// what distortion, jitter and the LBY guard may use: covered from enemies, wall or no wall beside it
+		static_assert(FREESTAND_YAWS == 12, "m_freestandYaws and m_freestandSafe hold 12");
+		FreestandSafeYaws(exposure, FREESTAND_YAWS, FREESTAND_TIE, m_freestandSafe);
+
+		float preference[FREESTAND_YAWS];
+		for (int i = 0; i < FREESTAND_YAWS; ++i) {
+			const Vector& direction = directions[i];
+			preference[i] = exposure[i];
 			// a wall right beside the head is cover too, but only where no enemy reaches the head anyway: with
 			// nobody able to hit any yaw, the head goes into the wall. With enemies in the open seeing every yaw,
 			// the wall must not pull the head sideways (logs: sideways head, all enemies visible)
@@ -219,22 +242,15 @@ namespace Interfaces
 				CTraceFilterWorldAndPropsOnly filter;
 				CGameTrace trace;
 				Autowall::TraceLine(eye, eye + direction * 48.f, MASK_SHOT_HULL, &filter, &trace);
-				exposure[i] -= (1.f - trace.fraction) * (FREESTAND_TIE + 3.f);
+				preference[i] -= (1.f - trace.fraction) * (FREESTAND_TIE + 3.f);
 			}
 		}
 
-		const FreestandPick pick = PickFreestandYaws(exposure, yaws, FREESTAND_YAWS, Math::AngleNormalize(viewYaw + 180.f), m_freestandPrevious);
+		const FreestandPick pick = PickFreestandYaws(exposure, preference, yaws, FREESTAND_YAWS, Math::AngleNormalize(viewYaw + 180.f), m_freestandPrevious, FREESTAND_TIE);
 		m_freestandPrevious = pick.real;
 		m_freestandReal = yaws[pick.real];
-		static_assert(FREESTAND_YAWS == 12, "m_freestandYaws and m_freestandSafe hold 12");
 		m_freestandTick = Interfaces::m_pGlobalVars->tickcount;
-		float safest = exposure[0];
-		for (int i = 1; i < FREESTAND_YAWS; ++i)
-			safest = std::min(safest, exposure[i]);
-		for (int i = 0; i < FREESTAND_YAWS; ++i) {
-			m_freestandYaws[i] = yaws[i];
-			m_freestandSafe[i] = exposure[i] <= safest + FREESTAND_TIE;
-		}
+		std::copy(yaws, yaws + FREESTAND_YAWS, m_freestandYaws);
 		m_freestandFake = yaws[pick.fake];
 		return true;
 	}
@@ -245,15 +261,11 @@ namespace Interfaces
 		return age >= 0 && age <= FREESTAND_INTERVAL_TICKS * 2;
 	}
 
-	// whether the scored yaw nearest `yaw` counts as safe (true when there is no current scoring)
+	// whether a head at `yaw` is covered by the last scoring (true when there is no current scoring)
 	bool C_AntiAimbot::SafeYaw(float yaw) const {
 		if (!g_Vars.antiaim.freestand || !m_freestandValid || !FreestandFresh())
 			return true;
-		int nearest = 0;
-		for (int i = 1; i < FREESTAND_YAWS; ++i)
-			if (AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearest]))
-				nearest = i;
-		return m_freestandSafe[nearest];
+		return FreestandYawSafe(m_freestandYaws, m_freestandSafe, FREESTAND_YAWS, yaw);
 	}
 
 	// standing, the real stays at least 35 from the LBY the server last sent: freestand switching sides, jitter or
@@ -355,6 +367,7 @@ namespace Interfaces
 	// gap geometry against our own resolver: with the real at back +-45 and the LBY flicked real +-55, every yaw
 	// it tries (away, away+180, away+-90, LBY, LBY+-110, LBY+180, last move +-35) is at least 45 from the head
 	static constexpr float DEATOMIZER_REAL_OFFSET = 45.f; // real off straight back, toward one side
+	static constexpr float AIR_REAL_OFFSET = 45.f;        // the same in the air without Deatomizer
 	static constexpr float DEATOMIZER_TWIST = 10.f;       // the real sways this far around it, staying in the gap
 	static constexpr float DEATOMIZER_TWIST_TIME = 0.7f;  // seconds per sway
 	static constexpr float DEATOMIZER_FLICK = 55.f;       // LBY flicks to real +-this, alternating
@@ -472,16 +485,24 @@ namespace Interfaces
 
 		// last-move decoy: LBY follows our yaw on every moving tick, so the yaw we stop with is the "last move"
 		// resolvers shoot first. Coasting to a stop with no keys held, the real turns 90 away (Haskihook FakeMove)
+		// With freestanding hiding the head the turn only goes to a covered side, or not at all: every gap between
+		// key presses is a few such ticks, and the blind +90 swung the head out of cover on each of them
 		if (g_Vars.antiaim.last_move_decoy && !deatomize && onGround && move && !fakeWalking
-			&& g_Vars.globals.manual_aa == -1 && cmd->forwardmove == 0.f && cmd->sidemove == 0.f)
-			flYaw += 90.f;
+			&& g_Vars.globals.manual_aa == -1 && cmd->forwardmove == 0.f && cmd->sidemove == 0.f) {
+			if (SafeYaw(flYaw + 90.f))
+				flYaw += 90.f;
+			else if (SafeYaw(flYaw - 90.f))
+				flYaw -= 90.f;
+		}
 
 		// hide in last miss: after an enemy misses, the real takes the reaction to how they missed (ConfirmMisses).
 		// On the ground at any speed; standing, never within 35 of our LBY, or the head would hide exactly where the
 		// LBY points (logs: real -1 from LBY, headshot)
 		ConfirmMisses(LocalPlayer);
 		if (g_Vars.antiaim.hide_in_miss && onGround && g_Vars.globals.manual_aa == -1) {
-			if (const MissMemory* memory = ActiveMiss(LocalPlayer)) {
+			// not out of freestanding's cover: a head behind a wall is safer than one turned from the last miss
+			const MissMemory* memory = ActiveMiss(LocalPlayer);
+			if (memory && SafeYaw(memory->hideYaw)) {
 				if (move)
 					flYaw = memory->hideYaw;
 				else if (AngleDistance(memory->hideYaw, g_Vars.globals.m_flServerLby) >= 35.f)
@@ -940,8 +961,9 @@ namespace Interfaces
 	// freestanding's least exposed yaw when there is cover, else 50 off straight back, and sways +-15 so no
 	// fixed offset from anything a resolver reads holds. The LBY flick goes 60 off straight back on the other
 	// side, so even the flick tick keeps the head behind us, 95-125 from the real. The fake faces the enemy,
-	// spins +-45 and jitters +-35, but is pushed 40 clear of both the real and the LBY. Fake-walking and in the
-	// air the real goes to movement +-135. Without cover, damage, respawn and a 2.5-5 s timer flip the side.
+	// spins +-45 and jitters +-35, but is pushed 40 clear of both the real and the LBY. Fake-walking the real
+	// goes to movement +-135; in the air it stays behind us like standing (tied to movement, the strafer swung it
+	// sideways or at the enemy). Without cover, damage, respawn and a 2.5-5 s timer flip the side.
 
 	float C_AntiAimbot::DeatomizerYaw(C_CSPlayer* local, float view) {
 		const float now = Interfaces::m_pGlobalVars->curtime;
@@ -954,7 +976,7 @@ namespace Interfaces
 
 		const Vector velocity = local->m_vecVelocity();
 		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
-		if ((fakeWalking || !(local->m_fFlags() & FL_ONGROUND)) && velocity.Length2D() > 5.f)
+		if (fakeWalking && (local->m_fFlags() & FL_ONGROUND) && velocity.Length2D() > 5.f)
 			return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_deatomizerSide * 135.f;
 
 		const float back = view + 180.f;
@@ -981,17 +1003,14 @@ namespace Interfaces
 		bool bUsingManualAA = g_Vars.globals.manual_aa != -1;
 
 		if (!g_Vars.globals.m_bGround) {
-			// movement +-135: 45 clear of every air guess our resolver makes (movement +180 and +-90); the side
-			// flips each jump. The old 180z sweep crossed all three
+			// Back to the enemy, 45 to one side: the head stays on the far side of the body whichever way we
+			// strafe. It was movement +-135, which the WASD strafer turned with us: strafing sideways put the head
+			// sideways to the enemy, moving away from them put it toward them. 45 keeps it off "straight away from
+			// me", the usual first air guess; the side flips each jump
 			if (m_wasOnGround)
 				m_airSide = -m_airSide;
 			m_wasOnGround = false;
-			const Vector velocity = local->m_vecVelocity();
-			if (velocity.Length2D() > 5.f)
-				return RAD2DEG(std::atan2(velocity.y, velocity.x)) + m_airSide * 135.f;
-			flRetValue -= 90;
-			flRetValue += std::fmod(Interfaces::m_pGlobalVars->curtime * (6.f * 20.f), 180.f);
-			return flRetValue;
+			return flRetValue + m_airSide * AIR_REAL_OFFSET;
 		}
 		m_wasOnGround = true;
 
@@ -1024,6 +1043,9 @@ namespace Interfaces
 					flRetValue += RandomFloat(-half, half);
 				else
 					flRetValue += m_jitter_update ? -half : half;
+				// on the edge of the cover a jitter step leaves it: none that way
+				if (!SafeYaw(flRetValue))
+					flRetValue = m_freestandReal;
 			}
 		}
 		else if (settings->base_yaw > 0)
@@ -1090,19 +1112,15 @@ namespace Interfaces
 		}
 
 		// with freestanding hiding the head, the full sway or spin still runs, but it jumps over the yaws freestanding
-		// found unsafe: a distorted yaw whose nearest scored yaw is unsafe goes to the nearest safe one instead
-		const bool hiding = g_Vars.antiaim.freestand && m_freestandValid && FreestandFresh() && g_Vars.globals.manual_aa == -1;
+		// found unsafe: a distorted yaw not between two covered scored yaws goes to the nearest covered one instead
 		const auto skipUnsafe = [&](float yaw) {
-			if (!hiding)
+			if (g_Vars.globals.manual_aa != -1 || SafeYaw(yaw))
 				return yaw;
-			int nearest = 0, nearestSafe = -1;
-			for (int i = 0; i < FREESTAND_YAWS; ++i) {
-				if (AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearest]))
-					nearest = i;
+			int nearestSafe = -1;
+			for (int i = 0; i < FREESTAND_YAWS; ++i)
 				if (m_freestandSafe[i] && (nearestSafe < 0 || AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearestSafe])))
 					nearestSafe = i;
-			}
-			return m_freestandSafe[nearest] || nearestSafe < 0 ? yaw : m_freestandYaws[nearestSafe];
+			return nearestSafe < 0 ? yaw : m_freestandYaws[nearestSafe];
 		};
 
 		if (!g_Vars.antiaim.distort_spin) {

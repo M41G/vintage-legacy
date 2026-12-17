@@ -196,6 +196,7 @@ namespace Interfaces
 		bool overrideHitscan = false;
 		bool preferHead = false;
 		bool preferBody = false;
+		bool bodyFirst = false; // body before head even when only the head kills: the force key, or a "body aim when" rule
 		bool hasLethal = false;
 		bool onlyHead = true;
 		bool hasCenter = false;
@@ -237,7 +238,7 @@ namespace Interfaces
 		C_WeaponCSBaseGun* m_pWeapon = nullptr;
 		Encrypted_t<CCSWeaponInfo>  m_pWeaponInfo = nullptr;
 		bool* m_pSendPacket = nullptr;
-		C_CSPlayer* m_pLastTarget = nullptr;
+		int m_iLastTarget = 0; // entity index of the last player shot at; an index, since a player can leave between ticks
 
 		std::vector<C_AimTarget> m_targets;
 		std::vector<C_AimPoint> m_aim_points;
@@ -496,7 +497,7 @@ namespace Interfaces
 			return false;
 
 		if (!local || local->IsDead()) {
-			m_rage_data->m_pLastTarget = nullptr;
+			m_rage_data->m_iLastTarget = 0;
 			m_rage_data->m_bFailedHitchance = false;
 			return false;
 		}
@@ -559,8 +560,10 @@ namespace Interfaces
 				return false;
 		}
 
-		if (m_rage_data->m_pLastTarget != nullptr && m_rage_data->m_pLastTarget->IsDead()) {
-			m_rage_data->m_pLastTarget = nullptr;
+		if (m_rage_data->m_iLastTarget) {
+			C_CSPlayer* last = C_CSPlayer::GetPlayerByIndex(m_rage_data->m_iLastTarget);
+			if (!last || last->IsDead())
+				m_rage_data->m_iLastTarget = 0;
 		}
 
 		bool ret = RunInternal();
@@ -1011,10 +1014,16 @@ namespace Interfaces
 		// our anim state (its landing flag and bones, which the eye pull reads) only updates on a sent packet:
 		// while choking it can miss a touchdown, or still show a landing the server has finished, so the
 		// eye could be off by the landing dip. Hold fire until the next send refreshes it.
+		// The landing flag outlives the dip by a long way (logs: still set 80 ticks after a 354 u/s landing, eye 64.0
+		// of 64.1 unpulled), and holding for all of it cost 76 ticks on a standing target. So only while the eye
+		// can differ: the first half second on the ground, or while our own eye is pulled right now.
 		if (const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState()) {
+			constexpr int LAND_DIP_TICKS = 32; // shortcut: the dip's length is not measured, logs show no pull at 24 ticks; raise if landing shots miss by eye height
 			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
 			const bool onGround = m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND;
-			if (choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || state->m_bLand))
+			const float unpulled = m_rage_data->m_pLocal->m_vecOrigin().z + m_rage_data->m_pLocal->m_vecViewOffset().z;
+			const bool dipping = state->m_bLand && (g_Vars.globals.m_iGroundTicks < LAND_DIP_TICKS || std::fabs(unpulled - start.z) > 0.5f);
+			if (choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || dipping))
 				return false;
 		}
 		auto ShouldHitchance = [&]() {
@@ -1426,21 +1435,17 @@ namespace Interfaces
 			if (!a || !b)
 				goto fuck_yeah;
 
-			if (m_rage_data->m_pLastTarget != nullptr && !m_rage_data->m_pLastTarget->IsDead() && a->player->EntIndex() == m_rage_data->m_pLastTarget->EntIndex())
-				return true;
-
 			switch (m_rage_data->rbot->target_selection) {
 			case SELECT_HIGHEST_DAMAGE: {
-				float damageFirstTarget = 0.f, damageSecondTarget = 0.f;
-
-				for (auto& p : a->points)
-					damageFirstTarget += p.damage;
-
-				for (auto& p : b->points)
-					damageSecondTarget += p.damage;
-
-				return damageFirstTarget > damageSecondTarget;
-				break;
+				// the best single shot on each, a kill ahead of any non-kill. Summed over all points (as before) the
+				// target with the most visible points won, whatever each shot was worth
+				const auto bestShot = [](const C_AimTarget* target) {
+					float best = 0.f;
+					for (const auto& p : target->points)
+						best = std::max(best, p.damage);
+					return best >= float(target->player->m_iHealth()) ? 1000.f + best : best;
+				};
+				return bestShot(a) > bestShot(b);
 			}
 			case SELECT_FOV: {
 				float fovToFirstTarget, fovToSecondTarget;
@@ -1467,30 +1472,24 @@ namespace Interfaces
 			return (a != nullptr || (a != nullptr && b != nullptr && a == b)) ? true : false;
 		};
 
+		// we stay on the player we last shot only while he is still among those we can hit. Before, a last target
+		// who had gone behind cover made every other enemy get skipped until he died
+		int sticky = 0;
+		for (const auto& data : m_rage_data->m_aim_data)
+			if (!data.points.empty() && data.player->EntIndex() == m_rage_data->m_iLastTarget)
+				sticky = m_rage_data->m_iLastTarget;
+
 		for (auto& data : m_rage_data->m_aim_data) {
 			// this should never happen, just to be extra safe.
 			if (data.points.empty())
 				continue;
 
-			if (!m_rage_data->m_pBestTarget) {
+			const bool isSticky = sticky && data.player->EntIndex() == sticky;
+			if (!m_rage_data->m_pBestTarget || isSticky || (!sticky && CheckTargets(&data, m_rage_data->m_pBestTarget))) {
 				m_rage_data->m_pBestTarget = &data;
 				m_rage_data->m_aim_points = data.points;
-
-				// we only have one entry (target)? let's skip target selection..
-				if (m_rage_data->m_aim_data.size() == 1)
+				if (isSticky)
 					break;
-				else
-					continue;
-			}
-
-			if (m_rage_data->m_pLastTarget != nullptr && !m_rage_data->m_pLastTarget->IsDead() && data.player->m_entIndex != m_rage_data->m_pLastTarget->m_entIndex && m_rage_data->m_pLastTarget->m_entIndex <= 64) {
-				continue;
-			}
-
-			if (CheckTargets(&data, m_rage_data->m_pBestTarget)) {
-				m_rage_data->m_pBestTarget = &data;
-				m_rage_data->m_aim_points = data.points;
-				continue;
 			}
 		}
 
@@ -1534,6 +1533,18 @@ namespace Interfaces
 				if (p.safe)
 					bestPoint = &p;
 				continue;
+			}
+
+			// body first (force key or a "body aim when" rule): a body point worth shooting beats any head point,
+			// ahead of the head-kills rule below, which used to send every such shot to the head anyway
+			if (p.target->bodyFirst && p.isBody != bestPoint->isBody) {
+				const int health = std::clamp(p.target->player->m_iHealth(), 0, 100);
+				const C_AimPoint& body = p.isBody ? p : *bestPoint;
+				if (body.damage >= MinDamage(health)) {
+					if (p.isBody)
+						bestPoint = &p;
+					continue;
+				}
 			}
 
 			// get vars.
@@ -1851,7 +1862,7 @@ namespace Interfaces
 
 						}
 
-						m_rage_data->m_pLastTarget = m_rage_data->m_pBestTarget->player;
+						m_rage_data->m_iLastTarget = m_rage_data->m_pBestTarget->player->EntIndex();
 
 						Engine::C_ShotInformation::Get()->CreateSnapshot(bestPoint->target->player, m_rage_data->m_vecEyePos, bestPoint->position, bestPoint->target->record, bestPoint->target->record->m_iResolverMode, bestPoint->hitgroup, bestPoint->hitboxIndex, int(bestPoint->damage));
 						{
@@ -1901,7 +1912,10 @@ namespace Interfaces
 								snprintf(shot.stopNote, sizeof(shot.stopNote), "%s, began %d ticks before the shot at %.0f u/s, %s, shot at %.0f u/s",
 									m_rage_data->m_bStopEarly ? "early (before they were shootable)" : "normal (once shootable)",
 									command - m_rage_data->m_iStopStart, m_rage_data->m_flStopSpeed,
-									m_rage_data->m_iStopAccurate ? (std::to_string(m_rage_data->m_iStopAccurate - m_rage_data->m_iStopStart) + " ticks to accurate speed").c_str() : "never got under accurate speed",
+									// the stop is noted from the speed before each command's move: a shot on the first accurate tick never noted one
+									m_rage_data->m_iStopAccurate ? (std::to_string(m_rage_data->m_iStopAccurate - m_rage_data->m_iStopStart) + " ticks to accurate speed").c_str()
+										: m_rage_data->m_pLocal->m_vecVelocity().Length2D() <= 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed)
+											? "accurate on the shot tick" : "never got under accurate speed",
 									m_rage_data->m_pLocal->m_vecVelocity().Length2D());
 							else
 								snprintf(shot.stopNote, sizeof(shot.stopNote), "none (already slow at %.0f u/s)", m_rage_data->m_pLocal->m_vecVelocity().Length2D());
@@ -2122,6 +2136,18 @@ namespace Interfaces
 		//aim_target.animrecord = animrecord;
 		aim_target.backup = backup;
 		aim_target.preferBody = m_rage_data->rbot->prefer_body || g_Vars.rage.prefer_body.enabled; // + Force body aim
+		{
+			// a head on a guessed yaw is where LBY-era shots miss; the body barely moves with the yaw
+			const int mode = record->m_iResolverMode;
+			const bool unsure = mode == Engine::RESOLVE_STAND || mode == Engine::RESOLVE_FREESTAND
+				|| mode == Engine::RESOLVE_BRUTEFORCE || mode == Engine::RESOLVE_FAKEWALK;
+			const int misses = lagData->m_iMissedShots + lagData->m_iMissedShotsLBY + lagData->m_iMissedShotsLastmove
+				+ lagData->m_iMissedShotsFreestand + lagData->m_iMissedShotsBrute + lagData->m_iMissedShotsFakewalk + lagData->m_iMissedShotsAir;
+			aim_target.bodyFirst = g_Vars.rage.prefer_body.enabled
+				|| (g_Vars.rage.body_aim_air && !(record->m_iFlags & FL_ONGROUND))
+				|| (g_Vars.rage.body_aim_unsure && unsure)
+				|| (g_Vars.rage.body_aim_missed && misses > 0);
+		}
 		//									last move							 flick	
 		aim_target.preferHead = int(record->m_iResolverMode == 4) || int(record->m_iResolverMode == 7) || record->m_vecVelocity.Length() > 0.1f
 			|| record->m_iResolverMode == Engine::EResolverModes::RESOLVE_SHOT;

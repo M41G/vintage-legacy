@@ -1,4 +1,5 @@
 #include "StrafeMath.hpp"
+#include "BulletBeamTracer.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/Player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -467,6 +468,7 @@ namespace Interfaces
 		g_BoneSetup.BuildBones(m_movement_data->m_pLocal, BONE_USED_BY_ANYTHING, BoneSetupFlags::None);
 
 		g_Vars.globals.m_vecFixedEyePosition = m_movement_data->m_pLocal->GetEyePosition();
+		IBulletBeamTracer::Get()->NoteLocalEye(g_Vars.globals.m_vecFixedEyePosition);
 
 		*(float*)(uintptr_t(m_movement_data->m_pLocal) + Engine::Displacement.DT_BaseAnimating.m_flPoseParameter + 48) = PitchPosBackup;
 
