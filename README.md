@@ -66,12 +66,12 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Anti-aim** | Per-condition settings (a Global set, with moving, air, crouching and fake-walking overrides), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, and the standing real never within 35° of your LBY, measured against the flick you actually use (Deatomizer's and break logic's included). Whenever fake lag chokes nothing, the real is what gets sent. Distortion skips the yaws freestanding finds unsafe. |
-| **Hide in last miss** | Every enemy miss near your head is confirmed (no damage from them within 0.3 s), measured against where the server had you, and sorted by what they aimed at: your real (the real switches sides), your LBY (the real moves at least 60° off it), your fake (left alone, it's working) or none of those (the real waits where the bullet went). Tracked per enemy, on the ground at any speed, cleared each round. |
-| **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
-| **Fakelag** | Maximum, dynamic and break-LC modes. With tick shift or hide shots on it chokes 1 tick at most (fake duck and fake-walk keep theirs): long chokes show as lag and use up the ticks the shift needs. |
-| **Tick shift** (double tap) | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. |
-| **Hide shots** | A short tick shift of its own (8 ticks): your shot goes out choked, and the next command, sent with your anti-aim angle, carries the shift, so the server skips past the shot and no tick shows where you aimed. Enemies waiting to shoot your on-shot see your fake. Recharges after each shot (choke-only hiding covers you meanwhile); with tick shift on, its charge does the job. Its own indicator pill with the charge, and an OK or SHOWN line per shot in the debug log. |
+| **Anti-aim** | Per-condition settings (a Global set, with moving, air, crouching and fake-walking overrides), LBY breaker, manual directions, and freestanding that hides the real head behind penetration-checked cover, counts dormant enemies, turns into a nearby wall when nothing can reach the head and faces straight back in the open. The fake never sits within 90° of the real, and the standing real never within 35° of your LBY, measured against the flick you actually use (break logic's included). Whenever fake lag chokes nothing, the real is what gets sent. Distortion skips the yaws freestanding finds unsafe. |
+| **Miss reaction** | Automatic, no setting. Every enemy miss near your head is confirmed (no damage from them within 0.3 s), measured against where the server had you, and sorted by what they aimed at: your real (the real switches sides), your LBY (the real moves at least 60° off it), your fake (left alone, it's working) or none of those (the real waits where the bullet went). Tracked per enemy, on the ground at any speed, cleared each round. |
+| **Fakelag** | Maximum, dynamic and break-LC modes. With double tap or hide shots on it chokes 1 tick at most (fake duck and fake-walk keep theirs): long chokes show as lag and use up the ticks the shift needs. The **on peek** trigger still chokes fully the moment an enemy is about to see you, while no double tap charge is held. |
+| **Double tap** | Tickbase shift for a second shot on fast guns (logged 2-3 commands after the first on the AK and auto sniper; the follow-up asks a little less hit chance on its own), a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. A charged shot waits until the gun is ready on the server's clock, which runs behind ours while charged. |
+| **Hide shots** | Your shot is held back and goes out between two anti-aim ticks: the server animates only the first command of a packet and networks only the last, so neither is ever the shot. Enemies waiting to shoot your on-shot see your fake. No charge and no faster shooting; costs one tick when the shot would have been first. Its own indicator pill, and an OK or SHOWN line per shot in the debug log. |
+| **Fake duck** | Held key: 15 commands a packet with the duck held on the last ones, so everyone sees you crouched while you stand up to shoot. The 2018 server lowers the shot toward the crouch it animated, so the ragebot aims from that same eye (no shots into your own cover), and **Fake duck depth** trades how low you look for how high you shoot. Your view stays at standing height; double tap pauses while you use it. |
 | **Air jump** | Spends the double tap charge so the server plays out the rest of your fall, lands you and jumps you again in one tick: to everyone else you bounce back up mid-air. With the key held, the recharge waits for the top of each jump, so you also hover at full height for about 0.2 s. |
 
 ### Visuals
@@ -80,8 +80,8 @@ nearly every system has been rewritten and tuned from real match logs.
 | --- | --- |
 | **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. The Players page has a live preview: a real player picture wearing your chams colour, glow and ESP. |
 | **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
-| **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
-| **Indicators** | Rounded glass pills with an icon each, for tick shift, hide shots, LC, LBY timing, manual direction, damage override, body aim, Deatomizer and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
+| **Skins** | Knife model, gloves, and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
+| **Indicators** | Rounded glass pills with an icon each, for double tap, hide shots, fake duck, LC, LBY timing, manual direction, damage override, body aim and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
 | **Bomb** | One pill from plant to blast: the site (from the planter's map location), a ring that fills while planting and drains with the fuse or the defuse, the damage it would deal you after armor, and a colour that runs green, yellow, orange, red as that damage nears your health. |
 | **Menu** | A dark menu with grouped tabs, the page and its group in the header, condition tabs across the anti-aim page (a dot marks conditions with their own settings), settings on even rows with one scroll per page, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
 
@@ -177,7 +177,6 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 | Skins | Visuals → **Skins** |
 | Move the keybind or spectator list | Drag its header while the menu is open |
 | Switch anti-aim condition | The tabs across the top of the Anti-aim page |
-| React to enemy misses | Anti-aim → **Hide in last miss** |
 | Unload | Exit button at the bottom right of the menu |
 | Shot debug log | Misc → **Resolver debug log** |
 
@@ -192,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 
 ### Air jump
 
-1. Turn on **Rage → Tick shift** and **Misc → Air jump**, and bind both. Hold a gun.
+1. Turn on **Rage → Double tap** and **Misc → Air jump**, and bind both. Hold a gun.
 2. Jump and hold the air jump key. Near the ground it fires on its own; it can't fire high up, since
    a jump only ever starts from the ground.
 3. Keep holding to chain: you rise, hover at the top while the charge refills, drop and bounce again.
