@@ -5,6 +5,9 @@ use std::path::Path;
 
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
+};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx};
 use windows_sys::Win32::System::Threading::{
@@ -12,7 +15,33 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_VM_READ, PROCESS_VM_WRITE, WaitForSingleObject,
 };
 
+// Whether the game already has Vintage loaded (as Vintage.dll or the launcher's Vintage.dll.live copy). A second
+// copy would hook everything twice and crash the game.
+fn already_loaded(pid: u32) -> bool {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if snapshot.is_null() || snapshot as isize == -1 {
+            return false;
+        }
+        let mut entry: MODULEENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+        let mut found = false;
+        let mut more = Module32FirstW(snapshot, &mut entry) != 0;
+        while more && !found {
+            let length = entry.szModule.iter().position(|&c| c == 0).unwrap_or(entry.szModule.len());
+            let name = String::from_utf16_lossy(&entry.szModule[..length]).to_ascii_lowercase();
+            found = name == "vintage.dll" || name == "vintage.dll.live";
+            more = Module32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        found
+    }
+}
+
 pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
+    if already_loaded(pid) {
+        return Err("Vintage is already loaded in this game.".into());
+    }
     let dll = std::fs::canonicalize(dll).map_err(|e| format!("Vintage.dll: {e}"))?;
     // keep the map that matches the DLL being injected, to read log.crash offsets after later rebuilds
     let map = dll.with_extension("map");
