@@ -569,8 +569,12 @@ namespace Hooked
 							(local->m_vecOrigin() - g_DoubleTap.shotOrigin).Length2D(), off);
 					else if (off == 0)
 						snprintf(line, sizeof(line), "[doubletap] OK: server ran the %s (tickbase %d as expected)", mode, local->m_nTickBase());
+					// a skipped-extras shift never lands on the pin: the server clock-corrects us back, but it ran the shot that
+					// many ticks in its past, so the gun is ready again early (logs: AK second shot 2 commands after, -11 here).
+					// Judged by the SECOND SHOT line, not this
 					else
-						snprintf(line, sizeof(line), "[doubletap] FAILED %s: server tickbase %d ticks off what we expected; the charge was likely reset", mode, off);
+						snprintf(line, sizeof(line), "[doubletap] shift: server clock-corrected us %+d ticks from the pin (normal: the shot ran in its past; "
+							"see SECOND SHOT for how soon the next bullet went)", off);
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 				}
