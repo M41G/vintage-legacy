@@ -258,7 +258,7 @@ namespace Interfaces
 		}
 
 		virtual void AutoStop(int ticks = 1);
-		virtual void RageStop(int modes);
+		virtual void RageStop(int modes, bool fullStop = false);
 		virtual bool GetStopState();
 		virtual bool CreateMoveRecursion();
 
@@ -481,6 +481,15 @@ namespace Interfaces
 		else
 			g_Vars.globals.m_bFakeLagChoking = g_Vars.globals.Fakewalking; // fake-walk chokes without fake lag
 
+		// With tick shift or hide shots on, fake lag chokes one tick at most, as other cheats do it (Fatality's shift:
+		// "shift tick-base and disable fakelag"): a long choke shows to everyone as lag (a player who saw ours called it
+		// out) and spends the ticks the shift needs. One tick is what the anti-aim needs to keep its real and fake apart.
+		// Fake duck and fake-walk choke on their own and keep their chokes
+		const bool shifting = (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_DoubleTap.hideShots;
+		const bool fakeDucking = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled;
+		if (shifting && !fakeDucking && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1)
+			*m_movement_data->m_pSendPacket = true;
+
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
 
@@ -495,7 +504,7 @@ namespace Interfaces
 		// anti-aim, which puts the fake on sent ticks and the real on choked ones: forcing the send after it
 		// sent the real yaw on every packet while a charge was held
 		const int held = g_DoubleTap.charged + g_DoubleTap.shiftAmount;
-		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && held > 0
+		if (((g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_DoubleTap.hideShots) && held > 0
 			&& Interfaces::m_pClientState->m_nChokedCommands() >= DoubleTap_t::MAX_NEW_COMMANDS - 1 - held)
 			*m_movement_data->m_pSendPacket = true;
 		if (g_DoubleTap.shiftAmount > 0)
@@ -624,7 +633,8 @@ namespace Interfaces
 		RotateMovement(cmd, againstVelocity, cmd->viewangles);
 	}
 
-	void C_Movement::RageStop(int modes) {
+	// fullStop: brake to a standstill whatever the modes say (the ragebot asks while hit chance is what holds the shot)
+	void C_Movement::RageStop(int modes, bool fullStop) {
 		C_CSPlayer* local = m_movement_data->m_pLocal;
 		if (g_Vars.globals.Fakewalking || !(local->m_fFlags() & FL_ONGROUND))
 			return;
@@ -661,7 +671,7 @@ namespace Interfaces
 			if (readyIn > (brakeTicks + 2) * interval)
 				return;
 		}
-		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) ? 0.f : accurateSpeed);
+		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) || fullStop ? 0.f : accurateSpeed);
 
 		if ((modes & AUTOSTOP_DUCK) && !m_movement_data->m_bFakeducking && local->m_vecVelocity().Length2D() <= accurateSpeed)
 			m_movement_data->m_pCmd->buttons |= IN_DUCK;

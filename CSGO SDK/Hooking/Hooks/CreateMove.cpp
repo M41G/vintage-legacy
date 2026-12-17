@@ -310,8 +310,13 @@ namespace Hooked
 			&& (type != WEAPONTYPE_SNIPER_RIFLE || autoSniper)
 			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
 		g_DoubleTap.weaponOk = gun;
-		g_DoubleTap.teleport = gun && !fastGun;
-		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && gun;
+		// hide shots rides the same charge when tick shift itself is off: a smaller one, its extras never run (hiding the
+		// shot is skipping past its ticks on the server, as other cheats do it; choking it alone still left the shot tick)
+		const bool tickShift = g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled;
+		g_DoubleTap.hideShots = !tickShift && g_Vars.rage.hide_shots && !knife;
+		g_DoubleTap.target = g_DoubleTap.hideShots ? DoubleTap_t::HIDE_CHARGE : DoubleTap_t::MAX_CHARGE;
+		g_DoubleTap.teleport = gun && !fastGun && !g_DoubleTap.hideShots;
+		return (tickShift || g_DoubleTap.hideShots) && !fakeWalking && gun;
 	}
 
 	// spend the whole charge on the next move message; ideal: the extras run toward the auto peek start
@@ -392,7 +397,7 @@ namespace Hooked
 		if (!DoubleTapActive(weapon)) {
 			// switched off while charged: hand the server its ticks back. Not on a weapon switch: the charge stays
 			// good on the server, and handing it back ran 14 ticks of friction at once (~33 units at full speed)
-			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled)
+			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) && !g_Vars.rage.hide_shots
 				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled);
 			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
@@ -434,7 +439,7 @@ namespace Hooked
 				DoubleTapLog("charge paused at 0: %s (cmd %d, %.0f u/s up)", wait, _cmd->command_number, pLocal->m_vecVelocity().z);
 			g_DoubleTap.lastWait = wait;
 		}
-		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
+		else if (g_DoubleTap.charged < g_DoubleTap.target && g_DoubleTap.shiftAmount == 0
 			&& !(_cmd->buttons & IN_ATTACK)
 			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
 			// a charge starts on the tick after a send, never mid-choke: the choked commands carry the real, the
@@ -444,7 +449,7 @@ namespace Hooked
 			// finish as the gun is ready again (a slow gun's charge is no use before that)
 			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)
 			&& (g_DoubleTap.charged > 0 || (!g_Vars.globals.WasShootingInPeek
-				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::MAX_CHARGE)))) {
+				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(g_DoubleTap.target)))) {
 			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
@@ -453,15 +458,15 @@ namespace Hooked
 					DoubleTapLog("PEAK HOVER: charging from the top of the jump, %.0f u/s vertical", pLocal->m_vecVelocity().z);
 				g_DoubleTap.chargeStart = Interfaces::m_pGlobalVars->realtime;
 				g_DoubleTap.chargeStartTickbase = pLocal->m_nTickBase();
-				DoubleTapLog("charging (%s, weapon %d): cmd %d, tickbase %d, choked %d", g_DoubleTap.teleport ? "TP" : "DT",
+				DoubleTapLog("charging (%s, weapon %d): cmd %d, tickbase %d, choked %d", g_DoubleTap.hideShots ? "HS" : g_DoubleTap.teleport ? "TP" : "DT",
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
 			}
 			g_DoubleTap.lastWait = nullptr;
 			++g_DoubleTap.charged;
 			g_DoubleTap.lastChargeCommand = _cmd->command_number;
 			DoubleTapLog("  charge %d/%d: cmd %d dropped (tick_count INT_MAX), tickbase %d, sent with %d choked", g_DoubleTap.charged,
-				DoubleTap_t::MAX_CHARGE, _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
-			if (g_DoubleTap.charged == DoubleTap_t::MAX_CHARGE)
+				g_DoubleTap.target, _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
+			if (g_DoubleTap.charged == g_DoubleTap.target)
 				DoubleTapLog("charged %d in %.0f ms (tickbase %d -> %d); holding until a shot", g_DoubleTap.charged,
 					(Interfaces::m_pGlobalVars->realtime - g_DoubleTap.chargeStart) * 1000.f, g_DoubleTap.chargeStartTickbase, pLocal->m_nTickBase());
 			_cmd->tick_count = INT_MAX;
@@ -473,7 +478,7 @@ namespace Hooked
 		}
 
 
-		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE) {
+		else if (g_DoubleTap.charged < g_DoubleTap.target) {
 			// not charging although not full: say why, once per reason
 			const char* wait = g_DoubleTap.shiftAmount ? "a shift is still waiting to be sent"
 				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
@@ -648,7 +653,15 @@ namespace Hooked
 				if (g_DoubleTap.traceUntilCommand >= cmd->command_number)
 					DoubleTapLog("SECOND SHOT: cmd %d, %d commands after the charged shot, tickbase %d", cmd->command_number,
 						cmd->command_number - g_DoubleTap.traceShotCommand, pLocal->m_nTickBase());
-				if (g_DoubleTap.charged > 0) {
+				if (g_DoubleTap.charged > 0 && g_DoubleTap.hideShots) {
+					// hide shots: this shot goes out choked; the charge is spent on the next command, the one sent with
+					// the anti-aim angle. The server then runs the shot, then that command, and counts the shift past both:
+					// the last command it runs shows the anti-aim, and our clock is past the shot. Shifted on the shot
+					// itself, the skipped extras left the shot as the last command run, its aim angle shown
+					g_DoubleTap.hideShotPending = true;
+					DoubleTapLog("HIDE SHOTS: shot cmd %d choked, the %d-tick shift goes with the next packet", cmd->command_number, g_DoubleTap.charged);
+				}
+				else if (g_DoubleTap.charged > 0) {
 					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
@@ -696,6 +709,15 @@ namespace Hooked
 			// through; the next command is sent (Movement) with the anti-aim's angle, the one the server networks
 			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot)
 				*bSendPacket = false;
+
+			// hide shots, the command after the shot: it carries the shift, sent with the anti-aim angle
+			if (g_DoubleTap.hideShotPending && !g_Vars.globals.m_bAimbotShot) {
+				g_DoubleTap.hideShotPending = false;
+				if (g_DoubleTap.charged > 0) {
+					ReleaseCharge(pLocal, cmd->command_number, false);
+					*bSendPacket = true;
+				}
+			}
 
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)
@@ -766,7 +788,12 @@ namespace Hooked
 			static int hiddenCommand = 0;
 			static QAngle hiddenAngles;
 			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot) {
-				if (*bSendPacket) {
+				if (*bSendPacket && g_DoubleTap.shiftAmount > 0 && g_DoubleTap.hideShots) {
+					HideShotsLog("OK: shot cmd %d shifted %d ticks: the server skips past it, no tick shows the shot (tickbase %d)",
+						cmd->command_number, g_DoubleTap.shiftAmount, pLocal->m_nTickBase());
+					hiddenCommand = 0;
+				}
+				else if (*bSendPacket) {
 					HideShotsLog("SHOWN: shot cmd %d went out on its own tick, aim yaw %.0f (%s)", cmd->command_number, cmd->viewangles.y,
 						g_DoubleTap.shiftAmount > 0 ? "tick shift shot" : "the send was forced");
 					hiddenCommand = 0;
@@ -777,9 +804,10 @@ namespace Hooked
 				}
 			}
 			else if (hiddenCommand && *bSendPacket) {
-				HideShotsLog("OK: shot cmd %d choked, cmd %d sent with yaw %.0f pitch %.0f (aimed yaw %.0f pitch %.0f, %.0f apart)",
+				HideShotsLog("OK: shot cmd %d choked, cmd %d sent with yaw %.0f pitch %.0f (aimed yaw %.0f pitch %.0f, %.0f apart)%s",
 					hiddenCommand, cmd->command_number, cmd->viewangles.y, cmd->viewangles.x, hiddenAngles.y, hiddenAngles.x,
-					std::abs(Math::AngleNormalize(cmd->viewangles.y - hiddenAngles.y)));
+					std::abs(Math::AngleNormalize(cmd->viewangles.y - hiddenAngles.y)),
+					g_DoubleTap.shiftAmount > 0 ? (std::string(", then a ") + std::to_string(g_DoubleTap.shiftAmount) + "-tick shift past it").c_str() : ", no shift (charging)");
 				hiddenCommand = 0;
 			}
 		}

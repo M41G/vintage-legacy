@@ -59,6 +59,12 @@ struct DoubleTap_t {
 	// sv_maxusrcmdprocessticks defaults to 16: room for the real command and one spare
 	static constexpr int MAX_CHARGE = 14;
 	static constexpr int MAX_NEW_COMMANDS = 16;
+	// hide shots without tick shift: a smaller charge, spent on every shot so the server skips past it (no second shot,
+	// no teleport: the extras are counted, never run). Smaller: each recharge holds us still on the server
+	static constexpr int HIDE_CHARGE = 8; // the 8 the Pandora base had (Ragebot.hpp HIDE_SHOTS_CHARGE, never used)
+	int  target = MAX_CHARGE; // the charge being built: MAX_CHARGE, or HIDE_CHARGE in hide shots mode
+	bool hideShots = false;   // charging and shifting for hide shots, not for tick shift
+	bool hideShotPending = false; // hide shots: the shot went out choked; the shift goes with the next packet
 
 	int charged = 0;      // ticks the server owes us
 	int lastChargeCommand = 0; // newest dropped command: until the server acks it, our predicted origin runs ahead of where it holds us

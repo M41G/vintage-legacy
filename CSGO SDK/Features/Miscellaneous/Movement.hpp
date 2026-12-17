@@ -42,7 +42,7 @@ namespace Interfaces
 		virtual void AutoStop(int ticks = 1) = 0;
 		virtual void InstantStop(CUserCmd* cmd = nullptr) = 0;
 		virtual bool AdjustVelocity() = 0;
-		virtual void RageStop(int modes) = 0;
+		virtual void RageStop(int modes, bool fullStop = false) = 0;
 		virtual void MoveExploit() = 0;
 	protected:
 		Movement() { };

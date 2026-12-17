@@ -1357,6 +1357,9 @@ namespace Interfaces
 					const int health = std::clamp(target.player->m_iHealth(), 0, 100);
 					const float need = MinDamage(health);
 					const auto worthIt = [&](const C_AimPoint& p) { return p.damage >= need || p.damage >= health; };
+					// the look-ahead is a prediction: it brakes only for a clear shot, 5% over what is needed. One that just
+					// made it (100 on a lethal-only scout) read just under from the real spot and braked us for nothing
+					const auto clearAhead = [&](const C_AimPoint& p) { return p.damage >= need * 1.05f || p.damage >= health * 1.05f; };
 					// Braking early only pays when the shot it sets up can be taken. If the weapon's hit chance is out of
 					// reach from the look-ahead spot even standing still (too far for this gun, a sniper unscoped with
 					// auto scope off), we would brake in the open for a shot that never comes: keep moving, and the
@@ -1381,7 +1384,7 @@ namespace Interfaces
 							ScanPoint(&probe);
 							if (probe.damage > 1.f)
 								probe.damage = WallCheckedDamage(&probe, aheadEye);
-							if (worthIt(probe) && reachable(probe)) {
+							if (clearAhead(probe) && reachable(probe)) {
 								m_rage_data->m_bEarlyStop = true;
 								m_rage_data->m_iEarlyTarget = target.player->EntIndex();
 								m_rage_data->m_flEarlyDamage = probe.damage;
@@ -1751,7 +1754,9 @@ namespace Interfaces
 
 			if (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) {
 				if (m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting) {
-					Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
+					// Once at accurate speed with hit chance still short, braking only to that speed hovers there with the
+					// spread still too wide (logs: 46 ticks waiting on hit chance at 76 of 78 u/s): brake to a stop then
+					Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes, m_rage_data->m_iWaitHitchance > 0);
 					NoteStop(false);
 				}
 			}
@@ -2369,7 +2374,9 @@ namespace Interfaces
 		// networks the angle we shot with (CreateMove chokes it, Movement sends the next one). A double tap shot is
 		// sent on purpose and is left alone. With the choke budget already spent the shot can't be choked: wait the
 		// tick it takes the packet to go, without turning to aim (a sent tick shows its angle)
-		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
+		// (in hide shots mode a charge is held for this very shot: it is choked too, the shift follows it)
+		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && (g_DoubleTap.charged <= 0 || g_DoubleTap.hideShots)
+			&& g_DoubleTap.shiftAmount <= 0;
 		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() >= HIDE_SHOT_CHOKE_LIMIT)
 			return false;
 
