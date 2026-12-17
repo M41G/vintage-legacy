@@ -105,32 +105,44 @@
                   <div class="card-title">Anti-aim</div>
                   <div class="card">
                     <label class="toggle on"><span>Enabled</span></label>
-                    <label class="toggle on"><span>Freestanding (hide head behind cover)</span></label>
-                    <label class="toggle bound"><span>Deatomizer</span></label>
-                    <label class="toggle on"><span>At targets (aim from the nearest enemy)</span></label>
-                    <label class="toggle on"><span>Last-move decoy</span></label>
-                    <label class="toggle on"><span>Hide in last miss</span></label>
+                    <label class="toggle on"><span>At targets</span><i class="info" title="Backwards means away from the nearest enemy, not away from where your camera looks.">i</i></label>
+                    <label class="toggle bound"><span>Deatomizer</span><i class="info" title="A held-key mode: keeps your real head and LBY in the gaps between common resolver guesses, with a sweeping fake.">i</i></label>
                   </div>
                   <div class="card-title">Global</div>
                   <div class="card">
-                    <div class="select"><span>Pitch</span><b>Down</b></div>
-                    <div class="select"><span>Yaw</span><b>180z</b></div>
-                    <div class="slider"><span>Yaw addition</span><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
-                    <div class="select"><span>Fake yaw</span><b>Default</b></div>
-                    <div class="select"><span>Body yaw</span><b>Break logic</b></div>
-                    <div class="slider"><span>Delta</span><div class="track"><div style="width:100%"></div></div><em>179°</em></div>
+                    <div class="select" data-list="PITCH_OPTIONS"><span>Pitch</span><b>Down</b></div>
+                    <div class="select" data-list="YAW_OPTIONS"><span>Yaw</span><b>180z</b></div>
+                    <div class="slider" data-min="-180" data-max="180" data-dec="0" data-unit="°"><span>Yaw addition</span><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
+                    <div class="select" data-list="FAKE_YAW_OPTIONS"><span>Fake yaw</span><b>Default</b></div>
+                    <div class="select" data-list="BODY_YAW_OPTIONS"><span>Body yaw</span><b>Break logic</b></div>
+                    <div class="slider" data-min="-179" data-max="179" data-dec="0" data-unit="°"><span>Delta</span><div class="track"><div style="width:100%"></div></div><em>179°</em></div>
                   </div>
                   <div class="card-title">Fake lag</div>
                   <div class="card">
                     <label class="toggle on"><span>Enabled</span></label>
-                    <div class="select"><span>Conditions</span><b>Moving, In air, On…</b></div>
-                    <div class="select"><span>Type</span><b>Maximum</b></div>
-                    <div class="slider"><span>Limit</span><div class="track"><div style="width:100%"></div></div><em>14 t</em></div>
-                    <div class="slider"><span>Alternate limit</span><div class="track"><div style="width:33%"></div></div><em>6 t</em></div>
-                    <div class="slider"><span>Variance</span><div class="track"><div style="width:45%"></div></div><em>45%</em></div>
+                    <div class="select" data-list="LAG_WHEN_OPTIONS" data-multi data-v="[0,1,2,3,4,5]"><span>Conditions</span><b>Moving, In air, On…</b></div>
+                    <div class="select" data-list="LAG_TYPE_OPTIONS"><span>Type</span><b>Maximum</b></div>
+                    <div class="slider" data-min="2" data-max="14" data-dec="0" data-unit=" t"><span>Limit</span><div class="track"><div style="width:100%"></div></div><em>14 t</em></div>
+                    <div class="slider" data-min="2" data-max="14" data-dec="0" data-unit=" t"><span>Alternate limit</span><div class="track"><div style="width:33%"></div></div><em>6 t</em></div>
+                    <div class="slider" data-min="0" data-max="100" data-dec="0" data-unit="%"><span>Variance</span><div class="track"><div style="width:45%"></div></div><em>45%</em></div>
                   </div>
                   </div>
                   <div class="col">
+                  <div class="card-title">Protection</div>
+                  <div class="card">
+                    <label class="toggle on"><span>Freestanding</span><i class="info" title="Turns your real head to the side enemies can't shoot: behind walls when there is cover, away from them in the open.">i</i></label>
+                    <label class="toggle on"><span>Last-move decoy</span><i class="info" title="When you stop moving, most resolvers shoot your last moving LBY first. This turns your head away as you stop, so that first shot misses.">i</i></label>
+                    <label class="toggle on"><span>Hide in last miss</span><i class="info" title="After an enemy misses near your head, your real moves away from what they aimed at, so their next guess misses too.">i</i></label>
+                  </div>
+                  <div class="card-title">Distortion</div>
+                  <div class="card">
+                    <label class="toggle on"><span>Distortion</span></label>
+                    <label class="toggle"><span>Manual override</span></label>
+                    <label class="toggle"><span>Spin</span></label>
+                    <div class="slider" data-min="1" data-max="10" data-dec="1" data-unit=""><span>Speed</span><div class="track"><div style="width:15%"></div></div><em>2.4</em></div>
+                    <div class="slider" data-min="0" data-max="360" data-dec="0" data-unit="°"><span>Range</span><div class="track"><div style="width:9%"></div></div><em>33°</em></div>
+                    <div class="select" data-list="DISTORT_OFF_OPTIONS" data-multi data-v="[0,2]"><span>Disable when</span><b>Fakewalking, Airb…</b></div>
+                  </div>
                   <div class="card-title">Manual</div>
                   <div class="card">
                     <label class="toggle"><span>Manual</span></label>
@@ -142,16 +154,7 @@
                   <div class="card-title">Fake-walk</div>
                   <div class="card">
                     <label class="toggle bound"><span>Fake-walk</span></label>
-                    <div class="slider"><span>Fake-walk speed</span><div class="track"><div style="width:40%"></div></div><em>8</em></div>
-                  </div>
-                  <div class="card-title">Distortion</div>
-                  <div class="card">
-                    <label class="toggle on"><span>Distortion</span></label>
-                    <label class="toggle"><span>Manual override</span></label>
-                    <label class="toggle"><span>Spin</span></label>
-                    <div class="slider"><span>Speed</span><div class="track"><div style="width:15%"></div></div><em>2.4</em></div>
-                    <div class="slider"><span>Range</span><div class="track"><div style="width:9%"></div></div><em>33°</em></div>
-                    <div class="select"><span>Disable when</span><b>Fakewalking, Airb…</b></div>
+                    <div class="slider" data-min="4" data-max="14" data-dec="0" data-unit=""><span>Fake-walk speed</span><div class="track"><div style="width:40%"></div></div><em>8</em></div>
                   </div>
                   </div>
                 </div>
@@ -270,5 +273,7 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
     <span class="footer-brand"><svg class="brand-mark"><use href="#mark"/></svg> Vintage Legacy</span>
     <span>For the 2018 CS:GO legacy client, on <code>-insecure</code> servers only.</span>
   </footer>
+  <script src="site/menu-data.js"></script>
+  <script src="site/menu.js"></script>
 </body>
 </html>
