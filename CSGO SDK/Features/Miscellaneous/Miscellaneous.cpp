@@ -195,8 +195,14 @@ namespace Interfaces
 		static auto fnClantagChanged = (int(__fastcall*)(const char*, const char*)) Engine::Displacement.Function.m_uClanTagChange;
 		static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
 		// every tag change goes to the server as a KeyValues message, and anti-crash plugins kick a flood of them
-		// (logs: "[Anti-Crash] KeyValues flood detected"): send only a tag that differs from the last one sent
+		// (logs: "[Anti-Crash] KeyValues flood detected"): send only a tag that differs from the last one sent.
+		// A new server or map knows no tag of ours: this only runs in game, so a second without a call means we left
 		static int lastSent = -1;
+		static float lastCall = 0.f;
+		const float realtime = Interfaces::m_pGlobalVars->realtime;
+		if (realtime - lastCall > 1.f)
+			lastSent = -1;
+		lastCall = realtime;
 
 		if (!g_Vars.misc.clantag_changer) {
 			if (run_once) {

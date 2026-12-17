@@ -425,7 +425,7 @@ void CEsp::Indicators() {
 		"HIDE SHOTS", tickShiftShot ? "double tap" : "" });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
-	list.push_back({ "fd", g_Vars.globals.FakeDucking && g_Vars.esp.indicator_exploits, white, "FAKE DUCK", "" });
+	list.push_back({ "fd", g_Vars.globals.FakeDucking && !pLocal->IsDead() && g_Vars.esp.indicator_exploits, white, "FAKE DUCK", "" });
 
 
 
@@ -1237,20 +1237,27 @@ void CEsp::Main() {
 		if (entity->GetClientClass()->m_ClassID == CFogController)
 			continue;
 
-		// ground items fade from 300 to 810 units away, measured from whoever we watch while dead (as Fatality 2018)
-		C_BasePlayer* viewer = m_LocalPlayer;
-		if (m_LocalPlayer->IsDead())
-			if (auto watched = (C_BasePlayer*)m_LocalPlayer->m_hObserverTarget().Get())
-				viewer = watched;
-		const float distance = viewer->GetAbsOrigin().Distance(entity->m_vecOrigin());
+		// ground items fade from 300 to 810 units away, measured from whoever we watch while dead (as Fatality 2018).
+		// Only in the in-eye and chase modes (4, 5): free roaming keeps the last target, far from the camera
+		Vector viewpoint = m_LocalPlayer->GetAbsOrigin();
+		if (m_LocalPlayer->IsDead()) {
+			const int mode = m_LocalPlayer->m_iObserverMode();
+			auto watched = (C_BasePlayer*)m_LocalPlayer->m_hObserverTarget().Get();
+			if (watched && (mode == 4 || mode == 5))
+				viewpoint = watched->GetAbsOrigin();
+		}
+		const float distance = viewpoint.Distance(entity->m_vecOrigin());
 		const float initial_alpha = (255.f - std::clamp(distance - 300.f, 0.f, 510.f) * 0.5f) * 0.70588235294f;
 
 		// one bar under a ground item's label: dark track, filled part, centred on x
-		const auto bar = [](float x, float y, float width, float fill, Color color, float alpha) {
-			Render::Engine::RectFilled(Vector2D(x - width * 0.5f - 1.f, y), Vector2D(width + 2.f, 4.f), FloatColor(0.f, 0.f, 0.f, alpha / 255.f * 0.58f).ToRegularColor());
-			Render::Engine::RectFilled(Vector2D(x - width * 0.5f, y + 1.f), Vector2D(width * std::clamp(fill, 0.f, 1.f), 2.f), color.OverrideAlpha(static_cast<int>(alpha)));
+		// sizes follow the ESP text scale: fixed pixels put the name over its bar at 150% and up
+		const float k = EspPercent() / 100.f;
+		const auto bar = [k](float x, float y, float width, float fill, Color color, float alpha) {
+			const float inner = std::max(2.f, std::round(2.f * k));
+			Render::Engine::RectFilled(Vector2D(x - width * 0.5f - 1.f, y), Vector2D(width + 2.f, inner + 2.f), FloatColor(0.f, 0.f, 0.f, alpha / 255.f * 0.58f).ToRegularColor());
+			Render::Engine::RectFilled(Vector2D(x - width * 0.5f, y + 1.f), Vector2D(width * std::clamp(fill, 0.f, 1.f), inner), color.OverrideAlpha(static_cast<int>(alpha)));
 		};
-		constexpr float BAR_WIDTH = 50.f;
+		const float BAR_WIDTH = 50.f * k;
 
 		if (!_strcmpi(entity->GetClientClass()->m_pNetworkName, (XorStr("CPlantedC4")))) {
 			auto bomb_entity = (C_PlantedC4*)entity;
@@ -1266,7 +1273,7 @@ void CEsp::Main() {
 				Color color = g_Vars.esp.c4_color.ToRegularColor();
 				char text[32];
 				snprintf(text, sizeof(text), XorStr("C4  %.1fs"), left);
-				Render::Engine::segoe.string(at.x, at.y - 12.f, color.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
+				Render::Engine::segoe.string(at.x, at.y - 12.f * k, color.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
 				bar(at.x, at.y, BAR_WIDTH, left / mp_c4timer->GetFloat(), color, 222.f);
 
 				// being defused: how far along, green once it will finish before the blast, red when it won't
@@ -1276,8 +1283,8 @@ void CEsp::Main() {
 					const float defuseLeft = std::max(*(float*)(base + defuseCountDown) - now, 0.f);
 					Color defuseColor = defuseLeft <= left ? Color(90, 220, 110) : Color(235, 70, 70);
 					snprintf(text, sizeof(text), XorStr("defusing %.1fs"), defuseLeft);
-					bar(at.x, at.y + 6.f, BAR_WIDTH, 1.f - defuseLeft / length, defuseColor, 222.f);
-					Render::Engine::segoe.string(at.x, at.y + 12.f, defuseColor.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
+					bar(at.x, at.y + 6.f * k, BAR_WIDTH, 1.f - defuseLeft / length, defuseColor, 222.f);
+					Render::Engine::segoe.string(at.x, at.y + 12.f * k, defuseColor.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
 				}
 			}
 			continue;
@@ -1286,7 +1293,7 @@ void CEsp::Main() {
 		if (g_Vars.esp.draw_c4_bar && entity->m_hOwnerEntity() == -1 && entity->GetClientClass()->m_ClassID == CC4) {
 			Vector2D out;
 			if (WorldToScreen(entity->GetAbsOrigin(), out))
-				Render::Engine::segoe.string(out.x, out.y - 6.f, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(222), XorStr("C4"), Render::Engine::ALIGN_CENTER);
+				Render::Engine::segoe.string(out.x, out.y - 6.f * k, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(222), XorStr("C4"), Render::Engine::ALIGN_CENTER);
 			continue;
 		}
 
@@ -1312,14 +1319,14 @@ void CEsp::Main() {
 			// the name centred on the weapon, its magazine as a fixed-width bar under it (as Fatality 2018)
 			Color color = g_Vars.esp.dropped_weapons_color.ToRegularColor();
 			if (g_Vars.esp.dropped_weapons)
-				Render::Engine::segoe.string(out.x, out.y - 6.f, color.OverrideAlpha(static_cast<int>(initial_alpha)), name, Render::Engine::ALIGN_CENTER);
+				Render::Engine::segoe.string(out.x, out.y - 6.f * k, color.OverrideAlpha(static_cast<int>(initial_alpha)), name, Render::Engine::ALIGN_CENTER);
 
 			const int maxClip = weapondata->m_iMaxClip;
 			if (g_Vars.esp.dropped_weapons_ammo && maxClip > 0 && weapon->m_iClip1() >= 0) {
 				const int clip = weapon->m_iClip1();
-				bar(out.x, out.y + 6.f, BAR_WIDTH, float(clip) / float(maxClip), color, initial_alpha);
+				bar(out.x, out.y + 6.f * k, BAR_WIDTH, float(clip) / float(maxClip), color, initial_alpha);
 				if (clip < maxClip)
-					Render::Engine::pixel_reg.string(out.x + BAR_WIDTH * 0.5f + 4.f, out.y + 3.f, Color::White().OverrideAlpha(static_cast<int>(initial_alpha)), std::to_string(clip));
+					Render::Engine::pixel_reg.string(out.x + BAR_WIDTH * 0.5f + 4.f * k, out.y + 3.f * k, Color::White().OverrideAlpha(static_cast<int>(initial_alpha)), std::to_string(clip));
 			}
 		}
 	}
