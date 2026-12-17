@@ -692,27 +692,30 @@ namespace nade {
 			Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, alpha), icon, Render::Engine::ALIGN_CENTER);
 		}
 
-		// a stand spot's tag: a dark box with the nade's icon, a rule, and every lineup thrown from there
-		void SpotTag(const Vector2D& at, const std::string& icon, const std::vector<std::string>& names, Color kindColor, int alpha) {
-			auto& font = Render::Engine::esp;
-			const auto iconSize = Render::Engine::cs.size(icon);
+		// a stand spot's tag: a box in the menu's colours with the nade's icon, a rule, and every lineup thrown from there
+		void SpotTag(const Vector2D& at, const std::string& icon, const std::vector<std::string>& names, int alpha) {
+			auto& font = Render::Engine::esp_small;
+			auto& icons = Render::Engine::cs_small;
+			Color theme = Render::Engine::Theme();
+			const auto tinted = [&](int share) { return Color(theme.r(), theme.g(), theme.b(), alpha * share / 255); };
+			const auto iconSize = icons.size(icon);
 			const float line = float(font.m_size.m_height);
 			float widest = 0.f;
 			for (const auto& name : names)
 				widest = std::max(widest, float(font.size(name).m_width));
-			const float pad = 5.f, gap = 5.f;
+			const float pad = 4.f, gap = 4.f;
 			const float height = std::max(float(iconSize.m_height), line * names.size()) + pad * 2.f;
 			const float width = pad + iconSize.m_width + gap + 1.f + gap + widest + pad;
 			const Vector2D corner(std::floor(at.x - width * 0.5f), std::floor(at.y - height));
-			Render::Engine::RectFilled(corner, Vector2D(width, height), Color(22, 22, 28, alpha * 190 / 255));
-			Render::Engine::Rect(int(corner.x), int(corner.y), int(width), int(height), Color(255, 255, 255, alpha * 22 / 255));
-			Render::Engine::cs.string(corner.x + pad + iconSize.m_width * 0.5f, corner.y + (height - iconSize.m_height) * 0.5f,
-				Color(kindColor.r(), kindColor.g(), kindColor.b(), alpha), icon, Render::Engine::ALIGN_CENTER);
+			Render::Engine::RectFilled(corner, Vector2D(width, height), Color(13, 16, 23, alpha * 215 / 255)); // the menu's card
+			Render::Engine::Rect(int(corner.x), int(corner.y), int(width), int(height), tinted(95));
+			icons.string(corner.x + pad + iconSize.m_width * 0.5f, corner.y + (height - iconSize.m_height) * 0.5f,
+				tinted(255), icon, Render::Engine::ALIGN_CENTER);
 			const float rule = corner.x + pad + iconSize.m_width + gap;
-			Render::Engine::Line(Vector2D(rule, corner.y + pad), Vector2D(rule, corner.y + height - pad), Color(255, 255, 255, alpha * 90 / 255));
+			Render::Engine::Line(Vector2D(rule, corner.y + pad), Vector2D(rule, corner.y + height - pad), tinted(110));
 			float y = corner.y + (height - line * names.size()) * 0.5f;
 			for (const auto& name : names) {
-				font.string(rule + 1.f + gap, y, Color(235, 235, 235, alpha), name);
+				font.string(rule + 1.f + gap, y, Color(226, 230, 238, alpha), name);
 				y += line;
 			}
 		}
@@ -793,15 +796,15 @@ namespace nade {
 
 			// where to stand: green once we're on it
 			const float off = (pos - origin).Length2D();
-			GroundRing(pos, 12.f, here && off < 1.f ? Color(137, 255, 145, alpha) : KindColor(kind, alpha));
-			GroundRing(pos, 3.f, KindColor(kind, alpha), 12);
+			GroundRing(pos, 12.f, here && off < 1.f ? Color(137, 255, 145, alpha) : Render::Engine::Theme(alpha));
+			GroundRing(pos, 3.f, Render::Engine::Theme(alpha), 12);
 			if (here)
 				continue;
 
 			Vector2D at;
 			if (!WorldToScreen(pos + Vector(0.f, 0.f, 40.f), at))
 				continue;
-			SpotTag(at, icon, names, KindColor(kind, 255), alpha);
+			SpotTag(at, icon, names, alpha);
 		}
 
 		if (!standing)

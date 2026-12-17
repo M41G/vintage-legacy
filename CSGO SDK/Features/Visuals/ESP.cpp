@@ -854,17 +854,19 @@ static void DrawTimerBadge(const Vector2D& at, int weaponId, float share, float 
 	Render::Engine::segoe.string(at.x, at.y + radius + 4.f, Color(255, 255, 255, 220), label, Render::Engine::ALIGN_CENTER);
 }
 
-// a burning molotov drawn from its real flames: a soft patch on each burning one (overlaps read hotter), an
-// outline around them all, and a badge with the molotov icon, a ring that drains as it burns out, and the time
+// a burning molotov drawn from its real flames: one rounded outline around them all, standing a little wider than
+// the fire, a fill that brightens toward that edge, and a badge with the molotov icon, a ring that drains as it
+// burns out, and the time
 static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, float timeLeft) {
 	static const auto fireCount = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireCount"));
 	static const auto fireX = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireXDelta"));
 	static const auto fireY = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireYDelta"));
 	static const auto fireZ = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireZDelta"));
 	static const auto burning = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_bFireIsBurning"));
-	// shortcut: one flame's reach, from inferno_flame_spacing 42 leaving no gaps; tune if outlines look loose
-	constexpr float FLAME_RADIUS = 32.f;
-	constexpr int SEGMENTS = 16;
+	// A flame burns about 32 units around its point (inferno_flame_spacing 42 leaves no gaps at that); the outline
+	// stands 10 wider, so standing outside the line is standing clear of the fire
+	constexpr float FLAME_RADIUS = 42.f;
+	constexpr int DIRECTIONS = 64, SMOOTHING = 4;
 
 	const uintptr_t base = uintptr_t(inferno);
 	const Vector origin = inferno->GetAbsOrigin();
@@ -879,9 +881,9 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 		return;
 
 	Color theme = Render::Engine::Theme();
-	const Color fill = harmful ? Color(theme.r(), theme.g(), theme.b(), 70) : Color(210, 210, 210, 40);
+	Color fill = harmful ? Color(theme.r(), theme.g(), theme.b(), 70) : Color(210, 210, 210, 40);
 	Color edge = harmful ? Color(theme.r(), theme.g(), theme.b(), 235) : Color(220, 220, 220, 160);
-	const Color hiddenEdge(edge.r(), edge.g(), edge.b(), 70);
+	Color hiddenEdge(edge.r(), edge.g(), edge.b(), 70);
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	const Vector eye = local ? local->GetEyePosition() : Vector();
@@ -897,51 +899,68 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 		return (world - eye).Length() > 48.f && WorldToScreen(world, screen);
 	};
 
-	std::vector<Point2> rim;
-	std::vector<float> rimHeight;
 	Vector centre;
+	std::vector<Point2> discs;
 	for (const auto& flame : flames) {
 		centre += flame;
-		for (int k = 0; k < SEGMENTS; ++k) {
-			const float angle = DirectX::XM_2PI * k / SEGMENTS;
-			rim.push_back({ flame.x + std::cos(angle) * FLAME_RADIUS, flame.y + std::sin(angle) * FLAME_RADIUS });
-			rimHeight.push_back(flame.z);
-		}
+		discs.push_back({ flame.x, flame.y });
 	}
 	centre /= float(flames.size());
 
-	// the outline: each corner at the height of the flame it came from, with a soft glow, faint where hidden
-	const auto hull = ConvexHull(rim);
+	// the outline: one point per direction, at the height of the flame that reaches furthest that way
+	std::vector<int> owners;
+	const auto reach = BlobOutline(discs, { centre.x, centre.y }, FLAME_RADIUS, DIRECTIONS, SMOOTHING, &owners);
+	const Vector middleWorld = centre + Vector(0.f, 0.f, 2.f);
 	std::vector<Vector> corners;
-	for (const auto& p : hull) {
-		size_t i = 0;
-		while (i + 1 < rim.size() && (rim[i].x != p.x || rim[i].y != p.y))
-			++i;
-		corners.emplace_back(p.x, p.y, rimHeight[i] + 2.f);
+	for (int k = 0; k < DIRECTIONS; ++k) {
+		const float angle = DirectX::XM_2PI * k / DIRECTIONS;
+		corners.emplace_back(centre.x + std::cos(angle) * reach[k], centre.y + std::sin(angle) * reach[k],
+			(owners[k] >= 0 ? flames[owners[k]].z : centre.z) + 2.f);
 	}
-	// one solid fill over the whole burning area: a fan from its middle to each edge of the outline
-	// filled only while the middle of the fire is in view: the fill has no per-part visibility
+
+	// The fill, brighter toward the edge so it blends into the line: the whole area faint, then two bands inside
+	// the outline, each over the last. Filled only while the middle of the fire is in view: it has no per-part
+	// visibility
 	Vector2D middle;
-	if (visible(centre) && project(centre + Vector(0.f, 0.f, 2.f), middle)) {
-		for (size_t i = 0; i < corners.size(); ++i) {
-			Vector2D sa, sb;
-			if (project(corners[i], sa) && project(corners[(i + 1) % corners.size()], sb))
-				Render::Engine::FilledTriangle(middle, sa, sb, fill);
+	if (visible(centre) && project(middleWorld, middle)) {
+		constexpr float BANDS[] = { 0.f, 0.72f, 0.88f }; // where each layer starts, as a share of the way out
+		const Color layer(fill.r(), fill.g(), fill.b(), fill.a() / 2);
+		for (const float start : BANDS) {
+			Vector2D innerA, outerA;
+			bool aOk = false;
+			for (int k = 0; k <= DIRECTIONS; ++k) {
+				const Vector& corner = corners[k % DIRECTIONS];
+				Vector2D innerB, outerB;
+				const bool bOk = project(corner, outerB) && (start == 0.f || project(middleWorld + (corner - middleWorld) * start, innerB));
+				if (aOk && bOk) {
+					if (start == 0.f)
+						Render::Engine::FilledTriangle(middle, outerA, outerB, layer);
+					else {
+						Render::Engine::FilledTriangle(innerA, outerA, outerB, layer);
+						Render::Engine::FilledTriangle(innerA, outerB, innerB, layer);
+					}
+				}
+				innerA = innerB, outerA = outerB, aOk = bOk;
+			}
 		}
 	}
 
-	for (size_t i = 0; i < corners.size(); ++i) {
-		const Vector& a = corners[i];
-		const Vector& b = corners[(i + 1) % corners.size()];
-		Vector2D sa, sb;
-		if (!project(a, sa) || !project(b, sb))
-			continue;
-		Color line = visible(a) && visible(b) ? edge : hiddenEdge;
-		const Color glow(line.r(), line.g(), line.b(), line.a() / 4);
-		Render::Engine::Line(sa - Vector2D(0, 1), sb - Vector2D(0, 1), glow);
-		Render::Engine::Line(sa + Vector2D(0, 2), sb + Vector2D(0, 2), glow);
-		Render::Engine::Line(sa, sb, line);
-		Render::Engine::Line(sa + Vector2D(0, 1), sb + Vector2D(0, 1), line);
+	// the line, with a soft glow either side; faint where a wall hides it
+	Vector2D previous;
+	bool previousOk = false, previousSeen = false;
+	for (int k = 0; k <= DIRECTIONS; ++k) {
+		const Vector& corner = corners[k % DIRECTIONS];
+		Vector2D current;
+		const bool currentOk = project(corner, current), currentSeen = currentOk && visible(corner);
+		if (previousOk && currentOk) {
+			Color line = previousSeen && currentSeen ? edge : hiddenEdge;
+			for (const float offset : { -2.f, 2.f })
+				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(line.r(), line.g(), line.b(), line.a() / 6));
+			for (const float offset : { -1.f, 1.f })
+				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(line.r(), line.g(), line.b(), line.a() / 2));
+			Render::Engine::Line(previous, current, line);
+		}
+		previous = current, previousOk = currentOk, previousSeen = currentSeen;
 	}
 
 	Vector2D badge;

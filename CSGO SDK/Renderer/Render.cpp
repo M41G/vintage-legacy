@@ -542,6 +542,7 @@ namespace Render::Engine {
 	Font segoe;
 	Font cs;
 	Font cs_small;
+	Font esp_small;
 	Font cs_large;
 	Font damage;
 	Font icon;
@@ -658,6 +659,7 @@ void Render::Engine::ScaleEspFonts(int percent) {
 	pixelLine = smallestPixel ? 9 * pixelMultiple : pixel_reg.m_size.m_height - 1;
 	cs = Font(XorStr("WeaponIcons"), scaled(14), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	cs_small = Font(XorStr("WeaponIcons"), std::max(1, scaled(14) * 17 / 20), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+	esp_small = Font(XorStr("Verdana"), std::max(1, scaled(12) * 17 / 20), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }
 
 bool Render::Engine::WorldToScreen(const Vector& world, Vector2D& screen) {

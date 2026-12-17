@@ -120,20 +120,28 @@ namespace Interfaces
 			props = p;
 			skybox = s;
 
+			// A material a map carries in its own file is named maps/<map>/...: the game keeps the last map's
+			// after a change, with the file they load from gone. Anything that makes one load (IsErrorMaterial,
+			// the modulate calls) prints "CMaterial::PrecacheVars: error loading vmt file", thousands of lines a
+			// map. So of those, only this map's are touched.
+			std::string thisMap = Interfaces::m_pEngine->GetLevelNameShort();
+			std::transform(thisMap.begin(), thisMap.end(), thisMap.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+			thisMap += '/';
+
 			auto invalid_material = Interfaces::m_pMatSystem->InvalidMaterial();
 			for (auto i = Interfaces::m_pMatSystem->FirstMaterial();
 				i != invalid_material;
 				i = Interfaces::m_pMatSystem->NextMaterial(i)) {
 				auto material = Interfaces::m_pMatSystem->GetMaterial(i);
 
-				if (!material || material->IsErrorMaterial())
+				const char* name = material ? material->GetName() : nullptr;
+				if (!name || (!strncmp(name, "maps/", 5) && !strstr(name, thisMap.c_str())))
+					continue;
+				if (material->IsErrorMaterial())
 					continue;
 
 				FloatColor color = walls;
 				auto group = material->GetTextureGroupName();
-
-				if (!material->GetName())
-					continue;
 
 				if (*group == 'W') { // world textures
 					if (group[4] != 'd')

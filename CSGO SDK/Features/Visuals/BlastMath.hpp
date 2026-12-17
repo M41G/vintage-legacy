@@ -57,3 +57,40 @@ inline std::vector<Point2> ConvexHull(std::vector<Point2> points) {
 	hull.resize(k - 1);
 	return hull;
 }
+
+// The outline of a set of discs (a fire's flames, each reaching `radius`) as seen from `middle`: one distance per
+// direction, `directions` of them evenly round the circle, the first along +x, counter-clockwise. Each is how far
+// the furthest disc reaches that way, never under half a radius; the ring is then averaged with its neighbours
+// `passes` times, which rounds off the notches where two discs meet. Unlike a convex hull it follows a bent fire
+// inward instead of bridging it. `owners`, when given, gets the disc that set each direction (-1 for none).
+inline std::vector<float> BlobOutline(const std::vector<Point2>& discs, Point2 middle, float radius, int directions, int passes,
+	std::vector<int>* owners = nullptr) {
+	constexpr float TWO_PI = 6.28318530718f;
+	std::vector<float> reach(directions, radius * 0.5f);
+	if (owners)
+		owners->assign(directions, -1);
+	for (int direction = 0; direction < directions; ++direction) {
+		const float angle = TWO_PI * direction / directions, dx = std::cos(angle), dy = std::sin(angle);
+		for (size_t disc = 0; disc < discs.size(); ++disc) {
+			// where the ray from the middle leaves this disc: the far root of |middle + t * d - disc| = radius
+			const float toX = discs[disc].x - middle.x, toY = discs[disc].y - middle.y;
+			const float along = toX * dx + toY * dy;
+			const float inside = along * along - (toX * toX + toY * toY - radius * radius);
+			if (inside < 0.f)
+				continue;
+			const float exit = along + std::sqrt(inside);
+			if (exit > reach[direction]) {
+				reach[direction] = exit;
+				if (owners)
+					(*owners)[direction] = int(disc);
+			}
+		}
+	}
+	for (int pass = 0; pass < passes; ++pass) {
+		std::vector<float> smoothed(directions);
+		for (int i = 0; i < directions; ++i)
+			smoothed[i] = reach[(i + directions - 1) % directions] * 0.25f + reach[i] * 0.5f + reach[(i + 1) % directions] * 0.25f;
+		reach.swap(smoothed);
+	}
+	return reach;
+}

@@ -151,6 +151,7 @@ namespace Render {
 		extern Font segoe;
 		extern Font cs;
 		extern Font cs_small; // the weapon icons at 85%, for marks that sit in the world
+		extern Font esp_small; // the ESP text at 85%, beside those icons
 		extern Font cs_large;
 		extern Font damage;
 		extern Font icon;
