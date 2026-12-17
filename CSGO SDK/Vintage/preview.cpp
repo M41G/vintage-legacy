@@ -48,7 +48,6 @@ namespace menu
 		// picture's middle: the rifle's barrel takes the right of it.
 		constexpr float BODY_MIDDLE = 0.352f; // the line through the head and between the feet
 		constexpr float BODY_RIGHT  = 0.704f; // the ESP box's right edge: as far right of the middle as the left arm is left
-		constexpr float WALL_EDGE   = 0.300f; // where the wall for behind-wall chams ends, through the chest
 
 		// the skeleton the ESP draws through it, joint to joint
 		struct Bone { float fromX, fromY, toX, toY; };
@@ -102,12 +101,18 @@ namespace menu
 
 		void DrawFigure(ImDrawList* drawList, const Figure& figure, const Look& look)
 		{
-			constexpr float COVER = 0.90f; // how much of the picture full-alpha chams hide
+			constexpr float LIFT  = 0.20f; // the tint is lifted toward white, or the dark picture times it is near black
+			constexpr float FLOOD = 0.30f; // a flat wash of the colour over it, so dark cloth still takes the colour
 
+			// Chams keep the picture's own shading: it is drawn multiplied by the colour (the image tint), then washed
+			// with a little of the flat colour. Covering it flat lost the model to a silhouette
 			const auto& pictures = Pictures();
-			Picture(drawList, figure, pictures.picture);
-			if (look.chams)
-				Picture(drawList, figure, pictures.mask, Ink(look.body, COVER));
+			if (!look.chams)
+				Picture(drawList, figure, pictures.picture);
+			else {
+				Picture(drawList, figure, pictures.picture, Mix(Ink(look.body) | IM_COL32_A_MASK, IM_COL32_WHITE, LIFT));
+				Picture(drawList, figure, pictures.mask, Ink(look.body, FLOOD));
+			}
 			if (look.rim)
 				Picture(drawList, figure, pictures.rim, Ink(look.rimColor, 0.45f + 0.55f * std::clamp(look.rimStrength / 100.0f, 0.0f, 1.0f)));
 		}
@@ -117,8 +122,8 @@ namespace menu
 		void Halo(ImDrawList* drawList, const Figure& figure, const FloatColor& color)
 		{
 			constexpr int DIRECTIONS = 8;
-			const ImU32 ink = Ink(color, 0.085f);
-			for (const float reach : { 2.0f, 4.0f, 6.0f })
+			const ImU32 ink = Ink(color, 0.07f);
+			for (const float reach : { 1.5f, 3.0f, 4.5f })
 				for (int direction = 0; direction < DIRECTIONS; ++direction) {
 					const float angle = 6.2831853f * direction / DIRECTIONS; // a full turn
 					Picture(drawList, figure, Pictures().mask, ink, ImVec2(std::cos(angle) * Scaled(reach), std::sin(angle) * Scaled(reach)));
@@ -128,7 +133,7 @@ namespace menu
 		void Skeleton(ImDrawList* drawList, const Figure& figure, ImU32 color)
 		{
 			for (const Bone& bone : BONES)
-				drawList->AddLine(figure.At(bone.fromX, bone.fromY), figure.At(bone.toX, bone.toY), color, Scaled(1.2f));
+				drawList->AddLine(figure.At(bone.fromX, bone.fromY), figure.At(bone.toX, bone.toY), color, Scaled(1.0f));
 		}
 
 		// the stage it stands on: a faint pool of the theme colour behind it and a shadow under its feet
@@ -138,7 +143,7 @@ namespace menu
 			const ImVec2 middle(figure.Middle(), figure.min.y + figure.height * 0.46f), feet(figure.Middle(), figure.min.y + figure.height * 0.985f);
 			for (int layer = LAYERS; layer >= 1; --layer) {
 				const float share = float(layer) / LAYERS;
-				drawList->AddEllipseFilled(middle, ImVec2(figure.height * 0.42f * share, figure.height * 0.60f * share), (accent & 0x00FFFFFFu) | (5u << 24), 0.0f, 48);
+				drawList->AddEllipseFilled(middle, ImVec2(figure.height * 0.42f * share, figure.height * 0.60f * share), (accent & 0x00FFFFFFu) | (3u << 24), 0.0f, 48);
 			}
 			for (int layer = 5; layer >= 1; --layer)
 				drawList->AddEllipseFilled(feet, ImVec2(figure.height * 0.30f * layer / 5.0f, figure.height * 0.028f * layer / 5.0f), Hex(0x000000, 34), 0.0f, 32);
@@ -174,7 +179,9 @@ namespace menu
 			const float room     = frame.max.y - frame.min.y - Scaled(190.0f); // the title and name above; bars, labels and the note below
 			if (!pictures.picture || room < Scaled(90.0f))
 				return {};
-			const float height = std::floor((std::min)(room, Scaled(280.0f)));
+			// as tall as the pane allows, and narrow enough that the rifle and the flags stay inside it
+			const float fitsWidth = (frame.max.x - frame.min.x - Scaled(70.0f)) * pictures.height / pictures.width;
+			const float height = std::floor((std::min)({ room, fitsWidth, Scaled(470.0f) }));
 			const float width  = std::floor(height * pictures.width / pictures.height);
 			return { ImVec2(std::floor((frame.min.x + frame.max.x) * 0.5f + shiftX - width * BODY_MIDDLE), std::floor(frame.min.y + Scaled(74.0f))), width, height };
 		}
@@ -191,42 +198,19 @@ namespace menu
 			const float tiny = fonts.monospace->FontSize * 0.78f;
 			Stage(drawList, figure);
 
-			// Chams drawn through walls need a wall to show on: one stands over the figure's left side, only while
-			// that colour is on, so the pane is otherwise just the figure
-			const bool  chams  = esp.chams_enemy;
-			const bool  walled = chams && esp.enemy_chams_xqz;
-			const float wallEdge = std::floor(figure.At(WALL_EDGE, 0.0f).x);
-			if (walled) {
-				const ImVec2 wallMin(frame.min.x + Scaled(12.0f), figure.min.y - figure.height * 0.05f);
-				const ImVec2 wallMax(wallEdge, figure.min.y + figure.height * 1.04f);
-				drawList->AddRectFilledMultiColor(wallMin, wallMax, Hex(0x1D222D), Hex(0x1D222D), Hex(0x151922), Hex(0x151922));
-				drawList->AddLine(ImVec2(wallMax.x, wallMin.y), wallMax, Hex(0x2C3342), 1.0f);
-				Text(drawList, fonts.monospace, tiny, ImVec2(wallMin.x + Scaled(5.0f), wallMax.y - tiny - Scaled(5.0f)), TEXT_DIM, "WALL");
-			}
-
 			if (esp.glow_enemy)
 				Halo(drawList, figure, esp.glow_enemy_color);
 
-			Look seen;
-			seen.chams       = chams && esp.enemy_chams_vis;
-			seen.body        = esp.enemy_chams_color_vis;
-			seen.rim         = chams && esp.chams_enemy_outline;
-			seen.rimColor    = esp.chams_enemy_outline_color;
-			seen.rimStrength = esp.chams_enemy_outline_value;
-			if (!walled)
-				DrawFigure(drawList, figure, seen);
-			else {
-				drawList->PushClipRect(ImVec2(wallEdge, frame.min.y), frame.max, true);
-				DrawFigure(drawList, figure, seen);
-				drawList->PopClipRect();
-
-				Look hidden = seen;
-				hidden.chams = true;
-				hidden.body  = esp.enemy_chams_color_xqz;
-				drawList->PushClipRect(frame.min, ImVec2(wallEdge, frame.max.y), true);
-				DrawFigure(drawList, figure, hidden);
-				drawList->PopClipRect();
-			}
+			// the player in the open: the visible chams colour, or the behind-wall one when only that is on (a wall
+			// slab over half the figure to show both read as a black silhouette)
+			const bool chams = esp.chams_enemy && (esp.enemy_chams_vis || esp.enemy_chams_xqz);
+			Look look;
+			look.chams       = chams;
+			look.body        = esp.enemy_chams_vis ? esp.enemy_chams_color_vis : esp.enemy_chams_color_xqz;
+			look.rim         = esp.chams_enemy && esp.chams_enemy_outline;
+			look.rimColor    = esp.chams_enemy_outline_color;
+			look.rimStrength = esp.chams_enemy_outline_value;
+			DrawFigure(drawList, figure, look);
 
 			if (!esp.esp_enable)
 				return;
@@ -262,7 +246,10 @@ namespace menu
 			// under the box: ammo bar, LBY timer bar, weapon name, weapon icon
 			float below = box.max.y + Scaled(6.0f);
 			if (esp.draw_ammo_bar) {
-				Bar(drawList, ImVec2(box.min.x, below), ImVec2(box.max.x, below + Scaled(2.0f)), 0.7f, Ink(esp.ammo_color));
+				constexpr float AMMO = 0.7f;
+				Bar(drawList, ImVec2(box.min.x, below), ImVec2(box.max.x, below + Scaled(2.0f)), AMMO, Ink(esp.ammo_color));
+				// the rounds left, at the end of the fill
+				Text(drawList, fonts.monospace, tiny, ImVec2(box.min.x + (box.max.x - box.min.x) * AMMO, below - tiny * 0.45f), Hex(0xFFFFFF, 230), "7", true);
 				below += Scaled(5.0f);
 			}
 			if (esp.draw_lby_bar) {
