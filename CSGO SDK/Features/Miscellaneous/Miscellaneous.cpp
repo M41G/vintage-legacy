@@ -194,11 +194,15 @@ namespace Interfaces
 		static bool run_once = false;
 		static auto fnClantagChanged = (int(__fastcall*)(const char*, const char*)) Engine::Displacement.Function.m_uClanTagChange;
 		static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
+		// every tag change goes to the server as a KeyValues message, and anti-crash plugins kick a flood of them
+		// (logs: "[Anti-Crash] KeyValues flood detected"): send only a tag that differs from the last one sent
+		static int lastSent = -1;
 
 		if (!g_Vars.misc.clantag_changer) {
 			if (run_once) {
 				fnClantagChanged(XorStr(""), XorStr(""));
 				run_once = false;
+				lastSent = -1;
 			}
 
 			return;
@@ -208,6 +212,7 @@ namespace Interfaces
 			if (run_once) {
 				fnClantagChanged(XorStr(""), XorStr(""));
 				run_once = false;
+				lastSent = -1;
 			}
 
 			return;
@@ -215,7 +220,7 @@ namespace Interfaces
 
 		run_once = true;
 
-		// a star (U+2605, as UTF-8 bytes) and "vintage" typed out and back, one frame every 0.4 s. Not the dove: the 2018
+		// a star (U+2605, as UTF-8 bytes) and "vintage" typed out and back, one frame a second. Not the dove: the 2018
 		// scoreboard draws characters past U+FFFF (emoji) as two boxes
 #define MARK "\xE2\x98\x85 "
 		static const char* const FRAMES[] = {
@@ -223,20 +228,15 @@ namespace Interfaces
 			MARK "vintage ", MARK "vintage", MARK "vintag", MARK "vinta", MARK "vint", MARK "vin", MARK "vi", MARK "v", MARK,
 		};
 #undef MARK
-		constexpr float FRAME_SECONDS = 0.4f;
+		constexpr float FRAME_SECONDS = 1.0f; // 0.4 s sent 2.5 messages a second
 		constexpr int   FRAME_COUNT = int(sizeof(FRAMES) / sizeof(FRAMES[0]));
 
-		// freeze period: the whole name, held
-		if (*(bool*)(*(uintptr_t*)g_GameRules + 0x20)) {
-			fnClantagChanged(FRAMES[8], FRAMES[8]);
-			return;
-		}
-
-		static int iPrevFrame = -1;
-		const int iCurFrame = int(Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime / FRAME_SECONDS) % FRAME_COUNT;
-		if (iPrevFrame != iCurFrame) {
-			fnClantagChanged(FRAMES[iCurFrame], FRAMES[iCurFrame]);
-			iPrevFrame = iCurFrame;
+		// freeze period: the whole name, held (it was re-sent every frame of the freeze)
+		const bool freeze = *(bool*)(*(uintptr_t*)g_GameRules + 0x20);
+		const int frame = freeze ? 8 : int(Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime / FRAME_SECONDS) % FRAME_COUNT;
+		if (frame != lastSent) {
+			fnClantagChanged(FRAMES[frame], FRAMES[frame]);
+			lastSent = frame;
 		}
 	}
 
