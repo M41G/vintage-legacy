@@ -64,7 +64,7 @@ struct DoubleTap_t {
 	static constexpr int HIDE_CHARGE = 8; // the 8 the Pandora base had (Ragebot.hpp HIDE_SHOTS_CHARGE, never used)
 	int  target = MAX_CHARGE; // the charge being built: MAX_CHARGE, or HIDE_CHARGE in hide shots mode
 	bool hideShots = false;   // charging and shifting for hide shots, not for tick shift
-	bool hideShotPending = false; // hide shots: the shot went out choked; the shift goes with the next packet
+	int  hideShotCommand = 0;  // hide shots: the choked shot's command; the shift goes with a later one (0: none)
 
 	int charged = 0;      // ticks the server owes us
 	int lastChargeCommand = 0; // newest dropped command: until the server acks it, our predicted origin runs ahead of where it holds us

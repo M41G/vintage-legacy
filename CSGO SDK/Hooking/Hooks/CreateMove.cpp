@@ -658,10 +658,11 @@ namespace Hooked
 					// the anti-aim angle. The server then runs the shot, then that command, and counts the shift past both:
 					// the last command it runs shows the anti-aim, and our clock is past the shot. Shifted on the shot
 					// itself, the skipped extras left the shot as the last command run, its aim angle shown
-					g_DoubleTap.hideShotPending = true;
+					g_DoubleTap.hideShotCommand = cmd->command_number;
 					DoubleTapLog("HIDE SHOTS: shot cmd %d choked, the %d-tick shift goes with the next packet", cmd->command_number, g_DoubleTap.charged);
 				}
-				else if (g_DoubleTap.charged > 0) {
+				// tick shift only: a hide shots charge held through a knife swing is not a teleport
+				else if (g_DoubleTap.charged > 0 && g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) {
 					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
@@ -711,8 +712,11 @@ namespace Hooked
 				*bSendPacket = false;
 
 			// hide shots, the command after the shot: it carries the shift, sent with the anti-aim angle
-			if (g_DoubleTap.hideShotPending && !g_Vars.globals.m_bAimbotShot) {
-				g_DoubleTap.hideShotPending = false;
+			// (by command number: a manual or Zeus shot has no aimbot flag, and was released and sent on its own tick)
+			if (g_DoubleTap.hideShotCommand && !g_DoubleTap.hideShots)
+				g_DoubleTap.hideShotCommand = 0; // tick shift came on since: its teleport must not run these extras
+			if (g_DoubleTap.hideShotCommand && cmd->command_number > g_DoubleTap.hideShotCommand) {
+				g_DoubleTap.hideShotCommand = 0;
 				if (g_DoubleTap.charged > 0) {
 					ReleaseCharge(pLocal, cmd->command_number, false);
 					*bSendPacket = true;
