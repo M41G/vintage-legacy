@@ -660,11 +660,11 @@ namespace menu
 			MakeSlider("zeusBotHitChance", "Zeus bot hit chance", g_Vars.misc.zeus_bot_hitchance, 1.0f, 80.0f, 0, "%"),
 		};
 		static Control rageDoubleTap[] = {
-			MakeToggle("doubleTap", "Double tap", g_Vars.rage.exploit),
+			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
 		};
 		static Group rage[] = {
 			{ "AIMBOT",   rageGeneral,  IM_ARRAYSIZE(rageGeneral) },
-			{ "DOUBLE TAP", rageDoubleTap, IM_ARRAYSIZE(rageDoubleTap) },
+			{ "TICK SHIFT", rageDoubleTap, IM_ARRAYSIZE(rageDoubleTap) },
 			{ "ACCURACY", rageAccuracy, IM_ARRAYSIZE(rageAccuracy) },
 			{ "OTHER",    rageOther,    IM_ARRAYSIZE(rageOther) },
 		};
@@ -1039,7 +1039,7 @@ namespace menu
 			Inline(BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color)),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),
 			MakeToggle("edgeJump", "Edge jump", misc.edgejump),
-			MakeToggle("airJump", "Air jump (needs double tap)", misc.air_jump),
+			MakeToggle("airJump", "Air jump (needs tick shift)", misc.air_jump),
 			MakeToggle("fastStop", "Fast stop", misc.quickstop),
 			MakeToggle("accurateWalk", "Accurate walk", misc.accurate_walk),
 			MakeToggle("slideWalk", "Slide walk", misc.slide_walk),

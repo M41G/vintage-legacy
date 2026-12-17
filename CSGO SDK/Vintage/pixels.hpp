@@ -1,7 +1,9 @@
 // Pixel work on decoded images, free of DirectX and the game so it is tested on its own (scratchpad vpk_test.cpp).
+// Colour images are four bytes a pixel, alpha last, not premultiplied.
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 namespace pixels
@@ -49,5 +51,46 @@ namespace pixels
 		image.swap(out);
 		width  = outWidth;
 		height = outHeight;
+	}
+
+	// The band just inside a shape's edge, as an alpha of its own (one byte a pixel, like `alpha`): full where the
+	// shape meets the transparent around it, fading to nothing `reach` pixels in, and nothing outside the shape.
+	// Drawn in a colour over the shape it is a rim of light along its outline. Each pixel is weighed by how much
+	// of the square around it (`reach` each way) is transparent; the picture's border counts as transparent.
+	inline std::vector<unsigned char> InnerEdge(const std::vector<unsigned char>& alpha, unsigned width, unsigned height, unsigned reach)
+	{
+		const unsigned window = reach * 2 + 1;
+		// the mean alpha over the square, as two running sums: along the rows, then down the columns
+		std::vector<float> across(alpha.size()), mean(alpha.size());
+		for (unsigned y = 0; y < height; ++y) {
+			float sum = 0.0f;
+			for (unsigned x = 0; x < width + reach; ++x) {
+				if (x < width)
+					sum += alpha[size_t(y) * width + x];
+				if (x >= window)
+					sum -= alpha[size_t(y) * width + x - window];
+				if (x >= reach)
+					across[size_t(y) * width + x - reach] = sum / window;
+			}
+		}
+		for (unsigned x = 0; x < width; ++x) {
+			float sum = 0.0f;
+			for (unsigned y = 0; y < height + reach; ++y) {
+				if (y < height)
+					sum += across[size_t(y) * width + x];
+				if (y >= window)
+					sum -= across[size_t(y - window) * width + x];
+				if (y >= reach)
+					mean[size_t(y - reach) * width + x] = sum / window;
+			}
+		}
+
+		std::vector<unsigned char> band(alpha.size());
+		for (size_t i = 0; i < alpha.size(); ++i) {
+			// half the square transparent is a pixel on a straight edge: full strength from there out
+			const float open = std::clamp(2.0f * (1.0f - mean[i] / 255.0f), 0.0f, 1.0f);
+			band[i] = static_cast<unsigned char>(alpha[i] * open + 0.5f);
+		}
+		return band;
 	}
 }

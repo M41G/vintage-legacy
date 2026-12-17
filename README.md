@@ -69,7 +69,7 @@ nearly every system has been rewritten and tuned from real match logs.
 | **Hide in last miss** | Every enemy miss near your head is confirmed (no damage from them within 0.3 s), measured against where the server had you, and sorted by what they aimed at: your real (the real switches sides), your LBY (the real moves at least 60° off it), your fake (left alone, it's working) or none of those (the real waits where the bullet went). Tracked per enemy, on the ground at any speed, cleared each round. |
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
-| **Double tap** | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. |
+| **Tick shift** (double tap) | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. |
 | **Air jump** | Spends the double tap charge so the server plays out the rest of your fall, lands you and jumps you again in one tick: to everyone else you bounce back up mid-air. With the key held, the recharge waits for the top of each jump, so you also hover at full height for about 0.2 s. |
 
 ### Visuals
@@ -171,7 +171,7 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 | Bind a feature | Its row's key box, then hold or toggle; the keyboard button at the top lists every bind |
 | Find a setting | Search button at the top of the menu |
 | Menu size, theme colour, blur, logo | Style tab |
-| Custom logo | Put a PNG, JPG or BMP (144 × 60 fits best) in `vintage_logos\`, then **Refresh logos** |
+| Custom logo | Put a PNG, JPG or BMP (176 × 72 fits best) in `vintage_logos\`, then **Refresh logos** |
 | Skins | Visuals → **Skins** |
 | Move the keybind or spectator list | Drag its header while the menu is open |
 | Switch anti-aim condition | The tabs across the top of the Anti-aim page |
@@ -190,7 +190,7 @@ powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -InjectOnly
 
 ### Air jump
 
-1. Turn on **Rage → Double tap** and **Misc → Air jump**, and bind both. Hold a gun.
+1. Turn on **Rage → Tick shift** and **Misc → Air jump**, and bind both. Hold a gun.
 2. Jump and hold the air jump key. Near the ground it fires on its own; it can't fire high up, since
    a jump only ever starts from the ground.
 3. Keep holding to chain: you rise, hover at the top while the charge refills, drop and bounce again.

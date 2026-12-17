@@ -30,6 +30,17 @@ namespace vintage::host
 	// rest shown at half size; null on failure. For small pictures in the menu, such as a weapon's. An ImTextureID.
 	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height);
 
+	// A cut-out picture (a figure on a transparent background) as the three textures a preview dresses it with,
+	// all the picture's size and kept until Shutdown. ImTextureIDs; null until LoadCutout succeeds.
+	struct Cutout
+	{
+		void* picture = nullptr; // the picture itself
+		void* mask = nullptr;    // its shape in white: tinted, a flat colour over or around it
+		void* rim = nullptr;     // the band inside its outline in white: tinted, a glow along its edge
+		int   width = 0, height = 0;
+	};
+	bool LoadCutout(const unsigned char* data, unsigned size, Cutout& cutout);
+
 	// Per Present while unloading: the first call stops the menu taking input, a later one releases its
 	// DirectX objects and the ImGui context (a window message already inside it has returned by then).
 	void Shutdown();

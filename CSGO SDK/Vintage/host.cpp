@@ -39,7 +39,7 @@ namespace vintage::host
 		IDirect3DTexture9* logoTexture = nullptr;
 		// a logo replaced this frame: this frame's draw list still points at it, so it is released after the draw
 		IDirect3DTexture9* retiredLogo = nullptr;
-		std::vector<IDirect3DTexture9*> pictures; // LoadTrimmed's, kept until Shutdown
+		std::vector<IDirect3DTexture9*> pictures; // LoadTrimmed's and LoadCutout's, kept until Shutdown
 
 		void ReleaseBlur()
 		{
@@ -275,6 +275,42 @@ namespace vintage::host
 		width = static_cast<int>(w);
 		height = static_cast<int>(h);
 		return static_cast<ImTextureID>(logoTexture);
+	}
+
+	bool LoadCutout(const unsigned char* data, unsigned size, Cutout& cutout)
+	{
+		constexpr unsigned RIM_REACH = 5; // pixels of the picture the rim fades over
+
+		cutout = {};
+		std::vector<BYTE> image;
+		UINT w = 0, h = 0;
+		if (!gameDevice || !Decode(nullptr, data, size, image, w, h))
+			return false;
+
+		std::vector<BYTE> alpha(size_t(w) * h);
+		for (size_t pixel = 0; pixel < alpha.size(); ++pixel)
+			alpha[pixel] = image[pixel * 4 + 3];
+		const std::vector<BYTE> band = pixels::InnerEdge(alpha, w, h, RIM_REACH);
+		std::vector<BYTE> mask(image.size(), 255), rim(image.size(), 255);
+		for (size_t pixel = 0; pixel < alpha.size(); ++pixel) {
+			mask[pixel * 4 + 3] = alpha[pixel];
+			rim[pixel * 4 + 3]  = band[pixel];
+		}
+
+		IDirect3DTexture9* const textures[] = { Upload(image, w, h), Upload(mask, w, h), Upload(rim, w, h) };
+		if (!textures[0] || !textures[1] || !textures[2]) {
+			for (IDirect3DTexture9* texture : textures)
+				if (texture)
+					texture->Release();
+			return false;
+		}
+		pictures.insert(pictures.end(), std::begin(textures), std::end(textures));
+		cutout.picture = static_cast<ImTextureID>(textures[0]);
+		cutout.mask    = static_cast<ImTextureID>(textures[1]);
+		cutout.rim     = static_cast<ImTextureID>(textures[2]);
+		cutout.width   = static_cast<int>(w);
+		cutout.height  = static_cast<int>(h);
+		return true;
 	}
 
 	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height)

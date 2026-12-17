@@ -516,7 +516,9 @@ namespace menu
         const char* ExpandAlias(const char* word)
         {
             static const char* const ALIASES[][2] = {
-                { "dt", "double tap" }, { "hs", "hide shots" }, { "fd", "fake duck" }, { "aa", "anti aim" },
+                // tick shift is what the menu and its indicator call double tap; "double tap" typed out still finds it
+                { "dt", "tick shift" }, { "doubletap", "tick shift" }, { "double", "tick" }, { "tap", "shift" },
+                { "hs", "hide shots" }, { "fd", "fake duck" }, { "aa", "anti aim" },
                 { "bhop", "auto jump" }, { "dmg", "damage" }, { "hc", "hit chance" }, { "fl", "fake lag" },
                 { "slowwalk", "fake walk" },
             };
@@ -1403,14 +1405,14 @@ namespace menu
         dragging = ImGui::IsItemActive();
 
         // the VL mark: V in white, L in the accent, as in assets/vintage-mark.svg (150 x 70 units)
-        const float markScale = Scaled(36.0f) / 150.0f;
+        const float markScale = Scaled(44.0f) / 150.0f;
         const ImVec2 markOrigin(barTopLeft.x + Scaled(20.0f),
                                 std::floor(barTopLeft.y + (barHeight - 70.0f * markScale) * 0.5f));
         float markWidth = 150.0f * markScale;
         if (logo && logoSize.x > 0.0f && logoSize.y > 0.0f)
         {
-            // a custom logo is fitted into a 72 x 30 design-pixel box, keeping its shape
-            const float fit = std::fmin(Scaled(72.0f) / logoSize.x, Scaled(30.0f) / logoSize.y);
+            // a custom logo is fitted into an 88 x 36 design-pixel box, keeping its shape
+            const float fit = std::fmin(Scaled(88.0f) / logoSize.x, Scaled(36.0f) / logoSize.y);
             const ImVec2 size(std::floor(logoSize.x * fit), std::floor(logoSize.y * fit));
             const ImVec2 logoTopLeft(markOrigin.x, std::floor(barTopLeft.y + (barHeight - size.y) * 0.5f));
             drawList->AddImage(logo, logoTopLeft, ImVec2(logoTopLeft.x + size.x, logoTopLeft.y + size.y));
@@ -2234,16 +2236,17 @@ namespace menu
             const ImVec2 primaryCentre(moreCentre.x - Scaled(28.0f), lineMidY);
 
             /*
-             * The row is its primary action: save for the config in use, load
-             * for any other. It stops short of the "more" button, so the two
-             * never overlap and neither needs to win a click from the other.
+             * A click on the row only opens its drawer: loading replaces every
+             * setting, so it takes a click on the load icon itself (save, on the
+             * config in use). The row stops short of the two icon buttons, so
+             * none of the three needs to win a click from another.
              */
             ImGui::PushID(shown[slot]);
             ImGui::SetCursorScreenPos(rowTopLeft);
-            ImGui::InvisibleButton("##row", ImVec2(rowBottomRight.x - rowTopLeft.x - Scaled(30.0f), rowHeight - rowGap));
+            ImGui::InvisibleButton("##row", ImVec2(primaryCentre.x - iconSize * 0.5f - Scaled(2.0f) - rowTopLeft.x, rowHeight - rowGap));
             const float rowHover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
             if (ImGui::IsItemClicked())
-                record(Act::Primary, entry.name);
+                record(Act::Menu, entry.name);
 
             if (active)
             {
@@ -2260,7 +2263,11 @@ namespace menu
                               active ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, rowHover), entry.name);
             drawList->PopClipRect();
 
-            tint = active ? accent : Mix(TEXT_META, TEXT_TITLE, rowHover);
+            if (iconButton("##primary", primaryCentre, hover))
+                record(Act::Primary, entry.name);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(active ? "Save" : "Load");
+            tint = active ? accent : Mix(TEXT_META, TEXT_TITLE, hover);
             if (active)
             {
                 // a floppy disk: body, shutter, label
