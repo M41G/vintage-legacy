@@ -249,27 +249,33 @@ namespace Engine
 				}
 
 				auto& lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
-				if (player->IsDead()) {
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
-					continue;
-				}
 
 				// only damage to this shot's target counts: a wallbang that hurts someone else is still a miss on it
 				it->damage.erase(std::remove_if(it->damage.begin(), it->damage.end(),
 					[&](const auto& hurt) { return hurt.playerIdx != player->m_entIndex; }), it->damage.end());
 				auto did_hit = it->damage.size() > 0;
 
+				// A dead target with no damage from this shot can't be judged (someone else killed them). A dead target
+				// we did hurt is our kill, and still a hit: it used to be dropped here with the rest, so kills never
+				// reached the shot log, the session totals or the hit learning
+				const bool targetDead = player->IsDead();
+				if (targetDead && !did_hit) {
+					this->m_Shapshots.erase(it->snapshot);
+					it = this->m_Weaponfire.erase(it);
+					continue;
+				}
+
 				// last reseived impact
 				auto last_impact = it->impacts.back();
 
-				C_BaseLagRecord backup;
-				backup.Setup(player);
-
+				// the trace only feeds the miss branch, and posing a dead player's entity is not worth the risk
 				std::vector<C_TraceData> trace_data;
-				TraceMatrix(it->snapshot->eye_pos, last_impact, &it->snapshot->resolve_record, player, trace_data, 0, did_hit, it->snapshot->Hitbox);
-
-				backup.Apply(player);
+				if (!targetDead) {
+					C_BaseLagRecord backup;
+					backup.Setup(player);
+					TraceMatrix(it->snapshot->eye_pos, last_impact, &it->snapshot->resolve_record, player, trace_data, 0, did_hit, it->snapshot->Hitbox);
+					backup.Apply(player);
+				}
 
 				g_Vars.globals.m_iFiredShots++;
 
@@ -555,10 +561,15 @@ namespace Engine
 			return;
 		}
 
+		// A shot the server ran answers with weapon_fire about a round trip later (plus what was choked). One that
+		// hasn't by then never fired; left in the queue for the full 2.5 s, the next shot's events were matched to it
+		// (weapon_fire takes the oldest snapshot) and judged against the wrong record and target
+		auto shotChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+		const float unfiredLimit = std::min(2.5f, (shotChannel ? shotChannel->GetLatency(FLOW_OUTGOING) + shotChannel->GetLatency(FLOW_INCOMING) : 0.f) + 0.35f);
 		auto it = this->m_Shapshots.begin();
 		while (it != this->m_Shapshots.end()) {
 			// unhandled snapshots
-			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= 2.5f) {
+			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= (it->fired ? 2.5f : unfiredLimit)) {
 				// logged as fired, but the server never sent weapon_fire: it didn't run the attack (its tickbase or
 				// gun timing disagreed with our prediction, or it dropped the command)
 				if (!it->fired) {

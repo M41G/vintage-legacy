@@ -23,9 +23,16 @@ namespace Engine {
 					return true;
 			return false;
 		}
+		// full: the oldest goes, so the list can't freeze on what a player did a while ago
 		void Add(float y) {
-			if (count < MAX_RULED_OUT && !Contains(y))
-				yaw[count++] = std::remainder(y, 360.f);
+			if (Contains(y))
+				return;
+			if (count == MAX_RULED_OUT) {
+				for (int i = 1; i < count; ++i)
+					yaw[i - 1] = yaw[i];
+				--count;
+			}
+			yaw[count++] = std::remainder(y, 360.f);
 		}
 		void Clear() { count = 0; }
 	};
@@ -105,8 +112,10 @@ namespace Engine {
 
 	// Air yaw: behind their movement, facing away from us (FamilyHook's default air yaw), either side of
 	// the movement, then the LBY frozen at takeoff (0 for 6 in logs).
-	inline float AirYaw(int misses, float moveYaw, float towardUsYaw, float lby) {
+	// `index` gets the position picked after duplicates are dropped, for learning (not misses % 5: two guesses
+	// within 35 of each other merge, and the count is then under 5).
+	inline float AirYaw(int misses, float moveYaw, float towardUsYaw, float lby, int* index = nullptr) {
 		const float raw[] = { moveYaw + 180.f, towardUsYaw + 180.f, moveYaw - 90.f, moveYaw + 90.f, lby };
-		return PickYaw(misses, raw, 5);
+		return PickYaw(misses, raw, 5, nullptr, index);
 	}
 }

@@ -393,9 +393,18 @@ namespace Engine {
 		// the server updates a standing LBY within 1.1 s once the body turns > 35 from it, so none for
 		// well past that means they hold it there (FamilyHook maintain / lock / lby twist)
 		constexpr float LBY_HELD_AFTER = 1.5f;
-		if (data.m_flLbyChangeTime <= 0.f || (prev && record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget))
+		// no record before this one (back from dormancy): the time kept is from before we lost them, so it restarts
+		const bool lbyChanged = prev && record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget;
+		if (data.m_flLbyChangeTime <= 0.f || !prev || lbyChanged)
 			data.m_flLbyChangeTime = record->m_flSimulationTime;
 		data.m_bLbyHeld = record->m_flSimulationTime - data.m_flLbyChangeTime > LBY_HELD_AFTER;
+		// a new LBY while standing is a new stance (a side switch): the yaws ruled out for the old one no longer
+		// say anything, and kept, they excluded the angle that had just become the right one
+		if (lbyChanged) {
+			Encrypted_t<Engine::C_EntityLagData> stanceData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
+			if (stanceData.IsValid())
+				stanceData->m_RuledOut[RESOLVE_BRUTEFORCE].Clear();
+		}
 
 		// runs before ResolveYaw, so the eye yaw is still the one they sent
 		constexpr float FAKE_ON_LBY_TOLERANCE = 20.f;
@@ -413,8 +422,13 @@ namespace Engine {
 		const auto& before = prev->m_serverAnimOverlays[3];
 		const bool adjusting = adjust.m_flWeight > 0.f && player->GetSequenceActivity(adjust.m_nSequence) == ACT_BALANCE_ADJUST;
 		const bool started = adjusting && (before.m_flWeight <= 0.f || adjust.m_nSequence != before.m_nSequence || adjust.m_flCycle < before.m_flCycle);
-		if (started)
+		if (started) {
 			++data.m_iBalanceAdjusts;
+			// a balance adjust starting is an LBY update, even one to the same value: a breaker re-flicking to the
+			// same LBY was read as holding it after 1.5 s
+			data.m_flLbyChangeTime = record->m_flSimulationTime;
+			data.m_bLbyHeld = false;
+		}
 
 		// Jan 2018 idea: an LBY far from where they faced when they stopped is a flicked one
 		const bool farFromLastMove = data.m_bCollectedValidMoveData
@@ -608,11 +622,10 @@ namespace Engine {
 		// guesses from their movement and from us (ResolverMath.hpp: AirYaw)
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 		const int step = lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] + lagData->m_iMissedShotsAir : 0;
-		record->m_iResolverStep = step % 5;
 		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
 		Vector towardUs;
 		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
-		record->m_angEyeAngles.y = AirYaw(step, moveYaw, towardUs.y, record->m_flLowerBodyYawTarget);
+		record->m_angEyeAngles.y = AirYaw(step, moveYaw, towardUs.y, record->m_flLowerBodyYawTarget, &record->m_iResolverStep);
 	}
 
 	void CResolver::ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow)
