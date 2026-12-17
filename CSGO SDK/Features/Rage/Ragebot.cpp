@@ -289,6 +289,8 @@ namespace Interfaces
 		int m_iStopStart = 0, m_iStopLast = 0, m_iStopAccurate = 0;
 		int m_iEarlyLast = 0; // last command the look-ahead saw a target: braking holds for a few after it
 		int m_iEarlyTarget = 0; float m_flEarlyDamage = 0.f; // who set it off and the damage the look-ahead expected
+		Vector m_vecEarlySpot{}, m_vecEarlyReached{}; // the eye spot the look-ahead checked, and where we were once slow
+		float m_flEarlyQuietUntil = 0.f; // after an early stop with no shot: no new one before this (realtime)
 		float m_flSpreadDamage = -1.f; // the best point's damage on the worst spread ray through a wall (-1: no wall)
 		float m_flScanDamage = -1.f;   // what the hitscan said for that point before the wall re-check replaced it
 		float m_flCentreDamage = -1.f; // the same point on the dead-centre ray
@@ -516,14 +518,20 @@ namespace Interfaces
 				char line[256];
 				player_info_t info{};
 				const bool named = m_rage_data->m_bStopEarly && Interfaces::m_pEngine->GetPlayerInfo(m_rage_data->m_iEarlyTarget, &info);
-				char cause[96] = "";
+				char cause[160] = "";
 				if (named)
-					snprintf(cause, sizeof(cause), " (look-ahead expected %.0f on %s)", m_rage_data->m_flEarlyDamage, info.szName);
+					snprintf(cause, sizeof(cause), " (look-ahead expected %.0f on %s; slowed %.0f units from the spot it checked)",
+						m_rage_data->m_flEarlyDamage, info.szName,
+						m_rage_data->m_iStopAccurate ? (m_rage_data->m_vecEarlyReached - m_rage_data->m_vecEarlySpot).Length2D() : -1.f);
 				snprintf(line, sizeof(line), "[autostop] %s stop for %d ticks from %.0f u/s, no shot%s",
 					m_rage_data->m_bStopEarly ? "early" : "normal", m_rage_data->m_iStopLast - m_rage_data->m_iStopStart + 1, m_rage_data->m_flStopSpeed, cause);
 				Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
 				ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 			}
+			// braked for a shot that never came: no new early stop for a moment, or brake, let go, speed up, brake again
+			// stutters us forward (logs: three 7-tick early stops in a row before the shot)
+			if (m_rage_data->m_bStopEarly)
+				m_rage_data->m_flEarlyQuietUntil = Interfaces::m_pGlobalVars->realtime + 0.5f;
 			m_rage_data->m_iStopStart = 0;
 		}
 		g_Vars.globals.OverridingMinDmg = m_rage_data->rbot->min_damage_override && g_Vars.rage.key_dmg_override.enabled;
@@ -624,11 +632,10 @@ namespace Interfaces
 		if (!m_rage_data->rbot)
 			return false;
 
-		if (!m_rage_data->rbot->active) {
+		// a type without its own settings uses Default's; Default itself is always on (it has no override switch)
+		if (!m_rage_data->rbot->active)
 			m_rage_data->rbot = &g_Vars.rage_default;
-		}
-
-		return m_rage_data->rbot->active;
+		return true;
 	}
 
 	bool C_Ragebot::RunInternal() {
@@ -1242,8 +1249,10 @@ namespace Interfaces
 		}
 		m_rage_data->m_iStopLast = command;
 		const float accurate = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
-		if (!m_rage_data->m_iStopAccurate && speed <= accurate)
+		if (!m_rage_data->m_iStopAccurate && speed <= accurate) {
 			m_rage_data->m_iStopAccurate = command;
+			m_rage_data->m_vecEarlyReached = m_rage_data->m_vecEyePos;
+		}
 	}
 
 	bool C_Ragebot::SetupTargets() {
@@ -1272,8 +1281,10 @@ namespace Interfaces
 			return false;
 		}
 
-		// early stop: where we'd stand if we braked from this tick on, plus three ticks at our speed for choke and
-		// lag; a target worth shooting from there means braking now, so we are already slow when they show
+		// early stop: where we'd stand if we braked from this tick on; a target worth shooting from there means braking
+		// now, so we are already slow when they show. Exactly there: it used to add three ticks of travel at full speed,
+		// a spot braking never reaches, so it braked for targets only visible from past where we stop (logs: 13 and 17
+		// ticks of braking, "no shot", twice in a row)
 		Vector aheadEye;
 		bool lookAhead = false;
 		float stoppedInaccuracy = 0.f; // the weapon's inaccuracy once we stand still, its shot penalty worn off
@@ -1290,14 +1301,20 @@ namespace Interfaces
 				const float interval = Interfaces::m_pGlobalVars->interval_per_tick;
 				// shortcut: surface friction taken as 1 (normal ground); ice or mud would brake further or shorter
 				const float distance = BrakeDistance(speed, accurate, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
-					g_Vars.sv_accelerate->GetFloat(), 1.f, interval, local->GetMaxSpeed()) + speed * interval * 3.f;
-				const Vector eye = m_rage_data->m_vecEyePos;
-				const Vector ahead = eye + Vector(velocity.x / speed, velocity.y / speed, 0.f) * distance;
+					g_Vars.sv_accelerate->GetFloat(), 1.f, interval, local->GetMaxSpeed());
+				// where the body stops, swept as the body (a thin line from the eye slipped past corners the body hits,
+				// and checked from a spot we never reached); lifted a step's height so a stair or kerb doesn't stop it
+				const Vector direction(velocity.x / speed, velocity.y / speed, 0.f);
+				const Vector step(0.f, 0.f, 18.f);
+				auto collidable = local->GetCollideable();
 				CTraceFilterWorldOnly filter;
 				CGameTrace trace;
-				Interfaces::m_pEngineTrace->TraceRay(Ray_t(eye, ahead), MASK_PLAYERSOLID, &filter, &trace);
-				aheadEye = trace.endpos;
-				lookAhead = true;
+				Ray_t ray;
+				const Vector from = local->m_vecOrigin() + step;
+				ray.Init(from, from + direction * distance, collidable->OBBMins(), collidable->OBBMaxs() - step);
+				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+				aheadEye = m_rage_data->m_vecEyePos + (trace.endpos - from);
+				lookAhead = Interfaces::m_pGlobalVars->realtime >= m_rage_data->m_flEarlyQuietUntil;
 
 				// a sniper that auto scope will have scoped by then counts as scoped
 				auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
@@ -1368,6 +1385,8 @@ namespace Interfaces
 								m_rage_data->m_bEarlyStop = true;
 								m_rage_data->m_iEarlyTarget = target.player->EntIndex();
 								m_rage_data->m_flEarlyDamage = probe.damage;
+								if (!m_rage_data->m_iStopStart)
+									m_rage_data->m_vecEarlySpot = aheadEye;
 								break;
 							}
 						}
@@ -1423,7 +1442,12 @@ namespace Interfaces
 		if (m_rage_data->m_bEarlyStop)
 			m_rage_data->m_iEarlyLast = command;
 		// command numbers start over on a new connection: a latch from the old one must not count as recent
-		if (m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast && command - m_rage_data->m_iEarlyLast <= 6
+		// and only while still too fast to shoot: once slowed to accurate speed with nothing to shoot, the brake lets go
+		// (the normal stop takes over when they show) instead of standing for the rest of the latch
+		const float accurateSpeed = 0.33f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2
+			: m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
+		const bool stillFast = m_rage_data->m_bEarlyStop || m_rage_data->m_pLocal->m_vecVelocity().Length2D() > accurateSpeed;
+		if (m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast && command - m_rage_data->m_iEarlyLast <= 6 && stillFast
 			&& m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting
 			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND)) {
 			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
