@@ -77,6 +77,12 @@ namespace menu
                         int ping,                         // ping in ms, -1 when not connected
                         ImTextureID logo, ImVec2 logoSize); // a custom logo, or null for the VL mark
 
+        /**
+         * A short message under the watermark ("Config saved"): it slides down from behind the watermark, stays a
+         * moment, then fades and slides back up behind it. Drawn by Watermark, so only while the watermark is on.
+         */
+        void Toast(const char* text);
+
         /** The VL mark (assets/vintage-mark.svg, 150 x 70 units): V in white, L in the accent, from `origin`. */
         void Mark(ImDrawList* drawList, ImVec2 origin, float scale, ImU32 accent);
 

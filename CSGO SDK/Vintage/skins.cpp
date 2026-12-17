@@ -7,12 +7,14 @@
 #include "bindings.hpp"
 #include "host.hpp"
 #include "vpk.hpp"
+#include "paint.hpp"
 
 #include "defs.h"
 #include "style.h"
 #include "fonts.h"
 #include "menu.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "controls/controls.h"
 
 #include "../SDK/CVariables.hpp"
@@ -23,6 +25,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <limits>
 #include <map>
 #include <string>
@@ -231,6 +235,71 @@ namespace menu::skins
 			return picture;
 		}
 
+		/* ---- the picture in the skin it wears: the plain one painted with the skin's pattern (paint.hpp) ---- */
+
+		std::map<int, paint::Kit> paintKits; // from the game's items_game.txt, read the first time a skin is shown
+		bool paintKitsRead = false;
+		const paint::Kit* PaintKit(int id)
+		{
+			if (!paintKitsRead) {
+				paintKitsRead = true;
+				std::ifstream file("csgo/scripts/items/items_game.txt", std::ios::binary); // relative to the game's folder
+				std::stringstream text;
+				text << file.rdbuf();
+				paintKits = paint::ParsePaintKits(text.str());
+			}
+			const auto it = paintKits.find(id);
+			return it == paintKits.end() ? nullptr : &it->second;
+		}
+
+		// the pattern's texture, in its style's folder or a workshop folder under it; the others as a fallback
+		bool PatternFile(const paint::Kit& kit, std::vector<unsigned char>& file)
+		{
+			const std::string root = "materials/models/weapons/customization/paints/";
+			const char* folders[] = { paint::StyleFolder(kit.style), "hydrographic", "spray", "anodized_multi", "anodized_air", "custom",
+				"antiqued", "gunsmith" };
+			for (const char* folder : folders)
+				if (folder && (pak.Read(root + folder + "/" + kit.pattern + ".vtf", file) || pak.Read(root + folder + "/workshop/" + kit.pattern + ".vtf", file)))
+					return true;
+			return false;
+		}
+
+		struct Painted { int kit = 0; Picture picture; };
+		std::map<int, Painted> painted; // by item id: its picture in the skin it shows now
+
+		// The item's picture in skin `kitId` (0: the plain one). Painted once per skin it is set to, at most one a frame:
+		// until then the plain picture shows. The one it replaces is freed
+		const Picture& PictureOf(const Item& item, int kitId)
+		{
+			const Picture& plain = PictureOf(item);
+			if (kitId == 0 || !plain.texture)
+				return plain;
+			Painted& entry = painted[item.id];
+			if (entry.kit == kitId && entry.picture.tried)
+				return entry.picture.texture ? entry.picture : plain;
+			static int paintedOnFrame = -1;
+			if (paintedOnFrame == ImGui::GetFrameCount())
+				return entry.picture.texture ? entry.picture : plain;
+			paintedOnFrame = ImGui::GetFrameCount();
+
+			if (entry.picture.texture)
+				vintage::host::Release(entry.picture.texture);
+			entry = Painted{ kitId, Picture{ {}, 0, 0, true } };
+			const paint::Kit* kit = PaintKit(kitId);
+			std::vector<unsigned char> file, pattern;
+			if (!kit || !pak.Read("resource/flash/econ/weapons/base_weapons/" + item.picture + ".png", file))
+				return plain;
+			unsigned patternW = 0, patternH = 0;
+			std::vector<unsigned char> patternFile;
+			const bool havePattern = !kit->pattern.empty() && PatternFile(*kit, patternFile)
+				&& paint::DecodeVtf(patternFile, 256, pattern, patternW, patternH);
+			entry.picture.texture = static_cast<ImTextureID>(vintage::host::LoadTrimmed(file.data(), static_cast<unsigned>(file.size()),
+				entry.picture.width, entry.picture.height, [&](std::vector<unsigned char>& bgra, unsigned w, unsigned h) {
+					paint::Paint(bgra, w, h, *kit, havePattern ? &pattern : nullptr, patternW, patternH);
+				}));
+			return entry.picture.texture ? entry.picture : plain;
+		}
+
 		/* ---- the grid ---- */
 
 		constexpr float TILE_HEIGHT = 96.0f, TILE_GAP = 6.0f, PICTURE_HEIGHT = 44.0f; // 8 pad, picture, 5, two text lines (15 + 2 + 14), 8 pad
@@ -261,6 +330,17 @@ namespace menu::skins
 			return "Custom";
 		}
 
+		// The skin id an item shows, 0 for none or switched off (as SkinOf decides)
+		int KitIdOf(int slot, const Item& item)
+		{
+			if (slot == weapon) {
+				const int index = std::clamp(kit, 0, int(kitIds.size()) - 1);
+				return enabled ? kitIds[index] : 0;
+			}
+			const auto* data = DataFor(item.id);
+			return data && data->m_enabled ? data->m_paint_kit : 0;
+		}
+
 		// One weapon: its picture, its name, the skin it wears. True when clicked.
 		bool Tile(int slot, ImVec2 topLeft, float width, bool editing)
 		{
@@ -282,7 +362,7 @@ namespace menu::skins
 
 			// the picture, as large as its box allows
 			const ImVec2   boxMin(topLeft.x + pad, topLeft.y + pad), boxMax(bottomRight.x - pad, topLeft.y + pad + Scaled(PICTURE_HEIGHT));
-			const Picture& picture = PictureOf(item);
+			const Picture& picture = PictureOf(item, KitIdOf(slot, item));
 			if (picture.texture) {
 				const float  scale = (std::min)((boxMax.x - boxMin.x) / picture.width, (boxMax.y - boxMin.y) / picture.height);
 				const ImVec2 size(picture.width * scale, picture.height * scale);
@@ -323,23 +403,25 @@ namespace menu::skins
 
 		void DrawEditor(bool justOpened)
 		{
-			constexpr int   VISIBLE_KITS = 8;
-			constexpr float FIRST_GUESS  = 430.0f;
+			constexpr int   VISIBLE_KITS   = 8;
+			constexpr float PREVIEW_HEIGHT = 84.0f;
+			constexpr float FIRST_GUESS    = 520.0f;
 
 			const Fonts& fonts = Panel::GetFonts();
-			const float  pad = Scaled(10.0f), width = Scaled(250.0f), inner = width - pad * 2.0f;
+			const float  pad = Scaled(layout.groupPadding), width = Scaled(280.0f), inner = width - pad * 2.0f;
 			const float  gap = Scaled(layout.controlGap), fieldHeight = Scaled(28.0f);
 			const float  kitHeight = Scaled(24.0f), listHeight = kitHeight * VISIBLE_KITS;
 			const float  height = editorHeight > 0.0f ? editorHeight : Scaled(FIRST_GUESS);
 
-			// beside the tile, on whichever side has the room, and kept on screen
-			const ImVec2 display = ImGui::GetIO().DisplaySize;
-			const float  edge = Scaled(4.0f);
-			ImVec2 position(editorAnchorMax.x + Scaled(6.0f), editorAnchorMin.y);
-			if (position.x + width > display.x - edge)
-				position.x = editorAnchorMin.x - Scaled(6.0f) - width;
-			position.x = (std::max)(position.x, 0.0f);
-			position.y = std::clamp(position.y, 0.0f, (std::max)(0.0f, display.y - edge - height));
+			// beside the tile, on whichever side has the room, and kept inside the menu (it ran off its foot)
+			const ImGuiWindow* root = ImGui::GetCurrentWindow()->RootWindow;
+			const ImVec2 areaMin = root->Pos, areaMax(root->Pos.x + root->Size.x, root->Pos.y + root->Size.y);
+			const float  edge = Scaled(10.0f);
+			ImVec2 position(editorAnchorMax.x + Scaled(8.0f), editorAnchorMin.y);
+			if (position.x + width > areaMax.x - edge)
+				position.x = editorAnchorMin.x - Scaled(8.0f) - width;
+			position.x = std::clamp(position.x, areaMin.x + edge, (std::max)(areaMin.x + edge, areaMax.x - edge - width));
+			position.y = std::clamp(position.y, areaMin.y + edge, (std::max)(areaMin.y + edge, areaMax.y - edge - height));
 			ImGui::SetNextWindowPos(position);
 			ImGui::SetNextWindowSize(ImVec2(width, height));
 
@@ -349,16 +431,39 @@ namespace menu::skins
 				ImDrawList*  drawList = ImGui::GetWindowDrawList();
 				const ImVec2 topLeft = ImGui::GetWindowPos();
 				const ImVec2 bottomRight(topLeft.x + width, topLeft.y + height);
-				drawList->AddRectFilled(topLeft, bottomRight, POPUP_BG, Scaled(panelRadius));
-				drawList->AddRect(topLeft, bottomRight, POPUP_RING, Scaled(panelRadius));
+				// the page behind it dimmed, so the editor stands out from the grid, then the small popups' frame
+				drawList->PushClipRectFullScreen();
+				drawList->AddRectFilled(areaMin, areaMax, IM_COL32(4, 4, 6, 110), Scaled(panelRadius));
+				drawList->PopClipRect();
+				PopupFrame(drawList, topLeft, bottomRight);
 
 				const float x = topLeft.x + pad;
 				float       y = topLeft.y + pad;
 				// a control advances the cursor by its own height: the next row starts a full gap under it
 				const auto below = [&]() { y = (std::max)(ImGui::GetItemRectMax().y + gap, ImGui::GetCursorScreenPos().y); };
 
-				drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize, ImVec2(x, y), TEXT_TITLE, ItemAt(weapon).name);
-				y += fonts.tabLabel->FontSize + gap;
+				// the weapon in the skin picked, large, over its name and the skin's
+				{
+					const Item&    item = ItemAt(weapon);
+					const Picture& picture = PictureOf(item, KitIdOf(weapon, item));
+					const ImVec2   boxMin(x, y), boxMax(x + inner, y + Scaled(PREVIEW_HEIGHT));
+					drawList->AddRectFilled(boxMin, boxMax, SUNKEN_BG, Scaled(cardRadius) * 0.6f);
+					if (picture.texture) {
+						const float  scale = (std::min)((inner - Scaled(16.0f)) / picture.width, (Scaled(PREVIEW_HEIGHT) - Scaled(12.0f)) / picture.height);
+						const ImVec2 size(picture.width * scale, picture.height * scale);
+						const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
+						drawList->AddImage(picture.texture, min, ImVec2(min.x + size.x, min.y + size.y));
+					}
+					y = boxMax.y + gap;
+					bool        custom = false;
+					const char* skin = SkinOf(weapon, item, custom);
+					drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize, ImVec2(x, y), TEXT_TITLE, item.name);
+					const float nameWidth = fonts.tabLabel->CalcTextSizeA(fonts.tabLabel->FontSize, FLT_MAX, 0.0f, item.name).x;
+					drawList->AddText(fonts.monospace, fonts.monospace->FontSize,
+					                  ImVec2(x + nameWidth + Scaled(8.0f), y + (fonts.tabLabel->FontSize - fonts.monospace->FontSize) * 0.5f),
+					                  custom ? accent : TEXT_DIM, skin ? skin : "Default");
+					y += fonts.tabLabel->FontSize + gap;
+				}
 
 				ImGui::PushItemWidth(inner);
 				ImGui::SetCursorScreenPos(ImVec2(x, y));

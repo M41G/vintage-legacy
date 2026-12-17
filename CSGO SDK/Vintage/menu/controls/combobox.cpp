@@ -48,16 +48,42 @@ namespace menu
         }
     }
 
+    // `glyphs`, when given, is one weapon icon font glyph per option: drawn before each name (the weapon type)
     bool Dropdown(const char* label, int* selectedIndex, const char* const options[],
-                  int optionCount)
+                  int optionCount, const char* glyphs)
     {
+        ImFont* const iconFont  = glyphs ? Panel::GetFonts().weaponIcons : nullptr;
+        const float   iconRoom  = glyphs ? Scaled(46.0f) : 0.0f; // the icon's slot before the name, gap included
+        // one size for every glyph, the size at which the widest (a rifle) fills the slot, so a pistol stays a
+        // pistol's size beside it
+        const float   slotWidth = iconRoom - Scaled(8.0f);
+        float         iconSize  = 0.0f;
+        if (glyphs)
+        {
+            float widest = 1.0f;
+            for (int i = 0; i < optionCount; ++i)
+            {
+                const char glyph[2] = { glyphs[i], 0 };
+                widest = (std::max)(widest, iconFont->CalcTextSizeA(iconFont->FontSize, FLT_MAX, 0.0f, glyph).x);
+            }
+            iconSize = iconFont->FontSize * slotWidth / widest;
+        }
+        const auto    drawIcon  = [&](ImDrawList* list, float left, float centreY, int index, ImU32 color) {
+            const char   glyph[2] = { glyphs[index], 0 };
+            const float  size = iconSize;
+            const ImVec2 extent = iconFont->CalcTextSizeA(size, FLT_MAX, 0.0f, glyph);
+            list->AddText(iconFont, size, ImVec2(std::floor(left + (slotWidth - extent.x) * 0.5f), std::floor(centreY - extent.y * 0.5f)),
+                          color, glyph);
+        };
         ImDrawList*  drawList    = ImGui::GetWindowDrawList();
         const float  rowWidth    = ImGui::CalcItemWidth();
         const ImVec2 rowOrigin   = ImGui::GetCursorScreenPos();
         const float  rowHeight   = Scaled(layout.rowHeight);
         // half the row, the column every control lines up on; narrower when a long label needs the room
         const float  labelRoom   = rowWidth - ImGui::CalcTextSize(label, nullptr, true).x - Scaled(14.0f);
-        const float  buttonWidth = labelRoom < rowWidth * 0.5f ? (labelRoom > Scaled(90.0f) ? labelRoom : Scaled(90.0f)) : rowWidth * 0.5f;
+        float        buttonWidth = labelRoom < rowWidth * 0.5f ? (labelRoom > Scaled(90.0f) ? labelRoom : Scaled(90.0f)) : rowWidth * 0.5f;
+        if (glyphs) // room for the icon beside the name, and a clear gap after the label
+            buttonWidth = (std::min)((std::max)(rowWidth * 0.6f, Scaled(170.0f)), labelRoom);
 
         drawList->AddText(
             ImVec2(rowOrigin.x, rowOrigin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f),
@@ -110,11 +136,13 @@ namespace menu
          */
         ImGui::PushClipRect(buttonTopLeft, ImVec2(buttonBottomRight.x - Scaled(26.0f),
                                                   buttonBottomRight.y), true);
+        if (glyphs)
+            drawIcon(drawList, buttonTopLeft.x + Scaled(8.0f), (buttonTopLeft.y + buttonBottomRight.y) * 0.5f, *selectedIndex, TEXT_STRONG);
         drawList->AddText(
-            ImVec2(buttonTopLeft.x + Scaled(12.0f),
+            ImVec2(buttonTopLeft.x + Scaled(12.0f) + iconRoom,
                    buttonTopLeft.y + ((buttonBottomRight.y - buttonTopLeft.y) -
                                       ImGui::GetFontSize()) * 0.5f),
-            TEXT_STRONG, FitText(options[*selectedIndex], buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f)).c_str());
+            TEXT_STRONG, FitText(options[*selectedIndex], buttonBottomRight.x - buttonTopLeft.x - Scaled(28.0f) - iconRoom).c_str());
         ImGui::PopClipRect();
 
         const float arrowCenterX = buttonBottomRight.x - Scaled(15.0f);
@@ -155,7 +183,7 @@ namespace menu
                 const bool   selected     = (i == *selectedIndex);
                 const ImVec2 optionOrigin = ImGui::GetCursorScreenPos();
                 const float  optionWidth  = ImGui::GetContentRegionAvail().x;
-                const float  optionHeight = Scaled(20.0f);
+                const float  optionHeight = Scaled(glyphs ? 28.0f : 20.0f);
 
                 ImGui::PushID(i);
                 ImGui::InvisibleButton("##opt", ImVec2(optionWidth, optionHeight));
@@ -220,11 +248,16 @@ namespace menu
                 const ImVec2 dotTopLeft = ImVec2(optionOrigin.x + Scaled(8.0f),
                                                  optionOrigin.y +
                                                      (optionHeight - Scaled(5.0f)) * 0.5f);
-                popupDrawList->AddRectFilled(
-                    dotTopLeft, ImVec2(dotTopLeft.x + Scaled(5.0f), dotTopLeft.y + Scaled(5.0f)),
-                    selected ? accent : TEXT_FAINT);
+                // a weapon list shows each weapon's icon where the others show a dot, in the accent when picked
+                if (glyphs)
+                    drawIcon(popupDrawList, optionOrigin.x + Scaled(4.0f), optionOrigin.y + optionHeight * 0.5f, i,
+                             selected ? accent : TEXT_GROUP);
+                else
+                    popupDrawList->AddRectFilled(
+                        dotTopLeft, ImVec2(dotTopLeft.x + Scaled(5.0f), dotTopLeft.y + Scaled(5.0f)),
+                        selected ? accent : TEXT_FAINT);
                 popupDrawList->AddText(
-                    ImVec2(dotTopLeft.x + Scaled(12.0f),
+                    ImVec2(dotTopLeft.x + Scaled(12.0f) + (glyphs ? iconRoom - Scaled(8.0f) : 0.0f),
                            optionOrigin.y + (optionHeight - ImGui::GetFontSize()) * 0.5f),
                     selected ? Hex(0xFFFFFF) : TEXT_GROUP, options[i]);
                 ImGui::PopID();

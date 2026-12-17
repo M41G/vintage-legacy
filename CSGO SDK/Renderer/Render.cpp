@@ -623,6 +623,19 @@ void Render::Engine::SyncScreen() {
 	watermark = Font(XorStr("Verdana"), at(12), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 }
 
+Render::Engine::Font Render::Engine::PixelFont(int multiple) {
+	multiple = std::max(1, multiple);
+	if (smallestPixel)
+		return Font(XorStr("Smallest Pixel-7"), 10 * multiple, FW_NORMAL, FONTFLAG_OUTLINE); // a 10 px grid
+	return multiple == 1 ? Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE)
+		: Font(XorStr("Pixel Operator 8"), 8 * multiple, FW_NORMAL, FONTFLAG_OUTLINE);
+}
+
+// Smallest Pixel-7's glyphs stand 7 px in a box twice that tall: step by the glyphs, not the box
+int Render::Engine::PixelLine(int multiple, Font& font) {
+	return smallestPixel ? 9 * std::max(1, multiple) : font.m_size.m_height - 1;
+}
+
 void Render::Engine::ScaleEspFonts(int percent) {
 	// the surface keeps every font ever made, so only remake them when the size really changes, and only once it
 	// has held for a moment: dragging the slider made nine fonts per step it crossed
@@ -647,16 +660,9 @@ void Render::Engine::ScaleEspFonts(int percent) {
 	// pixel text: Windows swaps Small Fonts for a smooth face above 8 px, so larger sizes use Pixel Operator 8,
 	// snapped to a whole multiple of its 8 px grid (the only sizes it stays crisp at)
 	const int pixelMultiple = std::max(1, (percent + 50) / 100);
-	const auto pixelFont = [pixelMultiple]() {
-		if (smallestPixel)
-			return Font(XorStr("Smallest Pixel-7"), 10 * pixelMultiple, FW_NORMAL, FONTFLAG_OUTLINE); // a 10 px grid
-		return pixelMultiple == 1 ? Font(XorStr("Small Fonts"), 8, FW_NORMAL, FONTFLAG_OUTLINE)
-			: Font(XorStr("Pixel Operator 8"), 8 * pixelMultiple, FW_NORMAL, FONTFLAG_OUTLINE);
-	};
-	segoe = pixelFont();
-	pixel_reg = pixelFont();
-	// Smallest Pixel-7's glyphs stand 7 px in a box twice that tall: step by the glyphs, not the box
-	pixelLine = smallestPixel ? 9 * pixelMultiple : pixel_reg.m_size.m_height - 1;
+	segoe = PixelFont(pixelMultiple);
+	pixel_reg = PixelFont(pixelMultiple);
+	pixelLine = PixelLine(pixelMultiple, pixel_reg);
 	cs = Font(XorStr("WeaponIcons"), scaled(14), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	cs_small = Font(XorStr("WeaponIcons"), std::max(1, scaled(14) * 17 / 20), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
 	esp_small = Font(XorStr("Verdana"), std::max(1, scaled(12) * 17 / 20), FW_NORMAL, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);

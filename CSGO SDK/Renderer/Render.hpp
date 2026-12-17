@@ -146,6 +146,9 @@ namespace Render {
 		extern Font pixel;
 		extern Font pixel_reg;
 		extern int pixelLine; // line step for stacked pixel text: the font's tall box leaves gaps between lines
+		// the ESP's pixel text at a whole multiple of its design size, and the line step for stacking it
+		Font PixelFont(int multiple);
+		int PixelLine(int multiple, Font& font);
 		extern Font console;
 		extern Font hud;
 		extern Font segoe;

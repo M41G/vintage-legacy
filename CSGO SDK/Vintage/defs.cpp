@@ -167,6 +167,17 @@ namespace menu
 				0.0f, 0.0f, 0, "", action };
 		}
 
+		/* A row that opens a panel of `rows` (menu/controls/panelrow.cpp): an Action, so it has no value of its own to
+		   save; the rows are also listed in a hidden card, so configs save them and search finds them. */
+		template <size_t N>
+		Control MakePanel(const char* id, const char* label, const Control (&rows)[N])
+		{
+			Control control = MakeAction(id, label, nullptr);
+			control.extras = rows;
+			control.extrasCount = N;
+			return control;
+		}
+
 		// a control the config file skips: its value is saved elsewhere (skins.cpp) or not at all (a page's view)
 
 		Control Transient(Control control)
@@ -280,7 +291,8 @@ namespace menu
 		{
 			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
 			AntiAimCards cards{ { {
-				MakeToggle(id("Override"), "Use even when all Off (else Global's)", state.override_stand),
+				Info(MakeToggle(id("Override"), "Own settings", state.override_stand),
+					"Off: this condition uses Global's settings. On: it uses its own below, even when they are all Off."),
 				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
 				MakeDropdown(id("Yaw"), "Yaw", state.base_yaw, YAW_OPTIONS),
 				MakeSlider(id("YawAddition"), "Yaw addition", state.yaw_addition, -180, 180, DEGREES),
@@ -636,22 +648,38 @@ namespace menu
 
 		/* ---- Rage ---- */
 
+		// Saved configs find a row by its id, never by its card: rows move between cards freely, ids never change
 		static Control rageGeneral[] = {
 			MakeToggle("rageEnabled", "Enabled", g_Vars.rage.enabled),
 			MakeToggle("rageAutoFire", "Automatic fire", g_Vars.rage.auto_fire),
 			MakeToggle("rageSilentAim", "Silent aim", g_Vars.rage.silent_aim),
-			MakeToggle("rageDamageOverrideKey", "Damage override", g_Vars.rage.key_dmg_override.enabled),
 		};
-		static Control rageAccuracy[] = {
-			MakeToggle("extendedBacktrack", "Extended backtrack", g_Vars.misc.extended_backtrack),
-			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 1.0f, 2, " s"),
+		static Control rageTargeting[] = {
+			Info(MakeToggle("rageDamageOverrideKey", "Damage override", g_Vars.rage.key_dmg_override.enabled),
+				"While on (bind it to a key), each weapon shoots at its override amount instead of its minimum damage. "
+				"Set the amounts on the Weapons page."),
 			MakeToggle("forceBodyAim", "Force body aim", g_Vars.rage.prefer_body.enabled),
 			BindFlags("bodyAimWhen", "Body aim when", { &g_Vars.rage.body_aim_air, &g_Vars.rage.body_aim_unsure,
 				&g_Vars.rage.body_aim_missed }, BODY_AIM_OPTIONS),
-			MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
+			Info(MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
+				"Aims first where the enemy's real, LBY and fake models overlap: those spots hit whichever one is real."),
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
+		};
+		static Control rageExploits[] = {
+			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
+			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
+				"Enemies waiting for you to shoot can't see where you aimed: your shot goes out with your anti-aim angle "
+				"instead of your aim. Costs one tick of delay on the shot. Not used on tick shift shots."),
+			Info(MakeToggle("airJump", "Air jump", g_Vars.misc.air_jump),
+				"Spends the tick shift charge to jump again in mid-air. Needs Tick shift on and charged."),
+		};
+		static Control rageResolver[] = {
 			MakeToggle("overrideResolver", "Override resolver", g_Vars.rage.override_reoslver.enabled),
 			MakeToggle("overrideResolverFlicks", "Override LBY flicks", g_Vars.rage.override_resolver_flicks),
+		};
+		static Control rageBacktrack[] = {
+			MakeToggle("extendedBacktrack", "Extended backtrack", g_Vars.misc.extended_backtrack),
+			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 1.0f, 2, " s"),
 		};
 		static Control rageOther[] = {
 			MakeToggle("knifeBot", "Knife bot", g_Vars.misc.knife_bot),
@@ -659,17 +687,14 @@ namespace menu
 			MakeToggle("zeusBot", "Zeus bot", g_Vars.misc.zeus_bot),
 			MakeSlider("zeusBotHitChance", "Zeus bot hit chance", g_Vars.misc.zeus_bot_hitchance, 1.0f, 80.0f, 0, "%"),
 		};
-		static Control rageDoubleTap[] = {
-			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
-			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
-				"Enemies waiting for you to shoot can't see where you aimed: your shot goes out with your anti-aim angle "
-				"instead of your aim. Costs one tick of delay on the shot. Not used on tick shift shots."),
-		};
+		// left: aimbot, exploits, backtrack; right: targeting, resolver, knife and zeus
 		static Group rage[] = {
-			{ "AIMBOT",   rageGeneral,  IM_ARRAYSIZE(rageGeneral) },
-			{ "TICK SHIFT", rageDoubleTap, IM_ARRAYSIZE(rageDoubleTap) },
-			{ "ACCURACY", rageAccuracy, IM_ARRAYSIZE(rageAccuracy) },
-			{ "OTHER",    rageOther,    IM_ARRAYSIZE(rageOther) },
+			{ "AIMBOT",         rageGeneral,   IM_ARRAYSIZE(rageGeneral),   nullptr, 0, nullptr, 0, 0 },
+			{ "TARGETING",      rageTargeting, IM_ARRAYSIZE(rageTargeting), nullptr, 0, nullptr, 0, 1 },
+			{ "EXPLOITS",       rageExploits,  IM_ARRAYSIZE(rageExploits),  nullptr, 0, nullptr, 0, 0 },
+			{ "RESOLVER",       rageResolver,  IM_ARRAYSIZE(rageResolver),  nullptr, 0, nullptr, 0, 1 },
+			{ "BACKTRACK",      rageBacktrack, IM_ARRAYSIZE(rageBacktrack), nullptr, 0, nullptr, 0, 0 },
+			{ "KNIFE AND ZEUS", rageOther,     IM_ARRAYSIZE(rageOther),     nullptr, 0, nullptr, 0, 1 },
 		};
 
 		/* ---- Weapons: every group listed, so every group saves and searches ---- */
@@ -697,7 +722,9 @@ namespace menu
 		 */
 		static Group weapons[1 + WEAPON_TYPE_COUNT * 2] = { { "WEAPON TYPE", weaponTypePicker, IM_ARRAYSIZE(weaponTypePicker) } };
 		for (int type = 0; type < WEAPON_TYPE_COUNT; ++type) {
-			weapons[1 + type] = { "OTHER", weaponCards[type].other.data(), WEAPON_OTHER_COUNT, &weaponType, type };
+			// Default is what every type without its own settings uses, so it has no "Override group" (its first row)
+			const int skip = type == 0 ? 1 : 0;
+			weapons[1 + type] = { "OTHER", weaponCards[type].other.data() + skip, WEAPON_OTHER_COUNT - skip, &weaponType, type };
 			weapons[1 + WEAPON_TYPE_COUNT + type] = { "AIMBOT", weaponCards[type].aimbot.data(), WEAPON_AIMBOT_COUNT, &weaponType, type };
 		}
 
@@ -705,16 +732,26 @@ namespace menu
 
 		static Control antiAimMain[] = {
 			MakeToggle("antiAimEnabled", "Enabled", g_Vars.antiaim.enabled),
-			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS),
-			MakeToggle("antiAimFreestand", "Freestanding (hide head behind cover)", g_Vars.antiaim.freestand),
-			MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
-			MakeToggle("antiAimAtTargets", "At targets (aim from the nearest enemy)", g_Vars.antiaim.at_targets),
+			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS), // drawn as the page's tabs
+			Info(MakeToggle("antiAimAtTargets", "At targets", g_Vars.antiaim.at_targets),
+				"Backwards means away from the nearest enemy, not away from where your camera looks."),
+			Info(MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
+				"A held-key mode: keeps your real head and LBY in the gaps between common resolver guesses, with a "
+				"sweeping fake."),
+		};
+		// what keeps the real head out of the shot: cover, the stop, and the last miss
+		static Control antiAimProtection[] = {
+			Info(MakeToggle("antiAimFreestand", "Freestanding", g_Vars.antiaim.freestand),
+				"Turns your real head to the side enemies can't shoot: behind walls when there is cover, away from them "
+				"in the open."),
 			Info(MakeToggle("antiAimLastMoveDecoy", "Last-move decoy", g_Vars.antiaim.last_move_decoy),
 				"When you stop moving, most resolvers shoot your last moving LBY first.\n\n"
 				"This turns your head 90\xC2\xB0 away as you slow to a stop, so that first shot goes where your "
 				"head isn't.\n\n"
 				"Safe with freestanding: it only turns to a side that's still behind cover."),
-			MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
+			Info(MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
+				"After an enemy misses near your head, your real moves away from what they aimed at, so their next "
+				"guess misses too."),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
 			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
@@ -726,7 +763,7 @@ namespace menu
 			AntiAimControls("antiAimCrouch", g_Vars.antiaim_crouch, false),
 			AntiAimControls("antiAimAirCrouch", g_Vars.antiaim_air_crouch, false),
 		};
-		static const char* const CONDITION_TITLES[AA_CONDITION_COUNT] = { "STANDING", "MOVING", "IN AIR", "FAKE-WALKING",
+		static const char* const CONDITION_TITLES[AA_CONDITION_COUNT] = { "GLOBAL", "MOVING", "IN AIR", "FAKE-WALKING",
 			"CROUCHING", "AIR CROUCH" };
 		static Control antiAimManual[] = {
 			MakeToggle("antiAimManual", "Manual", g_Vars.antiaim.manual),
@@ -758,9 +795,10 @@ namespace menu
 			MakeSlider("fakeLagAlternateLimit", "Alternate limit", g_Vars.fakelag.alternative_choke, 2, 14, " t"),
 			MakeSlider("fakeLagVariance", "Variance", g_Vars.fakelag.variance, 0.0f, 100.0f, 0, "%"),
 		};
-		/* Left: the condition picker, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: manual, fake-walk, distortion. */
+		/* Left: the switches, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: protection,
+		   distortion, manual, fake-walk. */
 		constexpr int LEFT = 0, RIGHT = 1;
-		static Group antiAim[1 + AA_CONDITION_COUNT * 2 + 4];
+		static Group antiAim[1 + AA_CONDITION_COUNT * 2 + 5];
 		int groupCount = 0;
 		antiAim[groupCount++] = { "ANTI-AIM", antiAimMain, IM_ARRAYSIZE(antiAimMain), nullptr, 0, nullptr, 0, LEFT };
 		for (int condition = 0; condition < AA_CONDITION_COUNT; ++condition) {
@@ -769,35 +807,46 @@ namespace menu
 			antiAim[groupCount++] = { "JITTER", cards.jitter.data(), 2, &aaCondition, condition, &conditionStates[condition]->base_yaw, YAW_JITTER, LEFT };
 		}
 		antiAim[groupCount++] = { "FAKE LAG",   antiAimFakeLag,    IM_ARRAYSIZE(antiAimFakeLag),    nullptr, 0, nullptr, 0, LEFT };
+		antiAim[groupCount++] = { "PROTECTION", antiAimProtection, IM_ARRAYSIZE(antiAimProtection), nullptr, 0, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion), nullptr, 0, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "MANUAL",     antiAimManual,     IM_ARRAYSIZE(antiAimManual),     nullptr, 0, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "FAKE-WALK",  antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk),   nullptr, 0, nullptr, 0, RIGHT };
-		antiAim[groupCount++] = { "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion), nullptr, 0, nullptr, 0, RIGHT };
 
 		/* ---- Players ---- */
 
 		auto& esp = g_Vars.esp;
 		ScanHitsounds();
+		// the ESP in four short cards instead of one long one: the box and name, the bars and labels round it, the
+		// skeletons, and the arrows for players off screen
 		static Control playersEsp[] = {
 			MakeToggle("espEnabled", "Enabled", esp.esp_enable),
+			Info(MakeToggle("espDormant", "Dormant", esp.fade_esp),
+				"Players you can no longer see stay at their last known spot for a few seconds, in grey."),
 			MakeSlider("espScale", "Text scale", esp.esp_scale, 50, 300, "%"),
-			MakeToggle("espDormant", "Dormant", esp.fade_esp),
 			MakeToggle("espBox", "Box", esp.box),
 			Inline(BindColor("espBoxColor", "Box colour", esp.box_color)),
-			MakeToggle("espOffscreen", "Offscreen", esp.offscren_enabled),
-			Inline(BindColor("espOffscreenColor", "Offscreen colour", esp.offscreen_color)),
-			MakeSlider("espOffscreenDistance", "Offscreen distance", esp.offscren_distance, 10.0f, 100.0f, 0, "%"),
-			MakeSlider("espOffscreenSize", "Offscreen size", esp.offscren_size, 4.0f, 16.0f, 0, " px"),
 			MakeToggle("espName", "Name", esp.name),
 			Inline(BindColor("espNameColor", "Name colour", esp.name_color)),
 			MakeToggle("espNameBold", "Bold name", esp.name_bold),
-			MakeToggle("espHealth", "Health", esp.health),
-			MakeToggle("espHealthOverride", "Health colour override", esp.health_override),
-			Inline(BindColor("espHealthColor", "Health colour", esp.health_color)),
+		};
+		static Control playersEspSkeleton[] = {
 			MakeToggle("espSkeleton", "Skeleton", esp.skeleton),
 			Inline(BindColor("espSkeletonColor", "Skeleton colour", esp.skeleton_color)),
-			MakeToggle("espHitSkeleton", "On-shot skeleton", esp.hitskeleton),
+			Info(MakeToggle("espHitSkeleton", "On-shot skeleton", esp.hitskeleton),
+				"Where the enemy's bones were when your shot landed, left in place for a moment."),
 			Inline(BindColor("espHitSkeletonColor", "On-shot skeleton colour", esp.hitskeleton_color)),
-			MakeSlider("espHitSkeletonTime", "On-shot skeleton duration", esp.hitskeleton_time, 0.5f, 10.0f, 1, "s"),
+			MakeSlider("espHitSkeletonTime", "Duration", esp.hitskeleton_time, 0.5f, 10.0f, 1, "s"),
+		};
+		static Control playersEspOffscreen[] = {
+			MakeToggle("espOffscreen", "Arrows", esp.offscren_enabled),
+			Inline(BindColor("espOffscreenColor", "Offscreen colour", esp.offscreen_color)),
+			MakeSlider("espOffscreenDistance", "Distance", esp.offscren_distance, 10.0f, 100.0f, 0, "%"),
+			MakeSlider("espOffscreenSize", "Size", esp.offscren_size, 4.0f, 16.0f, 0, " px"),
+		};
+		static Control playersEspInfo[] = {
+			MakeToggle("espHealth", "Health", esp.health),
+			MakeToggle("espHealthOverride", "Custom health colour", esp.health_override),
+			Inline(BindColor("espHealthColor", "Health colour", esp.health_color)),
 			MakeToggle("espAmmo", "Ammo", esp.draw_ammo_bar),
 			Inline(BindColor("espAmmoColor", "Ammo colour", esp.ammo_color)),
 			MakeToggle("espLbyTimer", "LBY timer", esp.draw_lby_bar),
@@ -809,6 +858,59 @@ namespace menu
 			BindFlags("espFlags", "Flags", { &esp.draw_scoped, &esp.draw_flashed, &esp.draw_money, &esp.draw_armor,
 				&esp.draw_bombc4, &esp.draw_defusing, &esp.draw_distance, &esp.draw_grenade_pin, &esp.draw_resolver, &esp.draw_lethal, &esp.draw_hitchance,
 				&esp.draw_fake }, FLAG_OPTIONS),
+		};
+		// The ESP editor's numbers, edited in the preview (drag, scroll, right-click), never shown as a card. Listed so
+		// configs save them and the right-click menu can find its rows by id
+		static Control playersEspLayout[] = {
+			MakeSlider("espLayoutNameX", "Name x", esp.layout_name_x, -200, 200, " px"),
+			MakeSlider("espLayoutNameY", "Name y", esp.layout_name_y, -200, 200, " px"),
+			MakeSlider("espLayoutNameSize", "Size", esp.layout_name_size, 50, 200, "%"),
+			MakeSlider("espLayoutHealthX", "Health x", esp.layout_health_x, -200, 200, " px"),
+			MakeSlider("espLayoutHealthY", "Health y", esp.layout_health_y, -200, 200, " px"),
+			MakeSlider("espLayoutHealthSize", "Size", esp.layout_health_size, 50, 200, "%"),
+			MakeSlider("espLayoutAmmoX", "Ammo x", esp.layout_ammo_x, -200, 200, " px"),
+			MakeSlider("espLayoutAmmoY", "Ammo y", esp.layout_ammo_y, -200, 200, " px"),
+			MakeSlider("espLayoutAmmoSize", "Size", esp.layout_ammo_size, 50, 200, "%"),
+			MakeSlider("espLayoutLbyTimerX", "LBY timer x", esp.layout_lby_x, -200, 200, " px"),
+			MakeSlider("espLayoutLbyTimerY", "LBY timer y", esp.layout_lby_y, -200, 200, " px"),
+			MakeSlider("espLayoutLbyTimerSize", "Size", esp.layout_lby_size, 50, 200, "%"),
+			MakeSlider("espLayoutWeaponX", "Weapon x", esp.layout_weapon_x, -200, 200, " px"),
+			MakeSlider("espLayoutWeaponY", "Weapon y", esp.layout_weapon_y, -200, 200, " px"),
+			MakeSlider("espLayoutWeaponSize", "Size", esp.layout_weapon_size, 50, 200, "%"),
+			MakeSlider("espLayoutWeaponIconX", "Weapon icon x", esp.layout_icon_x, -200, 200, " px"),
+			MakeSlider("espLayoutWeaponIconY", "Weapon icon y", esp.layout_icon_y, -200, 200, " px"),
+			MakeSlider("espLayoutWeaponIconSize", "Size", esp.layout_icon_size, 50, 200, "%"),
+			MakeSlider("espLayoutFlagsX", "Flags x", esp.layout_flags_x, -200, 200, " px"),
+			MakeSlider("espLayoutFlagsY", "Flags y", esp.layout_flags_y, -200, 200, " px"),
+			MakeSlider("espLayoutFlagsSize", "Size", esp.layout_flags_size, 50, 200, "%"),
+		};
+		// Each flag's colour and nickname, edited by right-clicking that flag in the preview, never shown as a card.
+		// Pairs in Flags order: the preview finds flag i's rows at 2i and 2i + 1
+		static Control playersEspFlags[] = {
+			BindColor("espFlagColorZoom", "Colour", esp.flag_color_zoom),
+			MakeText("espFlagNameZoom", "Nickname", g_Vars.globals.esp_flag_names[0]),
+			BindColor("espFlagColorFlashed", "Colour", esp.flag_color_flashed),
+			MakeText("espFlagNameFlashed", "Nickname", g_Vars.globals.esp_flag_names[1]),
+			BindColor("espFlagColorMoney", "Colour", esp.flag_color_money),
+			MakeText("espFlagNameMoney", "Nickname", g_Vars.globals.esp_flag_names[2]),
+			BindColor("espFlagColorKevlar", "Colour", esp.flag_color_kevlar),
+			MakeText("espFlagNameKevlar", "Nickname", g_Vars.globals.esp_flag_names[3]),
+			BindColor("espFlagColorBomb", "Colour", esp.flag_color_bomb),
+			MakeText("espFlagNameBomb", "Nickname", g_Vars.globals.esp_flag_names[4]),
+			BindColor("espFlagColorDefusing", "Colour", esp.flag_color_defusing),
+			MakeText("espFlagNameDefusing", "Nickname", g_Vars.globals.esp_flag_names[5]),
+			BindColor("espFlagColorDistance", "Colour", esp.flag_color_distance),
+			MakeText("espFlagNameDistance", "Nickname", g_Vars.globals.esp_flag_names[6]),
+			BindColor("espFlagColorPin", "Colour", esp.flag_color_pin),
+			MakeText("espFlagNamePin", "Nickname", g_Vars.globals.esp_flag_names[7]),
+			BindColor("espFlagColorResolver", "Colour", esp.flag_color_resolver),
+			MakeText("espFlagNameResolver", "Nickname", g_Vars.globals.esp_flag_names[8]),
+			BindColor("espFlagColorLethal", "Colour", esp.flag_color_lethal),
+			MakeText("espFlagNameLethal", "Nickname", g_Vars.globals.esp_flag_names[9]),
+			BindColor("espFlagColorHitChance", "Colour", esp.flag_color_hitchance),
+			MakeText("espFlagNameHitChance", "Nickname", g_Vars.globals.esp_flag_names[10]),
+			BindColor("espFlagColorFake", "Colour", esp.flag_color_fake),
+			MakeText("espFlagNameFake", "Nickname", g_Vars.globals.esp_flag_names[11]),
 		};
 		static Control playersHits[] = {
 			BindFlags("hitmarkers", "Hitmarkers", { &esp.visualize_hitmarker_world, &esp.vizualize_hitmarker }, HITMARKER_OPTIONS),
@@ -883,18 +985,19 @@ namespace menu
 			Extras(Inline(BindColor("enemyChamsHiddenColor", "Behind wall chams", esp.enemy_chams_color_xqz)), enemyMaterial),
 			MakeToggle("enemyGlow", "Glow outline", esp.glow_enemy),
 			Inline(BindColor("enemyGlowColor", "Glow outline", esp.glow_enemy_color)),
-			MakeDropdown("glowStyle", "Glow outline style", esp.glow_type, GLOW_STYLE_OPTIONS),
+			MakeDropdown("glowStyle", "Glow style", esp.glow_type, GLOW_STYLE_OPTIONS),
 		};
 		static Control playersLocal[] = {
 			MakeToggle("localChams", "Local chams", esp.chams_local),
 			Extras(Inline(BindColor("localChamsColor", "Local chams", esp.chams_local_color)), localMaterial),
-			MakeToggle("localGlow", "Local glow outline", esp.glow_local),
+			MakeToggle("localGlow", "Glow outline", esp.glow_local),
 			Inline(BindColor("localGlowColor", "Local glow outline", esp.glow_local_color)),
 			MakeToggle("scopeTransparency", "Transparency in scope", esp.blur_in_scoped),
 			MakeSlider("scopeTransparencyValue", "Transparency", esp.blur_in_scoped_value, 0.0f, 100.0f, 0, "%"),
 		};
 		static Control playersGhost[] = {
-			MakeToggle("ghostChams", "Ghost chams (third person)", esp.chams_ghost),
+			Info(MakeToggle("ghostChams", "Ghost chams", esp.chams_ghost),
+				"Your fake or LBY model drawn where the server has it, seen in third person."),
 			Extras(Inline(BindColor("ghostChamsColor", "Ghost chams", esp.chams_desync_color)), ghostMaterial),
 			MakeDropdown("ghostChamsMode", "Ghost shows", esp.chams_ghost_mode, GHOST_MODE_OPTIONS),
 		};
@@ -928,6 +1031,9 @@ namespace menu
 			{ "VIEW",         playersViewPicker, IM_ARRAYSIZE(playersViewPicker) },
 			{ "ENEMY MODEL",  playersEnemy,     IM_ARRAYSIZE(playersEnemy),     &playersView, VIEW_ENEMY },
 			{ "ESP",          playersEsp,       IM_ARRAYSIZE(playersEsp),       &playersView, VIEW_ENEMY },
+			{ "BARS AND LABELS", playersEspInfo, IM_ARRAYSIZE(playersEspInfo),  &playersView, VIEW_ENEMY },
+			{ "SKELETON",     playersEspSkeleton, IM_ARRAYSIZE(playersEspSkeleton), &playersView, VIEW_ENEMY },
+			{ "OFFSCREEN ARROWS", playersEspOffscreen, IM_ARRAYSIZE(playersEspOffscreen), &playersView, VIEW_ENEMY },
 			{ "HISTORY",      playersHistory,   IM_ARRAYSIZE(playersHistory),   &playersView, VIEW_ENEMY },
 			{ "HITS",         playersHits,      IM_ARRAYSIZE(playersHits),      &playersView, VIEW_ENEMY },
 			{ "LOCAL MODEL",  playersLocal,     IM_ARRAYSIZE(playersLocal),     &playersView, VIEW_LOCAL },
@@ -940,24 +1046,30 @@ namespace menu
 			{ "WEAPON CHAMS COLOUR",     weaponMaterial,     IM_ARRAYSIZE(weaponMaterial),     &inPicker, 1 },
 			{ "HAND CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
 			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial, IM_ARRAYSIZE(attachmentMaterial), &inPicker, 1 },
+			{ "ESP LAYOUT",              playersEspLayout,   IM_ARRAYSIZE(playersEspLayout),   &inPicker, 1 },
+			{ "ESP FLAGS",               playersEspFlags,    IM_ARRAYSIZE(playersEspFlags),    &inPicker, 1 },
 		};
 
 		/* ---- World ---- */
 
+		// Each card holds rows that open their own panel (Lighting, Fog, Removals...) and the plain switches: the page
+		// reads as a short list, the settings sit one click away. Every row keeps its id, so saved configs load
 		static Control worldMap[] = {
 			Transient(MakeToggle("worldOwnMap", maps::label, maps::own)),
 		};
-		static Control worldLook[] = {
+		static Control worldLighting[] = {
 			BindFlags("worldAdjustment", "World adjustment", { &esp.night_mode, &esp.fullbright, &esp.skybox }, WORLD_ADJ_OPTIONS),
 			MakeSlider("worldBrightness", "World brightness", esp.world_adjustement_value, 1.0f, 100.0f, 0, "%"),
 			MakeSlider("propBrightness", "Prop brightness", esp.prop_adjustement_value, 1.0f, 100.0f, 0, "%"),
 			BindColor("worldColor", "World colour", esp.world_color),
 			BindColor("propColor", "Prop colour", esp.prop_color),
 			MakeSlider("propTransparency", "Prop transparency", esp.transparent_props, 0.0f, 100.0f, 0, "%"),
-			MakeDropdown("skyboxChanger", "Skybox changer", esp.sky_changer, SKYBOX_OPTIONS),
-			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
 			MakeToggle("ambientLighting", "Ambient lighting", esp.ambient_ligtning),
 			Inline(BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color)),
+		};
+		static Control worldSky[] = {
+			MakeDropdown("skyboxChanger", "Skybox", esp.sky_changer, SKYBOX_OPTIONS),
+			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
 		};
 		static Control worldFog[] = {
 			MakeToggle("fogOverride", "Override fog", esp.fog_effect),
@@ -972,59 +1084,109 @@ namespace menu
 			MakeSlider("shadowYaw", "Sun direction", esp.shadow_yaw, 0.0f, 360.0f, 0, DEGREES),
 			MakeSlider("shadowDistance", "Shadow distance", esp.shadow_distance, 0.0f, 3000.0f, 0, " u"),
 		};
-		static Control worldRemovals[] = {
-			BindFlags("removals", "Removals", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
-				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
-			MakeDropdown("scopeEffectType", "Scope effect type", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
-			MakeToggle("removeSleeves", "Remove sleeve rendering", esp.remove_sleeves),
-			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
-			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
+		static Control worldLook[] = {
+			MakePanel("worldLightingPanel", "Lighting", worldLighting),
+			MakePanel("worldSkyPanel", "Sky", worldSky),
+			MakePanel("worldFogPanel", "Fog", worldFog),
+		};
+
+		static Control worldFov[] = {
+			MakeSlider("overrideFov", "Field of view", esp.world_fov, 0.0f, 200.0f, 0, DEGREES),
+			MakeSlider("viewModelFov", "Viewmodel field of view", g_Vars.misc.viewmodel_fov, 0.0f, 200.0f, 0, DEGREES),
+		};
+		static Control worldAspect[] = {
+			MakeToggle("aspectRatio", "Aspect ratio", esp.aspect_ratio),
+			MakeSlider("aspectRatioValue", "Ratio", esp.aspect_ratio_value, 0.02f, 5.0f, 2),
+		};
+		static Control worldThirdPerson[] = {
+			MakeToggle("thirdPerson", "Third person", g_Vars.misc.third_person),
+			MakeToggle("thirdPersonGrenade", "Off while holding a grenade", g_Vars.misc.third_person_on_grenade),
+			MakeSlider("thirdPersonDistance", "Distance", g_Vars.misc.third_person_dist, 0.0f, 250.0f, 0),
+		};
+		static Control worldView[] = {
+			MakePanel("worldFovPanel", "Field of view", worldFov),
+			MakePanel("worldAspectPanel", "Aspect ratio", worldAspect),
+			MakePanel("worldThirdPersonPanel", "Third person", worldThirdPerson),
+		};
+
+		static Control worldDropped[] = {
+			BindFlags("droppedWeapons", "Dropped weapons", { &esp.dropped_weapons, &esp.dropped_weapons_ammo }, DROPPED_OPTIONS),
+			BindColor("droppedWeaponsColor", "Dropped weapons colour", esp.dropped_weapons_color),
 		};
 		static Control worldEsp[] = {
 			MakeToggle("bomb", "Bomb", esp.draw_c4_bar),
 			Inline(BindColor("bombColor", "Bomb colour", esp.c4_color)),
-			BindFlags("droppedWeapons", "Dropped weapons", { &esp.dropped_weapons, &esp.dropped_weapons_ammo }, DROPPED_OPTIONS),
-			BindColor("droppedWeaponsColor", "Dropped weapons colour", esp.dropped_weapons_color),
+			MakePanel("worldDroppedPanel", "Dropped weapons", worldDropped),
 			MakeToggle("grenades", "Grenades", esp.nades),
-			MakeToggle("grenadePrediction", "Grenade prediction", esp.NadePred),
-			MakeToggle("grenadeWarning", "Grenade warning", esp.nade_warning),
-			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
-			MakeDropdown("bulletTracersType", "Bullet tracers type", esp.beam_type, TRACER_OPTIONS),
-			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
-			MakeToggle("clientImpacts", "Client bullet impacts", g_Vars.misc.impacts_spoof),
-			Inline(BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts)),
-			MakeToggle("serverImpacts", "Server bullet impacts", g_Vars.misc.server_impacts_spoof),
-			Inline(BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts)),
+			MakeToggle("grenadePrediction", "Grenade trajectory", esp.NadePred),
+			MakeToggle("grenadeWarning", "Grenade warnings", esp.nade_warning),
 			MakeToggle("taserRange", "Taser range", esp.zeus_distance),
 			Inline(BindColor("taserRangeColor", "Taser range colour", esp.zeus_distance_color)),
 		};
-		static Control worldView[] = {
-			MakeSlider("overrideFov", "Override FOV", esp.world_fov, 0.0f, 200.0f, 0, DEGREES),
-			MakeSlider("viewModelFov", "Override viewmodel FOV", g_Vars.misc.viewmodel_fov, 0.0f, 200.0f, 0, DEGREES),
-			MakeToggle("aspectRatio", "Aspect ratio", esp.aspect_ratio),
-			MakeSlider("aspectRatioValue", "Aspect ratio value", esp.aspect_ratio_value, 0.02f, 5.0f, 2),
-			MakeToggle("thirdPerson", "Third person", g_Vars.misc.third_person),
-			MakeToggle("thirdPersonGrenade", "Disable on grenade", g_Vars.misc.third_person_on_grenade),
-			MakeSlider("thirdPersonDistance", "Distance", g_Vars.misc.third_person_dist, 0.0f, 250.0f, 0),
+
+		static Control worldTracers[] = {
+			MakeToggle("bulletTracers", "Bullet tracers", esp.beam_enabled),
+			MakeDropdown("bulletTracersType", "Type", esp.beam_type, TRACER_OPTIONS),
+			BindColor("bulletTracersColor", "Bullet tracers colour", esp.beam_color),
 		};
-		static Control worldScreen[] = {
-			MakeToggle("preserveKillfeed", "Preserve killfeed", esp.preserve_killfeed),
-			MakeToggle("visualizeDamage", "Visualize damage", esp.visualize_damage),
+		static Control worldImpacts[] = {
+			MakeToggle("clientImpacts", "Client impacts", g_Vars.misc.impacts_spoof),
+			Inline(BindColor("clientImpactsColor", "Client impacts colour", esp.client_impacts)),
+			MakeToggle("serverImpacts", "Server impacts", g_Vars.misc.server_impacts_spoof),
+			Inline(BindColor("serverImpactsColor", "Server impacts colour", esp.server_impacts)),
+		};
+		static Control worldRemovals[] = {
+			BindFlags("removals", "Remove", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
+				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
+			MakeDropdown("scopeEffectType", "Scope effect", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
+			MakeToggle("removeSleeves", "Remove sleeves", esp.remove_sleeves),
+			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
+			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
+		};
+		static Control worldEffects[] = {
+			MakePanel("worldTracersPanel", "Bullet tracers", worldTracers),
+			MakePanel("worldImpactsPanel", "Bullet impacts", worldImpacts),
+			MakePanel("worldRemovalsPanel", "Removals", worldRemovals),
+		};
+
+		static Control worldCrosshairs[] = {
+			MakeToggle("penetrationCrosshair", "Penetration crosshair", esp.autowall_crosshair),
+			MakeToggle("forceCrosshair", "Sniper crosshair", esp.force_sniper_crosshair),
+		};
+		static Control worldWindows[] = {
 			MakeToggle("keybindList", "Keybind list", settings.screenKeybinds),
 			MakeToggle("spectatorList", "Spectator list", esp.spec_window_enabled),
-			MakeToggle("radar", "Radar", g_Vars.misc.ingame_radar),
-			MakeToggle("penetrationCrosshair", "Penetration crosshair", esp.autowall_crosshair),
-			MakeToggle("forceCrosshair", "Force crosshair", esp.force_sniper_crosshair),
 		};
+		static Control worldScreen[] = {
+			MakeToggle("radar", "Radar", g_Vars.misc.ingame_radar),
+			MakeToggle("preserveKillfeed", "Keep kill feed", esp.preserve_killfeed),
+			MakeToggle("visualizeDamage", "Damage numbers", esp.visualize_damage),
+			MakePanel("worldCrosshairsPanel", "Crosshairs", worldCrosshairs),
+			MakePanel("worldWindowsPanel", "Windows", worldWindows),
+		};
+
+		// left: the map, its look and the view; right: what is drawn in the world, effects, and the screen
 		static Group world[] = {
-			{ "MAP",        worldMap,      IM_ARRAYSIZE(worldMap) },
-			{ "WORLD",      worldLook,     IM_ARRAYSIZE(worldLook) },
-			{ "FOG",        worldFog,      IM_ARRAYSIZE(worldFog) },
-			{ "SHADOWS",    worldShadows,  IM_ARRAYSIZE(worldShadows) },
-			{ "REMOVALS",   worldRemovals, IM_ARRAYSIZE(worldRemovals) },
-			{ "WORLD ESP",  worldEsp,      IM_ARRAYSIZE(worldEsp) },
-			{ "VIEW",       worldView,     IM_ARRAYSIZE(worldView) },
-			{ "SCREEN",     worldScreen,   IM_ARRAYSIZE(worldScreen) },
+			{ "MAP",       worldMap,     IM_ARRAYSIZE(worldMap),     nullptr, 0, nullptr, 0, 0 },
+			{ "WORLD ESP", worldEsp,     IM_ARRAYSIZE(worldEsp),     nullptr, 0, nullptr, 0, 1 },
+			{ "LOOK",      worldLook,    IM_ARRAYSIZE(worldLook),    nullptr, 0, nullptr, 0, 0 },
+			{ "EFFECTS",   worldEffects, IM_ARRAYSIZE(worldEffects), nullptr, 0, nullptr, 0, 1 },
+			{ "VIEW",      worldView,    IM_ARRAYSIZE(worldView),    nullptr, 0, nullptr, 0, 0 },
+			{ "HUD",       worldScreen,  IM_ARRAYSIZE(worldScreen),  nullptr, 0, nullptr, 0, 1 },
+			// the panels' rows, never drawn as cards: listed so configs save them and search finds them
+			{ "LIGHTING",        worldLighting,    IM_ARRAYSIZE(worldLighting),    &inPicker, 1 },
+			{ "SKY",             worldSky,         IM_ARRAYSIZE(worldSky),         &inPicker, 1 },
+			{ "FOG",             worldFog,         IM_ARRAYSIZE(worldFog),         &inPicker, 1 },
+			{ "SHADOWS",         worldShadows,     IM_ARRAYSIZE(worldShadows),     &inPicker, 1 }, // off the page; still saved
+			{ "FIELD OF VIEW",   worldFov,         IM_ARRAYSIZE(worldFov),         &inPicker, 1 },
+			{ "ASPECT RATIO",    worldAspect,      IM_ARRAYSIZE(worldAspect),      &inPicker, 1 },
+			{ "THIRD PERSON",    worldThirdPerson, IM_ARRAYSIZE(worldThirdPerson), &inPicker, 1 },
+			{ "DROPPED WEAPONS", worldDropped,     IM_ARRAYSIZE(worldDropped),     &inPicker, 1 },
+			{ "BULLET TRACERS",  worldTracers,     IM_ARRAYSIZE(worldTracers),     &inPicker, 1 },
+			{ "BULLET IMPACTS",  worldImpacts,     IM_ARRAYSIZE(worldImpacts),     &inPicker, 1 },
+			{ "REMOVALS",        worldRemovals,    IM_ARRAYSIZE(worldRemovals),    &inPicker, 1 },
+			{ "CROSSHAIRS",      worldCrosshairs,  IM_ARRAYSIZE(worldCrosshairs),  &inPicker, 1 },
+			{ "WINDOWS",         worldWindows,     IM_ARRAYSIZE(worldWindows),     &inPicker, 1 },
 		};
 
 		/* ---- Misc ---- */
@@ -1042,7 +1204,6 @@ namespace menu
 			Inline(BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color)),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),
 			MakeToggle("edgeJump", "Edge jump", misc.edgejump),
-			MakeToggle("airJump", "Air jump (needs tick shift)", misc.air_jump),
 			MakeToggle("fastStop", "Fast stop", misc.quickstop),
 			MakeToggle("accurateWalk", "Accurate walk", misc.accurate_walk),
 			MakeToggle("slideWalk", "Slide walk", misc.slide_walk),

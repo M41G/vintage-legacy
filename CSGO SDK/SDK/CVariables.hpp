@@ -519,6 +519,7 @@ public:
 		float m_flServerLby = 0.f; // our LBY as the server last sent it (m_flBody is our prediction)
 		bool m_bFakeLagChoking = false; // fake lag chose to choke this cycle; kept through the cycle's choked ticks
 		QAngle m_angLastReal{};          // the angles the anti-aim last gave a real (choked or fake-lag-off) tick
+		char esp_flag_names[12][16] = {}; // each ESP flag's nickname (EspFlags.hpp), set in the Players preview; saved by the menu
 		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server: what the animation records use
 		bool m_bReceivedLby[65] = {};    // one has arrived for this slot since we were injected
 		float m_flBodyPred;
@@ -937,9 +938,45 @@ public:
 	config_option(bool, name, false);
 	config_option(bool, name_bold, false);
 	config_option(int, esp_scale, 100); // percent size of the ESP text
+	// the ESP editor (the Players preview): each element's offset from its usual place, in pixels at 1080p, and its size
+	// in percent (text and icons scale, bars get thicker). Set by dragging, scrolling and right-clicking the preview
+	config_option(int, layout_name_x, 0);
+	config_option(int, layout_name_y, 0);
+	config_option(int, layout_name_size, 100);
+	config_option(int, layout_health_x, 0);
+	config_option(int, layout_health_y, 0);
+	config_option(int, layout_health_size, 100);
+	config_option(int, layout_ammo_x, 0);
+	config_option(int, layout_ammo_y, 0);
+	config_option(int, layout_ammo_size, 100);
+	config_option(int, layout_lby_x, 0);
+	config_option(int, layout_lby_y, 0);
+	config_option(int, layout_lby_size, 100);
+	config_option(int, layout_weapon_x, 0);
+	config_option(int, layout_weapon_y, 0);
+	config_option(int, layout_weapon_size, 100);
+	config_option(int, layout_icon_x, 0);
+	config_option(int, layout_icon_y, 0);
+	config_option(int, layout_icon_size, 100);
+	config_option(int, layout_flags_x, 0);
+	config_option(int, layout_flags_y, 0);
+	config_option(int, layout_flags_size, 100);
 	config_option(FloatColor, name_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, weapon_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, ammo_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	// each ESP flag's colour, in Flags order (Features/Visuals/EspFlags.hpp); their nicknames are globals.esp_flag_names
+	config_option(FloatColor, flag_color_zoom, FloatColor(0.000f, 0.588f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_flashed, FloatColor(1.000f, 0.847f, 0.000f, 1.0f));
+	config_option(FloatColor, flag_color_money, FloatColor(0.522f, 0.776f, 0.086f, 1.0f));
+	config_option(FloatColor, flag_color_kevlar, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_bomb, FloatColor(1.000f, 0.000f, 0.000f, 1.0f));
+	config_option(FloatColor, flag_color_defusing, FloatColor(0.922f, 0.322f, 0.322f, 1.0f));
+	config_option(FloatColor, flag_color_distance, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_pin, FloatColor(1.000f, 0.000f, 0.000f, 1.0f));
+	config_option(FloatColor, flag_color_resolver, FloatColor(0.000f, 1.000f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_lethal, FloatColor(0.471f, 0.882f, 0.314f, 1.0f));
+	config_option(FloatColor, flag_color_hitchance, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_fake, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
 	config_option(FloatColor, lby_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(bool, weapon, false);
 	config_option(bool, weapon_ammo, false);

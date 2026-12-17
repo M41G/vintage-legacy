@@ -22,6 +22,7 @@
 #include "GrenadePrediction.hpp"
 #include "NadeHelper.hpp"
 #include "BombSites.hpp"
+#include "EspFlags.hpp"
 #include <fstream>
 #include <initializer_list>
 #include "../Rage/TickbaseShift.hpp"
@@ -1387,6 +1388,37 @@ static bool PixelEsp() {
 	return (EspPercent() + 50) / 100 >= 2;
 }
 
+// The ESP editor's layout (the Players preview; CVariables layout_*): an element's offset from its usual place, in
+// screen pixels, and its size
+struct Layout { int dx, dy; float grow; };
+static Layout LayoutOf(int x, int y, int size) {
+	const float scale = Render::Engine::UiScale();
+	return { int(std::round(x * scale)), int(std::round(y * scale)), std::clamp(size, 50, 200) / 100.f };
+}
+
+// One element's own font at its size, made again only when that size changes (the surface keeps every font made)
+struct SizedFont { int key = 0; Render::Engine::Font font; };
+static Render::Engine::Font& PixelSized(SizedFont& slot, float grow, int* line = nullptr) {
+	const int multiple = std::max(1, int((EspPercent() * grow + 50.f) / 100.f));
+	if (slot.key != multiple) {
+		slot.font = Render::Engine::PixelFont(multiple);
+		slot.key = multiple;
+	}
+	if (line)
+		*line = Render::Engine::PixelLine(multiple, slot.font);
+	return slot.font;
+}
+static Render::Engine::Font& FaceSized(SizedFont& slot, const char* face, int base, int weight, float grow) {
+	const int size = std::max(1, int(std::round(base * EspPercent() / 100.f * grow)));
+	const int key = size * 2 + (weight == FW_BOLD ? 1 : 0);
+	if (slot.key != key) {
+		slot.font = Render::Engine::Font(face, size, weight, FONTFLAG_ANTIALIAS | FONTFLAG_DROPSHADOW);
+		slot.key = key;
+	}
+	return slot.font;
+}
+static int Thick(float grow) { return std::max(1, int(std::round(Px(2) * grow))); } // a bar's thickness at its size
+
 void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 	if (!player)
 		return;
@@ -1401,11 +1433,13 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 		return;
 
 	int index = 0;
+	const Layout ammoAt = LayoutOf(g_Vars.esp.layout_ammo_x, g_Vars.esp.layout_ammo_y, g_Vars.esp.layout_ammo_size);
+	const Layout lbyAt = LayoutOf(g_Vars.esp.layout_lby_x, g_Vars.esp.layout_lby_y, g_Vars.esp.layout_lby_size);
 
 	if (g_Vars.esp.draw_ammo_bar) {
 		auto animLayer = player->m_AnimOverlay().Element(1);
 		if (animLayer.m_pOwner && pWeaponData->m_iWeaponType != WEAPONTYPE_GRENADE && pWeaponData->m_iWeaponType != WEAPONTYPE_KNIFE && pWeaponData->m_iWeaponType != WEAPONTYPE_C4) {
-			index += Px(6);
+			index += Thick(ammoAt.grow) + Px(4);
 
 			auto activity = player->GetSequenceActivity(animLayer.m_nSequence);
 
@@ -1429,17 +1463,18 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 
 			// draw.
 			// a 1 px outline round a bar that scales (see the health bar)
-			const int thick = Px(2), barY = bbox.y + bbox.h + Px(3);
-			Render::Engine::RectFilled(bbox.x, barY - 1, bbox.w, thick + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
+			const int thick = Thick(ammoAt.grow), barX = bbox.x + ammoAt.dx, barY = bbox.y + bbox.h + Px(3) + ammoAt.dy;
+			Render::Engine::RectFilled(barX, barY - 1, bbox.w, thick + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
 
 			Color clr = g_Vars.esp.ammo_color.ToRegularColor();
 			clr.RGBA[3] *= this->m_flAlpha[player->EntIndex()];
 
-			Render::Engine::RectFilled(bbox.x + 1, barY, bar, thick, clr);
+			Render::Engine::RectFilled(barX + 1, barY, bar, thick, clr);
 
 			// less then a 5th of the bullets left.
 			if (current < max || reloading) {
-				Render::Engine::pixel_reg.string(bbox.x + bar, bbox.y + bbox.h, Color(255, 255, 255, 180 * this->m_flAlpha[player->EntIndex()]), std::to_string(reloading ? reload_percentage : current).append(reloading ? XorStr("%") : XorStr("")), Render::Engine::ALIGN_CENTER);
+				static SizedFont ammoFont;
+				PixelSized(ammoFont, ammoAt.grow).string(barX + bar, bbox.y + bbox.h + ammoAt.dy, Color(255, 255, 255, 180 * this->m_flAlpha[player->EntIndex()]), std::to_string(reloading ? reload_percentage : current).append(reloading ? XorStr("%") : XorStr("")), Render::Engine::ALIGN_CENTER);
 			}
 		}
 	}
@@ -1460,12 +1495,13 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 		int bar = std::clamp((int)std::round((bbox.w - 2) * scale), 0, bbox.w - 2);
 
 		// draw.
-		Render::Engine::RectFilled(bbox.x, bbox.y + bbox.h + Px(2) + index, bbox.w, Px(2) + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
+		const int thick = Thick(lbyAt.grow), barX = bbox.x + lbyAt.dx, barY = bbox.y + bbox.h + Px(2) + index + lbyAt.dy;
+		Render::Engine::RectFilled(barX, barY, bbox.w, thick + 2, Color(0, 0, 0, 180 * this->m_flAlpha[player->EntIndex()]));
 
 		Color clr = g_Vars.esp.lby_color.ToRegularColor();
 		clr.RGBA[3] *= this->m_flAlpha[player->EntIndex()];
 
-		Render::Engine::RectFilled(bbox.x + 1, bbox.y + bbox.h + Px(2) + index + 1, bar, Px(2), clr);
+		Render::Engine::RectFilled(barX + 1, barY + 1, bar, thick, clr);
 	}
 }
 
@@ -1502,7 +1538,9 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 
 	// a 1 px outline round a bar that scales: scaling and rounding both widths made the dark border grow
 	// faster than the bar (6 px of black round a 3 px bar at 1600 lines)
-	const int bar = Px(2), barX = bbox.x - Px(4) - bar;
+	const Layout at = LayoutOf(g_Vars.esp.layout_health_x, g_Vars.esp.layout_health_y, g_Vars.esp.layout_health_size);
+	const int bar = Thick(at.grow), barX = bbox.x - Px(4) - bar + at.dx;
+	y += at.dy;
 	Render::Engine::RectFilled(barX - 1, y - 1, bar + 2, h + 2, Color(10, 10, 10, 180 * GetAlpha(player->EntIndex())));
 
 	// render actual bar.
@@ -1510,8 +1548,10 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 		: Color(r, g, b, 210 * GetAlpha(player->EntIndex())));
 
 	// show the number once they have taken a real hit
+	static SizedFont numberFont;
+	auto& number = PixelSized(numberFont, at.grow);
 	if (hp < 93)
-		Render::Engine::pixel_reg.string(barX + bar / 2, y + (h - fill) - Render::Engine::pixel_reg.m_size.m_height / 2, Color(255, 255, 255, 200 * GetAlpha(player->EntIndex())), std::to_string(hp), Render::Engine::ALIGN_CENTER);
+		number.string(barX + bar / 2, y + (h - fill) - number.m_size.m_height / 2, Color(255, 255, 255, 200 * GetAlpha(player->EntIndex())), std::to_string(hp), Render::Engine::ALIGN_CENTER);
 }
 
 void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) {
@@ -1522,19 +1562,31 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	auto color = FloatColor(0, 150, 255, (int)(180 * m_flAlpha[player->EntIndex()]));
 	color.a *= m_flAlpha[player->EntIndex()];
 
+	// each flag's colour and nickname from its settings (right-click a flag in the Players preview), at the ESP's flag
+	// opacity and this player's fade; the text rules live in EspFlags.hpp, shared with the preview
+	const auto flagColor = [&](const FloatColor& setting) {
+		FloatColor out = setting;
+		out.a *= 180.f / 255.f * m_flAlpha[player->EntIndex()];
+		return out;
+	};
+	const auto flagText = [](espflags::Flag flag, const std::string& value = "") {
+		return espflags::Text(flag, g_Vars.globals.esp_flag_names[flag], value);
+	};
+	const auto& esp = g_Vars.esp;
+
 	auto anim_data = Engine::AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
 	auto lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 
 
 	if (player->m_bIsScoped() && g_Vars.esp.draw_scoped)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(0, 150, 255, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("ZOOM"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_zoom), flagText(espflags::ZOOM));
 
 	if (g_Vars.esp.draw_money)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(133, 198, 22, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("$") + std::to_string(player->m_iAccount()));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_money), flagText(espflags::MONEY, std::to_string(player->m_iAccount())));
 
 	if (g_Vars.esp.draw_armor && player->m_ArmorValue() > 0) {
 		std::string name = player->m_bHasHelmet() ? XorStr("HK") : XorStr("K");
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, (int)(180 * m_flAlpha[player->EntIndex()])), name.c_str());
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_kevlar), flagText(espflags::KEVLAR, name));
 	}
 
 	if (g_Vars.esp.draw_defusing && player->m_bHasDefuser()) {
@@ -1542,10 +1594,10 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	}
 
 	if (g_Vars.esp.draw_flashed && player->m_flFlashDuration() > 1.f)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 216, 0, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("FLASH"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_flashed), flagText(espflags::FLASHED));
 
 	if (g_Vars.esp.draw_defusing && player->m_bIsDefusing()) {
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(235, 82, 82, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("DEF"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_defusing), flagText(espflags::DEFUSING));
 	}
 
 
@@ -1584,8 +1636,8 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 			auto meters = distance * 0.0254f;
 			auto feet = meters * 3.281f;
 
-			std::string str = std::to_string(round_to_multiple(feet, 5)) + XorStr(" FT");
-			g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, (int)(180 * m_flAlpha[player->EntIndex()])), str.c_str());
+			g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_distance),
+				flagText(espflags::DISTANCE, std::to_string(round_to_multiple(feet, 5))));
 		}
 	}
 
@@ -1602,7 +1654,7 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		auto definition_index = weapon->m_Item().m_iItemDefinitionIndex();
 
 		if (definition_index == WEAPON_C4 && g_Vars.esp.draw_bombc4)
-			g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 0, 0, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("BOMB"));
+			g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_bomb), flagText(espflags::BOMB));
 	}
 
 	auto pWeapon = (C_WeaponCSBaseGun*)player->m_hActiveWeapon().Get();
@@ -1610,7 +1662,7 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		auto pWeaponData = pWeapon->GetCSWeaponData();
 		if (pWeaponData.IsValid()) {
 			if (pWeaponData->m_iWeaponType == WEAPONTYPE_GRENADE && pWeapon->m_bPinPulled()) {
-				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 0, 0, (int)(180 * m_flAlpha[player->EntIndex()])), XorStr("PIN"));
+				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_pin), flagText(espflags::PIN));
 			}
 		}
 	}
@@ -1619,31 +1671,35 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 
 	// choking packets: what they show us is not their real angle
 	if (g_Vars.esp.draw_fake && lag_data.IsValid() && !lag_data->m_History.empty() && lag_data->m_History.front().m_iChokeTicks > 1)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, alpha), XorStr("FAKE"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_fake), flagText(espflags::FAKE));
 
 	// the ragebot's current target: its hit chance, and whether the shot it would take kills
 	const bool isRageTarget = g_Vars.globals.m_iRageTarget == player->EntIndex()
 		&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flRageTargetTime < 0.25f;
 	if (isRageTarget && g_Vars.esp.draw_lethal && g_Vars.globals.m_flRageTargetDamage >= player->m_iHealth())
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(120, 225, 80, alpha), XorStr("LETHAL"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_lethal), flagText(espflags::LETHAL));
 	if (isRageTarget && g_Vars.esp.draw_hitchance)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(255, 255, 255, alpha),
-			std::to_string(int(g_Vars.globals.m_flRageTargetHitchance)) + XorStr("%"));
+		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_hitchance),
+			flagText(espflags::HITCHANCE, std::to_string(int(g_Vars.globals.m_flRageTargetHitchance))));
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	if (!local->IsDead() && anim_data && lag_data.IsValid() && g_Vars.esp.draw_resolver) {
 		if (!anim_data->m_AnimationRecord.empty()) {
 			auto current = &anim_data->m_AnimationRecord.front();
 			if (current) {
-				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(FloatColor(0, 255, 255, (int)(180 * m_flAlpha[player->EntIndex()])), current->m_resolver_mode2);
+				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_resolver), flagText(espflags::RESOLVER, current->m_resolver_mode2));
 			}
 		}
 	}
 
+	const Layout at = LayoutOf(g_Vars.esp.layout_flags_x, g_Vars.esp.layout_flags_y, g_Vars.esp.layout_flags_size);
+	static SizedFont flagFont;
+	int line = 0;
+	auto& font = PixelSized(flagFont, at.grow, &line);
 	int i = 0;
 	for (auto text : g_Vars.globals.m_vecTextInfo[player->EntIndex()]) {
-		Render::Engine::pixel_reg.string(bbox.x + bbox.w + Px(3), bbox.y + i, text.first.ToRegularColor(), text.second.c_str());
-		i += Render::Engine::pixelLine;
+		font.string(bbox.x + bbox.w + Px(3) + at.dx, bbox.y + i + at.dy, text.first.ToRegularColor(), text.second.c_str());
+		i += line;
 	}
 }
 
@@ -1718,8 +1774,6 @@ std::string GetLocalizedName(CCSWeaponInfo* wpn_data) {
 }
 
 void CEsp::DrawBottomInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) {
-	std::vector<std::pair<Color, std::pair<std::string, Render::Engine::Font>>> m_vecTextInfo;
-
 	auto pWeapon = (C_WeaponCSBaseGun*)(player->m_hActiveWeapon().Get());
 	auto color = g_Vars.esp.weapon_color.ToRegularColor().OverrideAlpha(180, true);
 	color.RGBA[3] *= m_flAlpha[player->EntIndex()];
@@ -1734,35 +1788,33 @@ void CEsp::DrawBottomInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_
 	if (!pWeaponData.IsValid())
 		return;
 
+	const auto& esp = g_Vars.esp;
+	const Layout ammoAt = LayoutOf(esp.layout_ammo_x, esp.layout_ammo_y, esp.layout_ammo_size);
+	const Layout lbyAt = LayoutOf(esp.layout_lby_x, esp.layout_lby_y, esp.layout_lby_size);
+	const Layout weaponAt = LayoutOf(esp.layout_weapon_x, esp.layout_weapon_y, esp.layout_weapon_size);
+	const Layout iconAt = LayoutOf(esp.layout_icon_x, esp.layout_icon_y, esp.layout_icon_size);
+
+	// under the bars, which are as tall as their sizes make them (AmmoBar)
 	float i = float(Px(2));
+	if (esp.draw_ammo_bar && (pWeaponData->m_iWeaponType != WEAPONTYPE_GRENADE && pWeaponData->m_iWeaponType != WEAPONTYPE_KNIFE && pWeaponData->m_iWeaponType != WEAPONTYPE_C4))
+		i += Thick(ammoAt.grow) + Px(4);
+	if (esp.draw_lby_bar && Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates)
+		i += Thick(lbyAt.grow) + Px(4);
 
-	if (g_Vars.esp.draw_ammo_bar && (pWeaponData->m_iWeaponType != WEAPONTYPE_GRENADE && pWeaponData->m_iWeaponType != WEAPONTYPE_KNIFE && pWeaponData->m_iWeaponType != WEAPONTYPE_C4))
-		i += Px(6);
-
-	if (g_Vars.esp.draw_lby_bar && Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates)
-		i += Px(6);
-
-	if (g_Vars.esp.weapon_icon) {
-		m_vecTextInfo.emplace_back(color_icon, std::pair{ GetWeaponIcon(pWeapon->m_iItemDefinitionIndex()), Render::Engine::cs });
-	}
-
-	if (g_Vars.esp.weapon) {
+	// the weapon's name, then its icon under it, as the Players preview draws them; each moved and sized on its own
+	if (esp.weapon) {
 		std::string name{ GetLocalizedName(pWeaponData.Xor()) };
-
 		std::transform(name.begin(), name.end(), name.begin(), ::toupper);
-
-		m_vecTextInfo.emplace_back(color, std::pair{ name, Render::Engine::pixel_reg });
+		static SizedFont weaponFont;
+		auto& font = PixelSized(weaponFont, weaponAt.grow);
+		font.string(bbox.x + bbox.w / 2 + weaponAt.dx, int((bbox.y + bbox.h - 2) + i) + weaponAt.dy, color, name, Render::Engine::ALIGN_CENTER);
+		i += font.m_size.m_height;
 	}
-
-	for (auto text : m_vecTextInfo) {
-		if (text.second.second.m_handle == Render::Engine::pixel_reg.m_handle) {
-			text.second.second.string(bbox.x + bbox.w / 2, (bbox.y + bbox.h - 2) + i, text.first, text.second.first.c_str(), Render::Engine::ALIGN_CENTER);
-		}
-		else {
-			text.second.second.string(bbox.x + bbox.w / 2, bbox.y + bbox.h + i, text.first, text.second.first.c_str(), Render::Engine::ALIGN_CENTER);
-		}
-
-		i += text.second.second.m_size.m_height;
+	if (esp.weapon_icon) {
+		static SizedFont iconFont;
+		auto& font = FaceSized(iconFont, XorStr("WeaponIcons"), 14, FW_NORMAL, iconAt.grow);
+		font.string(bbox.x + bbox.w / 2 + iconAt.dx, int(bbox.y + bbox.h + i) + iconAt.dy, color_icon, GetWeaponIcon(pWeapon->m_iItemDefinitionIndex()),
+			Render::Engine::ALIGN_CENTER);
 	}
 }
 
@@ -1778,9 +1830,12 @@ void CEsp::DrawName(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	Color clr = g_Vars.esp.name_color.ToRegularColor().OverrideAlpha(180, true);
 	clr.RGBA[3] *= m_flAlpha[player->EntIndex()];
 
-	auto& font = PixelEsp() ? Render::Engine::segoe : g_Vars.esp.name_bold ? Render::Engine::name_bold : Render::Engine::name;
+	const Layout at = LayoutOf(g_Vars.esp.layout_name_x, g_Vars.esp.layout_name_y, g_Vars.esp.layout_name_size);
+	static SizedFont nameFont;
+	auto& font = PixelEsp() ? PixelSized(nameFont, at.grow)
+		: FaceSized(nameFont, XorStr("Segoe UI"), 13, g_Vars.esp.name_bold ? FW_BOLD : FW_NORMAL, at.grow);
 	// its own height, not the flag font's: the two differ, and at larger ESP scales the name sat on the box
-	font.string(bbox.x + bbox.w / 2, bbox.y - font.m_size.m_height - 1, clr, name, Render::Engine::ALIGN_CENTER);
+	font.string(bbox.x + bbox.w / 2 + at.dx, bbox.y - font.m_size.m_height - 1 + at.dy, clr, name, Render::Engine::ALIGN_CENTER);
 
 }
 

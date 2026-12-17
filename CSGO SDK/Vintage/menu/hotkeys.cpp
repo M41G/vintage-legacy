@@ -221,17 +221,20 @@ namespace menu::hotkeys
             const bool  clicked     = ImGui::IsItemClicked();
             const float hoverAmount = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
 
+            // drawn as the page tabs are: the picked one lit with an accent edge, the others sunken, in the body face
+            // (the tracked caps face and a solid accent fill read as a different menu)
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             FramedRect(drawList, topLeft, bottomRight,
-                       active ? accent : Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hoverAmount),
-                       BUTTON_RING, Scaled(buttonRadius));
+                       active ? SELECTED_BG : Mix(SUNKEN_BG, HOVER_BG, hoverAmount),
+                       active ? Mix(INPUT_RING, accent, 0.65f) : INPUT_RING, Scaled(buttonRadius));
 
-            ImFont* font = Panel::GetFonts().groupHeader;
-            const ImVec2 textSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text);
-            drawList->AddText(font, font->FontSize,
-                              ImVec2((topLeft.x + bottomRight.x - textSize.x) * 0.5f,
-                                     (topLeft.y + bottomRight.y - textSize.y) * 0.5f),
-                              active ? TEXT_ON_ACCENT : BUTTON_TEXT, text);
+            ImFont* font = Panel::GetFonts().body;
+            const float  size = font->FontSize * 0.93f;
+            const ImVec2 textSize = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+            drawList->AddText(font, size,
+                              ImVec2(std::floor((topLeft.x + bottomRight.x - textSize.x) * 0.5f),
+                                     std::floor((topLeft.y + bottomRight.y - textSize.y) * 0.5f)),
+                              active ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hoverAmount), text);
             return clicked;
         }
     }

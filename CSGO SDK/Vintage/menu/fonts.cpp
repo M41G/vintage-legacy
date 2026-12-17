@@ -3,7 +3,9 @@
 
 #include <windows.h>
 #include <cmath>
+#include <algorithm>
 #include <cstring>
+#include <string>
 
 /*
  * Builds the ImGui font atlas from five faces read off the live Windows font
@@ -172,6 +174,25 @@ namespace menu
         fonts.weaponIcons = atlas->AddFontFromMemoryTTF(weaponicons, static_cast<int>(sizeof(weaponicons)),
                                                         18.0f * scale, &weaponConfig);
 
+        // the ESP's pixel face sits beside the game: only loaded when the file is there (a missing file asserts in Debug).
+        // Drawn at whole multiples of its 10 px design size, unsmoothed, so it stays crisp
+        {
+            WCHAR path[MAX_PATH];
+            const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+            std::wstring file(path, length);
+            file = file.substr(0, file.find_last_of(L"\\/") + 1) + L"vintage_fonts\\smallest_pixel-7.ttf";
+            char utf8Path[MAX_PATH * 3];
+            if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES
+                && WideCharToMultiByte(CP_UTF8, 0, file.c_str(), -1, utf8Path, static_cast<int>(sizeof(utf8Path)), nullptr, nullptr) != 0)
+            {
+                ImFontConfig pixelConfig;
+                pixelConfig.OversampleH = 1;
+                pixelConfig.OversampleV = 1;
+                pixelConfig.PixelSnapH  = true;
+                fonts.pixel = atlas->AddFontFromFileTTF(utf8Path, 10.0f * (std::max)(1.0f, std::round(scale)), &pixelConfig);
+            }
+        }
+
         ImFont* fallback = atlas->AddFontDefault();
         if (!fonts.body)        fonts.body        = fallback;
         if (!fonts.monospace)   fonts.monospace   = fonts.body;
@@ -183,6 +204,7 @@ namespace menu
         if (!fonts.indicator)      fonts.indicator      = fonts.title;
         if (!fonts.indicatorValue) fonts.indicatorValue = fonts.body;
         if (!fonts.weaponIcons) fonts.weaponIcons = fonts.body;
+        if (!fonts.pixel)       fonts.pixel       = fonts.monospace;
 
         /*
          * Rasterises into system memory only. The upload happens later, on the

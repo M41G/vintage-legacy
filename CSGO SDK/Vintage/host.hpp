@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <vector>
 #include <d3d9.h>
 #include <windows.h>
 
@@ -28,7 +30,11 @@ namespace vintage::host
 
 	// Decodes image bytes (PNG/JPG/BMP) into a texture kept until Shutdown, its transparent border cut off and the
 	// rest shown at half size; null on failure. For small pictures in the menu, such as a weapon's. An ImTextureID.
-	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height);
+	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height,
+	                  const std::function<void(std::vector<unsigned char>& bgra, unsigned width, unsigned height)>& paint = {});
+
+	// Frees a picture LoadTrimmed made, before Shutdown would (a skin picture replaced by another)
+	void Release(void* picture);
 
 	// A cut-out picture (a figure on a transparent background) as the three textures a preview dresses it with,
 	// all the picture's size and kept until Shutdown. ImTextureIDs; null until LoadCutout succeeds.

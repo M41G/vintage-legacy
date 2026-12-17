@@ -418,6 +418,18 @@ namespace menu::hud
         part({ { 85, 56 }, { 150, 56 }, { 143, 70 }, { 63, 70 } }, light, accent, lAlong);
     }
 
+    namespace
+    {
+        char  toastText[96] = {};
+        float toastStart    = -100.0f; // ImGui time the toast was raised
+    }
+
+    void Toast(const char* text)
+    {
+        std::snprintf(toastText, sizeof(toastText), "%s", text);
+        toastStart = static_cast<float>(ImGui::GetTime());
+    }
+
     float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand, int ping, ImTextureID logo, ImVec2 logoSize)
     {
         ImFont* titleFont = fonts.indicator;
@@ -426,10 +438,11 @@ namespace menu::hud
             return 0.0f;
 
         const ImGuiIO& io = ImGui::GetIO();
-        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f); // the indicators' scale
+        constexpr float SIZE = 0.85f; // the watermark a size under the indicators: chrome, not information
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f) * SIZE; // the indicators' scale, times SIZE
         const float h = std::floor(40.0f * k), r = h * 0.5f;
         // the pills' fonts drawn a size down: the watermark is chrome, the indicators are information
-        const float titleSize = titleFont->FontSize * 0.78f, lineSize = lineFont->FontSize * 0.9f;
+        const float titleSize = titleFont->FontSize * 0.78f * SIZE, lineSize = lineFont->FontSize * 0.9f * SIZE;
         const ImU32 white = IM_COL32(245, 247, 250, 255);
         const auto width = [](ImFont* font, float size, const char* text) { return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x; };
 
@@ -471,10 +484,53 @@ namespace menu::hud
         shownWidth = shownWidth <= 0.0f ? target : shownWidth + (target - shownWidth) * (1.0f - std::exp(-io.DeltaTime * 20.0f));
 
         const float right = std::floor(io.DisplaySize.x - 28.0f * k);
-        const float top   = std::floor(20.0f * k);
+        const float top   = std::floor(14.0f * k); // a little nearer the screen's top edge
         const float midY  = top + r;
         const ImVec2 p0(right - shownWidth, top), p1(right, top + h);
         ImDrawList* drawList = ImGui::GetForegroundDrawList();
+
+        // The toast, drawn before the watermark so it starts hidden behind it: out and down under it, a moment there,
+        // then fading as it slides back up. Its bottom is handed back, so the keybind list under it moves with it
+        float toastBottom = 0.0f;
+        {
+            constexpr float IN = 0.35f, HOLD = 2.2f, OUT = 0.45f;
+            const float age = static_cast<float>(ImGui::GetTime()) - toastStart;
+            if (toastText[0] && age >= 0.0f && age < IN + HOLD + OUT)
+            {
+                float slide = 1.0f, alpha = 1.0f;
+                if (age < IN)
+                {
+                    const float t = age / IN;
+                    slide = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t); // ease out
+                }
+                else if (age > IN + HOLD)
+                {
+                    const float t = (age - IN - HOLD) / OUT;
+                    slide = alpha = 1.0f - t * t * (3.0f - 2.0f * t); // smoothstep back
+                }
+
+                const float tickRoom = 18.0f * k, pad = 12.0f * k, toastHeight = h * 0.86f;
+                const float toastWidth = pad + tickRoom + width(lineFont, lineSize, toastText) + pad;
+                const float hiddenTop = top + (h - toastHeight) * 0.5f, shownTop = top + h + 6.0f * k;
+                const float toastTop = std::floor(hiddenTop + (shownTop - hiddenTop) * slide);
+                const ImVec2 t0(right - toastWidth, toastTop), t1(right, toastTop + toastHeight);
+                Glass(drawList, t0, t1, accentColor, alpha, k, 245);
+
+                // a tick in an accent disc, then the message
+                const ImVec2 disc(t0.x + pad + 6.0f * k, (t0.y + t1.y) * 0.5f);
+                const ImU32  tint = (accentColor & 0x00FFFFFFu) | (static_cast<ImU32>(255 * alpha) << 24);
+                drawList->AddCircleFilled(disc, 6.5f * k, tint, 20);
+                const ImU32 tickColor = IM_COL32(255, 255, 255, static_cast<int>(255 * alpha));
+                drawList->AddLine(ImVec2(disc.x - 3.0f * k, disc.y + 0.2f * k), ImVec2(disc.x - 0.8f * k, disc.y + 2.4f * k), tickColor, 1.6f * k);
+                drawList->AddLine(ImVec2(disc.x - 0.8f * k, disc.y + 2.4f * k), ImVec2(disc.x + 3.2f * k, disc.y - 2.4f * k), tickColor, 1.6f * k);
+                const ImVec2 textAt(std::floor(t0.x + pad + tickRoom), std::floor((t0.y + t1.y - lineSize) * 0.5f));
+                drawList->AddText(lineFont, lineSize, ImVec2(textAt.x + 1.0f * k, textAt.y + 1.0f * k), IM_COL32(0, 0, 0, static_cast<int>(140 * alpha)), toastText);
+                drawList->AddText(lineFont, lineSize, textAt, IM_COL32(255, 255, 255, static_cast<int>(235 * alpha)), toastText);
+                if (slide > 0.0f)
+                    toastBottom = t1.y;
+            }
+        }
+
         Glass(drawList, p0, p1, accentColor, 1.0f, k, 245);
 
         const auto shadowed = [&](ImFont* font, float size, ImVec2 at, ImU32 color, const char* text) {
@@ -538,7 +594,7 @@ namespace menu::hud
             x += width(lineFont, lineSize, segment.text) + gap;
         }
 
-        return p1.y + Scaled(6.0f);
+        return std::fmax(p1.y, toastBottom) + Scaled(6.0f);
     }
 
     namespace

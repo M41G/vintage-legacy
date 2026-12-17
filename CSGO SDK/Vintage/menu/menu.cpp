@@ -2355,6 +2355,9 @@ namespace menu
                 {
                     refresh         = true; // the row's date
                     configStatus[0] = '\0';
+                    char message[96];
+                    std::snprintf(message, sizeof(message), "Config \"%s\" saved", configName);
+                    hud::Toast(message);
                 }
                 else
                     std::snprintf(configStatus, sizeof(configStatus), "save failed");
@@ -2410,6 +2413,9 @@ namespace menu
                         configDirty     = false;
                         autosaveSeconds = 0.0f;
                         std::printf("[menu] config loaded\n");
+                        char message[96];
+                        std::snprintf(message, sizeof(message), "Config \"%s\" loaded", configName);
+                        hud::Toast(message);
                     }
                     else
                     {
@@ -3295,17 +3301,22 @@ namespace menu
                 switch (control.type)
                 {
                 case ControlType::Toggle:
-                    // the colour that belongs to this toggle sits left of its switch. Submitted first: the toggle's
-                    // click area is the whole row, and the first item under the mouse is the one that takes the click
+                    // the colour that belongs to this toggle sits left of its switch. The toggle's click area is the
+                    // whole row, and of two items under the mouse ImGui gives it to the LAST one submitted: the toggle
+                    // goes first and lets the swatch after it take the mouse (clicking the swatch flipped the toggle)
+                    if (controlIndex + 1 < group.controlCount && group.controls[controlIndex + 1].inlined)
+                        ImGui::SetNextItemAllowOverlap();
+                    changed = Checkbox(control.label, static_cast<bool*>(control.value));
                     if (controlIndex + 1 < group.controlCount && group.controls[controlIndex + 1].inlined)
                     {
                         const Control& swatch = group.controls[controlIndex + 1];
                         const ImVec2 swatchTopRight(rowTopLeft.x + rowWidth - Scaled(TOGGLE_TRACK_WIDTH + 8.0f), rowTopLeft.y);
+                        const ImVec2 after = ImGui::GetCursorScreenPos();
                         if (ColorSwatch(swatch.label, static_cast<ColorValue*>(swatch.value), swatch.extras,
                                         swatch.extrasCount, &swatchTopRight))
                             OnChanged(swatch.id);
+                        ImGui::SetCursorScreenPos(after); // the swatch sits inside the row: the next row starts under it
                     }
-                    changed = Checkbox(control.label, static_cast<bool*>(control.value));
                     break;
                 case ControlType::SliderInt:
                     changed = Slider(control.label, static_cast<int*>(control.value),
@@ -3323,8 +3334,8 @@ namespace menu
                     {
                         // one weapon icon font glyph per WEAPON_TYPE_OPTIONS entry in defs.cpp, same order
                         constexpr char WEAPON_TYPE_GLYPHS[] = "jDAWZaYPfe";
-                        changed = IconPicker(control.label, static_cast<int*>(control.value),
-                                             control.options, WEAPON_TYPE_GLYPHS, control.optionCount);
+                        changed = Dropdown(control.label, static_cast<int*>(control.value),
+                                           control.options, control.optionCount, WEAPON_TYPE_GLYPHS);
                         break;
                     }
                     changed = Dropdown(control.label, static_cast<int*>(control.value),
@@ -3378,6 +3389,14 @@ namespace menu
                      * nothing to call, and a call through a null function
                      * pointer takes the process down.
                      */
+                    // an Action that carries rows is a row that opens them in a panel (defs.cpp MakePanel)
+                    if (control.extras)
+                    {
+                        const char* changedId = nullptr;
+                        if (PanelRow(control.label, control.extras, control.extrasCount, &changedId) && changedId)
+                            OnChanged(changedId);
+                        break;
+                    }
                     if (Button(control.label, ImVec2(rowWidth, 0.0f)) && control.action)
                     {
                         control.action();

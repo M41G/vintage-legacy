@@ -125,6 +125,9 @@ namespace menu
          */
         static const Fonts& GetFonts();
 
+        /** Reports a setting changed from outside the card loop (the Players preview's ESP editor), as a row does. */
+        static void Changed(const char* controlId) { OnChanged(controlId); }
+
         /**
          * Loads fonts, applies the palette, builds the control tables and reads
          * the saved config. Call once, after the ImGui context exists.

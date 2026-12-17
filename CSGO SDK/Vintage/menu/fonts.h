@@ -53,6 +53,10 @@ namespace menu
 
         /** The cheat's embedded CS:GO weapon icon font (the ESP's); 'W' is the AK-47. */
         ImFont* weaponIcons = nullptr;
+
+        /** Smallest Pixel-7, the ESP's own face, from the game's vintage_fonts folder (the launcher puts it there):
+            the Players preview's ESP text. The monospace face when the file isn't there. */
+        ImFont* pixel = nullptr;
     };
 
     /**

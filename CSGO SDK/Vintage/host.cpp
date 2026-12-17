@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "host.hpp"
 #include "bindings.hpp"
 
@@ -313,7 +314,17 @@ namespace vintage::host
 		return true;
 	}
 
-	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height)
+	void Release(void* picture)
+	{
+		const auto it = std::find(pictures.begin(), pictures.end(), static_cast<IDirect3DTexture9*>(picture));
+		if (it == pictures.end())
+			return;
+		(*it)->Release();
+		pictures.erase(it);
+	}
+
+	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height,
+	                  const std::function<void(std::vector<unsigned char>&, unsigned, unsigned)>& paint)
 	{
 		width = height = 0;
 		std::vector<BYTE> image;
@@ -321,6 +332,8 @@ namespace vintage::host
 		if (!gameDevice || !Decode(nullptr, data, size, image, w, h))
 			return nullptr;
 		pixels::TrimAndHalve(image, w, h);
+		if (paint)
+			paint(image, w, h);
 		IDirect3DTexture9* texture = Upload(image, w, h);
 		if (!texture)
 			return nullptr;

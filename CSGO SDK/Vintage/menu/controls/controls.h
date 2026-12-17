@@ -153,7 +153,7 @@ namespace menu
      * @param optionCount    how many entries of `options` to offer
      */
     bool Dropdown(const char* label, int* selectedIndex, const char* const options[],
-                  int optionCount);
+                  int optionCount, const char* glyphs = nullptr);
 
     /**
      * Like Dropdown, but `mask` is a bitmask and every option toggles its own
@@ -225,6 +225,26 @@ namespace menu
      * return true on mouse-press, not on release.
      */
     bool Button(const char* label, ImVec2 size = ImVec2(0, 0));
+
+    /**
+     * A row that opens a panel (panelrow.cpp): the label and a chevron; a click shows `rows` in a popup beside it.
+     * True when one of them changed, and its id in *changedId.
+     */
+    bool PanelRow(const char* label, const Control* rows, int rowCount, const char** changedId = nullptr);
+
+    /**
+     * The small popups (a › panel, the ESP editor's right-click menus) dressed like the Configs popup: a soft shadow,
+     * its body and double ring, and its caps title. BeginSmallPopup opens the popup by id (false: not open) and draws
+     * the frame and the title; EndSmallPopup closes it. Call End only when Begin returned true.
+     */
+    bool BeginSmallPopup(const char* id, const char* title, float width);
+    void EndSmallPopup();
+
+    /** The small popups' frame on its own, for a popup that sizes and fills itself (the skin editor): shadow, body, ring. */
+    void PopupFrame(ImDrawList* drawList, ImVec2 min, ImVec2 max);
+
+    /** Between two rows of a small popup: the row gap with a hairline across it, as between a card's rows. */
+    void SmallPopupDivider();
 
     /**
      * Filled accent, no ring and no hover shift: the one affirmative action.
