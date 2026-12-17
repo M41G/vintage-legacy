@@ -1050,10 +1050,15 @@ namespace Interfaces
 		// the spread, so the full hit chance let the window pass (logs: 61% after 3 ticks of waiting, or no follow-up at all
 		// before the charge rebuilt). Ask less of it, less still when it kills; never below 40% (or the setting, if lower)
 		const int command = m_rage_data->m_pCmd->command_number;
-		if (command > g_DoubleTap.traceShotCommand && command <= g_DoubleTap.traceUntilCommand) {
+		// (only that one shot: the window also follows teleports, air jumps and hand-backs, and outlasts a spray's 2nd bullet)
+		if (g_DoubleTap.followUp && command > g_DoubleTap.traceShotCommand && command <= g_DoubleTap.traceUntilCommand) {
 			const bool lethal = point->damage >= point->target->player->m_iHealth();
 			hitchance = (std::max)(hitchance * (lethal ? 0.7f : 0.85f), (std::min)(hitchance, 40.0f));
 		}
+
+		// fake duck: its shot has one short window a cycle, mid-crouch; 30% less asked of it so the window isn't missed
+		if (g_Vars.globals.FakeDucking)
+			hitchance *= 0.7f;
 
 		// we can hitchance them & check if accry boost is valid.
 		if (hitchance > 0.0f && ShouldHitchance()) {

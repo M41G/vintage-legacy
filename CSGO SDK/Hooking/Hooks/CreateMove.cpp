@@ -300,15 +300,19 @@ namespace Hooked
 		// the knife's swing cycle is longer than the shift, so it only teleports: the extras carry us at the enemy.
 		// The Zeus is knife-typed in this build's weapon data but fires once: not a tick shift weapon
 		const bool knife = type == WEAPONTYPE_KNIFE && id != WEAPON_ZEUS;
-		const bool gun = knife || (type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN);
+		// not the revolver: its shot must finish cocking on the server's clock, which a held charge keeps behind ours, so
+		// with a charge it almost never fired
+		const bool gun = id != WEAPON_REVOLVER && (knife || (type > WEAPONTYPE_KNIFE && type <= WEAPONTYPE_MACHINEGUN));
 		const bool autoSniper = id == WEAPON_SCAR20 || id == WEAPON_G3SG1;
 		const bool fastGun = gun && !knife && type != WEAPONTYPE_SHOTGUN
 			&& (type != WEAPONTYPE_SNIPER_RIFLE || autoSniper)
 			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
 		g_DoubleTap.weaponOk = gun;
 		g_DoubleTap.teleport = gun && !fastGun;
-		// fake duck chokes 14 a packet: no room for a charge, and a charge's sends would break its cycle
-		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && !g_Vars.globals.FakeDucking && gun;
+		// fake duck chokes 14 a packet: no room for a charge, and a charge's sends would break its cycle. By its key, not
+		// the flag Movement sets: a charging command returns before Movement runs, so the flag never showed mid-charge
+		const bool fakeDucking = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled;
+		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && !fakeDucking && gun;
 	}
 
 	// spend the whole charge on the next move message; ideal: the extras run toward the auto peek start
@@ -390,7 +394,9 @@ namespace Hooked
 			// switched off while charged: hand the server its ticks back. Not on a weapon switch: the charge stays
 			// good on the server, and handing it back ran 14 ticks of friction at once (~33 units at full speed)
 			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled)
-				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) || g_Vars.globals.FakeDucking;
+				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled)
+				|| (g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled)
+				|| weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER;
 			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
@@ -558,6 +564,12 @@ namespace Hooked
 
 		g_Vars.globals.bCanWeaponFire = pLocal->CanShoot();
 
+		// a held charge keeps the server's gun clock behind ours (CanShoot): attack held in that gap (a spray after a
+		// reload or deploy) would reach the server as a shot we never aimed, on the anti-aim's angles. Hold it back
+		if (g_DoubleTap.charged > 0 && !g_Vars.globals.bCanWeaponFire && (cmd->buttons & IN_ATTACK)
+			&& weaponInfo.IsValid() && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN)
+			cmd->buttons &= ~IN_ATTACK;
+
 		//g_TickbaseController.PreMovement( );
 
 		g_Vars.globals.m_lerp = Engine::LagCompensation::Get()->GetLerp();
@@ -645,7 +657,9 @@ namespace Hooked
 				if (g_DoubleTap.traceUntilCommand >= cmd->command_number)
 					DoubleTapLog("SECOND SHOT: cmd %d, %d commands after the charged shot, tickbase %d", cmd->command_number,
 						cmd->command_number - g_DoubleTap.traceShotCommand, pLocal->m_nTickBase());
+				g_DoubleTap.followUp = false; // one follow-up per charged shot
 				if (g_DoubleTap.charged > 0) {
+					g_DoubleTap.followUp = !g_DoubleTap.teleport; // a teleporting gun has no second shot to hurry
 					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),

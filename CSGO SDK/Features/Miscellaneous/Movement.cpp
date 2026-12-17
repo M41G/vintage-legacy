@@ -514,8 +514,12 @@ namespace Interfaces
 		// ... except fake lag's on-peek choke with no charge held: the enemy's first look at us is then a stale position (as
 		// Fatality chokes on peek). With a charge held the choke would eat the shift's room, so the cap stays
 		const bool peekChoke = g_Vars.fakelag.enabled && g_Vars.globals.PeekChoking && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
-		if (shifting && !fakeDucking && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1)
+		if (shifting && !fakeDucking && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
+			// fake lag never sees this send as its own cycle ending: a peek choke flagged under the cap would start,
+			// stale, the moment the charge was spent
+			g_Vars.globals.PeekChoking = false;
+		}
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
@@ -548,7 +552,9 @@ namespace Interfaces
 			*m_movement_data->m_pSendPacket = true;
 
 		// fake duck owns the choke: every send rule above (fake lag, the packet after a shot) would break its cycle
-		if (m_movement_data->m_bFakeducking)
+		// (not over a charge being handed back: that packet is sent whatever this says, and choking it here had the
+		// anti-aim write the real into it, shown for the whole next cycle)
+		if (m_movement_data->m_bFakeducking && g_DoubleTap.shiftAmount <= 0)
 			*m_movement_data->m_pSendPacket = m_movement_data->m_bFakeDuckAlign
 				|| Interfaces::m_pClientState->m_nChokedCommands() >= FAKE_DUCK_CHOKE;
 
@@ -757,8 +763,21 @@ namespace Interfaces
 		const float reach = std::clamp(speed * 0.25f, 48.f, 200.f);
 		// lifted a step so floors, slopes and stairs don't read as walls
 		const Vector start = local->m_vecOrigin() + Vector(0.f, 0.f, 18.f);
-		CTraceFilter filter;
-		filter.pSkip = local;
+		// walls only: players move out of the way or get strafed around anyway, and steering off a teammate or an enemy
+		// we are running at threw the hop off line. Compared by pointer, so no handle of unknown kind is ever read
+		struct NoPlayers : ITraceFilter {
+			const void* players[65] = {};
+			bool ShouldHitEntity(IHandleEntity* entity, int) override {
+				for (const void* player : players)
+					if (player == entity)
+						return false;
+				return true;
+			}
+			TraceType GetTraceType() const override { return TraceType::TRACE_EVERYTHING; }
+		} filter;
+		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients && i < 65; ++i)
+			filter.players[i] = Interfaces::m_pEntList->GetClientEntity(i);
+		filter.players[0] = local;
 		const auto clearance = [&](float yaw) {
 			const float radians = DirectX::XMConvertToRadians(yaw);
 			Ray_t ray;

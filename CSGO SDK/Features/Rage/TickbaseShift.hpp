@@ -96,6 +96,7 @@ struct DoubleTap_t {
 	const char* lastWait = nullptr;
 	int traceShotCommand = 0;
 	int traceUntilCommand = 0;
+	bool followUp = false; // a fast gun's charged shot went out: its second shot is due inside the trace window
 };
 inline DoubleTap_t g_DoubleTap;
 
