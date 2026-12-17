@@ -519,7 +519,8 @@ public:
 		float m_flServerLby = 0.f; // our LBY as the server last sent it (m_flBody is our prediction)
 		bool m_bFakeLagChoking = false; // fake lag chose to choke this cycle; kept through the cycle's choked ticks
 		QAngle m_angLastReal{};          // the angles the anti-aim last gave a real (choked or fake-lag-off) tick
-		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server (the shot log's check)
+		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server: what the animation records use
+		bool m_bReceivedLby[65] = {};    // one has arrived for this slot since we were injected
 		float m_flBodyPred;
 		float m_flNextLbyUpdate = 0.f; // the anti-aim's per-tick copy of the server's LBY timer (tickbase time)
 		bool  m_bUpdate;
@@ -680,7 +681,7 @@ public:
 	config_option(bool, body_aim_unsure, false);
 	config_option(bool, body_aim_missed, false);
 
-	// temporary here
+	// choke the aimbot's shot so the server networks the next command's anti-aim angle, not the aim (Ragebot, CreateMove)
 	config_option(bool, hide_shots, false);
 
 	config_keybind(key_dmg_override);

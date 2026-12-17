@@ -326,11 +326,15 @@ namespace Engine
 					else
 						snprintf(backtrackNote, sizeof(backtrackNote), "%.0f ms inside the server's limits", shot.lagCompMargin * 1000.f);
 
+					// the entity's own LBY field beside the record's (the server's): they should match, and have not
+					C_CSPlayer* const logged = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
+					const float entityLby = logged ? logged->m_flLowerBodyYawTarget() : 0.f;
+
 					char line[1600];
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (server sent %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
+						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
 						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance | server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
@@ -341,7 +345,7 @@ namespace Engine
 						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
 						(record.m_iFlags & FL_ONGROUND) ? "on ground" : "in air", record.m_flDuckAmount,
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw,
-						shot.playerIdx > 0 && shot.playerIdx < 65 ? g_Vars.globals.m_flReceivedLby[shot.playerIdx] : 0.f, record.m_flAbsRotation, shot.updateMove,
+						entityLby, record.m_flAbsRotation, shot.updateMove,
 						Engine::g_ResolverData[shot.playerIdx].m_bBreaksLby ? "yes" : "no", Engine::g_ResolverData[shot.playerIdx].m_iBalanceAdjusts,
 						Engine::g_ResolverData[shot.playerIdx].m_bFakeOnLby ? ", fake on LBY"
 							: Engine::g_ResolverData[shot.playerIdx].m_bLbyHeld ? ", LBY held" : "",

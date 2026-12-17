@@ -423,7 +423,14 @@ namespace Engine
 		record->m_vecOrigin = pThis->player->m_vecOrigin();
 		record->m_angEyeAngles = pThis->player->m_angEyeAngles();
 		record->m_flSimulationTime = pThis->m_flSimulationTime;
-		record->m_flLowerBodyYawTarget = pThis->player->m_flLowerBodyYawTarget();
+		// The LBY as the server's update delivered it (the receive hook keeps it), not the entity's own field: since
+		// that hook went in the field has read 0 for every enemy (log.resolver, 93 shots in a row: "lby 0.0 (server
+		// sent 117.9)"), and the resolver's LBY, walk, bruteforce and breaker logic all ran on an LBY of 0. What
+		// zeroes the field is not found yet; the shot log prints both. Before the first update for a slot arrives
+		// (injected mid-round) the field is all there is.
+		const int slot = player->EntIndex();
+		record->m_flLowerBodyYawTarget = slot > 0 && slot < 65 && g_Vars.globals.m_bReceivedLby[slot]
+			? g_Vars.globals.m_flReceivedLby[slot] : pThis->player->m_flLowerBodyYawTarget();
 
 		auto weapon = (C_WeaponCSBaseGun*)(player->m_hActiveWeapon().Get());
 
