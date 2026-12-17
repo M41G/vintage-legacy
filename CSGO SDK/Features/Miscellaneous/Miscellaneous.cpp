@@ -1,4 +1,6 @@
 #include "Miscellaneous.hpp"
+#include "../../Vintage/vpk.hpp"
+#include <unordered_set>
 #include "../../SDK/displacement.hpp"
 
 #include "../../Source.hpp"
@@ -127,21 +129,53 @@ namespace Interfaces
 			// map. So of those, only this map's are touched. The folder is the name the map was compiled under, not
 			// its file name (de_dust2_old2's walls are maps/de_dust2/...): it is read from the map file. Unreadable,
 			// every material is touched, as before
+			//
+			// A map can also carry materials under any other name (a Christmas map's xmas26s/..., models/props/...),
+			// and those are left behind the same way. So a material is touched only when its file can still be
+			// found: in this map's own pak, in the game's pak01, or loose in the game's materials folder
 			static std::string folderLevel;
 			static std::vector<std::string> folders;
+			static std::unordered_set<std::string> mapFiles, stockFiles; // "materials/....vmt"
+			static bool mapFilesRead = false, stockFilesTried = false;
+			const std::string gameFolder = Interfaces::m_pEngine->GetGameDirectory();
 			const char* level = Interfaces::m_pEngine->GetLevelName(); // "maps/de_dust2_old2.bsp"
 			if (level && folderLevel != level) {
 				folderLevel = level;
-				folders = bombsites::MaterialFolders(bombsites::ReadLumps(std::string(Interfaces::m_pEngine->GetGameDirectory()) + "\\" + level));
+				folders = bombsites::MaterialFolders(bombsites::ReadLumps(gameFolder + "\\" + level));
+				std::vector<std::string> carried;
+				mapFilesRead = bombsites::PakFiles(gameFolder + "\\" + level, carried);
+				mapFiles.clear();
+				mapFiles.insert(carried.begin(), carried.end());
+			}
+			if (!stockFilesTried) {
+				stockFilesTried = true;
+				vpk::Directory pak;
+				std::vector<unsigned char> unused;
+				if (pak.Open(gameFolder + "\\pak01_dir.vpk")) {
+					pak.Read("materials/dev/null.vmt", unused); // the first read indexes the pak
+					for (const auto& record : pak.records)
+						if (record.first.size() > 14 && record.first.compare(0, 10, "materials/") == 0
+							&& record.first.compare(record.first.size() - 4, 4, ".vmt") == 0)
+							stockFiles.insert(record.first);
+				}
 			}
 			const auto ownMaterial = [&](const char* name) {
-				if (folders.empty() || _strnicmp(name, "maps/", 5) != 0)
+				if (!folders.empty() && _strnicmp(name, "maps/", 5) == 0) {
+					const char* end = strchr(name + 5, '/');
+					for (const auto& folder : folders)
+						if (end && size_t(end - name - 5) == folder.size() && !_strnicmp(name + 5, folder.c_str(), folder.size()))
+							return true;
+					return false;
+				}
+				// either list unreadable: nothing to judge by, touch it as before
+				if (!mapFilesRead || stockFiles.empty())
 					return true;
-				const char* end = strchr(name + 5, '/');
-				for (const auto& folder : folders)
-					if (end && size_t(end - name - 5) == folder.size() && !_strnicmp(name + 5, folder.c_str(), folder.size()))
-						return true;
-				return false;
+				std::string file = std::string("materials/") + name + ".vmt";
+				for (char& c : file)
+					c = c == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(c)));
+				if (mapFiles.count(file) || stockFiles.count(file))
+					return true;
+				return GetFileAttributesA((gameFolder + "\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES;
 			};
 
 			auto invalid_material = Interfaces::m_pMatSystem->InvalidMaterial();

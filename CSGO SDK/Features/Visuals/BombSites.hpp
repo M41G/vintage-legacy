@@ -104,6 +104,61 @@ namespace bombsites
 		return out;
 	}
 
+	// The files a map carries inside itself (its pak lump, a zip): lower-case paths with forward slashes, such as
+	// "materials/xmas26s/wbbe8/prodgrassa.vmt". Only the zip's directory is read, not the files. False when the map
+	// or its pak can't be read; `out` is then empty.
+	inline bool PakFiles(const std::string& path, std::vector<std::string>& out) {
+		constexpr int PAKFILE = 40;
+		constexpr unsigned char END_RECORD[4] = { 'P', 'K', 5, 6 }, ENTRY[4] = { 'P', 'K', 1, 2 };
+		constexpr size_t END_SIZE = 22, ENTRY_SIZE = 46, LONGEST_COMMENT = 65535;
+		constexpr uint32_t LARGEST_DIRECTORY = 16u * 1024 * 1024;
+		out.clear();
+		std::ifstream file(path, std::ios::binary);
+		int32_t span[2]; // offset, length
+		if (!file.seekg(8 + 16 * PAKFILE) || !file.read(reinterpret_cast<char*>(span), sizeof(span))
+			|| span[0] <= 0 || span[1] < int32_t(END_SIZE))
+			return false;
+
+		// the end record closes the zip, behind it only its comment: search back from the lump's end
+		const size_t tailSize = size_t(span[1]) < END_SIZE + LONGEST_COMMENT ? size_t(span[1]) : END_SIZE + LONGEST_COMMENT;
+		std::vector<unsigned char> tail(tailSize);
+		if (!file.seekg(std::streamoff(span[0]) + span[1] - std::streamoff(tailSize))
+			|| !file.read(reinterpret_cast<char*>(tail.data()), std::streamsize(tailSize)))
+			return false;
+		size_t end = tailSize;
+		for (size_t at = tailSize - END_SIZE + 1; at-- > 0;)
+			if (std::memcmp(tail.data() + at, END_RECORD, 4) == 0) {
+				end = at;
+				break;
+			}
+		if (end == tailSize)
+			return false;
+		uint32_t directorySize = 0, directoryOffset = 0;
+		std::memcpy(&directorySize, tail.data() + end + 12, 4);
+		std::memcpy(&directoryOffset, tail.data() + end + 16, 4);
+		if (directorySize > LARGEST_DIRECTORY || directoryOffset > uint32_t(span[1]) || directorySize > uint32_t(span[1]) - directoryOffset)
+			return false;
+
+		std::vector<unsigned char> directory(directorySize);
+		if (!file.seekg(std::streamoff(span[0]) + directoryOffset)
+			|| !file.read(reinterpret_cast<char*>(directory.data()), std::streamsize(directorySize)))
+			return false;
+		for (size_t at = 0; at + ENTRY_SIZE <= directory.size() && std::memcmp(directory.data() + at, ENTRY, 4) == 0;) {
+			uint16_t nameLength = 0, extraLength = 0, commentLength = 0;
+			std::memcpy(&nameLength, directory.data() + at + 28, 2);
+			std::memcpy(&extraLength, directory.data() + at + 30, 2);
+			std::memcpy(&commentLength, directory.data() + at + 32, 2);
+			if (at + ENTRY_SIZE + nameLength > directory.size())
+				break;
+			std::string name(reinterpret_cast<const char*>(directory.data()) + at + ENTRY_SIZE, nameLength);
+			for (char& c : name)
+				c = c == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(c)));
+			out.push_back(std::move(name));
+			at += ENTRY_SIZE + nameLength + extraLength + commentLength;
+		}
+		return true;
+	}
+
 	// The "maps/<folder>/" folders a map's own world materials live in (the env_cubemap copies the compiler makes),
 	// lower case. The folder is the name the map was compiled under, which a renamed copy keeps: de_dust2_old's
 	// is de_dust2_se, de_dust2_old2's is de_dust2. Empty when the file isn't a readable map (ReadLumps' output).
