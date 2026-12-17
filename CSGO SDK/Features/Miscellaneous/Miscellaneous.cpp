@@ -215,13 +215,14 @@ namespace Interfaces
 
 		run_once = true;
 
-		// a dove (U+1F54A, as UTF-8 bytes) and "vintage" typed out and back, one frame every 0.4 s
-#define DOVE "\xF0\x9F\x95\x8A "
+		// a star (U+2605, as UTF-8 bytes) and "vintage" typed out and back, one frame every 0.4 s. Not the dove: the 2018
+		// scoreboard draws characters past U+FFFF (emoji) as two boxes
+#define MARK "\xE2\x98\x85 "
 		static const char* const FRAMES[] = {
-			"\xF0\x9F\x95\x8A", DOVE, DOVE "v", DOVE "vi", DOVE "vin", DOVE "vint", DOVE "vinta", DOVE "vintag", DOVE "vintage",
-			DOVE "vintage ", DOVE "vintage", DOVE "vintag", DOVE "vinta", DOVE "vint", DOVE "vin", DOVE "vi", DOVE "v", DOVE,
+			"\xE2\x98\x85", MARK, MARK "v", MARK "vi", MARK "vin", MARK "vint", MARK "vinta", MARK "vintag", MARK "vintage",
+			MARK "vintage ", MARK "vintage", MARK "vintag", MARK "vinta", MARK "vint", MARK "vin", MARK "vi", MARK "v", MARK,
 		};
-#undef DOVE
+#undef MARK
 		constexpr float FRAME_SECONDS = 0.4f;
 		constexpr int   FRAME_COUNT = int(sizeof(FRAMES) / sizeof(FRAMES[0]));
 
