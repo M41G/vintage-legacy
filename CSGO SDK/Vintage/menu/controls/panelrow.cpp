@@ -6,9 +6,9 @@
 #include <cmath>
 
 /*
- * A row that opens a panel: its label on the left, a chevron on the right, and a click shows its own rows in a
- * popup beside it (the World page's Lighting, Fog, Removals...). The rows are drawn as a card draws them: a toggle
- * with the colour inlined after it gets its swatch beside the switch.
+ * A row that opens its own rows: its label on the left, a chevron on the right, and a click unfolds the rows right
+ * under it inside the card (the World page's Lighting, Fog, Removals...). The rows are drawn as a card draws them: a
+ * toggle with the colour inlined after it gets its swatch beside the switch.
  */
 namespace menu
 {
@@ -62,16 +62,17 @@ namespace menu
         const float  rowHeight = Scaled(layout.rowHeight);
         const ImVec2 origin    = ImGui::GetCursorScreenPos();
         const float  rowWidth  = ImGui::CalcItemWidth();
-
         ImGui::PushID(label);
         ImGui::InvisibleButton("##panelRow", ImVec2(rowWidth, rowHeight));
-        const bool  hovered = ImGui::IsItemHovered();
-        const float hover   = HoverFade(ImGui::GetItemID(), hovered);
+        const ImGuiID id      = ImGui::GetItemID();
+        const bool    hovered = ImGui::IsItemHovered();
+        const float   hover   = HoverFade(id, hovered);
+        bool& open = *ImGui::GetStateStorage()->GetBoolRef(id, false);
         if (ImGui::IsItemClicked())
-            ImGui::OpenPopup("##panel");
-        const bool open = ImGui::IsPopupOpen("##panel");
+            open = !open;
+        const float turn = HoverFade(id + 1, open); // the chevron eases from pointing right to pointing down
 
-        // the row whose panel is open stays lit, as a selected tab does, so the panel reads as coming from it
+        // an open row stays lit, as a selected tab does, so its rows read as coming from it
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         const float inset = Scaled(layout.groupPadding) * 0.5f;
         if (open || hover > 0.0f)
@@ -79,33 +80,28 @@ namespace menu
                                     open ? SELECTED_BG : Mix(HOVER_BG & 0x00FFFFFFu, HOVER_BG, hover), Scaled(cardRadius) * 0.6f);
         drawList->AddText(ImVec2(origin.x, origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f), open ? TEXT_TITLE : TEXT_ON, label);
 
-        // the chevron: two strokes pointing right, brighter under the mouse, the accent while its panel is open
+        // the chevron: two strokes about its centre, turned from right (closed) to down (open)
         const float  arm = Scaled(4.0f);
-        const ImVec2 tip(std::floor(origin.x + rowWidth - Scaled(4.0f)), std::floor(origin.y + rowHeight * 0.5f) + 0.5f);
-        const ImU32  ink = open ? accent : Mix(TEXT_DIM, TEXT_ON, hover);
-        drawList->AddLine(ImVec2(tip.x - arm, tip.y - arm), tip, ink, Scaled(1.6f));
-        drawList->AddLine(ImVec2(tip.x - arm, tip.y + arm), tip, ink, Scaled(1.6f));
+        const ImVec2 centre(std::floor(origin.x + rowWidth - Scaled(6.0f)) + 0.5f, std::floor(origin.y + rowHeight * 0.5f) + 0.5f);
+        const float  angle = turn * 1.5707963f;
+        const auto   at = [&](float x, float y) {
+            return ImVec2(centre.x + x * std::cos(angle) - y * std::sin(angle), centre.y + x * std::sin(angle) + y * std::cos(angle));
+        };
+        const ImU32 ink = open ? accent : Mix(TEXT_DIM, TEXT_ON, hover);
+        drawList->AddLine(at(-arm * 0.5f, -arm), at(arm * 0.5f, 0.0f), ink, Scaled(1.6f));
+        drawList->AddLine(at(-arm * 0.5f, arm), at(arm * 0.5f, 0.0f), ink, Scaled(1.6f));
 
-        // the panel opens to the right of the row, level with it, and stays on screen
-        const float  panelWidth = Scaled(300.0f);
-        const ImVec2 display    = ImGui::GetIO().DisplaySize;
-        ImVec2 at(origin.x + rowWidth + Scaled(layout.groupPadding) + Scaled(10.0f), origin.y - Scaled(layout.groupPadding) * 0.8f);
-        if (at.x + panelWidth > display.x - Scaled(4.0f))
-            at.x = origin.x + rowWidth - panelWidth;
-        ImGui::SetNextWindowPos(at, ImGuiCond_Appearing);
-
+        // open: its rows right under it, in the card, with the card's hairline between each
         bool changed = false;
-        if (BeginSmallPopup("##panel", label, panelWidth))
+        if (open)
         {
-            ImGui::PushItemWidth(-1.0f);
-            bool first = true;
+            const float pad = Scaled(layout.groupPadding);
             for (int i = 0; i < rowCount; ++i)
             {
                 if (rows[i].inlined)
                     continue; // drawn beside the toggle before it
-                if (!first)
-                    SmallPopupDivider();
-                first = false;
+                const float y = std::floor(ImGui::GetCursorScreenPos().y - Scaled(layout.controlGap) * 0.5f);
+                drawList->AddLine(ImVec2(origin.x - pad, y), ImVec2(origin.x + rowWidth + pad, y), ROW_RULE);
                 if (Row(rows[i], i + 1 < rowCount ? &rows[i + 1] : nullptr))
                 {
                     changed = true;
@@ -113,8 +109,6 @@ namespace menu
                         *changedId = rows[i].id;
                 }
             }
-            ImGui::PopItemWidth();
-            EndSmallPopup();
         }
         ImGui::PopID();
         return changed;
