@@ -277,9 +277,13 @@ namespace menu::skins
 			Painted& entry = painted[item.id];
 			if (entry.kit == kitId && entry.picture.tried)
 				return entry.picture.texture ? entry.picture : plain;
+			picturesPending = true; // keeps the pak open until this one is painted
 			static int paintedOnFrame = -1;
 			if (paintedOnFrame == ImGui::GetFrameCount())
 				return entry.picture.texture ? entry.picture : plain;
+			// the pak is let go once every plain picture is in; a skin picked after that opens it again
+			if (pak.bytes.empty() && !pak.Open("csgo/pak01_dir.vpk"))
+				return plain;
 			paintedOnFrame = ImGui::GetFrameCount();
 
 			if (entry.picture.texture)

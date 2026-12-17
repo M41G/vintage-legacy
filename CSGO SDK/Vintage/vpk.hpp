@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace vpk
@@ -22,6 +23,9 @@ namespace vpk
 		std::vector<unsigned char> bytes; // the whole directory file; empty until Open succeeds
 		size_t treeStart = 0, treeEnd = 0;
 		std::string archivePrefix;        // the directory's path without "dir.vpk"
+		// "folder/name.ext" -> where its record starts, built by the first Read: walking the whole tree for every file
+		// read stalled a frame for each lookup (a painted skin looks in up to 16 places)
+		mutable std::unordered_map<std::string, size_t> records;
 
 		// `path` ends in "dir.vpk"
 		bool Open(const std::string& path)
@@ -32,6 +36,7 @@ namespace vpk
 			constexpr size_t   SUFFIX_LENGTH = sizeof(SUFFIX) - 1;
 
 			bytes.clear();
+			records.clear();
 			if (path.size() < SUFFIX_LENGTH || path.compare(path.size() - SUFFIX_LENGTH, SUFFIX_LENGTH, SUFFIX) != 0)
 				return false;
 
@@ -72,13 +77,53 @@ namespace vpk
 			constexpr uint32_t LARGEST_FILE = 64u << 20;    // nothing read here is near this; a corrupt length is
 
 			out.clear();
-			const size_t dot = file.rfind('.'), slash = file.rfind('/');
-			if (bytes.empty() || dot == std::string::npos || slash == std::string::npos || slash > dot)
+			if (bytes.empty())
 				return false;
-			const std::string wantExtension = file.substr(dot + 1);
-			const std::string wantFolder    = file.substr(0, slash);
-			const std::string wantName      = file.substr(slash + 1, dot - slash - 1);
+			if (records.empty())
+				Index(RECORD_SIZE);
+			const auto found = records.find(file);
+			if (found == records.end())
+				return false;
 
+			const size_t at = found->second; // Index checked the record and its preload lie inside the tree
+			uint16_t preload, archive;
+			uint32_t offset, length;
+			std::memcpy(&preload, &bytes[at + 4], 2);
+			std::memcpy(&archive, &bytes[at + 6], 2);
+			std::memcpy(&offset, &bytes[at + 8], 4);
+			std::memcpy(&length, &bytes[at + 12], 4);
+			const size_t preloadAt = at + RECORD_SIZE;
+
+			if (length > LARGEST_FILE)
+				return false;
+			out.assign(bytes.begin() + preloadAt, bytes.begin() + preloadAt + preload); // a file's first bytes can sit in the tree
+			if (length == 0)
+				return true;
+			out.resize(preload + size_t(length));
+			bool read = false;
+			if (archive == IN_DIRECTORY) {
+				const size_t data = bytes.size() - treeEnd;
+				read = offset <= data && length <= data - offset;
+				if (read)
+					std::memcpy(&out[preload], &bytes[treeEnd + offset], length);
+			}
+			else {
+				char number[16];
+				std::snprintf(number, sizeof(number), "%03u.vpk", unsigned(archive));
+				if (std::FILE* archiveFile = std::fopen((archivePrefix + number).c_str(), "rb")) {
+					read = std::fseek(archiveFile, long(offset), SEEK_SET) == 0 && std::fread(&out[preload], 1, length, archiveFile) == length;
+					std::fclose(archiveFile);
+				}
+			}
+			if (!read)
+				out.clear();
+			return read;
+		}
+
+	private:
+		// one walk of the tree: three nested lists (extension, folder, name), each ended by an empty string
+		void Index(size_t recordSize) const
+		{
 			size_t at = treeStart;
 			// the string at `at`, stepping past its NUL; null when the tree ends first
 			const auto text = [&]() -> const char* {
@@ -89,52 +134,18 @@ namespace vpk
 				at = size_t(static_cast<const unsigned char*>(end) - bytes.data()) + 1;
 				return start;
 			};
-
-			// three nested lists, each ended by an empty string
 			for (const char* extension = text(); extension && *extension; extension = text())
 				for (const char* folder = text(); folder && *folder; folder = text())
 					for (const char* name = text(); name && *name; name = text()) {
-						if (at + RECORD_SIZE > treeEnd)
-							return false;
-						uint16_t preload, archive;
-						uint32_t offset, length;
+						if (at + recordSize > treeEnd)
+							return;
+						uint16_t preload;
 						std::memcpy(&preload, &bytes[at + 4], 2);
-						std::memcpy(&archive, &bytes[at + 6], 2);
-						std::memcpy(&offset, &bytes[at + 8], 4);
-						std::memcpy(&length, &bytes[at + 12], 4);
-						at += RECORD_SIZE;
-						const size_t preloadAt = at;
-						at += preload;
-						if (at > treeEnd)
-							return false;
-						if (wantExtension != extension || wantFolder != folder || wantName != name)
-							continue;
-
-						if (length > LARGEST_FILE)
-							return false;
-						out.assign(bytes.begin() + preloadAt, bytes.begin() + preloadAt + preload); // a file's first bytes can sit in the tree
-						if (length == 0)
-							return true;
-						out.resize(preload + size_t(length));
-						bool read = false;
-						if (archive == IN_DIRECTORY) {
-							read = treeEnd + size_t(offset) + length <= bytes.size();
-							if (read)
-								std::memcpy(&out[preload], &bytes[treeEnd + offset], length);
-						}
-						else {
-							char number[16];
-							std::snprintf(number, sizeof(number), "%03u.vpk", unsigned(archive));
-							if (std::FILE* data = std::fopen((archivePrefix + number).c_str(), "rb")) {
-								read = std::fseek(data, long(offset), SEEK_SET) == 0 && std::fread(&out[preload], 1, length, data) == length;
-								std::fclose(data);
-							}
-						}
-						if (!read)
-							out.clear();
-						return read;
+						if (at + recordSize + preload > treeEnd)
+							return;
+						records.emplace(std::string(folder) + "/" + name + "." + extension, at);
+						at += recordSize + preload;
 					}
-			return false;
 		}
 	};
 }

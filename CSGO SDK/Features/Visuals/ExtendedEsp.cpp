@@ -214,9 +214,10 @@ void CExtendedSound::SetupAdjustPlayer(C_CSPlayer* player, SndInfo_t& sound) {
 	//*sound.m_pOrigin = (tr.fraction < 0.97 ? tr.endpos : *sound.m_pOrigin);
 	m_cSoundPlayers[sound.m_nSoundSource].m_vecOrigin = (tr.fraction < 0.97 ? tr.endpos : *sound.m_pOrigin);
 	m_cSoundPlayers[sound.m_nSoundSource].m_nFlags = player->m_fFlags();
-	// set each flag from the ground trace; the old OR-ed masks wiped every other flag or never cleared ONGROUND
+	// on ground from the ground trace (the old OR-ed masks wiped every other flag or never cleared ONGROUND). Ducking
+	// stays the last networked one: a footstep is at the feet, so "ground near" set it for everyone heard and every
+	// heard box came out crouch height
 	auto& soundFlags = m_cSoundPlayers[sound.m_nSoundSource].m_nFlags;
-	soundFlags = tr.fraction < 0.50f ? soundFlags | FL_DUCKING : soundFlags & ~FL_DUCKING;
 	soundFlags = tr.fraction != 1.f ? soundFlags | FL_ONGROUND : soundFlags & ~FL_ONGROUND;
 }
 

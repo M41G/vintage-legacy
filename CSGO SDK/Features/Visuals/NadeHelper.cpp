@@ -24,7 +24,7 @@ namespace nade {
 		constexpr int AIM_STEP = 30;           // degrees the assist turns us per tick
 		constexpr float BRAKE = 1400.f;        // walk-on braking curve: speed^2 = 2 * BRAKE * distance (friction + one tick's push back can do ~1700)
 
-		std::string mapName;   // whose lineups file is loaded (LineupMap)
+		std::string mapName;   // the map being played: its own file is where lineups are saved
 		std::string levelName; // the map we are on
 		std::vector<Lineup> lineups;
 		int selected = -1; // the lineup we stand on, nearest our aim
@@ -88,8 +88,8 @@ namespace nade {
 			return dir.substr(0, dir.find_last_of(L"\\/") + 1);
 		}
 
-		std::wstring MapFile() {
-			return Folder() + L"vintage\\nades\\" + std::wstring(mapName.begin(), mapName.end()) + L".json";
+		std::wstring MapFile(const std::string& map) {
+			return Folder() + L"vintage\\nades\\" + std::wstring(map.begin(), map.end()) + L".json";
 		}
 
 		void Save() {
@@ -99,7 +99,7 @@ namespace nade {
 			for (const auto& l : lineups)
 				all.push_back(ToJson(l));
 			// write a temp file and swap it in, so a crash mid-write can't leave a half file that loads empty
-			const std::wstring file = MapFile(), temp = file + L".tmp";
+			const std::wstring file = MapFile(mapName), temp = file + L".tmp";
 			{
 				std::ofstream out(temp);
 				out << all.dump(1, '\t');
@@ -138,14 +138,16 @@ namespace nade {
 			return added;
 		}
 
-		void Load(const std::string& map) {
+		// `map`'s lineups, read from `from`'s file: another map's when this one has none (LineupMap). Saves always go
+		// to `map`'s own file, so recording on a renamed copy never writes into the original's
+		void Load(const std::string& map, const std::string& from) {
 			mapName = map;
 			lineups.clear();
 			selected = syncedIndex = target = flight.index = -1;
 			flight.active = false;
 			stage = Stage::Idle;
 
-			std::ifstream in(MapFile());
+			std::ifstream in(MapFile(from));
 			if (in) {
 				std::stringstream text;
 				text << in.rdbuf();
@@ -153,8 +155,8 @@ namespace nade {
 				if (!all.is_array()) {
 					// unreadable: set it aside so the next save can't overwrite the lineups in it
 					in.close();
-					MoveFileExW(MapFile().c_str(), (MapFile() + L".broken").c_str(), MOVEFILE_REPLACE_EXISTING);
-					Print("couldn't read " + map + ".json; kept it as " + map + ".json.broken");
+					MoveFileExW(MapFile(from).c_str(), (MapFile(from) + L".broken").c_str(), MOVEFILE_REPLACE_EXISTING);
+					Print("couldn't read " + from + ".json; kept it as " + from + ".json.broken");
 				}
 				else
 					for (const auto& entry : all) {
@@ -755,7 +757,7 @@ namespace nade {
 		const char* map = Interfaces::m_pEngine->GetLevelNameShort();
 		if (map && levelName != map) {
 			levelName = map;
-			Load(LineupMap(map));
+			Load(map, LineupMap(map));
 		}
 
 		const Kind kind = HeldKind(weapon);

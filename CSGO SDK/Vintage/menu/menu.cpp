@@ -1731,7 +1731,13 @@ namespace menu
                         }
                     }
 
-                if (group->selector)
+                // only a selector that switches between cards (a view tab: groups on it with other values) is set.
+                // One no other card uses is a hidden group's (never drawn) or a real setting: writing it showed every
+                // hidden card for good
+                bool switchesCards = false;
+                for (int g = 0; g < hitTab.groupCount && group->selector; ++g)
+                    switchesCards |= hitTab.groups[g].selector == group->selector && hitTab.groups[g].selectorValue != group->selectorValue;
+                if (switchesCards)
                     *group->selector = group->selectorValue;
                 // not selector2: it is a real setting (the jitter card's Yaw), only read to show or hide the card;
                 // writing it turned a condition's yaw to Jitter just by clicking a search result
