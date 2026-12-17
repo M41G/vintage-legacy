@@ -7,8 +7,8 @@ mod deps;
 mod game;
 mod inject;
 
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, RichText, Sense, Shape, Stroke, Vec2};
-use std::path::PathBuf;
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 const BUILD: &str = "1.36.2.9";
@@ -19,24 +19,33 @@ const RESOLUTIONS: [(u32, u32); 12] = [
     (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440), (3840, 2160),
 ];
 
-// the Vintage menu's palette
-const BG: Color32 = Color32::from_rgb(0x0F, 0x11, 0x16);
-const HEADER: Color32 = Color32::from_rgb(0x16, 0x1A, 0x23);
-const CARD: Color32 = Color32::from_rgb(0x18, 0x1B, 0x23);
-const RING: Color32 = Color32::from_rgb(0x26, 0x2C, 0x38);
-const RULE: Color32 = Color32::from_rgb(0x23, 0x29, 0x35);
-const TEXT: Color32 = Color32::from_rgb(0xE9, 0xEC, 0xF2);
-const DIM: Color32 = Color32::from_rgb(0x7D, 0x87, 0x9A);
+// the Vintage menu's palette (Vintage/menu/style.h) and the site's (site/style.css)
+const BG: Color32 = Color32::from_rgb(0x0E, 0x11, 0x17);
+const CARD: Color32 = Color32::from_rgb(0x12, 0x15, 0x1C);
+const WELL: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x12);
+const RING: Color32 = Color32::from_rgb(0x20, 0x24, 0x2C);
+const RING_HOVER: Color32 = Color32::from_rgb(0x34, 0x3C, 0x4C);
+const CHIP: Color32 = Color32::from_rgb(0x17, 0x1C, 0x27);
+const CHIP_HOVER: Color32 = Color32::from_rgb(0x1F, 0x26, 0x34);
+const TEXT: Color32 = Color32::from_rgb(0xD2, 0xD6, 0xDD);
+const CLOUD: Color32 = Color32::from_rgb(0xF2, 0xF4, 0xF8);
+const MUTED: Color32 = Color32::from_rgb(0x9A, 0xA4, 0xB8);
+const DIM: Color32 = Color32::from_rgb(0x6E, 0x75, 0x82);
 const ACCENT: Color32 = Color32::from_rgb(0x4C, 0x8D, 0xFF);
+const ACCENT_HI: Color32 = Color32::from_rgb(0x6F, 0xA5, 0xFF);
 const GOOD: Color32 = Color32::from_rgb(0x5C, 0xD6, 0x8A);
 const BAD: Color32 = Color32::from_rgb(0xFF, 0x7F, 0x90);
+
+const WINDOW: [f32; 2] = [440.0, 640.0];
+const HOVER_TIME: f32 = 0.12;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Vintage")
-            .with_inner_size([460.0, 404.0])
+            .with_inner_size(WINDOW)
             .with_decorations(false)
+            .with_transparent(true) // the panel draws its own rounded corners
             .with_resizable(false),
         ..Default::default()
     };
@@ -50,14 +59,15 @@ struct Launcher {
     deps_ok: bool,
     status: Arc<Mutex<(String, bool)>>, // message, is error
     busy: Arc<Mutex<bool>>,
+    opened: Option<f64>,   // when the window first drew, for the fade in
+    shown: String,         // the status message on screen and when it changed, for its fade
+    shown_at: f64,
 }
 
 impl Launcher {
     fn new(cc: &eframe::CreationContext) -> Self {
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = BG;
-        visuals.override_text_color = Some(TEXT);
-        cc.egui_ctx.set_visuals(visuals);
+        install_fonts(&cc.egui_ctx);
+        cc.egui_ctx.set_visuals(visuals());
 
         let settings = game::Settings::load();
         let mut launcher = Self {
@@ -67,6 +77,9 @@ impl Launcher {
             settings,
             status: Arc::new(Mutex::new((String::new(), false))),
             busy: Arc::new(Mutex::new(false)),
+            opened: None,
+            shown: String::new(),
+            shown_at: 0.0,
         };
         launcher.refresh();
         launcher
@@ -146,69 +159,110 @@ fn launch_and_inject(settings: &game::Settings, status: &Arc<Mutex<(String, bool
 }
 
 impl eframe::App for Launcher {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         let busy = *self.busy.lock().unwrap();
         let running = game::running_cached(ctx);
+        let now = ctx.input(|input| input.time);
+        let open = ease(((now - *self.opened.get_or_insert(now)) / 0.25) as f32);
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG)).show(ui, |ui| {
+        let (message, error) = self.status.lock().unwrap().clone();
+        if message != self.shown {
+            self.shown = message.clone();
+            self.shown_at = now;
+        }
+        let status_in = ease(((now - self.shown_at) / 0.22) as f32);
+
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::TRANSPARENT)).show(ui, |ui| {
+            ui.set_opacity(open);
             let full = ui.max_rect();
+            ui.painter().rect_filled(full, CornerRadius::same(14), BG);
+            ui.painter().rect_stroke(full, CornerRadius::same(14), Stroke::new(1.0, RING), StrokeKind::Inside);
 
             // title bar: drag to move, the VL mark, VINTAGE, close
-            let bar = egui::Rect::from_min_size(full.min, Vec2::new(full.width(), 56.0));
-            let painter = ui.painter();
-            painter.rect_filled(bar, CornerRadius::ZERO, HEADER);
-            painter.line_segment([Pos2::new(bar.left(), bar.bottom()), Pos2::new(bar.right(), bar.bottom())], Stroke::new(1.0, RULE));
-            painter.rect_filled(egui::Rect::from_min_size(bar.min, Vec2::new(bar.width(), 2.0)), CornerRadius::ZERO, ACCENT);
+            let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 54.0));
             let drag = ui.interact(bar, ui.scope_id().with("drag"), Sense::click_and_drag());
             if drag.drag_started() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            draw_mark(painter, Pos2::new(bar.left() + 18.0, bar.center().y - 8.4), 36.0 / 150.0);
-            let divider = bar.left() + 18.0 + 36.0 + 14.0;
-            painter.line_segment([Pos2::new(divider, bar.top() + 18.0), Pos2::new(divider, bar.bottom() - 18.0)], Stroke::new(1.0, RING));
-            painter.text(Pos2::new(divider + 14.0, bar.center().y), egui::Align2::LEFT_CENTER, "VINTAGE", FontId::proportional(18.0), TEXT);
-            painter.text(Pos2::new(divider + 102.0, bar.center().y + 2.0), egui::Align2::LEFT_CENTER, "legacy launcher", FontId::proportional(12.0), DIM);
-            let close = egui::Rect::from_center_size(Pos2::new(bar.right() - 26.0, bar.center().y), Vec2::splat(28.0));
+            draw_mark(ui.painter(), Pos2::new(bar.left() + 20.0, bar.center().y - 7.5), 32.0 / 150.0, CLOUD, ACCENT);
+            ui.painter().text(Pos2::new(bar.left() + 64.0, bar.center().y), egui::Align2::LEFT_CENTER, "VINTAGE", bold(15.0), CLOUD);
+            ui.painter().text(Pos2::new(bar.left() + 136.0, bar.center().y + 1.0), egui::Align2::LEFT_CENTER, "launcher", FontId::proportional(12.0), DIM);
+            let close = Rect::from_center_size(Pos2::new(bar.right() - 28.0, bar.center().y), Vec2::splat(30.0));
             let close_response = ui.interact(close, ui.scope_id().with("close"), Sense::click());
-            // drawn, not a glyph: the bundled font has no cross
-            let cross = Stroke::new(1.5, if close_response.hovered() { TEXT } else { DIM });
+            let close_t = ctx.animate_bool_with_time(close_response.id, close_response.hovered(), HOVER_TIME);
+            ui.painter().circle_filled(close.center(), 14.0, Color32::from_white_alpha((22.0 * close_t) as u8));
+            // drawn, not a glyph: crisp at any scale
+            let cross = Stroke::new(1.5, mix(DIM, CLOUD, close_t));
             let c = close.center();
-            painter.line_segment([c + Vec2::new(-5.0, -5.0), c + Vec2::new(5.0, 5.0)], cross);
-            painter.line_segment([c + Vec2::new(5.0, -5.0), c + Vec2::new(-5.0, 5.0)], cross);
+            ui.painter().line_segment([c + Vec2::new(-4.5, -4.5), c + Vec2::new(4.5, 4.5)], cross);
+            ui.painter().line_segment([c + Vec2::new(4.5, -4.5), c + Vec2::new(-4.5, 4.5)], cross);
             if close_response.clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
 
-            // body
-            let body = egui::Rect::from_min_max(Pos2::new(full.left() + 18.0, bar.bottom() + 16.0), Pos2::new(full.right() - 18.0, full.bottom() - 16.0));
+            let body = Rect::from_min_max(Pos2::new(full.left() + 16.0, bar.bottom() + 2.0), Pos2::new(full.right() - 16.0, full.bottom() - 14.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                ui.label(RichText::new("GAME").size(11.0).color(DIM));
-                egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, RING)).corner_radius(CornerRadius::same(8)).inner_margin(12.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                ui.spacing_mut().interact_size.y = 24.0;
+
+                // ---- details: what is about to run ----
+                card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if path_row(ui, "Client", &self.settings.game, self.game_ok, if self.game_ok { BUILD } else { "not found" }) {
+                    section(ui, "Details");
+                    let (hero, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 104.0), Sense::hover());
+                    draw_hero(ui.painter(), hero);
+
+                    ui.add_space(4.0);
+                    let half = ui.available_width() * 0.5;
+                    let vintage = dll_age(&self.settings.dll).filter(|_| self.dll_ok);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        info_cell(ui, half, "CLIENT", if self.game_ok { BUILD } else { "not found" }, tone(self.game_ok));
+                        info_cell(ui, half, "VINTAGE", vintage.as_deref().unwrap_or("not found"), tone(self.dll_ok));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        info_cell(ui, half, "EXTRAS", if self.deps_ok { "installed" } else { "missing" }, tone(self.deps_ok));
+                        let game = match &running {
+                            Some(running) => format!("running, pid {}", running.pid),
+                            None => "not running".to_owned(),
+                        };
+                        info_cell(ui, half, "GAME", &game, if running.is_some() { Tone::Accent } else { Tone::Neutral });
+                    });
+                });
+
+                ui.add_space(4.0);
+
+                // ---- setup: where things are ----
+                card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    section(ui, "Setup");
+                    if path_row(ui, "Client", &self.settings.game) {
                         if let Some(file) = rfd::FileDialog::new().add_filter("csgo.exe", &["exe"]).pick_file() {
                             self.settings.game = file;
                             self.settings.save();
                             self.refresh();
                         }
                     }
-                    ui.add_space(6.0);
-                    if path_row(ui, "Vintage", &self.settings.dll, self.dll_ok, if self.dll_ok { "found" } else { "not found" }) {
+                    if path_row(ui, "Vintage", &self.settings.dll) {
                         if let Some(file) = rfd::FileDialog::new().add_filter("Vintage.dll", &["dll"]).pick_file() {
                             self.settings.dll = file;
                             self.settings.save();
                             self.refresh();
                         }
                     }
-                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Resolution").color(TEXT));
+                        row_label(ui, "Resolution");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let current = (self.settings.width, self.settings.height);
                             egui::ComboBox::from_id_salt("resolution")
-                                .selected_text(format!("{} × {}", current.0, current.1))
-                                .width(130.0)
+                                .selected_text(RichText::new(format!("{} × {}", current.0, current.1)).size(12.5))
+                                .width(132.0)
                                 .show_ui(ui, |ui| {
                                     for (w, h) in RESOLUTIONS {
                                         if ui.selectable_label(current == (w, h), format!("{w} × {h}")).clicked() && current != (w, h) {
@@ -220,16 +274,12 @@ impl eframe::App for Launcher {
                                 });
                         });
                     });
-                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 20.0), Sense::hover());
-                        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, "Extras", FontId::proportional(14.0), TEXT);
+                        row_label(ui, "Extras");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let install = ui.add_enabled(self.game_ok && !busy, egui::Button::new(RichText::new("Install").size(12.0))
-                                .fill(Color32::from_rgb(0x1B, 0x20, 0x29)).stroke(Stroke::new(1.0, RING)).corner_radius(CornerRadius::same(6)));
-                            ui.label(RichText::new(if self.deps_ok { "installed" } else { "missing" }).size(12.0).color(if self.deps_ok { GOOD } else { BAD }));
-                            ui.label(RichText::new("ESP font, d3dx9_43.dll").size(11.0).color(DIM));
-                            if install.clicked() {
+                            let install = chip(ui, "Install", self.game_ok && !busy);
+                            ui.label(RichText::new("ESP font, d3dx9_43.dll").size(11.5).color(DIM));
+                            if install {
                                 let result = deps::install(&self.settings.game);
                                 self.refresh();
                                 match result {
@@ -241,76 +291,317 @@ impl eframe::App for Launcher {
                     });
                 });
 
-                ui.add_space(14.0);
-                let label = match &running {
-                    Some(_) => "INJECT INTO RUNNING GAME",
-                    None => "LAUNCH",
-                };
+                ui.add_space(6.0);
+
+                // ---- launch: painted by hand so it can glow, lift and press ----
                 // injecting into a running game never uses the saved game path
                 let ready = (self.game_ok || running.is_some()) && self.dll_ok && !busy;
-                // painted by hand so the label sits centred and the face lifts on hover
-                let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 42.0),
-                    if ready { Sense::click() } else { Sense::hover() });
-                let face = if !ready { RING } else if response.hovered() { Color32::from_rgb(0x6A, 0xA2, 0xFF) } else { ACCENT };
-                ui.painter().rect_filled(rect, CornerRadius::same(8), face);
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, if busy { "WORKING..." } else { label },
-                    FontId::proportional(15.0), if ready { Color32::WHITE } else { DIM });
+                let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 46.0), if ready { Sense::click() } else { Sense::hover() });
+                let hover_t = ctx.animate_bool_with_time(response.id, ready && response.hovered(), 0.15);
+                let ready_t = ctx.animate_bool_with_time(response.id.with("ready"), ready || busy, 0.2);
+                let face_rect = if ready && response.is_pointer_button_down_on() { rect.shrink(1.5) } else { rect };
+                for ring in 1..=3u8 {
+                    ui.painter().rect_filled(face_rect.expand(f32::from(ring) * 2.0), CornerRadius::same(12 + ring * 2),
+                        Color32::from_rgba_unmultiplied(0x4C, 0x8D, 0xFF, (16.0 * hover_t) as u8));
+                }
+                ui.painter().rect_filled(face_rect, CornerRadius::same(12), mix(CHIP, mix(ACCENT, ACCENT_HI, hover_t), ready_t));
+                if ready_t < 1.0 {
+                    ui.painter().rect_stroke(face_rect, CornerRadius::same(12), Stroke::new(1.0, mix(RING, Color32::TRANSPARENT, ready_t)), StrokeKind::Inside);
+                }
+                let label = if busy { "Working" } else if running.is_some() { "Inject into running game" } else { "Launch" };
+                let ink = mix(DIM, Color32::WHITE, ready_t);
+                let galley = ui.painter().layout_no_wrap(label.to_owned(), bold(14.5), ink);
+                let left = face_rect.center().x - (12.0 + 10.0 + galley.size().x) * 0.5;
+                let middle = face_rect.center().y;
+                if busy {
+                    draw_spinner(ui.painter(), Pos2::new(left + 6.0, middle), 6.5, now, ink);
+                } else {
+                    ui.painter().add(Shape::convex_polygon(
+                        vec![Pos2::new(left + 1.0, middle - 6.0), Pos2::new(left + 11.0, middle), Pos2::new(left + 1.0, middle + 6.0)], ink, Stroke::NONE));
+                }
+                ui.painter().galley(Pos2::new(left + 22.0, middle - galley.size().y * 0.5), galley, ink);
                 if response.clicked() {
                     self.go(ctx);
                 }
 
-                ui.add_space(10.0);
-                let (message, error) = self.status.lock().unwrap().clone();
-                ui.label(RichText::new(message).size(12.0).color(if error { BAD } else { DIM }));
+                // ---- status: a dot and one line, easing in when it changes ----
+                ui.add_space(2.0 + (1.0 - status_in) * 4.0);
+                ui.scope(|ui| {
+                    ui.multiply_opacity(status_in);
+                    ui.horizontal_top(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(Vec2::new(10.0, 17.0), Sense::hover());
+                        let pulse = if busy { 0.55 + 0.45 * ((now * 5.0).sin() as f32) } else { 1.0 };
+                        let color = if error { BAD } else if busy { ACCENT } else if self.game_ok && self.dll_ok { GOOD } else { DIM };
+                        ui.painter().circle_filled(dot.center(), 3.5, color.gamma_multiply(pulse));
+                        ui.add(egui::Label::new(RichText::new(&message).size(12.5).color(if error { BAD } else { MUTED })).wrap());
+                    });
+                });
 
-                // font credits, pinned to the bottom
+                // credits, pinned to the bottom
                 let credits = "Fonts: Smallest Pixel-7 by Style-7 (Sizenko Alexander), freeware for personal use. \
                     Pixel Operator by Jayvee Enaguas (CC0). Weapon icons from CS:GO, by Valve. d3dx9_43.dll by Microsoft.";
-                let area = egui::Rect::from_min_max(Pos2::new(body.left(), full.bottom() - 48.0), Pos2::new(body.right(), full.bottom() - 4.0));
+                let area = Rect::from_min_max(Pos2::new(body.left() + 2.0, full.bottom() - 52.0), Pos2::new(body.right() - 2.0, full.bottom() - 8.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-                    ui.label(RichText::new(credits).size(10.0).color(Color32::from_rgb(0x5A, 0x63, 0x74)));
+                    ui.label(RichText::new(credits).size(10.0).color(Color32::from_rgb(0x4E, 0x56, 0x66)));
                 });
             });
         });
 
-        if busy {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        // only while something is moving: the fade in, a status change, or work in progress
+        if busy || open < 1.0 || status_in < 1.0 {
+            ctx.request_repaint();
         }
     }
 }
 
-// one "label  path  status  [Browse]" row; true when Browse was clicked
-fn path_row(ui: &mut egui::Ui, label: &str, path: &PathBuf, ok: bool, state: &str) -> bool {
+// ---- look ----
+
+// Segoe UI, as the menu and the site use; without it egui's own font stays
+fn install_fonts(ctx: &egui::Context) {
+    let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, file) in [("ui", "segoeui.ttf"), ("ui-bold", "seguisb.ttf")] {
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            fonts.font_data.insert(name.to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
+        }
+    }
+    let mut regular = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let mut heavy = regular.clone();
+    if fonts.font_data.contains_key("ui") {
+        regular.insert(0, "ui".to_owned());
+        heavy.insert(0, "ui".to_owned());
+    }
+    if fonts.font_data.contains_key("ui-bold") {
+        heavy.insert(0, "ui-bold".to_owned());
+    }
+    fonts.families.insert(FontFamily::Proportional, regular);
+    fonts.families.insert(FontFamily::Name("bold".into()), heavy);
+    ctx.set_fonts(fonts);
+}
+
+fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold".into()))
+}
+
+// egui's own widgets (the dropdown and its list) in the same skin as the hand-painted ones
+fn visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = Color32::TRANSPARENT;
+    visuals.override_text_color = Some(TEXT);
+    visuals.extreme_bg_color = WELL;
+    visuals.window_fill = CARD;
+    visuals.window_stroke = Stroke::new(1.0, RING_HOVER);
+    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.menu_corner_radius = CornerRadius::same(10);
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x4C, 0x8D, 0xFF, 70);
+    visuals.selection.stroke = Stroke::new(1.0, CLOUD);
+    for (widget, fill, ring) in [
+        (&mut visuals.widgets.inactive, CHIP, RING),
+        (&mut visuals.widgets.hovered, CHIP_HOVER, RING_HOVER),
+        (&mut visuals.widgets.active, CHIP_HOVER, RING_HOVER),
+        (&mut visuals.widgets.open, CHIP_HOVER, RING_HOVER),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0, ring);
+        widget.corner_radius = CornerRadius::same(7);
+        widget.expansion = 0.0;
+    }
+    visuals
+}
+
+fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let channel = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgba_premultiplied(channel(from.r(), to.r()), channel(from.g(), to.g()), channel(from.b(), to.b()), channel(from.a(), to.a()))
+}
+
+fn card() -> egui::Frame {
+    egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, RING)).corner_radius(CornerRadius::same(12)).inner_margin(12.0)
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, title, bold(12.5), MUTED);
+}
+
+fn row_label(ui: &mut egui::Ui, label: &str) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(74.0, 24.0), Sense::hover());
+    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(13.5), TEXT);
+}
+
+// a small rounded button whose face and ring ease to their hover colours; true when clicked
+fn chip(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
+    let ink = if enabled { TEXT } else { DIM };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(12.0), ink);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+    let t = ui.ctx().animate_bool_with_time(response.id, enabled && response.hovered(), HOVER_TIME);
+    let rect = if enabled && response.is_pointer_button_down_on() { rect.shrink(1.0) } else { rect };
+    ui.painter().rect_filled(rect, CornerRadius::same(7), mix(CHIP, CHIP_HOVER, t));
+    ui.painter().rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0, mix(RING, RING_HOVER, t)), StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() * 0.5, galley, ink);
+    response.clicked()
+}
+
+// one "label  path  [Browse]" row; true when Browse was clicked
+fn path_row(ui: &mut egui::Ui, label: &str, path: &Path) -> bool {
     let mut browse = false;
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 20.0), Sense::hover());
-        ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, FontId::proportional(14.0), TEXT);
+        row_label(ui, label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            browse = ui.add(egui::Button::new(RichText::new("Browse").size(12.0)).fill(Color32::from_rgb(0x1B, 0x20, 0x29))
-                .stroke(Stroke::new(1.0, RING)).corner_radius(CornerRadius::same(6))).clicked();
-            ui.label(RichText::new(state).size(12.0).color(if ok { GOOD } else { BAD }));
-            let shown = path.display().to_string();
-            ui.add(egui::Label::new(RichText::new(shown).size(11.0).color(DIM)).truncate());
+            browse = chip(ui, "Browse", true);
+            ui.add(egui::Label::new(RichText::new(path.display().to_string()).size(11.5).color(DIM)).truncate());
         });
     });
     browse
 }
 
-// the VL mark from the menu: V in white, L in the accent (150 x 70 design units)
-fn draw_mark(painter: &egui::Painter, origin: Pos2, scale: f32) {
+#[derive(Clone, Copy)]
+enum Tone { Good, Bad, Accent, Neutral }
+
+fn tone(ok: bool) -> Tone {
+    if ok { Tone::Good } else { Tone::Bad }
+}
+
+// one fact in the details grid: a state tile, a small caption and the value under it
+fn info_cell(ui: &mut egui::Ui, width: f32, caption: &str, value: &str, tone: Tone) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::hover());
+    let color = match tone { Tone::Good => GOOD, Tone::Bad => BAD, Tone::Accent => ACCENT, Tone::Neutral => DIM };
+    let tile = Rect::from_center_size(Pos2::new(rect.left() + 14.0, rect.center().y), Vec2::splat(28.0));
+    let painter = ui.painter();
+    painter.rect_filled(tile, CornerRadius::same(8), CHIP);
+    painter.rect_stroke(tile, CornerRadius::same(8), Stroke::new(1.0, RING), StrokeKind::Inside);
+    let c = tile.center();
+    let pen = Stroke::new(1.8, color);
+    match tone {
+        Tone::Good => {
+            painter.line_segment([c + Vec2::new(-5.0, 0.5), c + Vec2::new(-1.5, 4.0)], pen);
+            painter.line_segment([c + Vec2::new(-1.5, 4.0), c + Vec2::new(5.5, -4.0)], pen);
+        }
+        Tone::Bad => {
+            painter.line_segment([c + Vec2::new(-4.0, -4.0), c + Vec2::new(4.0, 4.0)], pen);
+            painter.line_segment([c + Vec2::new(4.0, -4.0), c + Vec2::new(-4.0, 4.0)], pen);
+        }
+        Tone::Accent => {
+            painter.circle_filled(c, 3.5, color);
+            painter.circle_stroke(c, 7.0, Stroke::new(1.2, color.gamma_multiply(0.45)));
+        }
+        Tone::Neutral => {
+            painter.circle_stroke(c, 4.0, Stroke::new(1.5, color));
+        }
+    }
+    painter.text(Pos2::new(tile.right() + 10.0, rect.center().y - 8.0), egui::Align2::LEFT_CENTER, caption, bold(9.5), DIM);
+    let ink = match tone { Tone::Bad => BAD, _ => CLOUD };
+    painter.text(Pos2::new(tile.right() + 10.0, rect.center().y + 7.0), egui::Align2::LEFT_CENTER, value, bold(13.0), ink);
+}
+
+// how long ago Vintage.dll was built, from its modified time
+fn dll_age(dll: &Path) -> Option<String> {
+    let seconds = std::fs::metadata(dll).ok()?.modified().ok()?.elapsed().ok()?.as_secs();
+    Some(match seconds {
+        0..=59 => "built just now".to_owned(),
+        60..=3599 => format!("built {} min ago", seconds / 60),
+        3600..=86399 => format!("built {} h ago", seconds / 3600),
+        _ => format!("built {} d ago", seconds / 86400),
+    })
+}
+
+// the outline of a rounded rectangle, clockwise from the top right corner
+fn rounded_points(rect: Rect, radius: f32) -> Vec<Pos2> {
+    const STEPS: usize = 8;
+    let corners = [
+        (rect.right() - radius, rect.top() + radius, -90.0f32),
+        (rect.right() - radius, rect.bottom() - radius, 0.0),
+        (rect.left() + radius, rect.bottom() - radius, 90.0),
+        (rect.left() + radius, rect.top() + radius, 180.0),
+    ];
+    let mut points = Vec::with_capacity(4 * (STEPS + 1));
+    for (x, y, start) in corners {
+        for step in 0..=STEPS {
+            let angle = (start + 90.0 * step as f32 / STEPS as f32).to_radians();
+            points.push(Pos2::new(x + radius * angle.cos(), y + radius * angle.sin()));
+        }
+    }
+    points
+}
+
+// the banner: night-to-accent gradient, two slanted streaks, the mark, and what this launches
+fn draw_hero(painter: &egui::Painter, rect: Rect) {
+    const RADIUS: f32 = 10.0;
+    let night = Color32::from_rgb(0x0F, 0x14, 0x20);
+    let glow = Color32::from_rgb(0x1E, 0x3F, 0x86);
+    let shade = |point: Pos2| {
+        let across = (point.x - rect.left()) / rect.width();
+        let down = (point.y - rect.top()) / rect.height();
+        mix(night, glow, ease(across * 0.85 + down * 0.15))
+    };
+    // a fan from the middle: egui has no gradient fill; the ring drawn after it smooths the mesh's edge
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), shade(rect.center()));
+    let outline = rounded_points(rect, RADIUS);
+    for point in &outline {
+        mesh.colored_vertex(*point, shade(*point));
+    }
+    let count = outline.len() as u32;
+    for index in 0..count {
+        mesh.add_triangle(0, 1 + index, 1 + (index + 1) % count);
+    }
+    painter.add(Shape::mesh(mesh));
+
+    // streaks, kept clear of the rounded corners
+    let x = |fraction: f32| rect.left() + rect.width() * fraction;
+    for (from, to, alpha) in [(0.50, 0.60, 26u8), (0.64, 0.69, 18)] {
+        painter.add(Shape::convex_polygon(
+            vec![Pos2::new(x(from + 0.10), rect.top() + 1.0), Pos2::new(x(to + 0.10), rect.top() + 1.0),
+                 Pos2::new(x(to), rect.bottom() - 1.0), Pos2::new(x(from), rect.bottom() - 1.0)],
+            Color32::from_rgba_unmultiplied(0x8F, 0xB8, 0xFF, alpha), Stroke::NONE));
+    }
+    painter.rect_stroke(rect, CornerRadius::same(RADIUS as u8), Stroke::new(1.0, Color32::from_rgb(0x2A, 0x3A, 0x5C)), StrokeKind::Inside);
+
+    let scale = 46.0 / 70.0;
+    draw_mark(painter, Pos2::new(rect.right() - 150.0 * scale - 20.0, rect.center().y - 23.0), scale, CLOUD, Color32::from_rgb(0x7F, 0xB0, 0xFF));
+
+    // what it is for, top left
+    let tag = "INSECURE SERVERS ONLY";
+    let galley = painter.layout_no_wrap(tag.to_owned(), bold(9.5), CLOUD);
+    let pill = Rect::from_min_size(rect.min + Vec2::new(12.0, 12.0), Vec2::new(galley.size().x + 28.0, 20.0));
+    painter.rect_filled(pill, CornerRadius::same(10), Color32::from_black_alpha(110));
+    painter.circle_filled(Pos2::new(pill.left() + 11.0, pill.center().y), 3.0, GOOD);
+    painter.galley(Pos2::new(pill.left() + 20.0, pill.center().y - galley.size().y * 0.5), galley, CLOUD);
+
+    painter.text(Pos2::new(rect.left() + 14.0, rect.bottom() - 34.0), egui::Align2::LEFT_CENTER, "Vintage Legacy", bold(19.0), CLOUD);
+    painter.text(Pos2::new(rect.left() + 14.0, rect.bottom() - 15.0), egui::Align2::LEFT_CENTER,
+        format!("CS:GO 2018  ·  build {BUILD}"), FontId::proportional(11.5), MUTED);
+}
+
+// three quarters of a ring, turning
+fn draw_spinner(painter: &egui::Painter, centre: Pos2, radius: f32, time: f64, color: Color32) {
+    let start = (time * 7.0) as f32;
+    let points = (0..=24).map(|step| {
+        let angle = start + step as f32 / 24.0 * 4.7;
+        centre + Vec2::new(angle.cos(), angle.sin()) * radius
+    }).collect();
+    painter.add(Shape::line(points, Stroke::new(2.0, color)));
+}
+
+// the VL mark from the menu: V in one colour, L in the other (150 x 70 design units)
+fn draw_mark(painter: &egui::Painter, origin: Pos2, scale: f32, v: Color32, l: Color32) {
     let at = |x: f32, y: f32| Pos2::new(origin.x + x * scale, origin.y + y * scale);
-    let white = Color32::from_rgb(0xF2, 0xF4, 0xF8);
     for points in [
         vec![at(0.0, 0.0), at(24.0, 0.0), at(47.0, 50.0), at(34.0, 70.0)],
         vec![at(47.0, 50.0), at(70.0, 0.0), at(86.0, 0.0), at(54.0, 70.0)],
         vec![at(47.0, 50.0), at(54.0, 70.0), at(34.0, 70.0)],
     ] {
-        painter.add(Shape::convex_polygon(points, white, Stroke::NONE));
+        painter.add(Shape::convex_polygon(points, v, Stroke::NONE));
     }
     for points in [
         vec![at(96.0, 0.0), at(112.0, 0.0), at(85.0, 56.0), at(63.0, 70.0)],
         vec![at(85.0, 56.0), at(150.0, 56.0), at(143.0, 70.0), at(63.0, 70.0)],
     ] {
-        painter.add(Shape::convex_polygon(points, ACCENT, Stroke::NONE));
+        painter.add(Shape::convex_polygon(points, l, Stroke::NONE));
     }
 }

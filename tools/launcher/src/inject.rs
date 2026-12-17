@@ -19,6 +19,9 @@ pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
     if map.is_file() {
         let _ = std::fs::copy(&map, dll.with_extension("map.live"));
     }
+    // the game locks the file it loads: it gets a copy, so a rebuild can replace Vintage.dll while it runs
+    let live = dll.with_extension("dll.live");
+    let dll = if std::fs::copy(&dll, &live).is_ok() { live } else { dll };
     // canonicalize gives a \\?\ path; LoadLibraryW takes it, but a plain one reads better in crash logs
     let text = dll.display().to_string();
     let path: Vec<u16> = text.trim_start_matches(r"\\?\").encode_utf16().chain(Some(0)).collect();
