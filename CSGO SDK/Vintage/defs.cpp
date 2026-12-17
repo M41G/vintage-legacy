@@ -792,6 +792,9 @@ namespace menu
 			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
 				"Hold the key: enemies see you crouched behind cover, but you stand up and shoot over it for the one tick "
 				"that counts. Chokes 14 ticks, so tick shift is paused while you use it."),
+			Info(MakeSlider("fakeDuckDepth", "Fake duck depth", g_Vars.misc.fakeduck_depth, 2, 8, " ticks"),
+				"How low enemies see you (8 = fully crouched). The server lowers your shot toward the crouch you show, so a "
+				"deep crouch can't shoot over cover: lower this until your shots clear it."),
 		};
 		static Control antiAimFakeLag[] = {
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),

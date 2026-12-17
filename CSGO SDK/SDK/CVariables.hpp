@@ -407,6 +407,7 @@ public:
 		bool m_bInverted = false;
 		bool Fakewalking = false;
 		bool FakeDucking = false; // fake duck cycling this command (Movement::PrePrediction)
+		bool PeekChoking = false; // fake lag's on-peek trigger is choking this cycle (FakeLag::AlternativeCondition)
 		bool bCanWeaponFire = false;
 		bool bReleaseGrenade = false;
 		bool m_bAimbotShot = false;
@@ -1338,6 +1339,7 @@ public:
 	config_option(bool, accurate_walk, false);
 	config_option(bool, slide_walk, false);
 	config_option(bool, fakeduck, false);
+	config_option(int, fakeduck_depth, 8); // ducked ticks of the 15 (2-8; 8 = full crouch)
 	config_keybind(fakeduck_bind);
 
 	config_option(bool, third_person, false);

@@ -998,8 +998,10 @@ namespace Interfaces
 		// while the eye is pulled toward the head bone (landing animation, crouch) we know THAT the server pulls,
 		// not how far: our copy of our own head bone differs from its (logged standing in a landing: eye 45.9 vs
 		// unpulled 64.1, bullet 0.85 deg off; crouched: 42.4 vs 46, 0.34 deg off at 100% hit chance). Hold fire
+		// (not while fake ducking: the eye is pulled on every command of its cycle, the anim state is mid-crouch from the
+		// packet's first command, so this held every shot. The pulled eye is the one we aim and trace from)
 		const float eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
-		if (std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > 1.f)
+		if (!g_Vars.globals.FakeDucking && std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > 1.f)
 			return false;
 
 		auto dist = (m_rage_data->m_pLocal->m_vecOrigin().Distance(point->target->player->m_vecOrigin()));
@@ -2371,10 +2373,6 @@ namespace Interfaces
 			return false;
 
 		m_rage_data->m_pCmd->buttons &= ~IN_USE;
-
-		// fake duck: only from the last standing command of the packet; the others shoot from a lower, moving eye
-		if (g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() != FAKE_DUCK_SHOT_TICK)
-			return false;
 
 		// Hide shots: the shot command goes out choked, behind the next command's anti-aim angle, so the server never
 		// networks the angle we shot with (CreateMove chokes it, Movement sends the next one). A double tap shot is

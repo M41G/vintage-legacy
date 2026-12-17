@@ -323,7 +323,7 @@ namespace Interfaces
 		if (fakeDuck) {
 			m_movement_data->m_pCmd->buttons |= IN_BULLRUSH;
 			const bool ducked = !m_movement_data->m_bFakeDuckAlign
-				&& Interfaces::m_pClientState->m_nChokedCommands() >= FAKE_DUCK_STAND_TICKS;
+				&& Interfaces::m_pClientState->m_nChokedCommands() >= FakeDuckStandTicks();
 			if (ducked)
 				m_movement_data->m_pCmd->buttons |= IN_DUCK;
 			else
@@ -488,6 +488,9 @@ namespace Interfaces
 
 		g_BoneSetup.BuildBones(m_movement_data->m_pLocal, BONE_USED_BY_ANYTHING, BoneSetupFlags::None);
 
+		// (fake duck too: the server pulls the shot's eye toward the head of the pose it animated on the packet's first
+		// command, mid-crouch all cycle. Aiming from the unpulled 64 sent shots into our own cover: logs, "blocked by a
+		// wall", bullet 5 deg / 64 units off aim, stopped 120 units out)
 		g_Vars.globals.m_vecFixedEyePosition = m_movement_data->m_pLocal->GetEyePosition();
 		IBulletBeamTracer::Get()->NoteLocalEye(g_Vars.globals.m_vecFixedEyePosition);
 
@@ -508,17 +511,22 @@ namespace Interfaces
 		// and what hide shots needs to choke the shot. Fake duck and fake-walk choke on their own and keep their chokes
 		const bool shifting = (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_Vars.rage.hide_shots;
 		const bool fakeDucking = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled;
-		if (shifting && !fakeDucking && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1)
+		// ... except fake lag's on-peek choke with no charge held: the enemy's first look at us is then a stale position (as
+		// Fatality chokes on peek). With a charge held the choke would eat the shift's room, so the cap stays
+		const bool peekChoke = g_Vars.fakelag.enabled && g_Vars.globals.PeekChoking && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
+		if (shifting && !fakeDucking && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1)
 			*m_movement_data->m_pSendPacket = true;
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
 		// fake duck, checked once a cycle on its shooting tick: how far the duck came back up, and whether we fired
-		if (m_movement_data->m_bFakeducking && Interfaces::m_pClientState->m_nChokedCommands() == FAKE_DUCK_SHOT_TICK) {
+		if (m_movement_data->m_bFakeducking && Interfaces::m_pClientState->m_nChokedCommands() == FakeDuckStandTicks() - 1) {
 			C_CSPlayer* local = m_movement_data->m_pLocal;
-			FakeDuckLog("shot tick (choked %d): duck %.3f (last tick %.3f), eye height %.1f, duck speed %.1f, %s",
-				FAKE_DUCK_SHOT_TICK, local->m_flDuckAmount(), g_Vars.globals.m_flPreviousDuckAmount, local->m_vecViewOffset().z,
-				local->m_flDuckSpeed(), g_Vars.globals.m_bAimbotShot ? "FIRED" : g_Vars.globals.bInRagebot ? "aiming, no shot" : "no target");
+			const CCSGOPlayerAnimState* state = local->m_PlayerAnimState();
+			FakeDuckLog("standing tick (choked %d): duck %.3f (last tick %.3f), view height %.1f, eye %.1f (anim duck %.3f), duck speed %.1f, %s",
+				FakeDuckStandTicks() - 1, local->m_flDuckAmount(), g_Vars.globals.m_flPreviousDuckAmount, local->m_vecViewOffset().z,
+				g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z, state ? state->m_fDuckAmount : -1.f, local->m_flDuckSpeed(),
+				g_Vars.globals.m_bAimbotShot ? "FIRED" : g_Vars.globals.bInRagebot ? "aiming, no shot" : "no target");
 		}
 
 

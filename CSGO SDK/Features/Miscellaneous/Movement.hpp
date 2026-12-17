@@ -25,12 +25,17 @@ namespace Interfaces
 	// auto stop mode bits, in the order of AUTOSTOP_OPTIONS in Vintage/defs.cpp
 	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2, AUTOSTOP_EARLY = 1 << 3 };
 
-	// Fake duck: 15 commands a packet (14 choked, then the sent one), duck released on the first 8 and held on the rest.
+	// Fake duck, after Fatality 2018 (antiaim.cpp fakeduck): 15 commands a packet (14 choked, then the sent one), duck
+	// released on the first and held on the last FakeDuckDuckedTicks(). Sixteen a packet sat at the server's limit and
+	// every ~1.5 s a packet ended standing (logs: anim duck back to 0 every 6th cycle).
+	// Depth: the server pulls the shot's eye toward the head of the pose it animated, mid-crouch for the whole cycle
+	// (logs: anim duck 0.675 with 8 ducked ticks, shots aimed from 64 hit our own cover). Fewer ducked ticks keep that
+	// pose higher and the shot with it, at the cost of looking less crouched; 8 is the full crouch (duck 1.0)
 	// The server runs them all in one tick and everyone sees the end state, crouched (duck ~0.875); a shot on the last
 	// standing command leaves from standing eye height (Fatality 2018 antiaim.cpp and VeryElusive/csgo-legacy misc.cpp)
 	constexpr int FAKE_DUCK_CHOKE = 14;
-	constexpr int FAKE_DUCK_STAND_TICKS = 8;                     // choked 0..7 stand
-	constexpr int FAKE_DUCK_SHOT_TICK = FAKE_DUCK_STAND_TICKS - 1; // the last standing one, its duck amount settled at 0
+	inline int FakeDuckDuckedTicks() { return std::clamp(g_Vars.misc.fakeduck_depth, 2, 8); }
+	inline int FakeDuckStandTicks() { return FAKE_DUCK_CHOKE + 1 - FakeDuckDuckedTicks(); } // choked 0 .. this - 1 stand
 
 	class __declspec(novtable) Movement : public NonCopyable {
 	public:

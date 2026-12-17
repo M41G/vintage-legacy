@@ -569,7 +569,10 @@ namespace Engine
 		// hasn't by then never fired; left in the queue for the full 2.5 s, the next shot's events were matched to it
 		// (weapon_fire takes the oldest snapshot) and judged against the wrong record and target
 		auto shotChannel = Interfaces::m_pEngine->GetNetChannelInfo();
-		const float unfiredLimit = std::min(2.5f, (shotChannel ? shotChannel->GetLatency(FLOW_OUTGOING) + shotChannel->GetLatency(FLOW_INCOMING) : 0.f) + 0.35f);
+		// a choked shot waits in the packet before it even leaves: up to 15 ticks while fake ducking (logs: "never fired",
+		// then the hit 420 ms after the shot)
+		const float unfiredLimit = std::min(2.5f, (shotChannel ? shotChannel->GetLatency(FLOW_OUTGOING) + shotChannel->GetLatency(FLOW_INCOMING) : 0.f)
+			+ 0.35f + TICKS_TO_TIME(16));
 		auto it = this->m_Shapshots.begin();
 		while (it != this->m_Shapshots.end()) {
 			// unhandled snapshots

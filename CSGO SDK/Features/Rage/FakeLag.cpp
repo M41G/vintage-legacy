@@ -228,14 +228,14 @@ namespace Interfaces
 
 		// a trigger's alternate amount lasts one choke cycle; it used to stick until a timing guard cleared it
 		if (*bSendPacket)
-			fakelagData->m_bAlternative = false;
+			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
 
 		fakelagData->m_iWillChoke = fakelag_amount - Interfaces::m_pClientState->m_nChokedCommands();
 
 		auto diff_too_large = abs(Interfaces::m_pGlobalVars->tickcount - OutgoingTickcount) > fakelagData->m_iMaxChoke;
 		if (Interfaces::m_pClientState->m_nChokedCommands() > 0 && diff_too_large) {
 			*bSendPacket = true;
-			fakelagData->m_bAlternative = false;
+			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
 			fakelagData->m_iWillChoke = 0;
 			return;
 		}
@@ -435,7 +435,7 @@ namespace Interfaces
 		fakelagData->m_iWillChoke = fakelagData->m_iMaxChoke - Interfaces::m_pClientState->m_nChokedCommands();
 
 		if (*bSendPacket) {
-			fakelagData->m_bAlternative = false;
+			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
 			return true;
 		}
 
@@ -501,7 +501,7 @@ namespace Interfaces
 	bool C_FakeLag::AlternativeCondition(Encrypted_t<CUserCmd> cmd, bool* bSendPacket) {
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
 		if (!local || local->IsDead() || (int)g_Vars.fakelag.alternative_choke <= 0) {
-			fakelagData->m_bAlternative = false;
+			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
 			return false;
 		}
 
@@ -536,7 +536,7 @@ namespace Interfaces
 				fakelagData->m_bAlternative = true;
 			}
 			else if (g_Vars.fakelag.trigger_on_peek && Interfaces::FakeLag::Get()->IsPeeking(cmd)) {
-				fakelagData->m_bAlternative = true;
+				fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = true;
 			}
 
 			else if (g_Vars.fakelag.trigger_shooting && cmd->buttons & IN_ATTACK) {
