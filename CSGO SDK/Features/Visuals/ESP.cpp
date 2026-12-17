@@ -1237,128 +1237,89 @@ void CEsp::Main() {
 		if (entity->GetClientClass()->m_ClassID == CFogController)
 			continue;
 
-		float distance{ };
-		distance = !m_LocalPlayer->IsDead() ? m_LocalPlayer->GetAbsOrigin().Distance(entity->m_vecOrigin()) : 0.f;
+		// ground items fade from 300 to 810 units away, measured from whoever we watch while dead (as Fatality 2018)
+		C_BasePlayer* viewer = m_LocalPlayer;
+		if (m_LocalPlayer->IsDead())
+			if (auto watched = (C_BasePlayer*)m_LocalPlayer->m_hObserverTarget().Get())
+				viewer = watched;
+		const float distance = viewer->GetAbsOrigin().Distance(entity->m_vecOrigin());
+		const float initial_alpha = (255.f - std::clamp(distance - 300.f, 0.f, 510.f) * 0.5f) * 0.70588235294f;
 
-		float initial_alpha = 255.f;
-		const auto clamped_distance = std::clamp<float>(distance - 300.f, 0.f, 510.f);
-		initial_alpha = 255.f - (clamped_distance * 0.5f);
-		initial_alpha *= 0.70588235294;
+		// one bar under a ground item's label: dark track, filled part, centred on x
+		const auto bar = [](float x, float y, float width, float fill, Color color, float alpha) {
+			Render::Engine::RectFilled(Vector2D(x - width * 0.5f - 1.f, y), Vector2D(width + 2.f, 4.f), FloatColor(0.f, 0.f, 0.f, alpha / 255.f * 0.58f).ToRegularColor());
+			Render::Engine::RectFilled(Vector2D(x - width * 0.5f, y + 1.f), Vector2D(width * std::clamp(fill, 0.f, 1.f), 2.f), color.OverrideAlpha(static_cast<int>(alpha)));
+		};
+		constexpr float BAR_WIDTH = 50.f;
 
 		if (!_strcmpi(entity->GetClientClass()->m_pNetworkName, (XorStr("CPlantedC4")))) {
 			auto bomb_entity = (C_PlantedC4*)entity;
-
 			static ConVar* mp_c4timer = Interfaces::m_pCvar->FindVar(XorStr("mp_c4timer"));
-			static bool bomb_planted_tick_begin = false;
-			static float bomb_time_tick_begin = 0.f;
+			static const auto bombDefuser = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_hBombDefuser"));
+			static const auto defuseCountDown = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_flDefuseCountDown"));
+			static const auto defuseLength = Engine::PropManager::Instance()->GetOffset(XorStr("DT_PlantedC4"), XorStr("m_flDefuseLength"));
 
-			if (g_Vars.esp.draw_c4_bar && g_Vars.globals.bBombActive) {
-				Vector origin = bomb_entity->GetAbsOrigin();
-				Vector2D screen_origin = Vector2D();
+			const float now = Interfaces::m_pGlobalVars->curtime;
+			const float left = bomb_entity->m_flC4Blow() - now;
+			Vector2D at;
+			if (g_Vars.esp.draw_c4_bar && g_Vars.globals.bBombActive && left > 0.f && WorldToScreen(bomb_entity->GetAbsOrigin(), at)) {
+				Color color = g_Vars.esp.c4_color.ToRegularColor();
+				char text[32];
+				snprintf(text, sizeof(text), XorStr("C4  %.1fs"), left);
+				Render::Engine::segoe.string(at.x, at.y - 12.f, color.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
+				bar(at.x, at.y, BAR_WIDTH, left / mp_c4timer->GetFloat(), color, 222.f);
 
-				if (!bomb_planted_tick_begin) {
-					bomb_time_tick_begin = Interfaces::m_pGlobalVars->curtime;
-					bomb_planted_tick_begin = true;
-				}
-
-				float timer_bomb = 0.f;
-				if (bomb_entity->m_flC4Blow() - Interfaces::m_pGlobalVars->curtime > 0.f)
-					timer_bomb = bomb_entity->m_flC4Blow() - Interfaces::m_pGlobalVars->curtime;
-				else
-					timer_bomb = 0.f;
-
-				if (timer_bomb > 0.f) {
-					const auto spawn_time = TIME_TO_TICKS(bomb_time_tick_begin);
-					const auto factor = Math::Clamp(timer_bomb / mp_c4timer->GetFloat(), 0.f, 1.0f); // was clamped into nothing
-
-					char subs[64] = { };
-					sprintf(subs, XorStr("%.1fs"), timer_bomb);
-
-					char buf[64] = { };
-					sprintf(buf, XorStr("C4 - %s"), subs);
-
-					// the countdown lives in the bomb indicator pill; only the bar on the bomb itself is drawn here
-					if (WorldToScreen(origin, screen_origin)) {
-						static const auto size = Vector2D(Render::Engine::segoe.size(buf).m_width + 2, 4.f);
-
-						auto new_pos = Vector2D(screen_origin.x - size.x * 0.5, screen_origin.y - size.y * 0.5);
-
-						if (factor > 0.f) {
-							Render::Engine::RectFilled(new_pos, size, FloatColor(0.f, 0.f, 0.f, 0.58f).ToRegularColor());
-							Render::Engine::RectFilled(Vector2D(new_pos.x + 1, new_pos.y + 1), Vector2D((size.x - 1) * factor, size.y - 2), g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(255 * 0.87f));
-
-							Render::Engine::segoe.string(new_pos.x + (size.x * 0.5f), new_pos.y - 9, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(180 * 0.87f), buf, Render::Engine::ALIGN_CENTER);
-						}
-					}
+				// being defused: how far along, green once it will finish before the blast, red when it won't
+				const uintptr_t base = uintptr_t(entity);
+				if (*(int*)(base + bombDefuser) != -1) {
+					const float length = std::max(*(float*)(base + defuseLength), 0.01f);
+					const float defuseLeft = std::max(*(float*)(base + defuseCountDown) - now, 0.f);
+					Color defuseColor = defuseLeft <= left ? Color(90, 220, 110) : Color(235, 70, 70);
+					snprintf(text, sizeof(text), XorStr("defusing %.1fs"), defuseLeft);
+					bar(at.x, at.y + 6.f, BAR_WIDTH, 1.f - defuseLeft / length, defuseColor, 222.f);
+					Render::Engine::segoe.string(at.x, at.y + 12.f, defuseColor.OverrideAlpha(222), text, Render::Engine::ALIGN_CENTER);
 				}
 			}
+			continue;
 		}
 
-		if (g_Vars.esp.draw_c4_bar) {
-			if (entity->m_hOwnerEntity() == -1 &&
-				entity->GetClientClass()->m_ClassID == CC4) {
-
-				Vector2D out;
-				if (WorldToScreen(entity->GetAbsOrigin(), out)) {
-					Render::Engine::segoe.string(out.x + 2, out.y, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(180 * 0.87f), XorStr("C4"));
-				}
-			}
+		if (g_Vars.esp.draw_c4_bar && entity->m_hOwnerEntity() == -1 && entity->GetClientClass()->m_ClassID == CC4) {
+			Vector2D out;
+			if (WorldToScreen(entity->GetAbsOrigin(), out))
+				Render::Engine::segoe.string(out.x, out.y - 6.f, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(222), XorStr("C4"), Render::Engine::ALIGN_CENTER);
+			continue;
 		}
 
-		if ((g_Vars.esp.dropped_weapons || g_Vars.esp.dropped_weapons_ammo) && initial_alpha && !m_LocalPlayer->IsDead()) {
-			if (!entity->IsWeapon() || entity->m_hOwnerEntity() != -1 ||
-				entity->GetClientClass()->m_ClassID == CC4 ||
-				entity->GetClientClass()->m_ClassID == CPlantedC4)
+		if ((g_Vars.esp.dropped_weapons || g_Vars.esp.dropped_weapons_ammo) && initial_alpha > 0.f) {
+			if (!entity->IsWeapon() || entity->m_hOwnerEntity() != -1 || entity->GetClientClass()->m_ClassID == CC4
+				|| entity->GetClientClass()->m_ClassID == CPlantedC4)
 				continue;
 
 			auto weapon = reinterpret_cast<C_WeaponCSBaseGun*>(entity);
-			if (!weapon)
-				continue;
-
 			Vector2D out;
-			if (!WorldToScreen(weapon->GetAbsOrigin(), out))
+			if (!weapon->m_iItemDefinitionIndex() || !WorldToScreen(weapon->GetAbsOrigin(), out))
 				continue;
-
 			auto weapondata = weapon->GetCSWeaponData();
 			if (!weapondata.IsValid())
-				continue;
-
-			if (!weapon->m_iItemDefinitionIndex())
 				continue;
 
 			std::wstring localized = Interfaces::m_pLocalize->Find(weapondata->m_szHudName);
 			std::string name{ localized.begin(), localized.end() };
 			std::transform(name.begin(), name.end(), name.begin(), ::toupper);
-
 			if (name.empty())
 				continue;
 
-			if (g_Vars.esp.dropped_weapons) {
-				Render::Engine::segoe.string(out.x + 2, out.y, g_Vars.esp.dropped_weapons_color.ToRegularColor().OverrideAlpha(static_cast<int>(initial_alpha)), name);
-			}
+			// the name centred on the weapon, its magazine as a fixed-width bar under it (as Fatality 2018)
+			Color color = g_Vars.esp.dropped_weapons_color.ToRegularColor();
+			if (g_Vars.esp.dropped_weapons)
+				Render::Engine::segoe.string(out.x, out.y - 6.f, color.OverrideAlpha(static_cast<int>(initial_alpha)), name, Render::Engine::ALIGN_CENTER);
 
-			if (g_Vars.esp.dropped_weapons_ammo) {
-				auto clip = weapon->m_iClip1();
-				if (clip > 0) {
-					const auto TextSize = Render::Engine::segoe.size(name);
-
-					const auto MaxClip = weapondata->m_iMaxClip;
-					auto Width = TextSize.m_width;
-
-					Width *= clip;
-					Width /= MaxClip;
-
-					Render::Engine::RectFilled(Vector2D(out.x, out.y) + Vector2D(1, 9), Vector2D(TextSize.m_width + 1, 4),
-						FloatColor(0.f, 0.f, 0.f, (initial_alpha / 255.f) * 0.58f).ToRegularColor());
-
-
-					Render::Engine::RectFilled(Vector2D(out.x, out.y) + Vector2D(2, 10), Vector2D(Width - 1, 2),
-						g_Vars.esp.dropped_weapons_color.ToRegularColor().OverrideAlpha(static_cast<int>(initial_alpha)));
-
-					if (clip <= static_cast<int>(MaxClip * 0.75)) {
-						Render::Engine::pixel_reg.string(out.x + Width, out.y + 8, Color::White().OverrideAlpha(static_cast<int>(initial_alpha)), std::to_string(clip));
-					}
-				}
+			const int maxClip = weapondata->m_iMaxClip;
+			if (g_Vars.esp.dropped_weapons_ammo && maxClip > 0 && weapon->m_iClip1() >= 0) {
+				const int clip = weapon->m_iClip1();
+				bar(out.x, out.y + 6.f, BAR_WIDTH, float(clip) / float(maxClip), color, initial_alpha);
+				if (clip < maxClip)
+					Render::Engine::pixel_reg.string(out.x + BAR_WIDTH * 0.5f + 4.f, out.y + 3.f, Color::White().OverrideAlpha(static_cast<int>(initial_alpha)), std::to_string(clip));
 			}
 		}
 	}
