@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-141821">
   <img alt="CS:GO 1.36.2.9" src="https://img.shields.io/badge/CS%3AGO-1.36.2.9%20(2018)-4C8DFF">
   <img alt="C++" src="https://img.shields.io/badge/C%2B%2B-latest-141821?logo=cplusplus&logoColor=white">
   <img alt="Windows x86" src="https://img.shields.io/badge/Windows-x86-4C8DFF?logo=windows&logoColor=white">
@@ -56,7 +57,7 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **Resolver** | Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. Fake-walkers are caught by how far they moved between updates, even at a 16-tick choke. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
+| **Resolver** | Reads each enemy's LBY exactly as the server sent it. Moving, standing, air and fake-walk modes; LBY flick prediction, last-move LBY, freestand, a brute force built around common LBY-breaker deltas that keeps the freestand side in rotation, and shot records. Fake-walkers are caught by how far they moved between updates, even at a 16-tick choke. A miss on any hitbox rules out the angles the bullet passed through, and hits teach each player's step. |
 | **Animation fix** | Every choked tick simulated, choke counted from the alive-loop layer, exact speed recovered from the server's animation layers (slow and crouch walks included), duplicate packets skipped, anim-state fields verified against the game binary. |
 | **Lag compensation** | Record validity that mirrors the server's own rules, with room left for your ping to wobble, and extrapolation for high-ping targets past the server's 200 ms history. |
 | **Eye position** | Your shoot position follows the server's: the head-bone pull while landing or crouched, and no shot while it can't be matched. |
@@ -70,16 +71,17 @@ nearly every system has been rewritten and tuned from real match logs.
 | **Deatomizer** | A held-key mode that keeps the real head and LBY in the gaps between resolver guesses, with a separated, sweeping fake. |
 | **Fakelag** | Maximum, dynamic and break-LC modes; capped automatically while a double tap charge is held. |
 | **Tick shift** (double tap) | Tickbase shift for a second shot on fast guns, a teleport after the shot on slow ones and the knife (the slash or stab carries you at them), and **ideal tick**: the scout or AWP shot teleports you back to your auto peek spot. Turning it off mid-hop keeps a perfect bunny hop. |
+| **Hide shots** | Your shot goes out choked, behind the next command's anti-aim angle, so the server never shows where you aimed: enemies waiting to shoot your on-shot see your fake. Works fake-walking and with the revolver, waits one tick when fake lag has used the whole choke, and hands a charged tick shift its shot. Its own indicator pill, and an OK or SHOWN line per shot in the debug log. |
 | **Air jump** | Spends the double tap charge so the server plays out the rest of your fall, lands you and jumps you again in one tick: to everyone else you bounce back up mid-air. With the key held, the recharge waits for the top of each jump, so you also hover at full height for about 0.2 s. |
 
 ### Visuals
 
 | | |
 | --- | --- |
-| **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. |
+| **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. The Players page has a live preview: a real player picture wearing your chams colour, glow and ESP. |
 | **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
 | **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
-| **Indicators** | Rounded glass pills with an icon each, for tick shift, LC, LBY timing, manual direction, damage override, body aim, Deatomizer and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
+| **Indicators** | Rounded glass pills with an icon each, for tick shift, hide shots, LC, LBY timing, manual direction, damage override, body aim, Deatomizer and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
 | **Bomb** | One pill from plant to blast: the site (from the planter's map location), a ring that fills while planting and drains with the fuse or the defuse, the damage it would deal you after armor, and a colour that runs green, yellow, orange, red as that damage nears your health. |
 | **Menu** | A dark menu with grouped tabs, the page and its group in the header, condition tabs across the anti-aim page (a dot marks conditions with their own settings), settings on even rows with one scroll per page, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
 
