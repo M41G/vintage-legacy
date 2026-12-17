@@ -54,6 +54,20 @@ namespace menu
             drawList->AddPolyline(check, 3, accent, ImDrawFlags_None, Scaled(1.5f));
         }
 
+        // A scrolling list's thumb, along its right edge: how far down the list is, and that there is more
+        void ScrollThumb(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight)
+        {
+            const float most = ImGui::GetScrollMaxY();
+            if (most <= 0.0f)
+                return;
+            const float inset  = Scaled(LIST_INSET);
+            const float track  = bottomRight.y - topLeft.y - inset * 2.0f;
+            const float height = (std::max)(Scaled(16.0f), track * (bottomRight.y - topLeft.y) / (bottomRight.y - topLeft.y + most));
+            const float top    = topLeft.y + inset + (track - height) * ImGui::GetScrollY() / most;
+            drawList->AddRectFilled(ImVec2(bottomRight.x - Scaled(4.0f), top), ImVec2(bottomRight.x - Scaled(2.0f), top + height),
+                                    TEXT_FAINT, Scaled(1.0f));
+        }
+
         /* The text cut to `width` pixels, ending in "..." when it had to be cut. */
         std::string FitText(const std::string& text, float width)
         {
@@ -188,13 +202,22 @@ namespace menu
          * Anchored to the button, with a floor under the width: a popup
          * narrower than its options would clip every name it lists.
          */
-        ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(130.0f) ? buttonWidth : Scaled(130.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
-        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen
-        ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f), ImVec2(popupWidth,
-            (std::max)(Scaled(LIST_ROW) * 3.0f, ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f))));
-        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
+        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen. With
+        // no room for three rows below, it opens upward instead
+        {
+            const float below = ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f);
+            const bool  upward = below < Scaled(LIST_ROW) * 3.0f;
+            if (upward)
+                ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonTopLeft.y - Scaled(2.0f)), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+            else
+                ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f),
+                ImVec2(popupWidth, (std::max)(Scaled(LIST_ROW), upward ? buttonTopLeft.y - Scaled(10.0f) : below)));
+        }
+        // its own thumb is drawn below: ImGui's scrollbar is painted before the frame and ends up under it
+        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar))
         {
             // rows touch: the style's item spacing left dead strips between them that took no click
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
@@ -246,6 +269,7 @@ namespace menu
             }
             ImGui::Dummy(ImVec2(0.0f, Scaled(LIST_INSET)));
             ImGui::PopStyleVar();
+            ScrollThumb(popupDrawList, popupTopLeft, popupBottomRight);
             ImGui::EndPopup();
         }
         return changed;
@@ -337,13 +361,22 @@ namespace menu
          * Wider floor than Dropdown's: these rows carry a checkbox as well as a
          * name, so 130 would crowd the two together.
          */
-        ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(150.0f) ? buttonWidth : Scaled(150.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
-        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen
-        ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f), ImVec2(popupWidth,
-            (std::max)(Scaled(LIST_ROW) * 3.0f, ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f))));
-        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
+        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen. With
+        // no room for three rows below, it opens upward instead
+        {
+            const float below = ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f);
+            const bool  upward = below < Scaled(LIST_ROW) * 3.0f;
+            if (upward)
+                ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonTopLeft.y - Scaled(2.0f)), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+            else
+                ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
+            ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f),
+                ImVec2(popupWidth, (std::max)(Scaled(LIST_ROW), upward ? buttonTopLeft.y - Scaled(10.0f) : below)));
+        }
+        // its own thumb is drawn below: ImGui's scrollbar is painted before the frame and ends up under it
+        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar))
         {
             // rows touch: the style's item spacing left dead strips between them that took no click
             ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
@@ -387,6 +420,7 @@ namespace menu
             }
             ImGui::Dummy(ImVec2(0.0f, Scaled(LIST_INSET)));
             ImGui::PopStyleVar();
+            ScrollThumb(popupDrawList, popupTopLeft, popupBottomRight);
             ImGui::EndPopup();
         }
         return changed;

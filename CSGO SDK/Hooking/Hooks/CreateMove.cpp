@@ -317,6 +317,7 @@ namespace Hooked
 
 	// spend the whole charge on the next move message; ideal: the extras run toward the auto peek start
 	void ReleaseCharge(C_CSPlayer* pLocal, int command, bool ideal) {
+		g_DoubleTap.followUp = false; // every release opens the trace window; only a fast gun's shot sets this again
 		g_DoubleTap.traceShotCommand = command;
 		g_DoubleTap.traceUntilCommand = command + DoubleTap_t::MAX_NEW_COMMANDS;
 		g_DoubleTap.shiftAmount = g_DoubleTap.charged;
@@ -567,7 +568,8 @@ namespace Hooked
 		// a held charge keeps the server's gun clock behind ours (CanShoot): attack held in that gap (a spray after a
 		// reload or deploy) would reach the server as a shot we never aimed, on the anti-aim's angles. Hold it back
 		if (g_DoubleTap.charged > 0 && !g_Vars.globals.bCanWeaponFire && (cmd->buttons & IN_ATTACK)
-			&& weaponInfo.IsValid() && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN)
+			&& weaponInfo.IsValid() && ((weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN)
+				|| weapon->m_iItemDefinitionIndex() == WEAPON_ZEUS)) // (the Zeus is knife-typed here and fires once)
 			cmd->buttons &= ~IN_ATTACK;
 
 		//g_TickbaseController.PreMovement( );
@@ -659,7 +661,6 @@ namespace Hooked
 						cmd->command_number - g_DoubleTap.traceShotCommand, pLocal->m_nTickBase());
 				g_DoubleTap.followUp = false; // one follow-up per charged shot
 				if (g_DoubleTap.charged > 0) {
-					g_DoubleTap.followUp = !g_DoubleTap.teleport; // a teleporting gun has no second shot to hurry
 					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),
@@ -669,6 +670,8 @@ namespace Hooked
 					ReleaseCharge(pLocal, cmd->command_number,
 						g_DoubleTap.teleport && weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE
 						&& g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled && !AutoPeekPos.IsZero());
+					// a fast gun's second shot is due now; a teleporting gun, the knife or the Zeus has none to hurry
+					g_DoubleTap.followUp = g_DoubleTap.weaponOk && !g_DoubleTap.teleport;
 				}
 
 				if (weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE)

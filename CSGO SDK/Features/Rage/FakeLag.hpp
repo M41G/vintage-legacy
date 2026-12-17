@@ -10,6 +10,7 @@ namespace Interfaces
 		virtual int GetFakelagChoke() const = 0;
 		virtual int GetMaxFakelagChoke() const = 0;
 		virtual bool IsPeeking(Encrypted_t<CUserCmd> cmd) = 0;
+		virtual void EndCycle() = 0; // a send fake lag did not decide ended its cycle: drop its trigger latch
 	protected:
 		FakeLag() { };
 		virtual ~FakeLag() {

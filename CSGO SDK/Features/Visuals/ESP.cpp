@@ -1238,12 +1238,12 @@ void CEsp::Main() {
 			continue;
 
 		// ground items fade from 300 to 810 units away, measured from whoever we watch while dead (as Fatality 2018).
-		// Only in the in-eye and chase modes (4, 5): free roaming keeps the last target, far from the camera
+		// Not while free roaming: that keeps the last target, far from the camera
 		Vector viewpoint = m_LocalPlayer->GetAbsOrigin();
 		if (m_LocalPlayer->IsDead()) {
 			const int mode = m_LocalPlayer->m_iObserverMode();
 			auto watched = (C_BasePlayer*)m_LocalPlayer->m_hObserverTarget().Get();
-			if (watched && (mode == 4 || mode == 5))
+			if (watched && (mode == 2 || mode == 4 || mode == 5)) // freeze cam, in-eye, chase
 				viewpoint = watched->GetAbsOrigin();
 		}
 		const float distance = viewpoint.Distance(entity->m_vecOrigin());
@@ -1251,7 +1251,7 @@ void CEsp::Main() {
 
 		// one bar under a ground item's label: dark track, filled part, centred on x
 		// sizes follow the ESP text scale: fixed pixels put the name over its bar at 150% and up
-		const float k = EspPercent() / 100.f;
+		const float k = std::max(1.f, EspPercent() / 100.f); // the fonts never go under their 100% size
 		const auto bar = [k](float x, float y, float width, float fill, Color color, float alpha) {
 			const float inner = std::max(2.f, std::round(2.f * k));
 			Render::Engine::RectFilled(Vector2D(x - width * 0.5f - 1.f, y), Vector2D(width + 2.f, inner + 2.f), FloatColor(0.f, 0.f, 0.f, alpha / 255.f * 0.58f).ToRegularColor());

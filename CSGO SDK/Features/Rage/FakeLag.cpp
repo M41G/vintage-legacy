@@ -51,6 +51,7 @@ namespace Interfaces
 		}
 
 		virtual bool IsPeeking(Encrypted_t<CUserCmd> cmd);
+		virtual void EndCycle();
 
 	private:
 		__forceinline bool AlternativeChoke(bool* bSendPacket);
@@ -348,6 +349,10 @@ namespace Interfaces
 			return best_target;
 
 		return 0;
+	}
+
+	void C_FakeLag::EndCycle() {
+		fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
 	}
 
 	bool C_FakeLag::IsPeeking(Encrypted_t<CUserCmd> cmd) {

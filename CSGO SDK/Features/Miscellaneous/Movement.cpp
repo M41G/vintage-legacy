@@ -517,8 +517,8 @@ namespace Interfaces
 		if (shifting && !fakeDucking && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
 			// fake lag never sees this send as its own cycle ending: a peek choke flagged under the cap would start,
-			// stale, the moment the charge was spent
-			g_Vars.globals.PeekChoking = false;
+			// stale, the moment the charge was spent, and its latch kept new peeks from being seen until then
+			Interfaces::FakeLag::Get()->EndCycle();
 		}
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);

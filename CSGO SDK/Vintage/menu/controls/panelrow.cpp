@@ -96,16 +96,14 @@ namespace menu
         if (open)
         {
             const float pad = Scaled(layout.groupPadding);
-            // the card's own row gap after each item: sliders, dropdowns and swatches stop right at their bottom edge,
-            // which packed these rows tighter than the card's and put each hairline inside the row above
-            const auto rowGap = [&] {
-                const float gap      = Scaled(layout.controlGap);
-                const float itemEdge = ImGui::GetItemRectMax().y;
-                const float cursorY  = ImGui::GetCursorScreenPos().y;
-                if (cursorY < itemEdge + gap)
-                    ImGui::SetCursorScreenPos(ImVec2(origin.x, (cursorY > itemEdge ? cursorY : itemEdge) + gap));
+            // the card's row gap after each row. A toggle leaves it itself (as the header above did); sliders, dropdowns
+            // and swatches stop right at their row's bottom edge, which packed these rows tighter than the card's and
+            // put each hairline inside the row above. By type, not by the last item's rect: a swatch is smaller than
+            // its row, and a slider's open value editor is on the label line
+            const auto rowGap = [&](ControlType type) {
+                if (type != ControlType::Toggle)
+                    ImGui::SetCursorScreenPos(ImVec2(origin.x, ImGui::GetCursorScreenPos().y + Scaled(layout.controlGap)));
             };
-            rowGap();
             for (int i = 0; i < rowCount; ++i)
             {
                 if (rows[i].inlined)
@@ -118,7 +116,7 @@ namespace menu
                     if (changedId)
                         *changedId = rows[i].id;
                 }
-                rowGap();
+                rowGap(rows[i].type);
             }
         }
         ImGui::PopID();
