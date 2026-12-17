@@ -215,40 +215,26 @@ namespace Interfaces
 
 		run_once = true;
 
-		std::string szClanTag;
+		// a dove (U+1F54A, as UTF-8 bytes) and "vintage" typed out and back, one frame every 0.4 s
+#define DOVE "\xF0\x9F\x95\x8A "
+		static const char* const FRAMES[] = {
+			"\xF0\x9F\x95\x8A", DOVE, DOVE "v", DOVE "vi", DOVE "vin", DOVE "vint", DOVE "vinta", DOVE "vintag", DOVE "vintage",
+			DOVE "vintage ", DOVE "vintage", DOVE "vintag", DOVE "vinta", DOVE "vint", DOVE "vin", DOVE "vi", DOVE "v", DOVE,
+		};
+#undef DOVE
+		constexpr float FRAME_SECONDS = 0.4f;
+		constexpr int   FRAME_COUNT = int(sizeof(FRAMES) / sizeof(FRAMES[0]));
 
-		if (*(bool*)(*(uintptr_t*)g_GameRules + 0x20)) { // freeze period.
-			szClanTag = (XorStr("Vintage"));
-			fnClantagChanged(szClanTag.data(), szClanTag.data());
+		// freeze period: the whole name, held
+		if (*(bool*)(*(uintptr_t*)g_GameRules + 0x20)) {
+			fnClantagChanged(FRAMES[8], FRAMES[8]);
 			return;
 		}
 
-		static int iPrevFrame = 0;
-		static bool bReset = false;
-		int iCurFrame = ((int)((Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime)) % 14) * 2;
-
+		static int iPrevFrame = -1;
+		const int iCurFrame = int(Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime / FRAME_SECONDS) % FRAME_COUNT;
 		if (iPrevFrame != iCurFrame) {
-			switch (iCurFrame % 14) {
-			case 0: {  szClanTag = (XorStr("")); break; }
-			case 1: {  szClanTag = (XorStr("")); break; }
-			case 2: {  szClanTag = (XorStr("Vin")); break; }
-			case 3: {  szClanTag = (XorStr("Vin")); break; }
-			case 4: {  szClanTag = (XorStr("Vint")); break; }
-			case 5: {  szClanTag = (XorStr("Vint")); break; }
-			case 6: {  szClanTag = (XorStr("Vinta")); break; }
-			case 7: {  szClanTag = (XorStr("Vinta")); break; }
-			case 8: {  szClanTag = (XorStr("Vintag")); break; }
-			case 9: {  szClanTag = (XorStr("Vintag")); break; }
-			case 10: { szClanTag = (XorStr("Vintage")); break; }
-			case 11: { szClanTag = (XorStr("Vintage")); break; }
-			case 12: { szClanTag = (XorStr("Vintage\n")); break; }
-			case 13: { szClanTag = (XorStr("Vintage\n")); break; }
-			}
-
-			// set our clantag
-			fnClantagChanged(szClanTag.data(), szClanTag.data());
-
-			// set current/last frame.
+			fnClantagChanged(FRAMES[iCurFrame], FRAMES[iCurFrame]);
 			iPrevFrame = iCurFrame;
 		}
 	}
