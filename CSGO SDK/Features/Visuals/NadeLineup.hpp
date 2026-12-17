@@ -12,6 +12,22 @@ namespace nade {
 	enum class Kind { None, HE, Smoke, Fire, Flash, Decoy }; // Fire: molotov and incendiary fly alike
 	enum RunDir { RunForward, RunBack, RunLeft, RunRight };
 
+	// The next shorter name to look for a renamed map's lineups under, "" when there is none: a number off the last
+	// part ("de_dust2_old2" -> "de_dust2_old"), else the last part off ("de_cbble_xmas26y" -> "de_cbble"). Never
+	// below two parts, so de_dust2 doesn't become de_dust (another map)
+	inline std::string ShorterMapName(std::string name) {
+		const size_t last = name.rfind('_');
+		if (last == std::string::npos || name.find('_') == last)
+			return "";
+		const auto digit = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; };
+		if (digit(name.back()) && last + 1 < name.size() && !digit(name[last + 1]))
+			while (digit(name.back()))
+				name.pop_back();
+		else
+			name.erase(last);
+		return name;
+	}
+
 	struct Lineup {
 		std::string name;
 		Kind kind = Kind::None;

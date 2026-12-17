@@ -7,6 +7,7 @@
 // file with the materials decals/bombsite_letter_a and _b; they are what a player reads, so they decide.
 //
 // No SDK types, so it is self-tested on real map files outside the game.
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -101,6 +102,38 @@ namespace bombsites
 			std::memcpy(out.data() + 8 + 16 * index, span, sizeof(span));
 		}
 		return out;
+	}
+
+	// The "maps/<folder>/" folders a map's own world materials live in (the env_cubemap copies the compiler makes),
+	// lower case. The folder is the name the map was compiled under, which a renamed copy keeps: de_dust2_old's
+	// is de_dust2_se, de_dust2_old2's is de_dust2. Empty when the file isn't a readable map (ReadLumps' output).
+	inline std::vector<std::string> MaterialFolders(const std::vector<unsigned char>& bsp) {
+		constexpr int STRING_DATA = 43;
+		std::vector<std::string> folders;
+		if (bsp.size() < 8 + 16 * 64 || std::memcmp(bsp.data(), "VBSP", 4) != 0)
+			return folders;
+		int32_t span[2]; // offset, length
+		std::memcpy(span, bsp.data() + 8 + 16 * STRING_DATA, sizeof(span));
+		if (span[0] < 0 || span[1] < 0 || size_t(span[0]) > bsp.size() || size_t(span[1]) > bsp.size() - size_t(span[0]))
+			return folders;
+		const char* text = reinterpret_cast<const char*>(bsp.data()) + span[0];
+		for (size_t at = 0; at < size_t(span[1]);) {
+			const size_t length = strnlen(text + at, size_t(span[1]) - at);
+			std::string name(text + at, length);
+			at += length + 1;
+			for (char& c : name)
+				c = char(std::tolower(static_cast<unsigned char>(c)));
+			const size_t slash = name.find('/', 5);
+			if (name.compare(0, 5, "maps/") != 0 || slash == std::string::npos)
+				continue;
+			const std::string folder = name.substr(5, slash - 5);
+			bool known = false;
+			for (const auto& f : folders)
+				known |= f == folder;
+			if (!known)
+				folders.push_back(folder);
+		}
+		return folders;
 	}
 
 	// True when the painted letters say the game's site A is really B (and its B really A). The letter painted on a

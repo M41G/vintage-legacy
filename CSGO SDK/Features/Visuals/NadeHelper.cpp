@@ -24,7 +24,8 @@ namespace nade {
 		constexpr int AIM_STEP = 30;           // degrees the assist turns us per tick
 		constexpr float BRAKE = 1400.f;        // walk-on braking curve: speed^2 = 2 * BRAKE * distance (friction + one tick's push back can do ~1700)
 
-		std::string mapName;
+		std::string mapName;   // whose lineups file is loaded (LineupMap)
+		std::string levelName; // the map we are on
 		std::vector<Lineup> lineups;
 		int selected = -1; // the lineup we stand on, nearest our aim
 
@@ -168,6 +169,23 @@ namespace nade {
 				Save();
 				Print("imported " + std::to_string(lineups.size()) + " lineups for " + map + " from v3_helper.data");
 			}
+		}
+
+		// The lineups file for a map, or for the map it is a copy of: servers rename and re-upload maps
+		// (de_dust2_old2, de_cbble_xmas26y), and a copy has the original's walls. Tries the map's own name, then drops
+		// from the end: a number on the last part ("old2" -> "old"), then the last part, down to two parts, so
+		// de_dust2 never turns into de_dust. The map's own name when nothing is found (recording starts a file for it)
+		std::string LineupMap(const std::string& map) {
+			const auto exists = [](const std::string& name) {
+				return GetFileAttributesW((Folder() + L"vintage\\nades\\" + std::wstring(name.begin(), name.end()) + L".json").c_str()) != INVALID_FILE_ATTRIBUTES;
+			};
+			std::string name = map;
+			while (!exists(name))
+				if ((name = ShorterMapName(name)).empty())
+					return map;
+			if (name != map)
+				Print(map + " has no lineups of its own: using " + name + "'s");
+			return name;
 		}
 
 		Kind HeldKind(C_WeaponCSBaseGun* weapon) {
@@ -735,8 +753,10 @@ namespace nade {
 
 	void CreateMove(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon) {
 		const char* map = Interfaces::m_pEngine->GetLevelNameShort();
-		if (map && mapName != map)
-			Load(map);
+		if (map && levelName != map) {
+			levelName = map;
+			Load(LineupMap(map));
+		}
 
 		const Kind kind = HeldKind(weapon);
 		TrackFlight(local);

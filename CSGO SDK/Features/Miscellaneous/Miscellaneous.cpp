@@ -4,6 +4,7 @@
 #include "../../Source.hpp"
 #include "../../SDK/Classes/player.hpp"
 #include "../Game/Prediction.hpp"
+#include "../Visuals/BombSites.hpp"
 
 namespace Interfaces
 {
@@ -120,13 +121,28 @@ namespace Interfaces
 			props = p;
 			skybox = s;
 
-			// A material a map carries in its own file is named maps/<map>/...: the game keeps the last map's
+			// A material a map carries in its own file is named maps/<folder>/...: the game keeps the last map's
 			// after a change, with the file they load from gone. Anything that makes one load (IsErrorMaterial,
 			// the modulate calls) prints "CMaterial::PrecacheVars: error loading vmt file", thousands of lines a
-			// map. So of those, only this map's are touched.
-			std::string thisMap = Interfaces::m_pEngine->GetLevelNameShort();
-			std::transform(thisMap.begin(), thisMap.end(), thisMap.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-			thisMap += '/';
+			// map. So of those, only this map's are touched. The folder is the name the map was compiled under, not
+			// its file name (de_dust2_old2's walls are maps/de_dust2/...): it is read from the map file. Unreadable,
+			// every material is touched, as before
+			static std::string folderLevel;
+			static std::vector<std::string> folders;
+			const char* level = Interfaces::m_pEngine->GetLevelName(); // "maps/de_dust2_old2.bsp"
+			if (level && folderLevel != level) {
+				folderLevel = level;
+				folders = bombsites::MaterialFolders(bombsites::ReadLumps(std::string(Interfaces::m_pEngine->GetGameDirectory()) + "\\" + level));
+			}
+			const auto ownMaterial = [&](const char* name) {
+				if (folders.empty() || _strnicmp(name, "maps/", 5) != 0)
+					return true;
+				const char* end = strchr(name + 5, '/');
+				for (const auto& folder : folders)
+					if (end && size_t(end - name - 5) == folder.size() && !_strnicmp(name + 5, folder.c_str(), folder.size()))
+						return true;
+				return false;
+			};
 
 			auto invalid_material = Interfaces::m_pMatSystem->InvalidMaterial();
 			for (auto i = Interfaces::m_pMatSystem->FirstMaterial();
@@ -135,7 +151,7 @@ namespace Interfaces
 				auto material = Interfaces::m_pMatSystem->GetMaterial(i);
 
 				const char* name = material ? material->GetName() : nullptr;
-				if (!name || (!strncmp(name, "maps/", 5) && !strstr(name, thisMap.c_str())))
+				if (!name || !ownMaterial(name))
 					continue;
 				if (material->IsErrorMaterial())
 					continue;
