@@ -437,6 +437,9 @@ namespace Hooked
 		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
 			&& !(_cmd->buttons & IN_ATTACK)
 			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
+			// a charge starts on the tick after a send, never mid-choke: the choked commands carry the real, the
+			// charge commands after them are dropped, and the real then stayed networked for the whole 0.22 s charge
+			&& (g_DoubleTap.charged > 0 || Interfaces::m_pClientState->m_nChokedCommands() == 0)
 			// the server doesn't move us on charge ticks: wait until auto peek has walked us back, and time it to
 			// finish as the gun is ready again (a slow gun's charge is no use before that)
 			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)

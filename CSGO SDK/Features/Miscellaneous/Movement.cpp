@@ -688,6 +688,12 @@ namespace Interfaces
 	// gets furthest when none is. The turn eases in: smoothness 0 snaps, 100 turns about a tenth of the way a tick
 	float C_Movement::AvoidWalls(float heading, float speed) {
 		static float offset = 0.f;
+		// a new hop starts straight: the turn kept from the last wall carried into the next jump, however long ago
+		static int lastCommand = 0;
+		const int command = m_movement_data->m_pCmd->command_number;
+		if (command - lastCommand != 1)
+			offset = 0.f;
+		lastCommand = command;
 		auto local = m_movement_data->m_pLocal;
 		auto collidable = local ? local->GetCollideable() : nullptr;
 		if (!collidable)
