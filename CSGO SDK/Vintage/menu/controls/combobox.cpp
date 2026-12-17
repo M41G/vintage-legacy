@@ -191,8 +191,13 @@ namespace menu
         ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(130.0f) ? buttonWidth : Scaled(130.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
+        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen
+        ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f), ImVec2(popupWidth,
+            (std::max)(Scaled(LIST_ROW) * 3.0f, ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f))));
         if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
         {
+            // rows touch: the style's item spacing left dead strips between them that took no click
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
             ImDrawList*  popupDrawList = ImGui::GetWindowDrawList();
             const ImVec2 popupTopLeft  = ImGui::GetWindowPos();
             const ImVec2 popupBottomRight = ImVec2(popupTopLeft.x + ImGui::GetWindowSize().x,
@@ -239,7 +244,8 @@ namespace menu
                         optionOrigin.x + Scaled(10.0f) + (glyphs ? iconRoom : 0.0f), selected, hoverAmount);
                 ImGui::PopID();
             }
-            ImGui::Dummy(ImVec2(0.0f, (std::max)(0.0f, Scaled(LIST_INSET) - ImGui::GetStyle().ItemSpacing.y)));
+            ImGui::Dummy(ImVec2(0.0f, Scaled(LIST_INSET)));
+            ImGui::PopStyleVar();
             ImGui::EndPopup();
         }
         return changed;
@@ -334,8 +340,13 @@ namespace menu
         ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(150.0f) ? buttonWidth : Scaled(150.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
+        // a list taller than the room under its button scrolls; unclamped, its last options sat off the screen
+        ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f), ImVec2(popupWidth,
+            (std::max)(Scaled(LIST_ROW) * 3.0f, ImGui::GetIO().DisplaySize.y - buttonBottomRight.y - Scaled(10.0f))));
         if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
         {
+            // rows touch: the style's item spacing left dead strips between them that took no click
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
             ImDrawList*  popupDrawList = ImGui::GetWindowDrawList();
             const ImVec2 popupTopLeft  = ImGui::GetWindowPos();
             const ImVec2 popupBottomRight(popupTopLeft.x + ImGui::GetWindowSize().x,
@@ -374,7 +385,8 @@ namespace menu
                         selected, hoverAmount);
                 ImGui::PopID();
             }
-            ImGui::Dummy(ImVec2(0.0f, (std::max)(0.0f, Scaled(LIST_INSET) - ImGui::GetStyle().ItemSpacing.y)));
+            ImGui::Dummy(ImVec2(0.0f, Scaled(LIST_INSET)));
+            ImGui::PopStyleVar();
             ImGui::EndPopup();
         }
         return changed;
