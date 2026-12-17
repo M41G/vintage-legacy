@@ -33,6 +33,27 @@ namespace menu
 
     namespace
     {
+        constexpr float LIST_ROW = 28.0f;   // a list row's height, as the site's menu preview
+        constexpr float LIST_INSET = 4.0f;  // the list's padding around its rows
+
+        // One row of an open list, as the site draws it: a rounded hover, the chosen ones in the accent with a check
+        // after them. `textX` is where the label starts
+        void ListRow(ImDrawList* drawList, ImVec2 origin, float width, float height, const char* text, float textX,
+                     bool selected, float hover)
+        {
+            if (hover > 0.0f)
+                drawList->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height),
+                                        Mix(HOVER_BG & 0x00FFFFFFu, HOVER_BG, hover), Scaled(buttonRadius));
+            const float textY = origin.y + (height - ImGui::GetFontSize()) * 0.5f;
+            drawList->AddText(ImVec2(textX, textY), selected ? accent : Mix(TEXT_GROUP, TEXT_ON, hover), text);
+            if (!selected)
+                return;
+            const float  x = textX + ImGui::CalcTextSize(text).x + Scaled(6.0f);
+            const float  y = origin.y + height * 0.5f;
+            const ImVec2 check[] = { ImVec2(x, y), ImVec2(x + Scaled(3.0f), y + Scaled(3.0f)), ImVec2(x + Scaled(8.0f), y - Scaled(3.5f)) };
+            drawList->AddPolyline(check, 3, accent, ImDrawFlags_None, Scaled(1.5f));
+        }
+
         /* The text cut to `width` pixels, ending in "..." when it had to be cut. */
         std::string FitText(const std::string& text, float width)
         {
@@ -170,20 +191,22 @@ namespace menu
         ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(130.0f) ? buttonWidth : Scaled(130.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
-        if (ImGui::BeginPopup(popupId))
+        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
         {
             ImDrawList*  popupDrawList = ImGui::GetWindowDrawList();
             const ImVec2 popupTopLeft  = ImGui::GetWindowPos();
             const ImVec2 popupBottomRight = ImVec2(popupTopLeft.x + ImGui::GetWindowSize().x,
                                                    popupTopLeft.y + ImGui::GetWindowSize().y);
-            FramedRect(popupDrawList, popupTopLeft, popupBottomRight, 0, POPUP_RING);
+            PopupFrame(popupDrawList, popupTopLeft, popupBottomRight);
+            ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + Scaled(LIST_INSET)));
 
             for (int i = 0; i < optionCount; ++i)
             {
                 const bool   selected     = (i == *selectedIndex);
+                ImGui::SetCursorScreenPos(ImVec2(popupTopLeft.x + Scaled(LIST_INSET), ImGui::GetCursorScreenPos().y));
                 const ImVec2 optionOrigin = ImGui::GetCursorScreenPos();
-                const float  optionWidth  = ImGui::GetContentRegionAvail().x;
-                const float  optionHeight = Scaled(glyphs ? 28.0f : 20.0f);
+                const float  optionWidth  = popupBottomRight.x - popupTopLeft.x - Scaled(LIST_INSET) * 2.0f;
+                const float  optionHeight = Scaled(LIST_ROW);
 
                 ImGui::PushID(i);
                 ImGui::InvisibleButton("##opt", ImVec2(optionWidth, optionHeight));
@@ -208,60 +231,15 @@ namespace menu
                  * WindowPadding is zero, so the first and last rows sit on the
                  * popup corners and must follow its 2px radius.
                  */
-                const ImDrawFlags cornerFlags =
-                    (i == 0)                 ? ImDrawFlags_RoundCornersTop
-                    : (i == optionCount - 1) ? ImDrawFlags_RoundCornersBottom
-                                             : ImDrawFlags_RoundCornersNone;
-
-                /*
-                 * One fill where there used to be a hovered branch and a
-                 * selected branch, so the selected row crossfades to the hover
-                 * face instead of swapping to it.
-                 *
-                 * An unselected row rests at HOVER_BG with the alpha taken out,
-                 * because its resting state is "nothing drawn" and the honest
-                 * fade from nothing is that same colour arriving. Resting it at
-                 * a transparent black instead would drag the middle of the ramp
-                 * toward black and the row would darken before it lit, which is
-                 * the trap RULE_FADE documents in style.h. AddRectFilled
-                 * discards a fully transparent colour, so an unhovered row
-                 * still costs nothing.
-                 */
-                const ImU32 restingFill =
-                    selected ? Hex(0x1E1E25) : (HOVER_BG & 0x00FFFFFFu);
-                popupDrawList->AddRectFilled(
-                    optionOrigin,
-                    ImVec2(optionOrigin.x + optionWidth, optionOrigin.y + optionHeight),
-                    Mix(restingFill, HOVER_BG, hoverAmount), Scaled(cardRadius), cornerFlags);
-
-                /*
-                 * Every option but the last gets a rule under it. The last one
-                 * is skipped so no hairline sits across the popup's rounded
-                 * bottom edge.
-                 */
-                if (i < optionCount - 1)
-                    popupDrawList->AddLine(
-                        ImVec2(optionOrigin.x, optionOrigin.y + optionHeight),
-                        ImVec2(optionOrigin.x + optionWidth, optionOrigin.y + optionHeight),
-                        Hex(0x1E1E23));
-
-                const ImVec2 dotTopLeft = ImVec2(optionOrigin.x + Scaled(8.0f),
-                                                 optionOrigin.y +
-                                                     (optionHeight - Scaled(5.0f)) * 0.5f);
-                // a weapon list shows each weapon's icon where the others show a dot, in the accent when picked
+                // a weapon list keeps each weapon's icon before its name, in the accent when picked
                 if (glyphs)
-                    drawIcon(popupDrawList, optionOrigin.x + Scaled(4.0f), optionOrigin.y + optionHeight * 0.5f, i,
+                    drawIcon(popupDrawList, optionOrigin.x + Scaled(6.0f), optionOrigin.y + optionHeight * 0.5f, i,
                              selected ? accent : TEXT_GROUP);
-                else
-                    popupDrawList->AddRectFilled(
-                        dotTopLeft, ImVec2(dotTopLeft.x + Scaled(5.0f), dotTopLeft.y + Scaled(5.0f)),
-                        selected ? accent : TEXT_FAINT);
-                popupDrawList->AddText(
-                    ImVec2(dotTopLeft.x + Scaled(12.0f) + (glyphs ? iconRoom - Scaled(8.0f) : 0.0f),
-                           optionOrigin.y + (optionHeight - ImGui::GetFontSize()) * 0.5f),
-                    selected ? Hex(0xFFFFFF) : TEXT_GROUP, options[i]);
+                ListRow(popupDrawList, optionOrigin, optionWidth, optionHeight, options[i],
+                        optionOrigin.x + Scaled(10.0f) + (glyphs ? iconRoom : 0.0f), selected, hoverAmount);
                 ImGui::PopID();
             }
+            ImGui::Dummy(ImVec2(0.0f, (std::max)(0.0f, Scaled(LIST_INSET) - ImGui::GetStyle().ItemSpacing.y)));
             ImGui::EndPopup();
         }
         return changed;
@@ -356,20 +334,22 @@ namespace menu
         ImGui::SetNextWindowPos(ImVec2(buttonTopLeft.x, buttonBottomRight.y + Scaled(2.0f)));
         const float popupWidth = buttonWidth > Scaled(150.0f) ? buttonWidth : Scaled(150.0f);
         ImGui::SetNextWindowSize(ImVec2(popupWidth, 0.0f));
-        if (ImGui::BeginPopup(popupId))
+        if (ImGui::BeginPopup(popupId, ImGuiWindowFlags_NoBackground))
         {
             ImDrawList*  popupDrawList = ImGui::GetWindowDrawList();
             const ImVec2 popupTopLeft  = ImGui::GetWindowPos();
             const ImVec2 popupBottomRight(popupTopLeft.x + ImGui::GetWindowSize().x,
                                           popupTopLeft.y + ImGui::GetWindowSize().y);
-            FramedRect(popupDrawList, popupTopLeft, popupBottomRight, 0, POPUP_RING);
+            PopupFrame(popupDrawList, popupTopLeft, popupBottomRight);
+            ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + Scaled(LIST_INSET)));
 
             for (int i = 0; i < optionCount; ++i)
             {
                 const bool   selected     = (*mask & (1 << i)) != 0;
+                ImGui::SetCursorScreenPos(ImVec2(popupTopLeft.x + Scaled(LIST_INSET), ImGui::GetCursorScreenPos().y));
                 const ImVec2 optionOrigin = ImGui::GetCursorScreenPos();
-                const float  optionWidth  = ImGui::GetContentRegionAvail().x;
-                const float  optionHeight = Scaled(20.0f);
+                const float  optionWidth  = popupBottomRight.x - popupTopLeft.x - Scaled(LIST_INSET) * 2.0f;
+                const float  optionHeight = Scaled(LIST_ROW);
 
                 ImGui::PushID(i);
                 ImGui::InvisibleButton("##opt", ImVec2(optionWidth, optionHeight));
@@ -390,60 +370,11 @@ namespace menu
                     changed = true;
                 }
 
-                const ImDrawFlags cornerFlags =
-                    (i == 0)                 ? ImDrawFlags_RoundCornersTop
-                    : (i == optionCount - 1) ? ImDrawFlags_RoundCornersBottom
-                                             : ImDrawFlags_RoundCornersNone;
-
-                /*
-                 * Alpha-ramped HOVER_BG rather than the old all-or-nothing
-                 * fill. There is no selected face to blend from here: a chosen
-                 * option shows as a filled tick box below, so the resting state
-                 * really is nothing drawn. See Dropdown for why the resting
-                 * colour is this colour made transparent and not a black one.
-                 */
-                popupDrawList->AddRectFilled(
-                    optionOrigin,
-                    ImVec2(optionOrigin.x + optionWidth, optionOrigin.y + optionHeight),
-                    Mix(HOVER_BG & 0x00FFFFFFu, HOVER_BG, hoverAmount), Scaled(cardRadius),
-                    cornerFlags);
-
-                /*
-                 * A small square that fills in, so the row reads as a checklist
-                 * rather than a list where several happen to be highlighted.
-                 */
-                const float  boxSize = Scaled(9.0f);
-                const ImVec2 boxTopLeft(optionOrigin.x + Scaled(8.0f),
-                                        optionOrigin.y + (optionHeight - boxSize) * 0.5f);
-                FramedRect(popupDrawList, boxTopLeft,
-                           ImVec2(boxTopLeft.x + boxSize, boxTopLeft.y + boxSize),
-                           selected ? accent : SUNKEN_BG,
-                           selected ? activeRing : INPUT_RING, Scaled(buttonRadius));
-                if (selected)
-                {
-                    const float tickInset = Scaled(2.0f);
-                    popupDrawList->AddLine(
-                        ImVec2(boxTopLeft.x + tickInset, boxTopLeft.y + tickInset),
-                        ImVec2(boxTopLeft.x + boxSize - tickInset,
-                               boxTopLeft.y + boxSize - tickInset),
-                        TEXT_ON_ACCENT, Scaled(1.4f));
-                    popupDrawList->AddLine(
-                        ImVec2(boxTopLeft.x + boxSize - tickInset, boxTopLeft.y + tickInset),
-                        ImVec2(boxTopLeft.x + tickInset, boxTopLeft.y + boxSize - tickInset),
-                        TEXT_ON_ACCENT, Scaled(1.4f));
-                }
-
-                popupDrawList->AddText(
-                    ImVec2(boxTopLeft.x + boxSize + Scaled(8.0f),
-                           optionOrigin.y + (optionHeight - ImGui::GetFontSize()) * 0.5f),
-                    selected ? TEXT_ON : TEXT_GROUP, options[i]);
-                if (i < optionCount - 1)
-                    popupDrawList->AddLine(
-                        ImVec2(optionOrigin.x, optionOrigin.y + optionHeight),
-                        ImVec2(optionOrigin.x + optionWidth, optionOrigin.y + optionHeight),
-                        Hex(0x1E1E23));
+                ListRow(popupDrawList, optionOrigin, optionWidth, optionHeight, options[i], optionOrigin.x + Scaled(10.0f),
+                        selected, hoverAmount);
                 ImGui::PopID();
             }
+            ImGui::Dummy(ImVec2(0.0f, (std::max)(0.0f, Scaled(LIST_INSET) - ImGui::GetStyle().ItemSpacing.y)));
             ImGui::EndPopup();
         }
         return changed;
