@@ -1276,6 +1276,7 @@ namespace Interfaces
 		// lag; a target worth shooting from there means braking now, so we are already slow when they show
 		Vector aheadEye;
 		bool lookAhead = false;
+		float stoppedInaccuracy = 0.f; // the weapon's inaccuracy once we stand still, its shot penalty worn off
 		{
 			C_CSPlayer* local = m_rage_data->m_pLocal;
 			const Vector velocity = local->m_vecVelocity();
@@ -1297,6 +1298,14 @@ namespace Interfaces
 				Interfaces::m_pEngineTrace->TraceRay(Ray_t(eye, ahead), MASK_PLAYERSOLID, &filter, &trace);
 				aheadEye = trace.endpos;
 				lookAhead = true;
+
+				// a sniper that auto scope will have scoped by then counts as scoped
+				auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
+				const bool alt = m_rage_data->m_pWeapon->m_weaponMode() != 0
+					|| (m_rage_data->rbot->autoscope && info->m_iWeaponType == WEAPONTYPE_SNIPER_RIFLE);
+				const bool ducked = local->m_fFlags() & FL_DUCKING;
+				stoppedInaccuracy = ducked ? (alt ? info->m_flInaccuracyCrouchAlt : info->m_flInaccuracyCrouch)
+					: (alt ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand);
 			}
 		}
 
@@ -1331,6 +1340,20 @@ namespace Interfaces
 					const int health = std::clamp(target.player->m_iHealth(), 0, 100);
 					const float need = MinDamage(health);
 					const auto worthIt = [&](const C_AimPoint& p) { return p.damage >= need || p.damage >= health; };
+					// Braking early only pays when the shot it sets up can be taken. If the weapon's hit chance is out of
+					// reach from the look-ahead spot even standing still (too far for this gun, a sniper unscoped with
+					// auto scope off), we would brake in the open for a shot that never comes: keep moving, and the
+					// normal stop takes over once they are shootable.
+					const auto reachable = [&](C_AimPoint& p) {
+						const float chance = m_rage_data->rbot->hitchance;
+						const float moving = m_rage_data->m_flInaccuracy;
+						if (chance <= 0.f || m_rage_data->m_flSpread == 0.f || moving == 0.f) // no hit chance set, or no spread
+							return true;
+						m_rage_data->m_flInaccuracy = (std::min)(moving, stoppedInaccuracy);
+						const bool can = Hitchance(&p, aheadEye, chance * 0.01f);
+						m_rage_data->m_flInaccuracy = moving;
+						return can;
+					};
 					if (std::none_of(tempPoints.begin(), tempPoints.end(), worthIt)) {
 						const Vector eye = m_rage_data->m_vecEyePos;
 						m_rage_data->m_vecEyePos = aheadEye;
@@ -1341,7 +1364,7 @@ namespace Interfaces
 							ScanPoint(&probe);
 							if (probe.damage > 1.f)
 								probe.damage = WallCheckedDamage(&probe, aheadEye);
-							if (worthIt(probe)) {
+							if (worthIt(probe) && reachable(probe)) {
 								m_rage_data->m_bEarlyStop = true;
 								m_rage_data->m_iEarlyTarget = target.player->EntIndex();
 								m_rage_data->m_flEarlyDamage = probe.damage;
