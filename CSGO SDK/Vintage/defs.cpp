@@ -661,6 +661,9 @@ namespace menu
 		};
 		static Control rageDoubleTap[] = {
 			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
+			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
+				"Enemies waiting for you to shoot can't see where you aimed: your shot goes out with your anti-aim angle "
+				"instead of your aim. Costs one tick of delay on the shot. Not used on tick shift shots."),
 		};
 		static Group rage[] = {
 			{ "AIMBOT",   rageGeneral,  IM_ARRAYSIZE(rageGeneral) },

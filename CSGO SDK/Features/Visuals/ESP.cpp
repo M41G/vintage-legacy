@@ -418,6 +418,11 @@ void CEsp::Indicators() {
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
 		"TICK SHIFT", buf });
 
+	// hide shots hands a charged tick shift its shot: that one is sent on purpose
+	const bool tickShiftShot = g_Vars.rage.exploit && charged > 0;
+	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits, tickShiftShot ? grey : white,
+		"HIDE SHOTS", tickShiftShot ? "tick shift" : "" });
+
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
 
 

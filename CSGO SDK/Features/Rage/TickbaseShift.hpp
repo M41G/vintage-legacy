@@ -101,3 +101,4 @@ inline DoubleTap_t g_DoubleTap;
 
 // one [doubletap] trace line to the console and log.doubletap; only with Misc > Resolver debug log on
 void DoubleTapLog(const char* format, ...);
+void HideShotsLog(const char* format, ...);

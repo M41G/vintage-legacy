@@ -692,6 +692,11 @@ namespace Hooked
 					*bSendPacket = false;
 			}
 
+			// hide shots: the aimbot's shot is choked even fake-walking or with the revolver, which the rule above lets
+			// through; the next command is sent (Movement) with the anti-aim's angle, the one the server networks
+			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot)
+				*bSendPacket = false;
+
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)
 				*bSendPacket = true;
@@ -754,6 +759,30 @@ namespace Hooked
 		}
 
 		g_Vars.globals.bFinalPacket = *bSendPacket;
+
+		// hide shots, checked: the shot command choked, and the command that carries it out sent with the anti-aim's
+		// angle (the one the server networks). A shot that went out on its own tick showed its aim, and says why
+		{
+			static int hiddenCommand = 0;
+			static QAngle hiddenAngles;
+			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot) {
+				if (*bSendPacket) {
+					HideShotsLog("SHOWN: shot cmd %d went out on its own tick, aim yaw %.0f (%s)", cmd->command_number, cmd->viewangles.y,
+						g_DoubleTap.shiftAmount > 0 ? "tick shift shot" : "the send was forced");
+					hiddenCommand = 0;
+				}
+				else {
+					hiddenCommand = cmd->command_number;
+					hiddenAngles = cmd->viewangles;
+				}
+			}
+			else if (hiddenCommand && *bSendPacket) {
+				HideShotsLog("OK: shot cmd %d choked, cmd %d sent with yaw %.0f pitch %.0f (aimed yaw %.0f pitch %.0f, %.0f apart)",
+					hiddenCommand, cmd->command_number, cmd->viewangles.y, cmd->viewangles.x, hiddenAngles.y, hiddenAngles.x,
+					std::abs(Math::AngleNormalize(cmd->viewangles.y - hiddenAngles.y)));
+				hiddenCommand = 0;
+			}
+		}
 
 		if (g_Vars.misc.anti_untrusted) {
 			cmd->viewangles.Normalize();

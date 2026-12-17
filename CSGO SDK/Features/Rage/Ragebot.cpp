@@ -2327,6 +2327,9 @@ namespace Interfaces
 		return record->m_bExtrapolated || Engine::LagCompensation::Get()->IsRecordInBounds(*record, 0.2f);
 	}
 
+	// the most commands already choked that still leave room to choke the shot (fake lag's own cap is 14)
+	constexpr int HIDE_SHOT_CHOKE_LIMIT = 14;
+
 	bool C_Ragebot::AimAtPoint(C_AimPoint* bestPoint) {
 		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
 		if (!pLocal && !pLocal->IsDead())
@@ -2337,6 +2340,14 @@ namespace Interfaces
 			return false;
 
 		m_rage_data->m_pCmd->buttons &= ~IN_USE;
+
+		// Hide shots: the shot command goes out choked, behind the next command's anti-aim angle, so the server never
+		// networks the angle we shot with (CreateMove chokes it, Movement sends the next one). A double tap shot is
+		// sent on purpose and is left alone. With the choke budget already spent the shot can't be choked: wait the
+		// tick it takes the packet to go, without turning to aim (a sent tick shows its angle)
+		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
+		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() >= HIDE_SHOT_CHOKE_LIMIT)
+			return false;
 
 		// todo: aimstep
 		Vector delta = bestPoint->position - m_rage_data->m_vecEyePos;
@@ -2359,8 +2370,7 @@ namespace Interfaces
 		m_rage_data->m_bFailedHitchance = false;
 
 		if (g_Vars.rage.auto_fire) {
-			//	if( !g_Vars.globals.Fakewalking )
-			*m_rage_data->m_pSendPacket = true;
+			*m_rage_data->m_pSendPacket = !hideShot;
 
 			m_rage_data->m_pCmd->buttons |= IN_ATTACK;
 

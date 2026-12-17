@@ -12,18 +12,30 @@
 
 void* g_pLocal = nullptr;
 
-void DoubleTapLog(const char* format, ...) {
+// one line to the console and to log.doubletap, under Misc -> Resolver debug log
+static void ExploitLog(const char* tag, const char* format, va_list args) {
 	if (!g_Vars.misc.resolver_debug)
 		return;
 	char body[480];
-	va_list args;
-	va_start(args, format);
 	vsnprintf(body, sizeof(body), format, args);
-	va_end(args);
 	char line[512];
-	snprintf(line, sizeof(line), "[doubletap] %s", body);
+	snprintf(line, sizeof(line), "[%s] %s", tag, body);
 	Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 210, 120), "%s\n", line);
 	ILogSystem::Get()->Log(XorStr(".doubletap"), "%s", line);
+}
+
+void DoubleTapLog(const char* format, ...) {
+	va_list args;
+	va_start(args, format);
+	ExploitLog("doubletap", format, args);
+	va_end(args);
+}
+
+void HideShotsLog(const char* format, ...) {
+	va_list args;
+	va_start(args, format);
+	ExploitLog("hide shots", format, args);
+	va_end(args);
 }
 TickbaseSystem g_TickbaseController;
 

@@ -783,6 +783,11 @@ namespace menu::hud
                 line(-0.95f, -0.75f, -0.2f, 0.0f); line(-0.2f, 0.0f, -0.95f, 0.75f);
                 line(0.1f, -0.75f, 0.85f, 0.0f); line(0.85f, 0.0f, 0.1f, 0.75f);
             }
+            else if (id == "hs") { // eye, struck through
+                drawList->AddEllipse(c, ImVec2(s, s * 0.55f), ink, 0.0f, 24, w);
+                drawList->AddCircleFilled(c, 0.25f * s, ink, 12);
+                line(-0.85f, 0.85f, 0.85f, -0.85f);
+            }
             else if (id == "baim") { // body
                 drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.7f * s), 0.3f * s, ink, 16);
                 line(0.0f, -0.35f, 0.0f, 0.4f);
