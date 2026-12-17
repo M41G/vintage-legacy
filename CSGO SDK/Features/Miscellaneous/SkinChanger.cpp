@@ -338,15 +338,18 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 		bool just_created = false;
 
 		if (!glove) {
+			// the wearable class, found by name (as Fatality 2018 does): the loop was commented out, so this created an
+			// entity of whatever class came first in the list and called it our glove
 			auto get_wearable_create_fn = []() -> CreateClientClassFn {
-				auto clazz = Interfaces::m_pClient->GetAllClasses();
-				//	while( clazz->m_ClassID != CEconWearable )
-				//		clazz = clazz->m_pNext;
-
-				return (CreateClientClassFn)clazz->m_pCreateFn;
+				for (auto clazz = Interfaces::m_pClient->GetAllClasses(); clazz; clazz = clazz->m_pNext)
+					if (clazz->m_pNetworkName && !strcmp(clazz->m_pNetworkName, XorStr("CEconWearable")))
+						return (CreateClientClassFn)clazz->m_pCreateFn;
+				return nullptr;
 			};
 
 			static auto create_wearable_fn = get_wearable_create_fn();
+			if (!create_wearable_fn)
+				return;
 
 			const auto entry = Interfaces::m_pEntList->GetHighestEntityIndex() + 1;
 			const auto serial = rand() % 0x1000;
