@@ -275,10 +275,6 @@ namespace Hooked
 			std::memcpy(g_Vars.globals.m_RealBonesRotations, local->m_quatBoneRot(), boneCount * sizeof(Quaternion));
 
 			local->m_AnimOverlay().Element(12).m_flWeight = flWeight12Backup;
-			if (g_Vars.globals.m_flPoseParams) {
-				std::memcpy(local->m_flPoseParameter(), g_Vars.globals.m_flPoseParams, sizeof(local->m_flPoseParameter()));
-			}
-
 			if (local->m_CachedBoneData().Base() != local->m_BoneAccessor().m_pBones) {
 				std::memcpy(local->m_BoneAccessor().m_pBones, local->m_CachedBoneData().Base(), local->m_CachedBoneData().Count() * sizeof(matrix3x4_t));
 			}
@@ -769,7 +765,7 @@ namespace Hooked
 			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot) {
 				if (*bSendPacket) {
 					HideShotsLog("SHOWN: shot cmd %d went out on its own tick, aim yaw %.0f (%s)", cmd->command_number, cmd->viewangles.y,
-						g_DoubleTap.shiftAmount > 0 ? "tick shift shot" : "the send was forced");
+						g_DoubleTap.shiftAmount > 0 ? "double tap shot" : "the send was forced");
 					hiddenCommand = 0;
 				}
 				else {
@@ -790,7 +786,9 @@ namespace Hooked
 			cmd->viewangles.Clamp();
 		}
 
-		g_Vars.globals.m_flLastCmdPitch = cmd->viewangles.x;
+		// the pitch the server animates our head with: the packet's first command's, the one UpdateInformation animated
+		if (Interfaces::m_pClientState->m_nChokedCommands() == 0)
+			g_Vars.globals.m_flLastCmdPitch = cmd->viewangles.x;
 
 		g_Vars.globals.m_bInCreateMove = false;
 

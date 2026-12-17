@@ -516,8 +516,8 @@ namespace menu
         const char* ExpandAlias(const char* word)
         {
             static const char* const ALIASES[][2] = {
-                // tick shift is what the menu and its indicator call double tap; "double tap" typed out still finds it
-                { "dt", "tick shift" }, { "doubletap", "tick shift" }, { "double", "tick" }, { "tap", "shift" },
+                // "tick shift" (its old name) still finds double tap
+                { "dt", "double tap" }, { "doubletap", "double tap" }, { "tick", "double" }, { "shift", "tap" },
                 { "hs", "hide shots" }, { "fd", "fake duck" }, { "aa", "anti aim" },
                 { "bhop", "auto jump" }, { "dmg", "damage" }, { "hc", "hit chance" }, { "fl", "fake lag" },
                 { "slowwalk", "fake walk" },

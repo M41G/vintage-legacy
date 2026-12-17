@@ -670,13 +670,13 @@ namespace menu
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
 		};
 		static Control rageExploits[] = {
-			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
+			MakeToggle("doubleTap", "Double tap", g_Vars.rage.exploit), // the id stays: saved configs carry it
 			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
 				"Enemies waiting for you to shoot can't catch your on-shot: the shot is held back and goes out together with "
 				"the next tick, under your anti-aim angle, so nobody sees you face them. No faster shooting, no charge. "
-				"Not on tick shift shots."),
+				"Not on double tap shots."),
 			Info(MakeToggle("airJump", "Air jump", g_Vars.misc.air_jump),
-				"Spends the tick shift charge to jump again in mid-air. Needs Tick shift on and charged."),
+				"Spends the double tap charge to jump again in mid-air. Needs Double tap on and charged."),
 		};
 		static Control rageResolver[] = {
 			MakeToggle("overrideResolver", "Override resolver", g_Vars.rage.override_reoslver.enabled),
@@ -740,9 +740,6 @@ namespace menu
 			MakeDropdown("antiAimCondition", "Condition", aaCondition, AA_CONDITION_OPTIONS), // drawn as the page's tabs
 			Info(MakeToggle("antiAimAtTargets", "At targets", g_Vars.antiaim.at_targets),
 				"Backwards means away from the nearest enemy, not away from where your camera looks."),
-			Info(MakeToggle("annihilator", "Deatomizer", g_Vars.antiaim.annihilator),
-				"A held-key mode: keeps your real head and LBY in the gaps between common resolver guesses, with a "
-				"sweeping fake."),
 		};
 		// what keeps the real head out of the shot: cover, the stop, and the last miss
 		static Control antiAimProtection[] = {
@@ -754,9 +751,6 @@ namespace menu
 				"This turns your head 90\xC2\xB0 away as you slow to a stop, so that first shot goes where your "
 				"head isn't.\n\n"
 				"Safe with freestanding: it only turns to a side that's still behind cover."),
-			Info(MakeToggle("antiAimHideMiss", "Hide in last miss", g_Vars.antiaim.hide_in_miss),
-				"After an enemy misses near your head, your real moves away from what they aimed at, so their next "
-				"guess misses too."),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
 			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
@@ -791,14 +785,14 @@ namespace menu
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
 			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
 				"Hold the key: enemies see you crouched behind cover, but you stand up and shoot over it for the one tick "
-				"that counts. Chokes 14 ticks, so tick shift is paused while you use it."),
+				"that counts. Chokes 14 ticks, so double tap is paused while you use it."),
 			Info(MakeSlider("fakeDuckDepth", "Fake duck depth", g_Vars.misc.fakeduck_depth, 2, 8, " ticks"),
 				"How low enemies see you (8 = fully crouched). The server lowers your shot toward the crouch you show, so a "
 				"deep crouch can't shoot over cover: lower this until your shots clear it."),
 		};
 		static Control antiAimFakeLag[] = {
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
-				"With Tick shift or Hide shots on, fake lag chokes 1 tick at most (fake duck and fake-walk excepted): longer "
+				"With Double tap or Hide shots on, fake lag chokes 1 tick at most (fake duck and fake-walk excepted): longer "
 				"chokes show to everyone as lag and use up the ticks the shift needs."),
 			BindFlags("fakeLagConditions", "Conditions", { &g_Vars.fakelag.when_moving, &g_Vars.fakelag.when_air,
 				&g_Vars.fakelag.trigger_shooting, &g_Vars.fakelag.trigger_on_peek, &g_Vars.fakelag.lby_update,
@@ -1392,7 +1386,6 @@ namespace menu
 			{ &g_Vars.rage.enabled, &g_Vars.rage.key },
 			{ &g_Vars.misc.extended_backtrack, &g_Vars.misc.extended_backtrack_key },
 			{ &g_Vars.rage.exploit, &g_Vars.rage.double_tap_bind },
-			{ &g_Vars.antiaim.annihilator, &g_Vars.antiaim.annihilator_bind },
 			{ &g_Vars.misc.slow_walk, &g_Vars.misc.slow_walk_bind },
 			{ &g_Vars.misc.fakeduck, &g_Vars.misc.fakeduck_bind },
 			{ &g_Vars.misc.third_person, &g_Vars.misc.third_person_bind },

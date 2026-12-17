@@ -390,7 +390,7 @@ public:
 		bool bInRagebot = false;
 		QAngle PreviousViewangles;
 		QAngle RegularAngles;
-		float m_flLastCmdPitch = 0.f; // final pitch of the previous command (what the server's head pose follows)
+		float m_flLastCmdPitch = 0.f; // pitch of this packet's first command (what the server's head pose follows)
 		float m_flLastLagCompMargin = 0.f; // seconds the last checked record sat inside the server's 200 ms backtrack limit
 
 		// the ragebot's current target, for the ESP's hit chance and lethal flags
@@ -436,7 +436,6 @@ public:
 		int nOverrideEnemy = -1;
 
 		// real bones animation 
-		float m_flPoseParams[24] = { };
 		Vector   m_RealBonesPositions[256];
 		Quaternion m_RealBonesRotations[256];
 
@@ -854,10 +853,6 @@ public:
 	config_option(bool, freestand, false);
 	config_option(bool, at_targets, false);       // base yaw from the nearest enemy, not our crosshair
 	config_option(bool, last_move_decoy, false);  // turn the real away while we slow to a stop
-	config_option(bool, hide_in_miss, false);     // after an enemy misses, put the real where that bullet went
-	// Deatomizer; the config keys keep its old name so saved configs still load
-	config_option(bool, annihilator, false);
-	config_keybind(annihilator_bind); // active only while this key condition holds (hold by default)
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
 	config_option(bool, freestand_disable_fakewalk, false);

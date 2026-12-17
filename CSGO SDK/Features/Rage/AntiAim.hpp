@@ -15,7 +15,7 @@ namespace Interfaces
 		float       sinceFlick = -1.f;  // seconds since our last LBY flick tick, -1 if none yet
 		float       stillFor = 0.f;     // seconds we've stood still on the ground (0 while moving or in air)
 		float       untilUpdate = 0.f;  // seconds until our predicted LBY update (negative: overdue)
-		bool        freestand = false, deatomizer = false, onGround = true;
+		bool        freestand = false, onGround = true;
 		int         choked = 0;
 		float       speed = 0.f, duck = 0.f;
 	};

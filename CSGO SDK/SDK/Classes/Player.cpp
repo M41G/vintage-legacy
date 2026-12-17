@@ -425,7 +425,10 @@ bool C_CSPlayer::CanShoot( bool bSkipRevolver ) {
 	if( weapon_data->m_iWeaponType >= WEAPONTYPE_PISTOL && weapon_data->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && weapon->m_iClip1( ) < 1 )
 		return false;
 
-	float curtime = TICKS_TO_TIME( this->m_nTickBase( ) );
+	// while a double tap charge is held the server's clock for us runs about the charge behind ours (its dropped
+	// commands never ran): a shot ready on our clock but not on its was ignored and spent the charge (logs: "never fired")
+	const int heldBehind = local ? g_DoubleTap.charged : 0;
+	float curtime = TICKS_TO_TIME( this->m_nTickBase( ) - heldBehind );
 	if( curtime < m_flNextAttack( ) )
 		return false;
 

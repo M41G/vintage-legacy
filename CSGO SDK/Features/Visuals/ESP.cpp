@@ -417,19 +417,17 @@ void CEsp::Indicators() {
 		snprintf(buf, sizeof(buf), "%d/%d", charged, DoubleTap_t::MAX_CHARGE);
 	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
-		"TICK SHIFT", buf });
+		"DOUBLE TAP", buf });
 
 	// hide shots hands a charged tick shift its shot: that one is sent on purpose
 	const bool tickShiftShot = g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && charged > 0;
 	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits, tickShiftShot ? grey : white,
-		"HIDE SHOTS", tickShiftShot ? "tick shift" : "" });
+		"HIDE SHOTS", tickShiftShot ? "double tap" : "" });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
 	list.push_back({ "fd", g_Vars.globals.FakeDucking && g_Vars.esp.indicator_exploits, white, "FAKE DUCK", "" });
 
 
-	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,
-		Color(175, 170, 255, 255), "DEATOMIZER", "" });
 
 	// the real and fake arrows round the crosshair: both yaws as the camera sees them
 	{
