@@ -25,6 +25,13 @@ namespace Interfaces
 	// auto stop mode bits, in the order of AUTOSTOP_OPTIONS in Vintage/defs.cpp
 	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2, AUTOSTOP_EARLY = 1 << 3 };
 
+	// Fake duck: 15 commands a packet (14 choked, then the sent one), duck released on the first 8 and held on the rest.
+	// The server runs them all in one tick and everyone sees the end state, crouched (duck ~0.875); a shot on the last
+	// standing command leaves from standing eye height (Fatality 2018 antiaim.cpp and VeryElusive/csgo-legacy misc.cpp)
+	constexpr int FAKE_DUCK_CHOKE = 14;
+	constexpr int FAKE_DUCK_STAND_TICKS = 8;                     // choked 0..7 stand
+	constexpr int FAKE_DUCK_SHOT_TICK = FAKE_DUCK_STAND_TICKS - 1; // the last standing one, its duck amount settled at 0
+
 	class __declspec(novtable) Movement : public NonCopyable {
 	public:
 		static Movement* Get();

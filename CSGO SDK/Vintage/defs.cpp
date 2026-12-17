@@ -672,9 +672,9 @@ namespace menu
 		static Control rageExploits[] = {
 			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
 			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
-				"Enemies waiting for you to shoot can't catch your on-shot: the server skips past the tick you fire on "
-				"(a short tick shift, 8 ticks, recharged after each shot), and the shot goes out under your anti-aim angle. "
-				"With Tick shift on, its charge does this instead."),
+				"Enemies waiting for you to shoot can't catch your on-shot: the shot is held back and goes out together with "
+				"the next tick, under your anti-aim angle, so nobody sees you face them. No faster shooting, no charge. "
+				"Not on tick shift shots."),
 			Info(MakeToggle("airJump", "Air jump", g_Vars.misc.air_jump),
 				"Spends the tick shift charge to jump again in mid-air. Needs Tick shift on and charged."),
 		};
@@ -789,6 +789,9 @@ namespace menu
 		static Control antiAimFakeWalk[] = {
 			MakeToggle("fakeWalk", "Fake-walk", g_Vars.misc.slow_walk),
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
+			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
+				"Hold the key: enemies see you crouched behind cover, but you stand up and shoot over it for the one tick "
+				"that counts. Chokes 14 ticks, so tick shift is paused while you use it."),
 		};
 		static Control antiAimFakeLag[] = {
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
@@ -817,7 +820,7 @@ namespace menu
 		antiAim[groupCount++] = { "PROTECTION", antiAimProtection, IM_ARRAYSIZE(antiAimProtection), nullptr, 0, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion), nullptr, 0, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "MANUAL",     antiAimManual,     IM_ARRAYSIZE(antiAimManual),     nullptr, 0, nullptr, 0, RIGHT };
-		antiAim[groupCount++] = { "FAKE-WALK",  antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk),   nullptr, 0, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "FAKE MOVES", antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk),   nullptr, 0, nullptr, 0, RIGHT };
 
 		/* ---- Players ---- */
 
@@ -1388,6 +1391,7 @@ namespace menu
 			{ &g_Vars.rage.exploit, &g_Vars.rage.double_tap_bind },
 			{ &g_Vars.antiaim.annihilator, &g_Vars.antiaim.annihilator_bind },
 			{ &g_Vars.misc.slow_walk, &g_Vars.misc.slow_walk_bind },
+			{ &g_Vars.misc.fakeduck, &g_Vars.misc.fakeduck_bind },
 			{ &g_Vars.misc.third_person, &g_Vars.misc.third_person_bind },
 			{ &g_Vars.misc.move_exploit, &g_Vars.misc.move_exploit_key },
 			{ &g_Vars.misc.autopeek, &g_Vars.misc.autopeek_bind },

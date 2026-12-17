@@ -844,6 +844,12 @@ namespace menu::hud
                 drawList->AddCircleFilled(c, 0.25f * s, ink, 12);
                 line(-0.85f, 0.85f, 0.85f, -0.85f);
             }
+            else if (id == "fd") { // crouched figure: head low, bent legs
+                drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.35f * s), 0.28f * s, ink, 16);
+                line(0.0f, -0.05f, 0.0f, 0.35f);
+                line(0.0f, 0.35f, 0.6f, 0.55f); line(0.6f, 0.55f, 0.25f, 0.95f);
+                line(0.0f, 0.35f, -0.55f, 0.6f); line(-0.55f, 0.6f, -0.2f, 0.95f);
+            }
             else if (id == "baim") { // body
                 drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.7f * s), 0.3f * s, ink, 16);
                 line(0.0f, -0.35f, 0.0f, 0.4f);

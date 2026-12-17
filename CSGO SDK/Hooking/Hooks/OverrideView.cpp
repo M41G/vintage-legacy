@@ -39,6 +39,9 @@ void __fastcall Hooked::OverrideView(void* ECX, int EDX, CViewSetup* vsView) {
 		if (local->IsDead())
 			vsView->fov = g_Vars.esp.world_fov;
 		Interfaces::Movement::Get()->ThirdPerson();
+		// fake duck: our own view stays at standing height, where the shots come from, not bobbing with the duck cycle
+		if (g_Vars.globals.FakeDucking && !local->IsDead() && !Interfaces::m_pInput->m_fCameraInThirdPerson)
+			vsView->origin.z = local->GetAbsOrigin().z + 64.f;
 	}
 
 	oOverrideView(ECX, vsView);

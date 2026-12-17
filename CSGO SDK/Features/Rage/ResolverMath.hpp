@@ -65,7 +65,8 @@ namespace Engine {
 	}
 
 	// Standing brute-force yaw for the given miss count. Order: backwards from us (the usual 180 anti-aim
-	// facing us), their current LBY (no breaker), the common breaker deltas off it (+110, -110, +180),
+	// facing us), their current LBY (no breaker), the common breaker deltas off it (+120, -120, +180;
+	// configs break by 115 to 130),
 	// last-move LBY +-35 when known, then facing us. On a known LBY breaker the raw LBY is the broken
 	// angle by definition, so it is left out. A fake sent on the LBY (Deatomizer) tries LBY +-55 first.
 	// A held LBY (no update well past 1.1 s: FamilyHook maintain / lock / lby twist) keeps the head
@@ -89,8 +90,8 @@ namespace Engine {
 			raw[rawCount++] = coverYaw;
 		if (!lbyBroken)
 			raw[rawCount++] = lby;
-		raw[rawCount++] = lby + 110.f;
-		raw[rawCount++] = lby - 110.f;
+		raw[rawCount++] = lby + 120.f;
+		raw[rawCount++] = lby - 120.f;
 		raw[rawCount++] = lby + 180.f;
 		if (hasLastMove) {
 			raw[rawCount++] = lastMoveLby + 35.f;

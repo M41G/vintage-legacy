@@ -406,6 +406,7 @@ public:
 		bool IsRoundFreeze = false;
 		bool m_bInverted = false;
 		bool Fakewalking = false;
+		bool FakeDucking = false; // fake duck cycling this command (Movement::PrePrediction)
 		bool bCanWeaponFire = false;
 		bool bReleaseGrenade = false;
 		bool m_bAimbotShot = false;

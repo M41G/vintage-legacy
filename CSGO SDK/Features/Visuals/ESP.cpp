@@ -419,17 +419,13 @@ void CEsp::Indicators() {
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
 		"TICK SHIFT", buf });
 
-	// hide shots: its own small charge when tick shift is off (red while it builds); with tick shift on, the tick
-	// shift's charge hides the shot instead, and the pill says so
+	// hide shots hands a charged tick shift its shot: that one is sent on purpose
 	const bool tickShiftShot = g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && charged > 0;
-	char hsValue[16] = "";
-	if (g_DoubleTap.hideShots)
-		snprintf(hsValue, sizeof(hsValue), "%d/%d", (std::min)(charged, int(DoubleTap_t::HIDE_CHARGE)), DoubleTap_t::HIDE_CHARGE);
-	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits,
-		tickShiftShot ? grey : g_DoubleTap.hideShots && charged < DoubleTap_t::HIDE_CHARGE ? red : white,
-		"HIDE SHOTS", tickShiftShot ? "tick shift" : hsValue });
+	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits, tickShiftShot ? grey : white,
+		"HIDE SHOTS", tickShiftShot ? "tick shift" : "" });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
+	list.push_back({ "fd", g_Vars.globals.FakeDucking && g_Vars.esp.indicator_exploits, white, "FAKE DUCK", "" });
 
 
 	list.push_back({ "deatomizer", g_Vars.antiaim.annihilator && g_Vars.antiaim.annihilator_bind.enabled && g_Vars.globals.manual_aa == -1,

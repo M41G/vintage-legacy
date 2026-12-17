@@ -8,6 +8,7 @@
 #include "../../SDK/Valve/CBaseHandle.hpp"
 #include "../../SDK/Classes/weapon.hpp"
 #include "LagCompensation.hpp"
+#include "TickbaseShift.hpp"
 #include <algorithm>
 #include <cstring>
 #include "Autowall.h"
@@ -331,6 +332,13 @@ namespace Interfaces
 			if ((WeaponInfo->m_iWeaponType == WEAPONTYPE_KNIFE && cmd->buttons & (IN_ATTACK | IN_ATTACK2)) || cmd->buttons & IN_ATTACK) {
 				if (LocalPlayer->CanShoot())
 					return false;
+				// after a tick shift shot the server's gun can be ready before ours says so (its clock jumped by the
+				// shift; logs: 16 ticks off what we pinned): with attack held, that second bullet went out along the
+				// anti-aim, pitch down into the ground under us. Held attack in that window keeps the view's angles
+				// (only a gun that can fire again inside the shift: a scout or AWP held after its teleport stays anti-aimed)
+				if (cmd->command_number > g_DoubleTap.traceShotCommand && cmd->command_number <= g_DoubleTap.traceUntilCommand
+					&& Weapon->m_flNextPrimaryAttack() <= TICKS_TO_TIME(LocalPlayer->m_nTickBase() + DoubleTap_t::MAX_CHARGE))
+					return false;
 			}
 		}
 
@@ -365,7 +373,7 @@ namespace Interfaces
 
 	// Deatomizer geometry, explained at DeatomizerYaw
 	// gap geometry against our own resolver: with the real at back +-45 and the LBY flicked real +-55, every yaw
-	// it tries (away, away+180, away+-90, LBY, LBY+-110, LBY+180, last move +-35) is at least 45 from the head
+	// it tries (away, away+180, away+-90, LBY, LBY+-120, LBY+180, last move +-35) is at least 45 from the head
 	static constexpr float DEATOMIZER_REAL_OFFSET = 45.f; // real off straight back, toward one side
 	static constexpr float AIR_REAL_OFFSET = 45.f;        // the same in the air without Deatomizer
 	static constexpr float DEATOMIZER_TWIST = 10.f;       // the real sways this far around it, staying in the gap

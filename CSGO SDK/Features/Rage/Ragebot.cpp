@@ -990,7 +990,9 @@ namespace Interfaces
 
 		// mid-crouch (either way) the server's eye height and ours drift apart by up to ~18 units, which
 		// sends the bullet into cover our trace cleared (logged: eye 58.8, bullet 1.09 deg off, wall hit)
-		if (std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
+		// Not while fake ducking: its duck amount changes nearly every tick by design, so this held every shot. Prediction
+		// ran the shot tick with the buttons the server gets, so our eye is the server's there
+		if (!g_Vars.globals.FakeDucking && std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
 			return false;
 
 		// while the eye is pulled toward the head bone (landing animation, crouch) we know THAT the server pulls,
@@ -2370,15 +2372,24 @@ namespace Interfaces
 
 		m_rage_data->m_pCmd->buttons &= ~IN_USE;
 
+		// fake duck: only from the last standing command of the packet; the others shoot from a lower, moving eye
+		if (g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() != FAKE_DUCK_SHOT_TICK)
+			return false;
+
 		// Hide shots: the shot command goes out choked, behind the next command's anti-aim angle, so the server never
 		// networks the angle we shot with (CreateMove chokes it, Movement sends the next one). A double tap shot is
 		// sent on purpose and is left alone. With the choke budget already spent the shot can't be choked: wait the
 		// tick it takes the packet to go, without turning to aim (a sent tick shows its angle)
-		// (in hide shots mode a charge is held for this very shot: it is choked too, the shift follows it)
-		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && (g_DoubleTap.charged <= 0 || g_DoubleTap.hideShots)
-			&& g_DoubleTap.shiftAmount <= 0;
+		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
 		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() >= HIDE_SHOT_CHOKE_LIMIT)
 			return false;
+		// ... and never as the first command of a packet: the server animates only that one, so a shot there made our
+		// real head the aim for the whole packet (logs: hidden shots with choked 0). Choke one anti-aim tick first and
+		// shoot on the next: the packet runs real, shot, fake, and only the anti-aim is ever animated or networked
+		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() == 0) {
+			*m_rage_data->m_pSendPacket = false;
+			return false;
+		}
 
 		// todo: aimstep
 		Vector delta = bestPoint->position - m_rage_data->m_vecEyePos;
