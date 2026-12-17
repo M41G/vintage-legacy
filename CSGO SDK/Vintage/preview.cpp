@@ -568,7 +568,7 @@ namespace menu
 
 			// the off-screen arrow: small, at the pane's edge as it sits at the screen's
 			if (esp.offscren_enabled) {
-				const float  size = Scaled(std::clamp(esp.offscren_size * 0.5f, 4.0f, 8.0f));
+				const float  size = Scaled(std::clamp(esp.offscren_size * 0.5f, 4.0f, 16.0f)); // half size in the small pane, up to the 32 px max
 				const ImVec2 tip(frame.max.x - Scaled(9.0f), box.max.y - figure.height * 0.12f);
 				drawList->AddTriangleFilled(tip, ImVec2(tip.x - size * 1.5f, tip.y - size * 0.75f), ImVec2(tip.x - size * 1.5f, tip.y + size * 0.75f),
 				                            Ink(esp.offscreen_color));

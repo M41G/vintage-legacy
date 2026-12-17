@@ -419,10 +419,15 @@ void CEsp::Indicators() {
 		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
 		"TICK SHIFT", buf });
 
-	// hide shots hands a charged tick shift its shot: that one is sent on purpose
-	const bool tickShiftShot = g_Vars.rage.exploit && charged > 0;
-	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits, tickShiftShot ? grey : white,
-		"HIDE SHOTS", tickShiftShot ? "tick shift" : "" });
+	// hide shots: its own small charge when tick shift is off (red while it builds); with tick shift on, the tick
+	// shift's charge hides the shot instead, and the pill says so
+	const bool tickShiftShot = g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && charged > 0;
+	char hsValue[16] = "";
+	if (g_DoubleTap.hideShots)
+		snprintf(hsValue, sizeof(hsValue), "%d/%d", (std::min)(charged, int(DoubleTap_t::HIDE_CHARGE)), DoubleTap_t::HIDE_CHARGE);
+	list.push_back({ "hs", g_Vars.rage.hide_shots && g_Vars.esp.indicator_exploits,
+		tickShiftShot ? grey : g_DoubleTap.hideShots && charged < DoubleTap_t::HIDE_CHARGE ? red : white,
+		"HIDE SHOTS", tickShiftShot ? "tick shift" : hsValue });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
 
@@ -869,9 +874,10 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 	static const auto fireY = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireYDelta"));
 	static const auto fireZ = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireZDelta"));
 	static const auto burning = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_bFireIsBurning"));
-	// A flame burns about 32 units around its point (inferno_flame_spacing 42 leaves no gaps at that); the outline
-	// stands 10 wider, so standing outside the line is standing clear of the fire
-	constexpr float FLAME_RADIUS = 42.f;
+	// The outline marks where your feet are safe, not where the flames are: fire hurts once your body touches a flame,
+	// and your body reaches 16 units round your feet. At 42 (the flames' own reach) players took damage standing
+	// outside the line (screenshot: burning a body-width past it), so the flames' reach plus the body, rounded up
+	constexpr float FLAME_RADIUS = 60.f;
 	constexpr int DIRECTIONS = 64, SMOOTHING = 4;
 
 	const uintptr_t base = uintptr_t(inferno);

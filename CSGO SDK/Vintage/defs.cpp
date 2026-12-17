@@ -510,6 +510,10 @@ namespace menu
 				if (!started) {
 					started = true;
 					Load();
+					// the config loaded on inject is in the menu's rows; its switches (night mode...) and colours reach the
+					// cheat only after this runs (SyncToCheat), so take them from the rows first. Capturing first kept the
+					// defaults as the global look and applied them straight back, wiping the loaded world look
+					SyncLookRows(false);
 					global = Capture();
 				}
 
@@ -668,8 +672,9 @@ namespace menu
 		static Control rageExploits[] = {
 			MakeToggle("doubleTap", "Tick shift", g_Vars.rage.exploit), // the id stays: saved configs carry it
 			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
-				"Enemies waiting for you to shoot can't see where you aimed: your shot goes out with your anti-aim angle "
-				"instead of your aim. Costs one tick of delay on the shot. Not used on tick shift shots."),
+				"Enemies waiting for you to shoot can't catch your on-shot: the server skips past the tick you fire on "
+				"(a short tick shift, 8 ticks, recharged after each shot), and the shot goes out under your anti-aim angle. "
+				"With Tick shift on, its charge does this instead."),
 			Info(MakeToggle("airJump", "Air jump", g_Vars.misc.air_jump),
 				"Spends the tick shift charge to jump again in mid-air. Needs Tick shift on and charged."),
 		};
@@ -786,7 +791,9 @@ namespace menu
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
 		};
 		static Control antiAimFakeLag[] = {
-			MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
+			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
+				"With Tick shift or Hide shots on, fake lag chokes 1 tick at most (fake duck and fake-walk excepted): longer "
+				"chokes show to everyone as lag and use up the ticks the shift needs."),
 			BindFlags("fakeLagConditions", "Conditions", { &g_Vars.fakelag.when_moving, &g_Vars.fakelag.when_air,
 				&g_Vars.fakelag.trigger_shooting, &g_Vars.fakelag.trigger_on_peek, &g_Vars.fakelag.lby_update,
 				&g_Vars.fakelag.break_lag_compensation }, LAG_WHEN_OPTIONS),
@@ -841,7 +848,7 @@ namespace menu
 			MakeToggle("espOffscreen", "Arrows", esp.offscren_enabled),
 			Inline(BindColor("espOffscreenColor", "Offscreen colour", esp.offscreen_color)),
 			MakeSlider("espOffscreenDistance", "Distance", esp.offscren_distance, 10.0f, 100.0f, 0, "%"),
-			MakeSlider("espOffscreenSize", "Size", esp.offscren_size, 4.0f, 16.0f, 0, " px"),
+			MakeSlider("espOffscreenSize", "Size", esp.offscren_size, 4.0f, 32.0f, 0, " px"),
 		};
 		static Control playersEspInfo[] = {
 			MakeToggle("espHealth", "Health", esp.health),
