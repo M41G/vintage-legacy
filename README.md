@@ -78,9 +78,10 @@ nearly every system has been rewritten and tuned from real match logs.
 
 | | |
 | --- | --- |
-| **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. The Players page has a live preview: a real player picture wearing your chams colour, glow and ESP. |
+| **ESP and chams** | Boxes fitted to the hitboxes, bold names, health and ammo bars, weapons and icons, flags in a pixel font; player, fake, LBY and backtrack chams in flat, material, shiny, metallic or crystal; glow styles; an on-shot skeleton; tracers in any colour; a bold damage number that rises and fades. Dormant players stay at their last spot in grey. Everything scales with resolution. The Players page has a live 3D preview: the game's own player model, read from its files, wearing your chams, glow and ESP; drag to turn it. |
+| **Ground items** | Dropped weapons with the name centred over them and the magazine as a bar underneath (the round count while it isn't full), fading with distance and still shown while you're dead. The planted bomb carries its timer bar, and while it is being defused a second bar: green when the defuse finishes before the blast, red when it won't. |
 | **World** | Fog (start, end, thickness, colour), sun shadow direction and distance, colour pickers for walls and props, and all of it can be kept per map with your global look as the fallback. |
-| **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. |
+| **Skins** | Knife model and a paint kit, wear, seed and StatTrak for every gun, saved apart from your configs. Every tile in the weapon grid shows the gun wearing its chosen skin, and the editor has a 3D preview you can turn and zoom; both are drawn from the game's own models, textures and paint kits. |
 | **Indicators** | Rounded glass pills with an icon each, for double tap, hide shots, fake duck, LC, LBY timing, manual direction, damage override, body aim and the bomb; they slide in, resize and change colour smoothly. A watermark pill with the VL mark, ping, frame rate and clock, and draggable keybind and spectator lists. |
 | **Bomb** | One pill from plant to blast: the site (from the planter's map location), a ring that fills while planting and drains with the fuse or the defuse, the damage it would deal you after armor, and a colour that runs green, yellow, orange, red as that damage nears your health. |
 | **Menu** | A dark menu with grouped tabs, the page and its group in the header, condition tabs across the anti-aim page (a dot marks conditions with their own settings), settings on even rows with one scroll per page, one theme colour that tints every surface, your own logo, search, hotkey manager, config manager and scaling to 200%. |
@@ -243,11 +244,12 @@ consensual HvH, not a tool for attacking people.
 | `CSGO SDK/Features/Visuals` | ESP, chams, indicators, grenade prediction and warnings, nade helper, event log |
 | `CSGO SDK/Features/Miscellaneous` | Movement (strafer, auto peek, auto stop), skins, buy bot |
 | `CSGO SDK/Hooking` | Game hooks: CreateMove, FrameStageNotify, Present, the move-message writer and more |
-| `CSGO SDK/Vintage` | The menu: the Vintage menu framework on Dear ImGui; every option is declared in `defs.cpp` |
+| `CSGO SDK/Vintage` | The menu: the Vintage menu framework on Dear ImGui; every option is declared in `defs.cpp`. Also the readers and software renderer behind the 3D weapon and player previews |
 | `CSGO SDK/SDK` | Game classes, netvars and offsets |
 | `CSGO SDK/Utils` | Crash handler, input, logging, threading |
 | `docs/` | Port plan, Pandora vs csgo-legacy comparison, research notes, in-game test checklists |
-| `scripts/` | `get-d3dx.ps1`, `play.ps1` |
+| `scripts/` | `get-d3dx.ps1`, `play.ps1`, and the website's generators: `site-menu.py` (menu preview) and `site-changelog.py` (changelog) |
+| `index.html`, `site/` | The website: features, an interactive menu preview and a changelog built from the commit history |
 | `tools/launcher` | The Rust launcher |
 | `CLAUDE.md`, `AGENTS.md` | Handoffs for AI-assisted work: the agreed limits and how to work on this repo |
 
@@ -264,7 +266,8 @@ damage, lineups) lives in small headers that are self-tested on their own.
   miss elimination on every hitbox, and the move-layer speed formula.
 - Fatality 2018 by philip015, with DucaRii (Lua/scripting) and Jewls (visuals), released by philip015 as CC0
   ([source of an older version](https://github.com/UnsereKleineHacker/fatality2018)): ideas for the freestanding
-  peek sweep, sticky target selection, the automatic body-aim rules and dormant ESP that follows sound. Studied
+  peek sweep, sticky target selection, the automatic body-aim rules, dormant ESP that follows sound, fake duck's
+  packet layout and the dropped weapon and bomb ESP. Studied
   as source only and rewritten here; none of its code is included.
 - supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1, all released by their own authors: references for
   the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
