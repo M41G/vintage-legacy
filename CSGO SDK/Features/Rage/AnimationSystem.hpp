@@ -122,6 +122,10 @@ namespace Engine
 
 		alignas(16) matrix3x4_t m_Bones[128]{ };
 		float m_flAbsRotation;
+
+		// when this player's LBY last changed, by simulation time (FeetWithEyes)
+		float m_flLastLby = 1e9f;
+		float m_flLbyChangedTime = 0.f;
 	};
 
 	class __declspec(novtable) AnimationSystem : public NonCopyable {

@@ -6,6 +6,7 @@
 #include "../../Utils/Threading/threading.h"
 #include "LagCompensation.hpp"
 #include "Resolver.hpp"
+#include "ResolverMath.hpp"
 
 #define MT_SETUP_BONES
 
@@ -334,6 +335,8 @@ namespace Engine
 			pThis->m_bIsDormant = pThis->m_bBonesCalculated = false;
 			pThis->player = player;
 			pThis->m_bIsAlive = false;
+			pThis->m_flLastLby = 1e9f; // FeetWithEyes' timer starts over with the player
+			pThis->m_flLbyChangedTime = 0.f;
 		}
 
 		if (!player)
@@ -645,6 +648,15 @@ namespace Engine
 	}
 
 	void C_AnimationData::SimulateAnimations(Encrypted_t<Engine::C_AnimationRecord> current, Encrypted_t<Engine::C_AnimationRecord> previous) {
+		// how long the LBY has held: a stale one, far from the eyes, says the feet are with the eyes (FeetWithEyes)
+		// (and when simulation time went backwards: a new map starts it over near 0)
+		if (current->m_flLowerBodyYawTarget != m_flLastLby || current->m_flSimulationTime < m_flLbyChangedTime) {
+			m_flLastLby = current->m_flLowerBodyYawTarget;
+			m_flLbyChangedTime = current->m_flSimulationTime;
+		}
+		const float sinceLbyChange = current->m_flSimulationTime - m_flLbyChangedTime;
+		const bool standing = (current->m_fFlags & FL_ONGROUND) && current->m_vecVelocity.Length2D() < 0.1f;
+
 		auto UpdateAnimations = [&](C_CSPlayer* player, float flTime, bool resolve) {
 			auto curtime = Interfaces::m_pGlobalVars->curtime;
 			auto frametime = Interfaces::m_pGlobalVars->frametime;
@@ -716,6 +728,12 @@ namespace Engine
 				// if the enemy is resolved, why bother overriding?
 				g_Resolver.ResolveManual(player, current.Xor(), bResolved);
 			}
+
+			// a player with no fake (a bot, or the resolver found none): their sent yaw is real, so a stale LBY far
+			// from it puts the feet with the eyes, as the server has them
+			const bool noFake = IsPlayerBot() || current->m_iResolverMode == EResolverModes::RESOLVE_NONE;
+			if (animstate && noFake && FeetWithEyes(standing, sinceLbyChange, player->m_angEyeAngles().y, current->m_flLowerBodyYawTarget))
+				animstate->m_flAbsRotation = player->m_angEyeAngles().y;
 
 			player->UpdateClientSideAnimationEx();
 

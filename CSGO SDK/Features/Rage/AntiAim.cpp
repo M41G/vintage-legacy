@@ -811,6 +811,7 @@ namespace Interfaces
 		}
 		memory.kind = kind;
 		memory.until = kind == MISS_FAKE ? 0.f : now + 4.f;
+		const char* reaction = REACTION[kind];
 		switch (kind) {
 		case MISS_REAL: { // they nearly had it: the same angle from them, on the other side
 			memory.hideYaw = Math::AngleNormalize(2.f * shooterYaw - snap->real);
@@ -825,6 +826,14 @@ namespace Interfaces
 			break;
 		}
 		default: { // their resolver just ruled that spot out: the yaw that puts the head there, the one nearer our real
+			// Not when it passed further out than our head can reach: that shot was at none of our angles (their body
+			// aim, a stale spot), and chasing it turned us square to them with the head out sideways, where a brute
+			// force's next guess goes (logs: passed 21 units out, real swung square, their next shot hit the head)
+			if (!snap || std::fabs(side) > HEAD_OUT * 1.5f) {
+				memory.until = 0.f; // no reaction: the anti-aim carries on as it was
+				reaction = "kept as it is (it passed beyond where your head can be)";
+				break;
+			}
 			const float turn = RAD2DEG(std::asin(std::clamp(side / HEAD_OUT, -1.f, 1.f)));
 			const float toward = Math::AngleNormalize(shooterYaw + turn), away = Math::AngleNormalize(shooterYaw + 180.f - turn);
 			memory.hideYaw = snap && AngleDistance(toward, snap->real) < AngleDistance(away, snap->real) ? toward : away;
@@ -841,7 +850,7 @@ namespace Interfaces
 			if (snap)
 				snprintf(line, sizeof(line), "[aa] missed by %s (%d%s miss by them) | passed %.0f units from your head, %.0f to their %s of you | aimed at %s (your head would sit %+.0f to the side on your real, %+.0f on your fake, %+.0f on your LBY; + is their right) | %s",
 					name, memory.count, memory.count == 1 ? "st" : memory.count == 2 ? "nd" : memory.count == 3 ? "rd" : "th", passedBy,
-					std::fabs(side), side >= 0.f ? "right" : "left", AIMED[kind], realSide, fakeSide, lbySide, REACTION[kind]);
+					std::fabs(side), side >= 0.f ? "right" : "left", AIMED[kind], realSide, fakeSide, lbySide, reaction);
 			else
 				snprintf(line, sizeof(line), "[aa] missed by %s | passed %.0f units from your head | anti-aim was not running then", name, passedBy);
 			Interfaces::m_pCvar->ConsoleColorPrintf(Color(150, 200, 255), "%s\n", line);

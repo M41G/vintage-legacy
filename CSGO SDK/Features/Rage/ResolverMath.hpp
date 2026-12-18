@@ -9,6 +9,15 @@ namespace Engine {
 	// FamilyHook keeps a held LBY within 35 of its real head (40 with lby twist): the server would update it otherwise
 	constexpr float LBY_HELD_RANGE = 40.f;
 
+	// Standing still, the server writes LBY = eye yaw once its feet sit more than 35 from the eyes, every 1.1 s. So an
+	// LBY left more than 35 from the eyes well past that timer means the feet are NOT on it: they are within 35 of the
+	// eyes. Our animation would turn the feet to the stale LBY (server hitboxes, sv_showlagcompensation: legs ~60 off)
+	constexpr float LBY_TIMER = 1.1f, LBY_STALE_MARGIN = 0.2f, LBY_UPDATE_DELTA = 35.f;
+	inline bool FeetWithEyes(bool standing, float sinceLbyChange, float eyeYaw, float lby) {
+		return standing && sinceLbyChange > LBY_TIMER + LBY_STALE_MARGIN
+			&& std::abs(std::remainder(eyeYaw - lby, 360.f)) > LBY_UPDATE_DELTA;
+	}
+
 	// Bullet-line elimination: world yaws at which a missed bullet would have gone through their head.
 	// A guess within RULED_OUT_RANGE of one of them is skipped.
 	constexpr int MAX_RULED_OUT = 24;
