@@ -629,7 +629,7 @@ namespace menu::hud
          * nothing at all, name on the left and its state on the right, text shadowed so it reads on the world.
          * Shown with no rows only while `movable` (menu open), so the header can be grabbed and dragged.
          */
-        void DrawList(ImFont* font, ImU32 accentColor, ImVec2 defaultTopLeft, const char* title, const char* const* names,
+        void DrawList(ImFont* font, ImFont* smallFont, ImU32 accentColor, ImVec2 defaultTopLeft, const char* title, const char* const* names,
                       const char* const* states, int count, bool movable, const char* positionFile, ListPlace& place)
         {
             if (!place.loaded)
@@ -669,16 +669,26 @@ namespace menu::hud
             const float alpha = place.shown;
 
             const float barHeight = std::floor(Scaled(BAR_HEIGHT));
-            const float rowHeight = RowHeight(font);
-            const float sidePad   = Scaled(10.0f);
+            const float rowHeight = RowHeight(font) + Scaled(2.0f);
+            const float sidePad   = Scaled(12.0f);
+            const float tracking  = Scaled(1.5f); // the menu's card titles: small caps, spaced out
             const auto  textWidth = [font](const char* text) { return font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, text).x; };
+            const auto  smallWidth = [smallFont](const char* text) { return smallFont->CalcTextSizeA(smallFont->FontSize, FLT_MAX, 0.0f, text).x; };
+            const auto  spaced = [&](ImDrawList* list, ImVec2 at, const char* text, ImU32 color) {
+                for (const char* c = text; *c; ++c)
+                {
+                    const char glyph[2] = { *c, 0 };
+                    list->AddText(smallFont, smallFont->FontSize, at, color, glyph);
+                    at.x += smallWidth(glyph) + tracking;
+                }
+            };
 
-            const float headerWidth = textWidth(title);
-            float widest = headerWidth + Scaled(PADDING);
+            const float headerWidth = smallWidth(title) + tracking * static_cast<float>(std::strlen(title));
+            float widest = headerWidth + sidePad * 2.0f;
             for (int i = 0; i < count; ++i)
             {
                 const bool hasState = states && states[i] && states[i][0];
-                const float row = sidePad * 2.0f + textWidth(names[i]) + (hasState ? Scaled(42.0f) + textWidth(states[i]) : 0.0f);
+                const float row = sidePad * 2.0f + textWidth(names[i]) + (hasState ? Scaled(24.0f) + textWidth(states[i]) : 0.0f);
                 widest = row > widest ? row : widest;
             }
             const float width = std::floor(widest > Scaled(170.0f) ? widest : Scaled(170.0f));
@@ -765,8 +775,8 @@ namespace menu::hud
             drawList->AddRect(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(26 * alpha)), radius, 0, 1.0f);
 
             const float barBottom = topLeft.y + barHeight;
-            OutlinedText(drawList, font, ImVec2(std::floor(topLeft.x + (place.width - headerWidth) * 0.5f), barBottom + (rowHeight - font->FontSize) * 0.5f),
-                         title, Hex(0xF2F4F8), alpha);
+            spaced(drawList, ImVec2(std::floor(topLeft.x + sidePad), std::floor(barBottom + (rowHeight - smallFont->FontSize) * 0.5f)), title,
+                   WithAlpha(Hex(0x9AA0AB), alpha));
 
             // the rows, clipped to the card as it grows, each fading in as the card reaches it
             drawList->PushClipRect(ImVec2(p0.x, titleBottom), ImVec2(p1.x, p1.y - 1.0f), true);
@@ -776,16 +786,10 @@ namespace menu::hud
                 const float reach = std::fmin(std::fmax((bottom - rowTop) / rowHeight, 0.0f), 1.0f);
                 const float textY = rowTop + (rowHeight - font->FontSize) * 0.5f;
                 OutlinedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), names[i], Hex(0xE6EAF2), alpha * reach);
+                // the state: the plain word in the row's own font, grey and dimmer than the name
                 if (states && states[i] && states[i][0])
-                {
-                    const float  pillPad = Scaled(6.0f), stateWidth = textWidth(states[i]);
-                    const ImVec2 pillMin(std::floor(right - sidePad - stateWidth - pillPad * 2.0f), std::floor(textY - Scaled(2.0f)));
-                    const ImVec2 pillMax(std::floor(right - sidePad), std::floor(textY + font->FontSize + Scaled(2.0f)));
-                    drawList->AddRectFilled(pillMin, pillMax, WithAlpha(accentColor, 0.16f * alpha * reach), (pillMax.y - pillMin.y) * 0.5f);
-                    drawList->AddRect(pillMin, pillMax, WithAlpha(accentColor, 0.35f * alpha * reach), (pillMax.y - pillMin.y) * 0.5f);
-                    drawList->AddText(font, font->FontSize, ImVec2(pillMin.x + pillPad, textY),
-                                      WithAlpha(Mix(Hex(0xE6EAF2), accentColor, 0.35f), alpha * reach), states[i]);
-                }
+                    drawList->AddText(font, font->FontSize, ImVec2(std::floor(right - sidePad - textWidth(states[i])), textY),
+                                      WithAlpha(Hex(0x7C8494), alpha * reach), states[i]);
             }
             drawList->PopClipRect();
         }
@@ -811,7 +815,8 @@ namespace menu::hud
             states[count] = hotkey->mode == HotkeyMode::Toggle ? "toggled" : "holding";
             ++count;
         }
-        DrawList(font, accentColor, ImVec2(-1.0f, topY), "keybinds", names, states, count, movable, "vintage_keybinds.txt", place);
+        DrawList(font, fonts.groupHeader ? fonts.groupHeader : font, accentColor, ImVec2(-1.0f, topY), "KEYBINDS", names, states, count,
+                 movable, "vintage_keybinds.txt", place);
     }
 
     void Spectators(const Fonts& fonts, ImU32 accentColor, float topY, const char* const* names, int count, bool movable)
@@ -820,7 +825,8 @@ namespace menu::hud
         ImFont* font = fonts.body;
         if (!font)
             return;
-        DrawList(font, accentColor, ImVec2(-1.0f, topY), "spectators", names, nullptr, count < MAX_ROWS ? count : MAX_ROWS,
+        DrawList(font, fonts.groupHeader ? fonts.groupHeader : font, accentColor, ImVec2(-1.0f, topY), "SPECTATORS", names, nullptr,
+                 count < MAX_ROWS ? count : MAX_ROWS,
                  movable, "vintage_spectators.txt", place);
     }
 

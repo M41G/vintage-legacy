@@ -248,15 +248,13 @@ namespace Interfaces
 
 		auto it = m_Hitmatrix.begin();
 		while (it != m_Hitmatrix.end()) {
-			// expiry first, so an entry that can't be drawn still goes
-			auto alpha = 1.0f;
-			auto delta = Interfaces::m_pGlobalVars->realtime - it->time;
-			if (delta > 0.0f) {
-				alpha -= delta;
-				if (delta > 1.0f) {
-					it = m_Hitmatrix.erase(it);
-					continue;
-				}
+			// expiry first, so an entry that can't be drawn still goes. It fades over its whole life, as the server's
+			// sv_showlagcompensation boxes do, gone at its expire time
+			const float life = (std::max)(g_Vars.esp.hitmatrix_time, 0.1f);
+			const float alpha = (std::min)(1.f, (it->time - Interfaces::m_pGlobalVars->realtime) / life); // capped: the slider can drop mid-fade
+			if (alpha <= 0.0f) {
+				it = m_Hitmatrix.erase(it);
+				continue;
 			}
 
 			// the entry points at its own matrix, and the vector moves entries when it grows or erases
@@ -267,17 +265,16 @@ namespace Interfaces
 				continue;
 			}
 
-			auto color = g_Vars.esp.hitmatrix_color;
-			color.a *= alpha;
-
-			OverrideMaterial(true, 4, color);
-
+			// a ghost of the pose we shot at: a faint body and a glowing rim in the shot chams colour, seen through walls
+			auto body = g_Vars.esp.hitmatrix_color;
+			body.a *= alpha * 0.25f;
+			OverrideMaterial(true, MATERIAL_FLAT, body);
 			DrawModelRebuild(*it);
 
-			if (g_Vars.esp.chams_hitmatrix_outline) {
-				OverrideMaterial(true, MATERIAL_GLOW, g_Vars.esp.chams_hitmatrix_outline_color, g_Vars.esp.chams_hitmatrix_outline_value);
-				DrawModelRebuild(*it);
-			}
+			auto rim = g_Vars.esp.hitmatrix_color;
+			rim.a *= alpha;
+			OverrideMaterial(true, MATERIAL_GLOW, rim, 4.0f);
+			DrawModelRebuild(*it);
 
 			++it;
 		}

@@ -1057,7 +1057,6 @@ public:
 	config_option( bool, chams_teammate_death_outline, false );*/
 	config_option(bool, chams_history_outline, false);
 	config_option(bool, chams_lag_outline, false);
-	config_option(bool, chams_hitmatrix_outline, false);
 
 	config_option(float, chams_local_outline_value, 0.f);
 	config_option(float, chams_ghost_outline_value, 0.f);
@@ -1070,7 +1069,6 @@ public:
 	config_option( float, chams_teammate_death_outline_value, 0.f );*/
 	config_option(float, chams_history_outline_value, 0.f);
 	config_option(float, chams_lag_outline_value, 0.f);
-	config_option(float, chams_hitmatrix_outline_value, 0.f);
 
 	config_option(FloatColor, chams_local_shine_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, chams_ghost_shine_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -1095,7 +1093,6 @@ public:
 	config_option( FloatColor, chams_teammate_death_outline_color, FloatColor( 1.0f, 1.0f, 1.0f, 1.0f ) );*/
 	config_option(FloatColor, chams_history_outline_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, chams_lag_outline_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
-	config_option(FloatColor, chams_hitmatrix_outline_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 
 	config_option(FloatColor, chams_local_pearlescence_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(float, chams_local_pearlescence, 0.f);
@@ -1123,7 +1120,7 @@ public:
 
 	config_option(bool, hitmatrix, false);
 	config_option(FloatColor, hitmatrix_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
-	config_option(float, hitmatrix_time, 4.0f);
+	config_option(float, hitmatrix_time, 5.0f);
 
 	config_option(bool, hitskeleton, false);
 	config_option(FloatColor, hitskeleton_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -1323,8 +1320,6 @@ public:
 	config_option(bool, autojump, false);
 	config_option(bool, autostrafer, false);
 	config_option(bool, autostrafer_wasd, false);
-	config_option(bool, avoid_walls, false);
-	config_option(int, avoid_walls_smooth, 50);
 	config_option(bool, move_exploit, false);
 	config_keybind(move_exploit_key);
 
@@ -1343,7 +1338,6 @@ public:
 	config_option(bool, accurate_walk, false);
 	config_option(bool, slide_walk, false);
 	config_option(bool, fakeduck, false);
-	config_option(int, fakeduck_depth, 8); // ducked ticks of the 15 (2-8; 8 = full crouch)
 	config_keybind(fakeduck_bind);
 
 	config_option(bool, third_person, false);

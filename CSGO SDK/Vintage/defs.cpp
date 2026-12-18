@@ -788,11 +788,9 @@ namespace menu
 			MakeToggle("fakeWalk", "Fake-walk", g_Vars.misc.slow_walk),
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
 			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
-				"Hold the key: enemies see you crouched behind cover, but you stand up and shoot over it for the one tick "
-				"that counts. Chokes 14 ticks, so double tap is paused while you use it."),
-			Info(MakeSlider("fakeDuckDepth", "Fake duck depth", g_Vars.misc.fakeduck_depth, 2, 8, " ticks"),
-				"How low enemies see you (8 = fully crouched). The server lowers your shot toward the crouch you show, so a "
-				"deep crouch can't shoot over cover: lower this until your shots clear it."),
+				"Hold the key: enemies see you fully crouched. When the aimbot can hit someone from standing height, you rise "
+				"for one packet (about a quarter second), shoot over the cover, and are crouched again on the next. Chokes 14 "
+				"ticks, so double tap is paused while you use it."),
 		};
 		static Control antiAimFakeLag[] = {
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
@@ -1011,7 +1009,9 @@ namespace menu
 			MakeToggle("historyChams", "Backtrack chams", esp.chams_history),
 			Inline(BindColor("historyChamsColor", "Backtrack chams", esp.chams_history_color)),
 			MakeDropdown("historyChamsMaterial", "Material", esp.chams_history_mat, MATERIAL_OPTIONS),
-			MakeToggle("shotChams", "Shot chams", esp.hitmatrix),
+			Info(MakeToggle("shotChams", "Shot chams", esp.hitmatrix),
+				"A ghost of where the enemy was when you fired, the pose the server checked your shot against. It fades "
+				"away over the expire time."),
 			Inline(BindColor("shotChamsColor", "Shot chams", esp.hitmatrix_color)),
 			MakeSlider("shotChamsTime", "Expire time", esp.hitmatrix_time, 1.0f, 10.0f, 0, " s"),
 			MakeToggle("shotCapsules", "Shot capsules", esp.draw_hitboxes),
@@ -1205,8 +1205,6 @@ namespace menu
 			MakeToggle("autoJump", "Auto jump", misc.autojump),
 			MakeToggle("autoStrafer", "Auto strafe", misc.autostrafer),
 			MakeToggle("directionalStrafe", "Directional strafe", misc.autostrafer_wasd),
-			MakeToggle("avoidWalls", "Avoid walls", misc.avoid_walls),
-			MakeSlider("avoidWallsSmooth", "Avoid walls smoothness", misc.avoid_walls_smooth, 0, 100, "%"),
 			MakeToggle("moveExploit", "Move exploit", misc.move_exploit),
 			MakeToggle("autoPeek", "Auto peek", misc.autopeek),
 			MakeToggle("autoPeekVisualise", "Auto peek visualise", misc.autopeek_visualise),
