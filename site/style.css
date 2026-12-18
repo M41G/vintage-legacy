@@ -276,7 +276,9 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .log-fix > .log-line::before { background: #FF6B6B; }
 button.log-line:hover { background: rgba(76, 141, 255, 0.07); color: #fff; }
 .open > .log-line { color: #fff; }
-.log-arrow { flex: none; margin: 4px 0 0 auto; opacity: 0.45; }
+.log-time { flex: none; margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.8; }
+div.log-line > .log-time { margin-right: 24px; } /* no arrow on a row without details: keep the times in one column */
+.log-arrow { flex: none; margin-top: 4px; opacity: 0.45; }
 button.log-line:hover > .log-arrow, .open > .log-line > .log-arrow { opacity: 1; }
 .log-points { list-style: none; margin: 0; padding: 2px 16px 13px 28px; display: grid; gap: 7px; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .log-points li { position: relative; padding-left: 14px; }

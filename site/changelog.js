@@ -26,7 +26,7 @@
     var text = named ? commit.s.slice(cut + 2) : commit.s;
     var area = day.areas.find(function (a) { return a.name === name; });
     if (!area) day.areas.push(area = { name: name, entries: [] });
-    area.entries.push({ kind: commit.k, text: text.charAt(0).toUpperCase() + text.slice(1), points: commit.b });
+    area.entries.push({ kind: commit.k, time: commit.t, text: text.charAt(0).toUpperCase() + text.slice(1), points: commit.b });
     ++day.count;
   });
 
@@ -53,11 +53,23 @@
     return box;
   }
 
+  // "15:42" as "3:42 PM"
+  function clock(time) {
+    var parts = time.split(":"), hour = Number(parts[0]);
+    var node = el("time", "log-time", (hour % 12 || 12) + ":" + parts[1] + (hour < 12 ? " AM" : " PM"));
+    node.dateTime = time;
+    return node;
+  }
+
   function entry(e) {
     var item = el("li", "log-" + e.kind);
-    if (!e.points.length) return item.append(el("div", "log-line", e.text)), item;
+    if (!e.points.length) {
+      var plain = el("div", "log-line");
+      plain.append(el("span", null, e.text), clock(e.time));
+      return item.append(plain), item;
+    }
     var line = button("log-line"), points = el("ul", "log-points");
-    line.append(el("span", null, e.text), el("span", "log-arrow"));
+    line.append(el("span", null, e.text), clock(e.time), el("span", "log-arrow"));
     e.points.forEach(function (point) { points.append(el("li", null, point)); });
     return fold(item, line, points, false);
   }

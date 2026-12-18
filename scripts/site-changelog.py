@@ -79,12 +79,13 @@ def kind(subject):
 
 def commits():
     log = subprocess.run(
-        ["git", "-C", str(ROOT), "log", f"--author={AUTHOR}", "--date=short", f"--format={RECORD}%ad{FIELD}%s{FIELD}%b", "--", *PATHS],
+        ["git", "-C", str(ROOT), "log", f"--author={AUTHOR}", "--date=format:%Y-%m-%d %H:%M", f"--format={RECORD}%ad{FIELD}%s{FIELD}%b", "--", *PATHS],
         capture_output=True, encoding="utf-8", check=True).stdout
     for record in log.split(RECORD)[1:]:
-        date, subject, body = record.split(FIELD, 2)
+        when, subject, body = record.split(FIELD, 2)
+        date, time = when.split()  # the commit's own clock, 24-hour
         if not NOT_LISTED.match(subject):
-            yield {"d": date, "s": reword(subject), "k": kind(subject), "b": [p for p in map(reword, points(body)) if p]}
+            yield {"d": date, "t": time, "s": reword(subject), "k": kind(subject), "b": [p for p in map(reword, points(body)) if p]}
 
 
 if __name__ == "__main__":
