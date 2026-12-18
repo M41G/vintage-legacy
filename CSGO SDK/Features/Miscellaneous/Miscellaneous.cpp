@@ -272,7 +272,7 @@ namespace Interfaces
 		constexpr int   FRAME_COUNT = int(sizeof(FRAMES) / sizeof(FRAMES[0]));
 
 		// freeze period: the whole name, held (it was re-sent every frame of the freeze)
-		const bool freeze = *(bool*)(*(uintptr_t*)g_GameRules + 0x20);
+		const bool freeze = Engine::GameRulesBool(0x20);
 		const int frame = freeze ? 8 : int(Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime / FRAME_SECONDS) % FRAME_COUNT;
 		if (frame != lastSent) {
 			fnClantagChanged(FRAMES[frame], FRAMES[frame]);

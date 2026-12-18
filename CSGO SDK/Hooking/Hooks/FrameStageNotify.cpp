@@ -427,7 +427,7 @@ namespace Hooked
 
 			if (Interfaces::m_pEngine->IsConnected()) {
 				static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-				if (g_GameRules && *(bool*)(*(uintptr_t*)g_GameRules + 0x75)) {
+				if (g_GameRules && Engine::GameRulesBool(0x75)) {
 					g_Vars.globals.server_adress = XorStr("Valve server");
 
 					if (g_Vars.game_type->GetInt() == 0) { // classic

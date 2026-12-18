@@ -599,7 +599,7 @@ namespace Interfaces
 			if (is_local_player) {
 				//set local player ghost chams
 				static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-				bool invalid = g_GameRules && *(bool*)(*(uintptr_t*)g_GameRules + 0x20) || (entity->m_fFlags() & (1 << 6));
+				bool invalid = g_GameRules && Engine::GameRulesBool(0x20) || (entity->m_fFlags() & (1 << 6));
 
 				// ghost: this frame's pose turned to the fake (the sent yaw enemies see) or to the server's
 				// LBY, drawn first so the real model sits on top; skipped while the two line up

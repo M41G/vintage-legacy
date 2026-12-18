@@ -380,6 +380,14 @@ namespace Engine
    extern DllInitializeData Displacement;
 
    bool CreateDisplacement( void* reserved );
+
+   // A bool of the game rules object (0x20: freeze period), false while there is no object: between maps and while
+   // loading the game's pointer is null, and reading through it faulted in whichever hook ran first
+   inline bool GameRulesBool( uintptr_t offset ) {
+      const auto holder = *( uintptr_t** )( Displacement.Data.m_GameRules );
+      const uintptr_t rules = holder ? *holder : 0;
+      return rules && *( bool* )( rules + offset );
+   }
 }
 
 #pragma optimize( "", off ) 

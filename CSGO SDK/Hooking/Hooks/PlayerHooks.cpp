@@ -17,14 +17,23 @@ namespace Hooked
 {
 	void __fastcall PostDataUpdate(uintptr_t ecx, void* edx, int updateType);
 
+	// The hooks kept for the player at `index`, null when there are none. player_hooks[index] made an empty entry
+	// for an index it didn't know, and calling an original through that read a null table
+	static PlayerHook* HooksOf(int index) {
+		const auto found = player_hooks.find(index);
+		return found == player_hooks.end() ? nullptr : &found->second;
+	}
+
 	void __fastcall DoExtraBonesProccesing(C_CSPlayer* ecx, void* edx, CStudioHdr* hdr, Vector* pos, Quaternion* rotations, matrix3x4_t* transforma, void* bone_list, void* ik_context) {
 		g_Vars.globals.szLastHookCalled = XorStr("22");
 		//printf( "debp called\n" );
 
-		auto& hook = player_hooks[ecx->m_entIndex];
+		PlayerHook* hook = HooksOf(ecx->m_entIndex);
+		if (!hook)
+			return;
 
 		using Fn = void(__thiscall*)(C_CSPlayer*, CStudioHdr*, Vector*, Quaternion*, matrix3x4_t*, void*, void*);
-		auto _do_extra_bone_processing = hook.clientHook.VCall< Fn >(197);
+		auto _do_extra_bone_processing = hook->clientHook.VCall< Fn >(197);
 
 		if (ecx->m_fEffects() & 8)
 			return;
@@ -61,10 +70,12 @@ namespace Hooked
 		if (!player)
 			return false;
 
-		auto& hook = player_hooks[player->m_entIndex];
+		PlayerHook* hook = HooksOf(player->m_entIndex);
+		if (!hook)
+			return false;
 
 		using SetupBonesFn = bool(__thiscall*)(uintptr_t, matrix3x4_t*, int, int, float);
-		auto oSetupBones = hook.renderableHook.VCall< SetupBonesFn >(13);
+		auto oSetupBones = hook->renderableHook.VCall< SetupBonesFn >(13);
 
 		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
 
@@ -90,10 +101,12 @@ namespace Hooked
 		g_Vars.globals.szLastHookCalled = XorStr("24");
 		auto entity = reinterpret_cast<C_BaseEntity*>(ecx - 0x8);
 
-		auto& hook = player_hooks[entity->m_entIndex];
+		PlayerHook* hook = HooksOf(entity->m_entIndex);
+		if (!hook)
+			return; // no original to call: the entity leaks rather than the game crashing
 
 		using Fn = void(__thiscall*)(uintptr_t);
-		auto orig = hook.networkableHook.VCall< Fn >(1);
+		auto orig = hook->networkableHook.VCall< Fn >(1);
 
 		player_hooks.erase(entity->m_entIndex);
 
@@ -104,10 +117,12 @@ namespace Hooked
 		g_Vars.globals.szLastHookCalled = XorStr("25");
 		auto entity = reinterpret_cast<C_CSPlayer*>(ecx - 0x8);
 
-		auto& hook = player_hooks[entity->m_entIndex];
+		PlayerHook* hook = HooksOf(entity->m_entIndex);
+		if (!hook)
+			return;
 
 		using Fn = void(__thiscall*)(uintptr_t, int);
-		auto orig = hook.networkableHook.VCall< Fn >(7);
+		auto orig = hook->networkableHook.VCall< Fn >(7);
 
 		auto local = C_CSPlayer::GetLocalPlayer();
 

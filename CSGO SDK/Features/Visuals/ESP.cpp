@@ -230,7 +230,7 @@ bool CEsp::ValidPlayer(C_CSPlayer* player) {
 	}
 
 	static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-	if (*(bool*)(*(uintptr_t*)g_GameRules + 0x20)) {
+	if (Engine::GameRulesBool(0x20)) {
 		if (player->IsDormant()) {
 			m_flAlpha[idx] = 0.f;
 		}

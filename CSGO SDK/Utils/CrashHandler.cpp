@@ -177,11 +177,17 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 			break;
 		}
 
-	// access violations elsewhere are the game's own business (it probes memory under SEH)
+	// access violations elsewhere are the game's own business (it probes memory under SEH), but for a jump to a bad
+	// address: that is never a probe, and the game dying on one left no trace here (logs: a call through a freed HUD
+	// panel on a server switch, found only in Steam's dump)
 	const uintptr_t at = uintptr_t(info->ExceptionRecord->ExceptionAddress);
 	const bool ours = at >= codeStart && at < codeEnd;
+	constexpr ULONG_PTR EXECUTE = 8;
+	const bool wildJump = code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->ExceptionInformation[0] == EXECUTE;
+	// a few entries a run, not one: the first fault logged is not always the one that ends the game
 	static volatile LONG logged = 0;
-	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours) || InterlockedExchange(&logged, 1))
+	constexpr LONG MOST_ENTRIES = 4;
+	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump) || InterlockedIncrement(&logged) > MOST_ENTRIES)
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	char text[1536];
@@ -194,16 +200,19 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 	add("fault 0x%08lX at %s 0x%X, build %08lX, last hook %s\r\n", code, ours ? "Vintage+" : "outside, address",
 		unsigned(ours ? at - base : at), nt->FileHeader.TimeDateStamp, g_Vars.globals.szLastHookCalled.c_str());
 	if (code == EXCEPTION_ACCESS_VIOLATION)
-		add("  %s 0x%08X\r\n", info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read from",
+		add("  %s 0x%08X\r\n", wildJump ? "jump to" : info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read from",
 			unsigned(info->ExceptionRecord->ExceptionInformation[1]));
 	add("  our return addresses on the stack, innermost first:");
 	const auto tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
 	int found = 0;
-	for (auto p = reinterpret_cast<const uintptr_t*>(info->ContextRecord->Esp); p < tib->StackBase && found < 40; ++p)
-		if (*p >= codeStart && *p < codeEnd) {
-			add(" +0x%X", unsigned(*p - base));
-			++found;
-		}
+	// a wild jump can leave esp anywhere: only this thread's own stack is safe to read in here
+	const auto top = reinterpret_cast<const uintptr_t*>(info->ContextRecord->Esp), end = static_cast<const uintptr_t*>(tib->StackBase);
+	if (top >= static_cast<const uintptr_t*>(tib->StackLimit))
+		for (auto p = top; p + 1 <= end && found < 40; ++p)
+			if (*p >= codeStart && *p < codeEnd) {
+				add(" +0x%X", unsigned(*p - base));
+				++found;
+			}
 	add("\r\n");
 
 	wchar_t path[MAX_PATH];

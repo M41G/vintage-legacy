@@ -47,7 +47,7 @@ void SimulationContext::InitSimulationContext(C_CSPlayer* player) {
 
 void SimulationContext::ExtrapolatePlayer(float yaw) {
 	static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-	if (!g_GameRules || *(bool*)(*(uintptr_t*)g_GameRules + 0x20) || (this->flags & (1 << 6)))
+	if (!g_GameRules || Engine::GameRulesBool(0x20) || (this->flags & (1 << 6)))
 		return;
 
 	CUserCmd cmd;

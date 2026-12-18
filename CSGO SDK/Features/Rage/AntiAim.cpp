@@ -299,7 +299,7 @@ namespace Interfaces
 			return false;
 
 		static auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-		if (g_GameRules && *(bool*)(*(uintptr_t*)g_GameRules + 0x20) || (LocalPlayer->m_fFlags() & (1 << 6)))
+		if (g_GameRules && Engine::GameRulesBool(0x20) || (LocalPlayer->m_fFlags() & (1 << 6)))
 			return false;
 
 		C_WeaponCSBaseGun* Weapon = (C_WeaponCSBaseGun*)LocalPlayer->m_hActiveWeapon().Get();

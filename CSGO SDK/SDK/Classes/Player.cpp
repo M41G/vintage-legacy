@@ -407,7 +407,7 @@ bool C_CSPlayer::CanShoot( bool bSkipRevolver ) {
 	if( this->m_fFlags( ) & 0x40 )
 		return false;
 
-	if( *( bool* )( *( uintptr_t* )g_GameRules + 0x20 ) )
+	if( Engine::GameRulesBool(0x20) )
 		return false;
 
 	if( this->m_bWaitForNoAttack( ) )
