@@ -132,6 +132,8 @@
                   <div class="card">
                     <label class="toggle on"><span>Freestanding</span><i class="info" title="Turns your real head to the side enemies can't shoot: behind walls when there is cover, away from them in the open.">i</i></label>
                     <label class="toggle on"><span>Last-move decoy</span><i class="info" title="When you stop moving, most resolvers shoot your last moving LBY first. This turns your head away as you stop, so that first shot misses.">i</i></label>
+                    <label class="toggle on"><span>Never sideways</span><i class="info" title="Your real head never turns sideways to the nearest enemy, the easiest head to hit.">i</i></label>
+                    <label class="toggle on"><span>Random breaker delta</span><i class="info" title="Every LBY flick lands at a new delta, never on the 90, 120 or 180 resolvers try first.">i</i></label>
                   </div>
                   <div class="card-title">Distortion</div>
                   <div class="card">
@@ -206,7 +208,7 @@
               <li>Speed taken from the server's own animation layers</li>
               <li>Your shoot position exactly as the server sees it</li>
               <li>Backtrack that follows the server's record rules</li>
-              <li>Lag-compensation breakers predicted one packet ahead, mid-air too</li>
+              <li>Lag-compensation breakers shot the moment their record is exact</li>
             </ul>
             <div class="fx-chips"><span>server-exact</span><span>200 ms backtrack</span><span>lag breakers</span><span>eye position</span><span>high ping</span></div>
           </article>
@@ -215,10 +217,10 @@
             <ul class="ticks">
               <li>Double tap: the follow-up shot about 31 ms after the first</li>
               <li>Hide shots: aimbot shots and your own clicks go out between anti-aim ticks</li>
-              <li>Fake duck: always shown fully crouched, rising for one packet only to shoot</li>
-              <li>Freestanding, and automatic reactions to each enemy's misses</li>
+              <li>Fake duck: always shown fully crouched, rising only for the shot</li>
+              <li>Freestanding, never sideways, and a per-enemy anti-brute that dodges their shots</li>
             </ul>
-            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>miss reaction</span><span>choke on peek</span></div>
+            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>anti-brute</span><span>random LBY delta</span><span>choke on peek</span></div>
           </article>
           <article class="fx-panel" id="fx-visuals" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><h3>Visuals</h3><p class="fx-pitch">A clean read on every player and the map.</p></div></div>
