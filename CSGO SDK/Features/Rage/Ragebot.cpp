@@ -2,6 +2,7 @@
 
 #include "Ragebot.hpp"
 #include "LagCompensation.hpp"
+#include "LagCompMath.hpp"
 #include "../Miscellaneous/Movement.hpp"
 #include "../Game/Prediction.hpp"
 #include "Autowall.h"
@@ -283,13 +284,15 @@ namespace Interfaces
 		std::chrono::steady_clock::time_point m_scanStart;
 		int m_iScannedPoints = 0;
 		int m_iReadyCommand = 0;   // first command a target point passed minimum damage, 0 = none yet
-		int m_iWaitGun = 0, m_iWaitSpeed = 0, m_iWaitHitchance = 0;
+		int m_iWaitGun = 0, m_iWaitSpeed = 0, m_iWaitHitchance = 0, m_iWaitEye = 0;
+		bool m_bHeldForEye = false; // IsPointAccurate held the shot for our eye height (landing pull), not for spread
 		// the auto stop in progress, for the log: the command it began, the last command it braked, the command we
 		// first got under accurate speed (0 = not yet), the speed it started from, and whether early stop began it
 		int m_iStopStart = 0, m_iStopLast = 0, m_iStopAccurate = 0;
 		int m_iEarlyLast = 0; // last command the look-ahead saw a target: braking holds for a few after it
 		int m_iEarlyTarget = 0; float m_flEarlyDamage = 0.f; // who set it off and the damage the look-ahead expected
 		Vector m_vecEarlySpot{}, m_vecEarlyReached{}; // the eye spot the look-ahead checked, and where we were once slow
+		Vector m_vecEarlyHeading{}; // our velocity when the look-ahead last saw the shot: creeping goes on only this way
 		float m_flEarlyQuietUntil = 0.f; // after an early stop with no shot: no new one before this (realtime)
 		float m_flSpreadDamage = -1.f; // the best point's damage on the worst spread ray through a wall (-1: no wall)
 		float m_flScanDamage = -1.f;   // what the hitscan said for that point before the wall re-check replaced it
@@ -968,7 +971,14 @@ namespace Interfaces
 		return hc >= flChance;
 	}
 
+	// How far our eye may sit pulled below standing height and still shoot. The pull moves the bullet's whole line by
+	// about that much at the target, and the server's pull can differ from ours by up to all of it: 3 units stays
+	// inside a head. Held at 1 unit, a landing's slow last half unit of pull held scoped shots 50-58 ticks standing
+	// still in the open (logs: "58 hit chance", landing flag 1, eye 63.9 of 64.1)
+	constexpr float EYE_PULL_TOLERANCE = 3.f;
+
 	bool C_Ragebot::IsPointAccurate(C_AimPoint* point, const Vector& start) {
+		m_rage_data->m_bHeldForEye = false;
 		if (!m_rage_data->m_pLocal->CanShoot())
 			return false;
 
@@ -1001,8 +1011,10 @@ namespace Interfaces
 		// (not while fake ducking: the eye is pulled on every command of its cycle, the anim state is mid-crouch from the
 		// packet's first command, so this held every shot. The pulled eye is the one we aim and trace from)
 		const float eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
-		if (!g_Vars.globals.FakeDucking && std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > 1.f)
+		if (!g_Vars.globals.FakeDucking && std::abs(eyeHeight - m_rage_data->m_pLocal->m_vecViewOffset().z) > EYE_PULL_TOLERANCE) {
+			m_rage_data->m_bHeldForEye = true;
 			return false;
+		}
 
 		auto dist = (m_rage_data->m_pLocal->m_vecOrigin().Distance(point->target->player->m_vecOrigin()));
 		auto meters = dist * 0.0254f;
@@ -1033,9 +1045,11 @@ namespace Interfaces
 			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
 			const bool onGround = m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND;
 			const float unpulled = m_rage_data->m_pLocal->m_vecOrigin().z + m_rage_data->m_pLocal->m_vecViewOffset().z;
-			const bool dipping = state->m_bLand && (g_Vars.globals.m_iGroundTicks < LAND_DIP_TICKS || std::fabs(unpulled - start.z) > 0.5f);
-			if (choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || dipping))
+			const bool dipping = state->m_bLand && (g_Vars.globals.m_iGroundTicks < LAND_DIP_TICKS || std::fabs(unpulled - start.z) > EYE_PULL_TOLERANCE);
+			if (choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || dipping)) {
+				m_rage_data->m_bHeldForEye = true;
 				return false;
+			}
 		}
 		auto ShouldHitchance = [&]() {
 			// nospread enabled
@@ -1256,6 +1270,9 @@ namespace Interfaces
 		return carried > 0.f ? Autowall::ScaleDamage(point->target->player, carried, m_rage_data->m_pWeaponInfo->m_flArmorRatio, point->hitgroup) : 0.f;
 	}
 
+	// early stop: how long after the look-ahead last saw a shot we keep creeping toward it at accurate speed (~0.4 s)
+	constexpr int EARLY_CREEP_TICKS = 24;
+
 	void C_Ragebot::NoteStop(bool early) {
 		const int command = m_rage_data->m_pCmd->command_number;
 		const float speed = g_Vars.globals.m_vecUnpredictedVel.Length2D();
@@ -1406,6 +1423,7 @@ namespace Interfaces
 								m_rage_data->m_bEarlyStop = true;
 								m_rage_data->m_iEarlyTarget = target.player->EntIndex();
 								m_rage_data->m_flEarlyDamage = probe.damage;
+								m_rage_data->m_vecEarlyHeading = m_rage_data->m_pLocal->m_vecVelocity();
 								if (!m_rage_data->m_iStopStart)
 									m_rage_data->m_vecEarlySpot = aheadEye;
 								break;
@@ -1468,12 +1486,24 @@ namespace Interfaces
 		const float accurateSpeed = 0.33f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2
 			: m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 		const bool stillFast = m_rage_data->m_bEarlyStop || m_rage_data->m_pLocal->m_vecVelocity().Length2D() > accurateSpeed;
-		if (m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast && command - m_rage_data->m_iEarlyLast <= 6 && stillFast
-			&& m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting
-			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND)) {
+		const bool earlyStopOn = m_rage_data->rbot->autostop_check && !g_Vars.globals.bMoveExploiting
+			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND);
+		const int sinceSighting = m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast ? command - m_rage_data->m_iEarlyLast : INT_MAX;
+		if (sinceSighting <= 6 && stillFast && earlyStopOn) {
 			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
 			NoteStop(true);
 		}
+		// slowed to accurate speed with them not yet in sight: creep on at that speed instead of letting go. Letting go
+		// sped us up again, so the normal stop had to brake a second time when they showed; and the look-ahead stops us
+		// a couple of units short of where we would see them (logs: "slowed 2 units from the spot it checked", 9 ticks
+		// of braking, no shot). Creeping, we walk out into the peek already accurate and shoot on the tick they show.
+		// Never standing or crouched here: that is the stop the shot asks for, not the walk to it
+		// Only still moving the way we were when it braked (not toward the spot it checked: we reach it, and creeping
+		// stopped there), and not after a shot: backing off or auto peek walking us back stay at full speed
+		// (any speed: a hair over accurate let one full-input tick through, and the walk sped up from there)
+		else if (sinceSighting <= EARLY_CREEP_TICKS && earlyStopOn && !g_Vars.globals.WasShootingInPeek
+			&& m_rage_data->m_pLocal->m_vecVelocity().Dot(m_rage_data->m_vecEarlyHeading) > 0.f)
+			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes & ~(Interfaces::AUTOSTOP_FULL | Interfaces::AUTOSTOP_DUCK));
 
 		if (m_rage_data->m_aim_data.empty()) {
 			for (auto& target : m_rage_data->m_targets)
@@ -1565,13 +1595,22 @@ namespace Interfaces
 
 	std::pair<bool, C_AimPoint> C_Ragebot::RunHitscan() {
 		m_rage_data->m_vecEyePos = g_Vars.globals.m_vecFixedEyePosition;
+		// fake duck, crouched: look for a shot from standing height, the one SHOT fires from (Movement.hpp)
+		// with a standing shot's spread too: the crouched one passed shots standing then missed every tick of (a rise,
+		// no shot, crouch, again)
+		if (g_Vars.globals.FakeDucking && fakeDuckPhase == FakeDuckPhase::Crouch) {
+			m_rage_data->m_vecEyePos.z = m_rage_data->m_pLocal->m_vecOrigin().z + STANDING_EYE_HEIGHT;
+			auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
+			const float standing = m_rage_data->m_pWeapon->m_weaponMode() != 0 ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand;
+			m_rage_data->m_flInaccuracy = (std::max)(m_rage_data->m_flInaccuracy, standing);
+		}
 		m_rage_data->m_scanStart = std::chrono::steady_clock::now();
 		m_rage_data->m_iScannedPoints = 0;
 
 
 		if (!SetupTargets()) {
 			m_rage_data->m_iReadyCommand = 0;
-			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
+			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = m_rage_data->m_iWaitEye = 0;
 			return { false, C_AimPoint() };
 		}
 
@@ -1765,7 +1804,7 @@ namespace Interfaces
 		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp) && !spreadBlocked;
 		if (!shootable) {
 			m_rage_data->m_iReadyCommand = 0;
-			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
+			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = m_rage_data->m_iWaitEye = 0;
 		}
 		if (shootable) {
 
@@ -1813,6 +1852,8 @@ namespace Interfaces
 					++m_rage_data->m_iWaitGun;
 				else if (m_rage_data->m_pLocal->m_vecVelocity().Length2D() > accurateSpeed)
 					++m_rage_data->m_iWaitSpeed;
+				else if (m_rage_data->m_bHeldForEye)
+					++m_rage_data->m_iWaitEye;
 				else
 					++m_rage_data->m_iWaitHitchance;
 			}
@@ -1920,9 +1961,9 @@ namespace Interfaces
 								const float scanMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - m_rage_data->m_scanStart).count();
 								const int waited = m_rage_data->m_pCmd->command_number - m_rage_data->m_iReadyCommand;
 								char timing[160];
-								snprintf(timing, sizeof(timing), " | calc %.2f ms, waited %d ticks (%.0f ms): stopping %d, hit chance %d, gun %d",
+								snprintf(timing, sizeof(timing), " | calc %.2f ms, waited %d ticks (%.0f ms): stopping %d, hit chance %d, eye %d, gun %d",
 									scanMs, waited, waited * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
-									m_rage_data->m_iWaitSpeed, m_rage_data->m_iWaitHitchance, m_rage_data->m_iWaitGun);
+									m_rage_data->m_iWaitSpeed, m_rage_data->m_iWaitHitchance, m_rage_data->m_iWaitEye, m_rage_data->m_iWaitGun);
 								msg << timing;
 
 
@@ -1976,6 +2017,7 @@ namespace Interfaces
 							shot.waitGun = m_rage_data->m_iWaitGun;
 							shot.waitSpeed = m_rage_data->m_iWaitSpeed;
 							shot.waitHitchance = m_rage_data->m_iWaitHitchance;
+							shot.waitEye = m_rage_data->m_iWaitEye;
 
 							const int command = m_rage_data->m_pCmd->command_number;
 							if (m_rage_data->m_iStopStart)
@@ -2024,7 +2066,7 @@ namespace Interfaces
 								snprintf(shot.wallNote, sizeof(shot.wallNote), "%s", note.empty() ? "none, clear line" : note.c_str());
 							}
 							m_rage_data->m_iReadyCommand = 0;
-							m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = 0;
+							m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = m_rage_data->m_iWaitEye = 0;
 						}
 
 
@@ -2272,6 +2314,59 @@ namespace Interfaces
 		return addedPoints;
 	}
 
+	// Where a player's movement carries a record over `ticks`: straight on along the ground, falling in the air, stopped
+	// by walls, and a landing jumps again (a lag breaker in the air is bunny hopping). Moves the record and its bones
+	// shortcut: no friction, no strafing, no step-up onto ledges; good for the one packet ahead it is used for
+	static void PredictMovement(Engine::C_LagRecord& record, int ticks) {
+		const float dt = Interfaces::m_pGlobalVars->interval_per_tick;
+		const float gravity = g_Vars.sv_gravity->GetFloat();
+		const Vector step(0.f, 0.f, 18.f); // ground moves trace this far up, so the floor under them isn't a wall
+		Vector origin = record.m_vecOrigin, velocity = record.m_vecVelocity;
+		bool onGround = record.m_iFlags & FL_ONGROUND;
+		if (!onGround)
+			velocity.z = Engine::EndOfChokeVz(velocity.z, record.m_iChokeTicks, gravity, dt);
+		CTraceFilterWorldAndPropsOnly filter;
+		CGameTrace trace;
+		Ray_t ray;
+		for (int i = 0; i < ticks; ++i) {
+			Vector next(origin.x + velocity.x * dt, origin.y + velocity.y * dt, origin.z);
+			if (onGround) {
+				ray.Init(origin + step, next + step, record.m_vecMins, record.m_vecMaxs - step);
+				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+				origin = trace.endpos - step;
+				if (trace.fraction < 1.f)
+					velocity.x = velocity.y = 0.f; // ran into a wall
+				// down slopes and stairs they stay on the ground (a step's height under them); off a real ledge they fall
+				ray.Init(origin, origin - step, record.m_vecMins, record.m_vecMaxs);
+				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+				if (trace.fraction >= 1.f)
+					onGround = false, velocity.z = 0.f;
+				else
+					origin = trace.endpos;
+				continue;
+			}
+			Engine::FallTick(next.z, velocity.z, gravity, dt);
+			ray.Init(origin, next, record.m_vecMins, record.m_vecMaxs);
+			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+			if (trace.startsolid)
+				break; // started inside the world: nothing sensible to trace on from, keep where we got
+			origin = trace.endpos;
+			if (trace.fraction < 1.f) {
+				if (trace.plane.normal.z > 0.7f)
+					velocity.z = Engine::JUMP_IMPULSE; // landed: jumps straight again
+				else
+					velocity.x = velocity.y = 0.f; // a wall
+			}
+		}
+		const Vector delta = origin - record.m_vecOrigin;
+		record.m_vecOrigin = origin;
+		for (auto& bone : record.m_BoneMatrix) {
+			bone.m[0][3] += delta.x;
+			bone.m[1][3] += delta.y;
+			bone.m[2][3] += delta.z;
+		}
+	}
+
 	Engine::C_LagRecord* C_Ragebot::GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup) {
 		auto lagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!lagData.IsValid() || lagData->m_History.empty() || player->IsDormant())
@@ -2280,10 +2375,28 @@ namespace Interfaces
 		auto& record = lagData->m_History.front();
 		if (!record.m_bIsValid)
 			return nullptr;
-		// broke lag compensation: the server won't rewind them at all and checks the shot against where they
-		// are now, which is this newest record (verified in the 1.36.2.9 server.dll: 3D, 64 units)
-		if (record.m_bTeleportDistance)
-			return &record;
+		// broke lag compensation: the server won't rewind them at all and checks the shot against where they are when it
+		// runs (verified in the 1.36.2.9 server.dll: 3D, 64 units). That is this newest record, unless a packet of
+		// theirs reaches the server first: then it is where those packets carry them, predicted. Past one full packet
+		// (16 ticks) the guess is too loose to shoot
+		if (record.m_bTeleportDistance) {
+			auto* net = Interfaces::m_pEngine->GetNetChannelInfo();
+			const float roundTrip = net ? net->GetLatency(FLOW_OUTGOING) + net->GetLatency(FLOW_INCOMING) : 0.f;
+			const float elapsed = Interfaces::m_pEngine->GetLastTimeStamp() - record.m_flRealTime + roundTrip;
+			const int cycle = (std::max)(record.m_iLaggedTicks, 1);
+			const int ticks = Engine::PacketsBeforeShot(elapsed, cycle, Interfaces::m_pGlobalVars->interval_per_tick) * cycle;
+			if (ticks == 0)
+				return &record;
+			if (ticks > 16 || record.m_bSkipDueToResolver)
+				return nullptr;
+			static Engine::C_LagRecord predicted[65];
+			auto& copy = predicted[player->EntIndex()];
+			copy = record;
+			PredictMovement(copy, ticks);
+			copy.m_bExtrapolated = true;
+			copy.m_iPredictedTicks = ticks;
+			return &copy;
+		}
 
 		int recordsCount = 0;
 		Engine::C_LagRecord* arrRecords[64] = { nullptr };
@@ -2312,28 +2425,22 @@ namespace Interfaces
 		if (recordsCount == 0) {
 			// past what the server will rewind to (high ping): it will use a newer moment than any record
 			// we have, so move the newest record forward to that moment along its velocity
-			if (!(record.m_iFlags & FL_ONGROUND) || record.m_bSkipDueToResolver)
-				return nullptr; // shortcut: no gravity model, so players in the air aren't extrapolated
+			if (record.m_bSkipDueToResolver)
+				return nullptr;
 
 			Engine::LagCompensation::Get()->IsRecordInBounds(record);
 			const float ahead = -g_Vars.globals.m_flLastLagCompMargin;
 			if (ahead > 0.1f)
 				return nullptr; // past 100 ms a straight line is too loose a guess
 
-			// shortcut: a straight line ignores walls and turns; good for the 20-50 ms a ~200 ms ping adds. Still
+			// along their movement, in the air too (PredictMovement); good for the 20-50 ms a ~200 ms ping adds. Still
 			// inside the limits, only without room for ping jitter (ahead <= 0): the copy goes unmoved, and is marked
 			// extrapolated all the same so the jitter-room check after this doesn't throw it out again
 			static Engine::C_LagRecord extrapolated[65];
 			auto& copy = extrapolated[player->EntIndex()];
 			copy = record;
-			const float shift = ahead > 0.f ? ahead : 0.f;
-			const float dx = record.m_vecVelocity.x * shift, dy = record.m_vecVelocity.y * shift;
-			copy.m_vecOrigin.x += dx;
-			copy.m_vecOrigin.y += dy;
-			for (auto& bone : copy.m_BoneMatrix) {
-				bone.m[0][3] += dx;
-				bone.m[1][3] += dy;
-			}
+			if (ahead > 0.f)
+				PredictMovement(copy, TIME_TO_TICKS(ahead));
 			copy.m_bExtrapolated = true;
 			return &copy;
 		}
@@ -2419,6 +2526,13 @@ namespace Interfaces
 		C_WeaponCSBaseGun* pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();
 		if (!pWeapon)
 			return false;
+
+		// fake duck fires only in its SHOT packet; crouched, a target found from standing height asks it to rise
+		if (g_Vars.globals.FakeDucking && fakeDuckPhase != FakeDuckPhase::Shot) {
+			if (fakeDuckPhase == FakeDuckPhase::Crouch && pLocal->CanShoot())
+				fakeDuckRiseWanted = true;
+			return false;
+		}
 
 		m_rage_data->m_pCmd->buttons &= ~IN_USE;
 

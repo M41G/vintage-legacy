@@ -75,6 +75,7 @@ namespace Engine
 		bool m_bSkipDueToResolver = false; // skip record in hitscan
 		bool m_bTeleportDistance = false; // teleport distance was broken
 		bool m_bExtrapolated = false;     // copy moved forward to where the server will rewind to (high ping)
+		int m_iPredictedTicks = 0;        // lag breaker: copy moved this far ahead, to where their next packets put them
 
 		float GetAbsYaw();
 		matrix3x4_t* GetBoneMatrix();

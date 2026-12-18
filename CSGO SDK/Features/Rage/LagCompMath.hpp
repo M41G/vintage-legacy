@@ -31,4 +31,30 @@ namespace Engine {
 			ratio = std::clamp(ratio, minRatio, maxRatio);
 		return updateRate > 0.f ? std::max(interp, ratio / updateRate) : interp;
 	}
+
+	// A lag-compensation breaker isn't rewound: the server checks our shot against where their newest packet put them
+	// when the shot runs there, and every packet they send before then moves them on. elapsed is that server time,
+	// from the snapshot that brought their newest record to our shot running (the snapshot's age plus our round trip);
+	// cycleTicks is the commands a packet of theirs carries (choke + 1)
+	inline int PacketsBeforeShot(float elapsed, int cycleTicks, float interval) {
+		const long ticks = std::lround(elapsed / interval);
+		return ticks <= 0 ? 0 : int(ticks / std::max(cycleTicks, 1));
+	}
+
+	// the game's jump: sqrt(2 * sv_gravity 800 * 57 units)
+	constexpr float JUMP_IMPULSE = 301.993377f;
+
+	// A record's vertical speed in the air is their average over the whole choke (origin moved / choke time) less one
+	// tick of gravity (AnimationSystem). Falling, the speed at the end of the choke is lower still: half the choke's
+	// gravity under the average. Predicting from the average put a 14-tick hopper ~16 units too high
+	inline float EndOfChokeVz(float recordVz, int chokeTicks, float gravity, float dt) {
+		return recordVz - gravity * dt * std::max(chokeTicks * 0.5f - 1.f, 0.f);
+	}
+
+	// one tick of free fall as the game moves a player: half the gravity before the move, half after
+	inline void FallTick(float& z, float& vz, float gravity, float dt) {
+		vz -= gravity * 0.5f * dt;
+		z += vz * dt;
+		vz -= gravity * 0.5f * dt;
+	}
 }

@@ -274,7 +274,6 @@ namespace Interfaces
 		bool AdjustVelocity();
 		void Brake(CUserCmd* cmd, float targetSpeed);
 		void AutoJump();
-		float AvoidWalls(float heading, float speed);
 		void AutoStrafe();
 		void SlowWalk(float speed, bool force_accurate = false);
 	};
@@ -322,8 +321,17 @@ namespace Interfaces
 		m_movement_data->m_bFakeDuckAlign = fakeDuck && !wasFakeDucking;
 		if (fakeDuck) {
 			m_movement_data->m_pCmd->buttons |= IN_BULLRUSH;
-			const bool ducked = !m_movement_data->m_bFakeDuckAlign
-				&& Interfaces::m_pClientState->m_nChokedCommands() >= FakeDuckStandTicks();
+			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
+			// a packet's first command picks its phase (FakeDuckPhase)
+			if (m_movement_data->m_bFakeDuckAlign)
+				fakeDuckPhase = FakeDuckPhase::Crouch, fakeDuckRiseWanted = false;
+			else if (choked == 0) {
+				fakeDuckPhase = fakeDuckPhase == FakeDuckPhase::Rise ? FakeDuckPhase::Shot
+					: fakeDuckPhase == FakeDuckPhase::Crouch && fakeDuckRiseWanted ? FakeDuckPhase::Rise : FakeDuckPhase::Crouch;
+				fakeDuckRiseWanted = false;
+			}
+			const bool ducked = !m_movement_data->m_bFakeDuckAlign && (fakeDuckPhase == FakeDuckPhase::Crouch
+				|| (fakeDuckPhase == FakeDuckPhase::Shot && choked >= FAKE_DUCK_SHOT_STAND));
 			if (ducked)
 				m_movement_data->m_pCmd->buttons |= IN_DUCK;
 			else
@@ -524,11 +532,12 @@ namespace Interfaces
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
 		// fake duck, checked once a cycle on its shooting tick: how far the duck came back up, and whether we fired
-		if (m_movement_data->m_bFakeducking && Interfaces::m_pClientState->m_nChokedCommands() == FakeDuckStandTicks() - 1) {
+		if (m_movement_data->m_bFakeducking && fakeDuckPhase == FakeDuckPhase::Shot
+			&& Interfaces::m_pClientState->m_nChokedCommands() == FAKE_DUCK_SHOT_STAND - 1) {
 			C_CSPlayer* local = m_movement_data->m_pLocal;
 			const CCSGOPlayerAnimState* state = local->m_PlayerAnimState();
 			FakeDuckLog("standing tick (choked %d): duck %.3f (last tick %.3f), view height %.1f, eye %.1f (anim duck %.3f), duck speed %.1f, %s",
-				FakeDuckStandTicks() - 1, local->m_flDuckAmount(), g_Vars.globals.m_flPreviousDuckAmount, local->m_vecViewOffset().z,
+				FAKE_DUCK_SHOT_STAND - 1, local->m_flDuckAmount(), g_Vars.globals.m_flPreviousDuckAmount, local->m_vecViewOffset().z,
 				g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z, state ? state->m_fDuckAmount : -1.f, local->m_flDuckSpeed(),
 				g_Vars.globals.m_bAimbotShot ? "FIRED" : g_Vars.globals.bInRagebot ? "aiming, no shot" : "no target");
 		}
@@ -743,76 +752,6 @@ namespace Interfaces
 			m_movement_data->m_pCmd->buttons &= ~IN_JUMP;
 	}
 
-	// Steers the strafer's heading off walls ahead, so a hop slides past them instead of bumping and losing speed.
-	// Hull traces fan out from the heading (0, then +-15 up to +-90); the nearest clear one wins, or the one that
-	// gets furthest when none is. The turn eases in: smoothness 0 snaps, 100 turns about a tenth of the way a tick
-	float C_Movement::AvoidWalls(float heading, float speed) {
-		static float offset = 0.f;
-		// a new hop starts straight: the turn kept from the last wall carried into the next jump, however long ago
-		static int lastCommand = 0;
-		const int command = m_movement_data->m_pCmd->command_number;
-		if (command - lastCommand != 1)
-			offset = 0.f;
-		lastCommand = command;
-		auto local = m_movement_data->m_pLocal;
-		auto collidable = local ? local->GetCollideable() : nullptr;
-		if (!collidable)
-			return heading;
-
-		// a quarter second ahead at our speed, never under a player's width or past 200 units
-		const float reach = std::clamp(speed * 0.25f, 48.f, 200.f);
-		// lifted a step so floors, slopes and stairs don't read as walls
-		const Vector start = local->m_vecOrigin() + Vector(0.f, 0.f, 18.f);
-		// walls only: players move out of the way or get strafed around anyway, and steering off a teammate or an enemy
-		// we are running at threw the hop off line. Compared by pointer, so no handle of unknown kind is ever read
-		struct NoPlayers : ITraceFilter {
-			const void* players[65] = {};
-			bool ShouldHitEntity(IHandleEntity* entity, int) override {
-				for (const void* player : players)
-					if (player == entity)
-						return false;
-				return true;
-			}
-			TraceType GetTraceType() const override { return TraceType::TRACE_EVERYTHING; }
-		} filter;
-		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients && i < 65; ++i)
-			filter.players[i] = Interfaces::m_pEntList->GetClientEntity(i);
-		filter.players[0] = local;
-		const auto clearance = [&](float yaw) {
-			const float radians = DirectX::XMConvertToRadians(yaw);
-			Ray_t ray;
-			ray.Init(start, start + Vector(std::cos(radians), std::sin(radians), 0.f) * reach, collidable->OBBMins(), collidable->OBBMaxs());
-			CGameTrace trace;
-			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
-			return trace.startsolid ? 0.f : trace.fraction;
-		};
-
-		float target = 0.f, best = -1.f;
-		for (int step = 0; step <= 6; ++step) {
-			for (const float sign : { 1.f, -1.f }) {
-				const float candidate = sign * 15.f * step;
-				const float open = clearance(heading + candidate);
-				if (open >= 1.f) {
-					target = candidate;
-					best = 2.f;
-					break;
-				}
-				if (open > best) {
-					best = open;
-					target = candidate;
-				}
-				if (step == 0)
-					break; // 0 has no other side
-			}
-			if (best > 1.f)
-				break;
-		}
-
-		const float smooth = std::clamp(g_Vars.misc.avoid_walls_smooth, 0, 100) / 100.f;
-		offset += (target - offset) * (1.f - 0.9f * smooth);
-		return heading + offset;
-	}
-
 	void C_Movement::AutoStrafe() {
 		if ((g_Vars.misc.instant_stop && g_Vars.misc.instant_stop_key.enabled))
 			return;
@@ -897,9 +836,6 @@ namespace Interfaces
 
 			m_movement_data->m_pCmd->sidemove = 0.f;
 		}
-
-		if (g_Vars.misc.avoid_walls)
-			m_movement_data->m_angMovementAngle.yaw = AvoidWalls(m_movement_data->m_angMovementAngle.yaw, speed);
 
 		// the movement angle now points where the player wants to go; strafe there along the best air angle.
 		// Too slow to steer by strafing: push straight toward it instead

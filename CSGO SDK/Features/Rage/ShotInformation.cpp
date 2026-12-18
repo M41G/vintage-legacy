@@ -320,8 +320,19 @@ namespace Engine
 							+ " " + std::to_string(modeHits[m]) + "/" + std::to_string(modeHits[m] + modeMisses[m]);
 					}
 
-					char backtrackNote[96];
-					if (record.m_bExtrapolated)
+					char backtrackNote[192];
+					// a lag breaker: where we aimed them against where the server had them. The answer arrives with the snapshot of
+					// the tick our shot ran on, so their origin now is the one it checked: prediction off by much is a miss of its
+					// own, apart from the resolver
+					C_CSPlayer* const target = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
+					const float predictionOff = target && !target->IsDormant() ? (target->m_vecOrigin() - record.m_vecOrigin).Length() : -1.f;
+					if (record.m_iPredictedTicks > 0)
+						snprintf(backtrackNote, sizeof(backtrackNote), "lag breaker: aimed %d ticks ahead, where their next packet puts them; "
+							"the server had them %.0f units from there", record.m_iPredictedTicks, predictionOff);
+					else if (record.m_bTeleportDistance)
+						snprintf(backtrackNote, sizeof(backtrackNote), "lag breaker: aimed at their newest packet; the server had them %.0f units "
+							"from there", predictionOff);
+					else if (record.m_bExtrapolated)
 						snprintf(backtrackNote, sizeof(backtrackNote), "past the server's limit, aimed %.0f ms ahead along their movement", -shot.lagCompMargin * 1000.f);
 					else
 						snprintf(backtrackNote, sizeof(backtrackNote), "%.0f ms inside the server's limits", shot.lagCompMargin * 1000.f);
@@ -336,7 +347,7 @@ namespace Engine
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
 						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
-						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance | server answered %.0f ms after the shot",
+						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height | server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
 						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.viewHeight, shot.chokedAtShot, int(shot.landFlag), shot.animDuck, shot.groundTicks, shot.weaponMode, shot.penalty,
@@ -356,7 +367,7 @@ namespace Engine
 						session.empty() ? "none yet" : session.c_str(),
 						shot.scanMs, shot.scanPoints, shot.scanTargets,
 						shot.waitTicks, shot.waitTicks * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
-						shot.waitGun, shot.waitSpeed, shot.waitHitchance,
+						shot.waitGun, shot.waitSpeed, shot.waitHitchance, shot.waitEye,
 						(Interfaces::m_pGlobalVars->realtime - shot.time) * 1000.f);
 
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);

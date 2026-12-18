@@ -26,16 +26,21 @@ namespace Interfaces
 	enum AutoStopMode { AUTOSTOP_BETWEEN_SHOTS = 1 << 0, AUTOSTOP_FULL = 1 << 1, AUTOSTOP_DUCK = 1 << 2, AUTOSTOP_EARLY = 1 << 3 };
 
 	// Fake duck, after Fatality 2018 (antiaim.cpp fakeduck): 15 commands a packet (14 choked, then the sent one), duck
-	// released on the first and held on the last FakeDuckDuckedTicks(). Sixteen a packet sat at the server's limit and
+	// held by phase (below). Sixteen a packet sat at the server's limit and
 	// every ~1.5 s a packet ended standing (logs: anim duck back to 0 every 6th cycle).
-	// Depth: the server pulls the shot's eye toward the head of the pose it animated, mid-crouch for the whole cycle
-	// (logs: anim duck 0.675 with 8 ducked ticks, shots aimed from 64 hit our own cover). Fewer ducked ticks keep that
-	// pose higher and the shot with it, at the cost of looking less crouched; 8 is the full crouch (duck 1.0)
-	// The server runs them all in one tick and everyone sees the end state, crouched (duck ~0.875); a shot on the last
-	// standing command leaves from standing eye height (Fatality 2018 antiaim.cpp and VeryElusive/csgo-legacy misc.cpp)
+	// The server runs a packet's commands in one tick, animates the first, and everyone sees the end state. It pulls a
+	// shot's eye toward the head of the pose it animated (logs: anim duck 0.675, shots aimed from 64 hit our own cover),
+	// and that pose is where the last packet ended. So a crouch shown every packet drags every shot to crouch height.
+	// Rise only to shoot, packet by packet: CROUCH holds the duck all packet (everyone sees a full crouch); when the
+	// aimbot finds a shot from standing height, RISE lets go of it all packet, so the next packet's pose is standing;
+	// SHOT stands its first FAKE_DUCK_SHOT_STAND commands (the shot goes on one of them) and ducks the rest, ending
+	// crouched. The standing pose shows for one packet before the shot, the way hide shots hides the aim
 	constexpr int FAKE_DUCK_CHOKE = 14;
-	inline int FakeDuckDuckedTicks() { return std::clamp(g_Vars.misc.fakeduck_depth, 2, 8); }
-	inline int FakeDuckStandTicks() { return FAKE_DUCK_CHOKE + 1 - FakeDuckDuckedTicks(); } // choked 0 .. this - 1 stand
+	constexpr int FAKE_DUCK_SHOT_STAND = 7; // of SHOT's 15: 8 ducked after them reach a full crouch (duck 1.0)
+	constexpr float STANDING_EYE_HEIGHT = 64.0625f; // the game's standing view offset (VEC_VIEW)
+	enum class FakeDuckPhase { Crouch, Rise, Shot };
+	inline FakeDuckPhase fakeDuckPhase = FakeDuckPhase::Crouch;
+	inline bool fakeDuckRiseWanted = false; // set by the aimbot during CROUCH: a target from standing height, gun ready
 
 	class __declspec(novtable) Movement : public NonCopyable {
 	public:
