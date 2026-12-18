@@ -275,6 +275,7 @@ damage, lineups) lives in small headers that are self-tested on their own.
 - FamilyHook's author: allowed the cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
 - v1pix: the OTC v3 nade helper, whose lineup format the importer reads. The data itself is not included.
 - M41G's primordial indicator script: the style of the indicator panels.
+- Cortico: the 3D model renderer (model, texture and rasteriser code) behind the weapon and player previews.
 - [Pixel Operator](https://www.dafont.com/pixel-operator.font) by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
 
 ## Brand
