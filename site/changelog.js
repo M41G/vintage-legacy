@@ -30,14 +30,36 @@
     ++day.count;
   });
 
+  function button(className) {
+    var node = el("button", className);
+    node.type = "button";
+    return node;
+  }
+
+  // Makes `box` a head that folds `body` open and shut. The height is eased in the stylesheet (.fold); a shut
+  // body is inert, so nothing hidden takes the keyboard.
+  function fold(box, head, body, open) {
+    var shell = el("div", "fold"), inner = el("div", "fold-in");
+    function set(state) {
+      box.classList.toggle("open", state);
+      head.setAttribute("aria-expanded", state);
+      inner.inert = !state;
+    }
+    head.addEventListener("click", function () { set(!box.classList.contains("open")); });
+    set(open);
+    inner.append(body);
+    shell.append(inner);
+    box.append(head, shell);
+    return box;
+  }
+
   function entry(e) {
     var item = el("li", "log-" + e.kind);
     if (!e.points.length) return item.append(el("div", "log-line", e.text)), item;
-    var details = el("details"), points = el("ul");
+    var line = button("log-line"), points = el("ul", "log-points");
+    line.append(el("span", null, e.text), el("span", "log-arrow"));
     e.points.forEach(function (point) { points.append(el("li", null, point)); });
-    details.append(el("summary", "log-line", e.text), points);
-    item.append(details);
-    return item;
+    return fold(item, line, points, false);
   }
 
   host.textContent = "";
@@ -48,7 +70,7 @@
     avatar.loading = "lazy";
     avatar.onerror = function () { avatar.style.visibility = "hidden"; }; // offline: keep the layout, drop the broken image
     var date = day.date.split("-");
-    var head = el("summary", "post-head");
+    var head = button("post-head");
     head.append(avatar, el("strong", "post-name", "prompter"), el("span", "post-role", "Developer"),
                 el("time", null, MONTHS[date[1] - 1] + " " + Number(date[2]) + ", " + date[0]),
                 el("span", "post-count", day.count + (day.count === 1 ? " commit" : " commits")),
@@ -62,9 +84,6 @@
       log.append(group);
     });
 
-    var post = el("details", "post");
-    post.open = index === 0;
-    post.append(head, log);
-    host.append(post);
+    host.append(fold(el("article", "post"), head, log, index === 0));
   });
 })();
