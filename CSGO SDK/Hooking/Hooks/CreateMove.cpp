@@ -572,6 +572,21 @@ namespace Hooked
 				|| weapon->m_iItemDefinitionIndex() == WEAPON_ZEUS)) // (the Zeus is knife-typed here and fires once)
 			cmd->buttons &= ~IN_ATTACK;
 
+		// hide shots, a manual click: never on a packet's first command, the one the server animates (its pose would face
+		// the aim). Hold it one command, choked, and fire on the next. Not a double tap shot, which isn't hidden
+		static bool heldClick = false;
+		bool holdClickHere = false;
+		if (heldClick) {
+			cmd->buttons |= IN_ATTACK;
+			heldClick = false;
+		}
+		else if (g_Vars.rage.hide_shots && (cmd->buttons & IN_ATTACK) && g_Vars.globals.bCanWeaponFire
+			&& Interfaces::m_pClientState->m_nChokedCommands() == 0 && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
+			&& weaponInfo.IsValid() && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN) {
+			cmd->buttons &= ~IN_ATTACK;
+			heldClick = holdClickHere = true;
+		}
+
 		//g_TickbaseController.PreMovement( );
 
 		g_Vars.globals.m_lerp = Engine::LagCompensation::Get()->GetLerp();
@@ -702,7 +717,12 @@ namespace Hooked
 			if (weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER)
 				bCanShoot = false;
 
-			if (bCanShoot && bInAttack && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE && weaponInfo->m_iWeaponType != WEAPONTYPE_C4) {
+			// a semi-auto gun only fires on a fresh press: attack held since the last command, with the gun ready, isn't
+			// a shot, and choking it choked every command until the key was let go
+			static int lastButtons = 0;
+			const bool freshPress = weaponInfo->m_bFullAuto || !(lastButtons & IN_ATTACK);
+			lastButtons = cmd->buttons;
+			if (bCanShoot && bInAttack && freshPress && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE && weaponInfo->m_iWeaponType != WEAPONTYPE_C4) {
 				if (!g_Vars.globals.Fakewalking)
 					*bSendPacket = false;
 			}
@@ -712,9 +732,13 @@ namespace Hooked
 			// the server networks. Not a double tap shot: the send rule after this lets it go on purpose
 			// (WasShooting, the shot check above: bCanShoot here reads the gun after prediction fired it, so it was never
 			// true on a manual shot's own command)
-			hidingShot = g_Vars.rage.hide_shots && (g_Vars.globals.m_bAimbotShot || g_Vars.globals.WasShooting);
-			if (hidingShot)
+			hidingShot = g_Vars.rage.hide_shots && (g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress));
+			if (hidingShot || holdClickHere)
 				*bSendPacket = false;
+
+			// fake duck's packet ends at its 15th command whatever: a shot choked there made a 16-command packet
+			if (g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() >= Interfaces::FAKE_DUCK_CHOKE)
+				*bSendPacket = true;
 
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)

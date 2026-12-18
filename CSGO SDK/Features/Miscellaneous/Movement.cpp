@@ -329,9 +329,10 @@ namespace Interfaces
 				fakeDuckPhase = fakeDuckPhase == FakeDuckPhase::Rise ? FakeDuckPhase::Shot
 					: fakeDuckPhase == FakeDuckPhase::Crouch && fakeDuckRiseWanted ? FakeDuckPhase::Rise : FakeDuckPhase::Crouch;
 				fakeDuckRiseWanted = false;
+				fakeDuckShotFired = false;
 			}
 			const bool ducked = !m_movement_data->m_bFakeDuckAlign && (fakeDuckPhase == FakeDuckPhase::Crouch
-				|| (fakeDuckPhase == FakeDuckPhase::Shot && choked >= FAKE_DUCK_SHOT_STAND));
+				|| (fakeDuckPhase == FakeDuckPhase::Shot && (fakeDuckShotFired || choked >= FAKE_DUCK_SHOT_STAND)));
 			if (ducked)
 				m_movement_data->m_pCmd->buttons |= IN_DUCK;
 			else
@@ -531,15 +532,17 @@ namespace Interfaces
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
-		// fake duck, checked once a cycle on its shooting tick: how far the duck came back up, and whether we fired
-		if (m_movement_data->m_bFakeducking && fakeDuckPhase == FakeDuckPhase::Shot
-			&& Interfaces::m_pClientState->m_nChokedCommands() == FAKE_DUCK_SHOT_STAND - 1) {
+		// fake duck: SHOT's shot makes its next commands duck; its first command is the one the server animates
+		if (m_movement_data->m_bFakeducking && fakeDuckPhase == FakeDuckPhase::Shot) {
 			C_CSPlayer* local = m_movement_data->m_pLocal;
-			const CCSGOPlayerAnimState* state = local->m_PlayerAnimState();
-			FakeDuckLog("standing tick (choked %d): duck %.3f (last tick %.3f), view height %.1f, eye %.1f (anim duck %.3f), duck speed %.1f, %s",
-				FAKE_DUCK_SHOT_STAND - 1, local->m_flDuckAmount(), g_Vars.globals.m_flPreviousDuckAmount, local->m_vecViewOffset().z,
-				g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z, state ? state->m_fDuckAmount : -1.f, local->m_flDuckSpeed(),
-				g_Vars.globals.m_bAimbotShot ? "FIRED" : g_Vars.globals.bInRagebot ? "aiming, no shot" : "no target");
+			if (g_Vars.globals.m_bAimbotShot && !fakeDuckShotFired) {
+				fakeDuckShotFired = true;
+				FakeDuckLog("shot packet: FIRED on command %d, duck %.3f, eye %.1f", Interfaces::m_pClientState->m_nChokedCommands() + 1,
+					local->m_flDuckAmount(), g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z);
+			}
+			if (Interfaces::m_pClientState->m_nChokedCommands() == 0)
+				FakeDuckLog("shot packet: first command duck %.3f (the pose the server animates), eye %.1f", local->m_flDuckAmount(),
+					g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z);
 		}
 
 
@@ -563,9 +566,18 @@ namespace Interfaces
 		// fake duck owns the choke: every send rule above (fake lag, the packet after a shot) would break its cycle
 		// (not over a charge being handed back: that packet is sent whatever this says, and choking it here had the
 		// anti-aim write the real into it, shown for the whole next cycle)
-		if (m_movement_data->m_bFakeducking && g_DoubleTap.shiftAmount <= 0)
-			*m_movement_data->m_pSendPacket = m_movement_data->m_bFakeDuckAlign
-				|| Interfaces::m_pClientState->m_nChokedCommands() >= FAKE_DUCK_CHOKE;
+		// RISE goes as soon as we are nearly up and SHOT as soon as we are crouched again: the shorter these two packets,
+		// the shorter the near-standing pose shows (it shows from RISE arriving until SHOT does)
+		if (m_movement_data->m_bFakeducking && g_DoubleTap.shiftAmount <= 0) {
+			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
+			const float duck = m_movement_data->m_pLocal->m_flDuckAmount();
+			const bool riseDone = fakeDuckPhase == FakeDuckPhase::Rise && duck <= FAKE_DUCK_RISE_SEND;
+			const bool shotDone = fakeDuckPhase == FakeDuckPhase::Shot && (m_movement_data->m_pCmd->buttons & IN_DUCK) && duck >= FAKE_DUCK_CROUCHED;
+			*m_movement_data->m_pSendPacket = m_movement_data->m_bFakeDuckAlign || choked >= FAKE_DUCK_CHOKE || riseDone || shotDone;
+			if (*m_movement_data->m_pSendPacket && fakeDuckPhase != FakeDuckPhase::Crouch)
+				FakeDuckLog("%s packet sent after %d commands, duck %.3f%s", fakeDuckPhase == FakeDuckPhase::Rise ? "rise" : "shot", choked + 1,
+					duck, fakeDuckPhase == FakeDuckPhase::Shot ? (fakeDuckShotFired ? " (fired)" : " (no shot)") : "");
+		}
 
 		Interfaces::AntiAimbot::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pFinalPacket, m_movement_data->m_pCmd, g_Vars.globals.bInRagebot);
 

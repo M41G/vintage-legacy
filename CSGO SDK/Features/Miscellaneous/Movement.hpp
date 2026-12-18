@@ -32,11 +32,15 @@ namespace Interfaces
 	// shot's eye toward the head of the pose it animated (logs: anim duck 0.675, shots aimed from 64 hit our own cover),
 	// and that pose is where the last packet ended. So a crouch shown every packet drags every shot to crouch height.
 	// Rise only to shoot, packet by packet: CROUCH holds the duck all packet (everyone sees a full crouch); when the
-	// aimbot finds a shot from standing height, RISE lets go of it all packet, so the next packet's pose is standing;
-	// SHOT stands its first FAKE_DUCK_SHOT_STAND commands (the shot goes on one of them) and ducks the rest, ending
-	// crouched. The standing pose shows for one packet before the shot, the way hide shots hides the aim
+	// aimbot finds a shot from standing height, RISE lets go of it and is sent as soon as we are nearly up
+	// (FAKE_DUCK_RISE_SEND), so SHOT's first command finishes standing and the server animates that; SHOT fires on its
+	// first standing commands, ducks right after the shot (or after FAKE_DUCK_SHOT_STAND without one) and is sent once
+	// crouched again. Short packets either side of the shot: the near-standing pose shows only until SHOT arrives
 	constexpr int FAKE_DUCK_CHOKE = 14;
-	constexpr int FAKE_DUCK_SHOT_STAND = 7; // of SHOT's 15: 8 ducked after them reach a full crouch (duck 1.0)
+	constexpr int FAKE_DUCK_SHOT_STAND = 7; // SHOT's most standing commands without a shot; 8 ducked after reach a full crouch
+	constexpr float FAKE_DUCK_RISE_SEND = 0.15f;  // RISE is sent at this duck amount: SHOT's first command reaches 0 from it
+	constexpr float FAKE_DUCK_CROUCHED = 0.99f;   // SHOT is sent once back down to this
+	inline bool fakeDuckShotFired = false;        // SHOT's shot went: its next commands duck
 	constexpr float STANDING_EYE_HEIGHT = 64.0625f; // the game's standing view offset (VEC_VIEW)
 	enum class FakeDuckPhase { Crouch, Rise, Shot };
 	inline FakeDuckPhase fakeDuckPhase = FakeDuckPhase::Crouch;
