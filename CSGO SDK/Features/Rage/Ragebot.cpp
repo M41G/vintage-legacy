@@ -399,6 +399,7 @@ namespace Interfaces
 		virtual void AddPoint(C_CSPlayer* player, Engine::C_LagRecord* record, int side, std::vector<std::pair<Vector, bool>>& points, const Vector& point, mstudiobbox_t* hitbox, mstudiohitboxset_t* hitboxSet, bool isMultipoint);
 
 		virtual std::pair<bool, C_AimPoint> RunHitscan();
+		void UseStandingSpread();
 
 		void ScanPoint(C_AimPoint* pPoint);
 
@@ -1593,6 +1594,13 @@ namespace Interfaces
 
 	}
 
+	// fake duck's crouched check is for a shot taken standing: never ask less spread of it than standing has
+	void C_Ragebot::UseStandingSpread() {
+		auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
+		const float standing = m_rage_data->m_pWeapon->m_weaponMode() != 0 ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand;
+		m_rage_data->m_flInaccuracy = (std::max)(m_rage_data->m_flInaccuracy, standing);
+	}
+
 	std::pair<bool, C_AimPoint> C_Ragebot::RunHitscan() {
 		m_rage_data->m_vecEyePos = g_Vars.globals.m_vecFixedEyePosition;
 		// fake duck, crouched: look for a shot from standing height, the one SHOT fires from (Movement.hpp)
@@ -1600,9 +1608,7 @@ namespace Interfaces
 		// no shot, crouch, again)
 		if (g_Vars.globals.FakeDucking && fakeDuckPhase == FakeDuckPhase::Crouch) {
 			m_rage_data->m_vecEyePos.z = m_rage_data->m_pLocal->m_vecOrigin().z + STANDING_EYE_HEIGHT;
-			auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
-			const float standing = m_rage_data->m_pWeapon->m_weaponMode() != 0 ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand;
-			m_rage_data->m_flInaccuracy = (std::max)(m_rage_data->m_flInaccuracy, standing);
+			UseStandingSpread();
 		}
 		m_rage_data->m_scanStart = std::chrono::steady_clock::now();
 		m_rage_data->m_iScannedPoints = 0;
@@ -1826,6 +1832,9 @@ namespace Interfaces
 				m_rage_data->m_flSpread = Engine::Prediction::Instance()->GetSpread();
 				m_rage_data->m_flInaccuracy = Engine::Prediction::Instance()->GetInaccuracy();
 				m_rage_data->m_vecEyePos += m_rage_data->m_pLocal->m_vecOrigin() - originBefore;
+				// fake duck's crouched check again: re-prediction gave back the crouched spread
+				if (g_Vars.globals.FakeDucking && fakeDuckPhase == FakeDuckPhase::Crouch)
+					UseStandingSpread();
 			}
 
 			bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
@@ -2317,14 +2326,18 @@ namespace Interfaces
 	// Where a player's movement carries a record over `ticks`: straight on along the ground, falling in the air, stopped
 	// by walls, and a landing jumps again (a lag breaker in the air is bunny hopping). Moves the record and its bones
 	// shortcut: no friction, no strafing, no step-up onto ledges; good for the one packet ahead it is used for
-	static void PredictMovement(Engine::C_LagRecord& record, int ticks) {
+	// turnPerTick: in the air their velocity turns this much each tick, the way their strafe was curving
+	static void PredictMovement(Engine::C_LagRecord& record, int ticks, float turnPerTick = 0.f) {
 		const float dt = Interfaces::m_pGlobalVars->interval_per_tick;
 		const float gravity = g_Vars.sv_gravity->GetFloat();
 		const Vector step(0.f, 0.f, 18.f); // ground moves trace this far up, so the floor under them isn't a wall
 		Vector origin = record.m_vecOrigin, velocity = record.m_vecVelocity;
 		bool onGround = record.m_iFlags & FL_ONGROUND;
-		if (!onGround)
+		if (!onGround) {
 			velocity.z = Engine::EndOfChokeVz(velocity.z, record.m_iChokeTicks, gravity, dt);
+			// the record's direction is the choke's average, about its middle: turned on to where the choke ended
+			Engine::TurnVelocity(velocity.x, velocity.y, turnPerTick * record.m_iChokeTicks * 0.5f);
+		}
 		CTraceFilterWorldAndPropsOnly filter;
 		CGameTrace trace;
 		Ray_t ray;
@@ -2337,14 +2350,19 @@ namespace Interfaces
 				if (trace.fraction < 1.f)
 					velocity.x = velocity.y = 0.f; // ran into a wall
 				// down slopes and stairs they stay on the ground (a step's height under them); off a real ledge they fall
-				ray.Init(origin, origin - step, record.m_vecMins, record.m_vecMaxs);
+				// (from a step's height up: on a ramp or stairs up, their feet are already inside the floor)
+				ray.Init(origin + step, origin - step, record.m_vecMins, record.m_vecMaxs);
 				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+				if (trace.startsolid)
+					break; // boxed in: keep where we got
 				if (trace.fraction >= 1.f)
 					onGround = false, velocity.z = 0.f;
 				else
 					origin = trace.endpos;
 				continue;
 			}
+			Engine::TurnVelocity(velocity.x, velocity.y, turnPerTick);
+			next = Vector(origin.x + velocity.x * dt, origin.y + velocity.y * dt, origin.z);
 			Engine::FallTick(next.z, velocity.z, gravity, dt);
 			ray.Init(origin, next, record.m_vecMins, record.m_vecMaxs);
 			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
@@ -2367,6 +2385,19 @@ namespace Interfaces
 		}
 	}
 
+	// how their air strafe was curving: the turn per tick between their two newest records, both in the air (0 otherwise)
+	template <typename LagData>
+	static float StrafeTurn(LagData lagData, const Engine::C_LagRecord& newest) {
+		if (newest.m_iFlags & FL_ONGROUND || lagData->m_History.size() < 2)
+			return 0.f;
+		const Engine::C_LagRecord& before = *std::next(lagData->m_History.begin());
+		const int ticks = TIME_TO_TICKS(newest.m_flSimulationTime - before.m_flSimulationTime);
+		if (before.m_iFlags & FL_ONGROUND || ticks <= 0 || newest.m_vecVelocity.Length2D() < 50.f || before.m_vecVelocity.Length2D() < 50.f)
+			return 0.f;
+		return Engine::StrafeTurnPerTick(RAD2DEG(std::atan2(newest.m_vecVelocity.y, newest.m_vecVelocity.x)),
+			RAD2DEG(std::atan2(before.m_vecVelocity.y, before.m_vecVelocity.x)), ticks);
+	}
+
 	Engine::C_LagRecord* C_Ragebot::GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup) {
 		auto lagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!lagData.IsValid() || lagData->m_History.empty() || player->IsDormant())
@@ -2382,17 +2413,27 @@ namespace Interfaces
 		if (record.m_bTeleportDistance) {
 			auto* net = Interfaces::m_pEngine->GetNetChannelInfo();
 			const float roundTrip = net ? net->GetLatency(FLOW_OUTGOING) + net->GetLatency(FLOW_INCOMING) : 0.f;
-			const float elapsed = Interfaces::m_pEngine->GetLastTimeStamp() - record.m_flRealTime + roundTrip;
+			// plus the commands our own shot waits in before its packet goes: fake duck sends once crouched again, about 8
+			// after the shot; hide shots, one. shortcut: estimates; fake lag sends right after a shot anyway
+			const int ourHold = g_Vars.globals.FakeDucking ? 8 : g_Vars.rage.hide_shots ? 1 : 0;
+			const float elapsed = Interfaces::m_pEngine->GetLastTimeStamp() - record.m_flRealTime + roundTrip
+				+ TICKS_TO_TIME(ourHold);
 			const int cycle = (std::max)(record.m_iLaggedTicks, 1);
-			const int ticks = Engine::PacketsBeforeShot(elapsed, cycle, Interfaces::m_pGlobalVars->interval_per_tick) * cycle;
+			const float dt = Interfaces::m_pGlobalVars->interval_per_tick;
+			const int ticks = Engine::PacketsBeforeShot(elapsed, cycle, dt) * cycle;
 			if (ticks == 0)
 				return &record;
+			// a shot fired right after their next packet arrives lands before the one after it: then their newest record
+			// is exactly where the server checks, no guess at all. Wait for that window when our ping leaves one; predict
+			// only when it never opens (logs: predicted 13 ticks of air strafe, the server had them 34 units off)
+			if (Engine::PacketsBeforeShot(roundTrip + TICKS_TO_TIME(ourHold), cycle, dt) == 0)
+				return nullptr;
 			if (ticks > 16 || record.m_bSkipDueToResolver)
 				return nullptr;
 			static Engine::C_LagRecord predicted[65];
 			auto& copy = predicted[player->EntIndex()];
 			copy = record;
-			PredictMovement(copy, ticks);
+			PredictMovement(copy, ticks, StrafeTurn(lagData, record));
 			copy.m_bExtrapolated = true;
 			copy.m_iPredictedTicks = ticks;
 			return &copy;
@@ -2440,7 +2481,7 @@ namespace Interfaces
 			auto& copy = extrapolated[player->EntIndex()];
 			copy = record;
 			if (ahead > 0.f)
-				PredictMovement(copy, TIME_TO_TICKS(ahead));
+				PredictMovement(copy, TIME_TO_TICKS(ahead), StrafeTurn(lagData, record));
 			copy.m_bExtrapolated = true;
 			return &copy;
 		}
@@ -2528,7 +2569,9 @@ namespace Interfaces
 			return false;
 
 		// fake duck fires only in its SHOT packet; crouched, a target found from standing height asks it to rise
-		if (g_Vars.globals.FakeDucking && fakeDuckPhase != FakeDuckPhase::Shot) {
+		// (nor on its packet's last command: choking the shot there made a 16-command packet)
+		if (g_Vars.globals.FakeDucking && (fakeDuckPhase != FakeDuckPhase::Shot
+			|| Interfaces::m_pClientState->m_nChokedCommands() >= FAKE_DUCK_CHOKE)) {
 			if (fakeDuckPhase == FakeDuckPhase::Crouch && pLocal->CanShoot())
 				fakeDuckRiseWanted = true;
 			return false;

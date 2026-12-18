@@ -41,6 +41,19 @@ namespace Engine {
 		return ticks <= 0 ? 0 : int(ticks / std::max(cycleTicks, 1));
 	}
 
+	// An air strafer's velocity turns a little every tick. Its turn per tick, from the direction they were going at two
+	// records `ticks` apart; capped, as one odd record shouldn't send the prediction round in circles
+	constexpr float MAX_STRAFE_TURN = 15.f;
+	inline float StrafeTurnPerTick(float yawNow, float yawBefore, int ticks) {
+		return std::clamp(std::remainder(yawNow - yawBefore, 360.f) / std::max(ticks, 1), -MAX_STRAFE_TURN, MAX_STRAFE_TURN);
+	}
+	inline void TurnVelocity(float& vx, float& vy, float degrees) {
+		const float r = degrees * 0.0174532925f, c = std::cos(r), s = std::sin(r);
+		const float x = vx * c - vy * s;
+		vy = vx * s + vy * c;
+		vx = x;
+	}
+
 	// the game's jump: sqrt(2 * sv_gravity 800 * 57 units)
 	constexpr float JUMP_IMPULSE = 301.993377f;
 
