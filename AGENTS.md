@@ -12,7 +12,7 @@ HvH servers started with `-insecure`, where every player has agreed to play agai
 - Repo: private GitHub `M41G/vintage-legacy`, branch `main`.
 - Local tree: the repository root, code in `CSGO SDK\`.
 - Base: Pandora, made by Jake (FamilyHook) and passed on by Drew, published as Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
-  (see README credits).
+  (see the website's credits in index.html).
 - Game install used for testing: the 1.36.2.9 client folder, for example `Documents\My Games\Legacy` (its `csgo/bin/client.dll` and
   `bin/engine.dll` are the reference binaries for offsets and signatures).
 
@@ -41,10 +41,10 @@ how the owner's own client presents itself to the server (tickbase, choke, angle
 
 **Sources.** Usable for ideas (author-released): csgo-legacy, Pandora, supremacy-reborn, Haskihook,
 Vader.tech, Mutiny, Panguins/OneTap v1, solace-csgo, VeryElusive/game-hack (2023, concepts only; credit in
-README once anything lands). Fatality-2018 (CC0 from 2026-12-01 per philip015's fatality.win posts; source of an
+website credits (index.html) once anything lands). Fatality-2018 (CC0 from 2026-12-01 per philip015's fatality.win posts; source of an
 older version at UnsereKleineHacker/fatality2018, user's copy in Desktop\fatality; ideas only, never build or run
 it; nothing from its self-erasing init/loader/HWID/licensing/protection; credit philip015, DucaRii and Jewls in
-README once anything lands). FamilyHook (author allowed study; ideas only, no copied code) and Jake's
+website credits (index.html) once anything lands). FamilyHook (author allowed study; ideas only, no copied code) and Jake's
 Synergy add-on (ideas only; its licensing/loader/patch code is off limits). **Not usable:** the leaked 2018
 Valve source, the onetap byte-array repos, prebuilt forum downloads, the gamesense-menu
 rebuild, any DLL from strangers.
