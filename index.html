@@ -47,6 +47,7 @@
       <a href="#features">Features</a>
       <a href="#get-started">Get started</a>
       <a href="#scope">Scope</a>
+      <a href="#changelog">Changelog</a>
       <a href="#credits">Credits</a>
     </nav>
     <a class="button small" href="https://github.com/M41G/vintage-legacy">GitHub</a>
@@ -290,6 +291,15 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
       </div>
     </section>
 
+    <section id="changelog" class="section">
+      <p class="eyebrow">Changelog</p>
+      <h2>Every change, day by day</h2>
+      <div id="changelog-posts" class="posts">
+        <p class="note">The changelog is built from the commit history and needs scripts to show.</p>
+      </div>
+      <p class="log-legend"><span class="log-change">Changed</span><span class="log-fix">Fixed</span></p>
+    </section>
+
     <section id="credits" class="section">
       <p class="eyebrow">Credits</p>
       <div class="vibe">
@@ -319,6 +329,8 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
   </footer>
   <script src="site/menu-data.js"></script>
   <script src="site/menu.js"></script>
+  <script src="site/changelog-data.js"></script>
+  <script src="site/changelog.js"></script>
   <script>
     // features: the list on the left picks which panel shows (all panels show without scripts)
     document.querySelectorAll(".fx").forEach(function (fx) {
