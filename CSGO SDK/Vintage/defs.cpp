@@ -755,6 +755,9 @@ namespace menu
 				"This turns your head 90\xC2\xB0 away as you slow to a stop, so that first shot goes where your "
 				"head isn't.\n\n"
 				"Safe with freestanding: it only turns to a side that's still behind cover."),
+			Info(MakeToggle("antiAimRandomBreakDelta", "Random breaker delta", g_Vars.antiaim.random_break_delta),
+				"Every LBY flick lands at a new, random delta instead of your Delta slider, never on the 90, 120 or 180 "
+				"that resolvers try first. Their LBY guesses stop lining up from one flick to the next."),
 		};
 		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
 			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };

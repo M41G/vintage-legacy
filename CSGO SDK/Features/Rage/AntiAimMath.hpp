@@ -95,3 +95,68 @@ inline bool FreestandYawSafe(const float* yaws, const bool* safe, int count, flo
 		return safe[(below + 1) % count];
 	return safe[below] && safe[(below + 1) % count];
 }
+
+// ---- anti-brute: keep the head where an enemy's shots haven't been going ----
+
+// Across a shooter's view, how far to the side our head sits (+ their right, units) with the real at `yaw`: a pitched
+// down model's head sits about HEAD_OUT out along its yaw. Facing them or away puts it in the middle
+constexpr float HEAD_OUT = 10.f;
+inline float HeadSide(float yaw, float shooterYaw) {
+	return HEAD_OUT * std::sin((yaw - shooterYaw) * 0.0174532925f);
+}
+
+// The head side furthest from every side an enemy shot at lately (misses where the bullet passed, hits where our
+// head was). Sides within half a unit of the best tie, and `pick` (0..1, random) chooses among them, so the same
+// shots don't always lead to the same answer. Never past 5 units: that is 30 off facing them or away. Further out the
+// head is sideways to them, the easiest head to hit (logs: picked -10, headshot square to them)
+inline float PickHeadSide(const float* shots, int count, float pick) {
+	static constexpr float CANDIDATES[] = { -5.f, -3.f, -1.f, 1.f, 3.f, 5.f };
+	float best = -1.f, tied[6];
+	int ties = 0;
+	for (const float candidate : CANDIDATES) {
+		float nearest = count > 0 ? 1e9f : 0.f;
+		for (int i = 0; i < count; ++i)
+			nearest = std::min(nearest, std::fabs(candidate - shots[i]));
+		if (nearest > best + 0.5f)
+			best = nearest, ties = 0;
+		if (std::fabs(nearest - best) <= 0.5f)
+			tied[ties++] = candidate;
+	}
+	return tied[std::min(int(pick * ties), ties - 1)];
+}
+
+// Never sideways to an enemy: a real 45-135 off the way to them (either side) has the head out to the side, where
+// we kept being hit (logs: headshots with the real 82 and 106 off them). Turned to the nearer edge of facing them
+// (45) or facing away (135); anything else is left as it is
+constexpr float SIDEWAYS_FROM = 45.f, SIDEWAYS_TO = 135.f;
+inline float NotSideways(float yaw, float enemyYaw) {
+	const float rel = std::remainder(yaw - enemyYaw, 360.f);
+	const float off = std::fabs(rel);
+	if (off <= SIDEWAYS_FROM || off >= SIDEWAYS_TO)
+		return yaw;
+	const float edge = off - SIDEWAYS_FROM < SIDEWAYS_TO - off ? SIDEWAYS_FROM : SIDEWAYS_TO;
+	return std::remainder(enemyYaw + (rel < 0.f ? -edge : edge), 360.f);
+}
+
+// The two reals that put the head at `side`: one facing the shooter, one facing away
+inline void YawsForSide(float side, float shooterYaw, float& toward, float& away) {
+	const float turn = std::asin(std::clamp(side / HEAD_OUT, -1.f, 1.f)) * 57.2957795f;
+	toward = std::remainder(shooterYaw + turn, 360.f);
+	away = std::remainder(shooterYaw + 180.f - turn, 360.f);
+}
+
+// A breaker delta for this flick, `pick` (0..1, random) across 40-82, 98-112 and 128-170: clear of the 90, 120 and 180
+// the resolvers in the collected configs brute-force, and never under the 35 the server needs to move the LBY
+inline float RandomBreakDelta(float pick) {
+	static constexpr float RANGES[][2] = { { 40.f, 82.f }, { 98.f, 112.f }, { 128.f, 170.f } };
+	float total = 0.f;
+	for (const auto& range : RANGES)
+		total += range[1] - range[0];
+	float at = std::clamp(pick, 0.f, 0.9999f) * total;
+	for (const auto& range : RANGES) {
+		if (at < range[1] - range[0])
+			return range[0] + at;
+		at -= range[1] - range[0];
+	}
+	return RANGES[0][0];
+}

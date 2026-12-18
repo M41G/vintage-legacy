@@ -52,15 +52,29 @@ namespace Interfaces
 		// hide in last miss, per enemy: an impact near our head waits as pending until no damage from them follows
 		enum { MISS_ELSEWHERE, MISS_REAL, MISS_FAKE, MISS_LBY };
 		struct PendingMiss { bool active = false; float time = 0.f; int tickbase = 0; float passedBy = FLT_MAX; Vector from{}, impact{}; };
-		struct MissMemory { float hideYaw = 0.f, until = 0.f; int kind = MISS_ELSEWHERE; int count = 0; };
+		// anti-brute, per enemy: the sides (HeadSide) they shot at lately, misses and hits alike, and the side our head
+		// takes against them (PickHeadSide), until `until`
+		struct MissMemory {
+			float until = 0.f; int kind = MISS_ELSEWHERE; int count = 0;
+			static constexpr int SIDES = 6;
+			float sides[SIDES] = {}; int sideCount = 0, sideNext = 0;
+			float pickedSide = 0.f;
+			void Add(float side) {
+				sides[sideNext] = std::clamp(side, -12.f, 12.f);
+				sideNext = (sideNext + 1) % SIDES;
+				sideCount = (std::min)(sideCount + 1, SIDES);
+			}
+		};
 		void ConfirmMisses(C_CSPlayer* local);
 		void ConfirmMiss(C_CSPlayer* local, int index);
-		const MissMemory* ActiveMiss(C_CSPlayer* local) const;
+		const MissMemory* ActiveMiss(C_CSPlayer* local, int* index) const;
+		void PickAgainst(MissMemory& memory, float now);
 		PendingMiss m_pending[65];
 		MissMemory  m_miss[65];
 		int   m_lastMiss = 0;
 		float m_hurtAt[65] = {};   // when each enemy last hit us (realtime, like every time the miss tracking keeps)
 		int   m_flickSide = 1;                                       // which side the next LBY flick goes
+		float m_flickDelta = 60.f;                                   // the next flick's delta when it is random
 		int   m_airSide = 1;                                         // which side of straight back the air real sits 
 		bool  m_wasOnGround = true;
 
@@ -68,6 +82,7 @@ namespace Interfaces
 		AntiAimSnapshot m_snapshots[SNAPSHOTS];
 		float m_lastReal = 0.f, m_lastFake = 0.f, m_lastFlick = -1.f, m_stillSince = -1.f;
 		float m_nextLbyUpdate = 0.f; // our copy of the server's LBY update timer
+		bool  m_antiBrute = false; float m_antiBruteShooterYaw = 0.f, m_antiBruteSide = 0.f; // this tick's pick, for the fake
 
 		bool m_bNegate = false;
 		float m_flLowerBodyUpdateTime = 0.f;
@@ -464,7 +479,7 @@ namespace Interfaces
 
 		// the flick the LBY guard keeps the real clear of: break logic's 40 doesn't come from the Delta slider, which
 		// defaults to 0 and switched the guard off (logs: headshot with LBY 1 from the real)
-		const float guardDelta = settings->yaw == 3 ? 40.f : static_cast<float>(settings->break_delta);
+		const float guardDelta = settings->yaw == 3 ? 40.f : g_Vars.antiaim.random_break_delta ? m_flickDelta : static_cast<float>(settings->break_delta);
 
 		const bool onGround = LocalPlayer->m_fFlags() & FL_ONGROUND;
 		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
@@ -486,16 +501,41 @@ namespace Interfaces
 		// On the ground at any speed; standing, never within 35 of our LBY, or the head would hide exactly where the
 		// LBY points (logs: real -1 from LBY, headshot)
 		ConfirmMisses(LocalPlayer);
+		m_antiBrute = false;
 		if (onGround && g_Vars.globals.manual_aa == -1) {
-			// not out of freestanding's cover: a head behind a wall is safer than one turned from the last miss
-			const MissMemory* memory = ActiveMiss(LocalPlayer);
-			if (memory && SafeYaw(memory->hideYaw)) {
-				if (move)
-					flYaw = memory->hideYaw;
-				else if (AngleDistance(memory->hideYaw, g_Vars.globals.m_flServerLby) >= 35.f)
-					flYaw = memory->hideYaw + std::sin(now * DirectX::XM_2PI / 0.8f) * 8.f;
+			// anti-brute: against the enemy who shot at us, the head goes to the side furthest from where their shots
+			// went (PickHeadSide). Not out of freestanding's cover: a head behind a wall is safer still
+			int shooterIndex = 0;
+			const MissMemory* memory = ActiveMiss(LocalPlayer, &shooterIndex);
+			C_CSPlayer* shooter = memory ? C_CSPlayer::GetPlayerByIndex(shooterIndex) : nullptr;
+			if (shooter) {
+				const Vector to = shooter->m_vecOrigin() - LocalPlayer->m_vecOrigin();
+				const float shooterYaw = RAD2DEG(std::atan2(to.y, to.x));
+				// a small sway standing, so the head never sits on one exact yaw
+				const float sway = move ? 0.f : std::sin(now * DirectX::XM_2PI / 0.8f) * 0.4f;
+				float toward, away;
+				YawsForSide(memory->pickedSide + sway, shooterYaw, toward, away);
+				// whichever has freestanding's cover and, standing, sits 35+ from our LBY; the nearer to now first
+				const auto usable = [&](float yaw) {
+					return SafeYaw(yaw) && (move || AngleDistance(yaw, g_Vars.globals.m_flServerLby) >= 35.f);
+				};
+				const bool towardFirst = AngleDistance(toward, flYaw) <= AngleDistance(away, flYaw);
+				const float first = towardFirst ? toward : away, second = towardFirst ? away : toward;
+				if (usable(first) || usable(second)) {
+					flYaw = usable(first) ? first : second;
+					m_antiBrute = true;
+					m_antiBruteShooterYaw = shooterYaw;
+					m_antiBruteSide = memory->pickedSide;
+				}
 			}
 		}
+
+		// never sideways to the nearest enemy, whatever chose the yaw (freestanding, the decoy, anti-brute); a manual
+		// direction is the player's own choice and stays
+		const float enemyYaw = TargetYaw(LocalPlayer, FLT_MAX);
+		const bool haveEnemy = enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1;
+		if (haveEnemy)
+			flYaw = NotSideways(flYaw, enemyYaw);
 
 		// standing, the real never sits within 35 of our LBY: freestand switching sides, jitter or hide-in-miss can
 		// carry it back onto the flicked LBY between flicks (logs: LBY 3 from the real 0.14 s after a flick), and
@@ -540,12 +580,21 @@ namespace Interfaces
 			// (logs: fake 6 from the real, headshot). A fake inside 90 of the real fakes nothing: put it opposite
 			if (settings->fake_yaw != 0 && AngleDistance(cmd->viewangles.y, flYaw) < 90.f)
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180.f);
+			// against an enemy who has shot at us the fake puts the head on the other side: a 180 fake of a real facing
+			// them or away puts the head in the same middle spot, so a shot at the fake hit the real (logs: 2 units apart)
+			if (settings->fake_yaw != 0 && m_antiBrute) {
+				float toward, away;
+				YawsForSide(-m_antiBruteSide, m_antiBruteShooterYaw, toward, away);
+				cmd->viewangles.y = AngleDistance(toward, flYaw) >= AngleDistance(away, flYaw) ? toward : away;
+			}
 		}
 
 		// pre-flick: the server only moves a standing LBY when our yaw is 35+ from the feet. Turning past the flick
 		// on the ticks before it drags the feet away, so the flick lands at any delta and keeps updating every 1.1 s
 		const bool preFlickMode = settings->yaw == 4;
-		const float flickDelta = std::fabs(static_cast<float>(settings->break_delta));
+		// Random breaker delta: a new one each flick, clear of the usual deltas resolvers brute-force (RandomBreakDelta)
+		const bool randomDelta = g_Vars.antiaim.random_break_delta;
+		const float flickDelta = randomDelta ? m_flickDelta : std::fabs(static_cast<float>(settings->break_delta));
 		// our own copy of the server's LBY timer, run on every command: the server runs choked ones too, so the
 		// flick must land on the exact tick the update comes due, not the next packet start. Logs: with fakelag
 		// choking across it the server updated the LBY to the real (11 from it, 0.09 s overdue, no flick in 28 s).
@@ -580,6 +629,9 @@ namespace Interfaces
 			// choked (carrying the real), and adding to whichever it held put the flick 20 from the real at times
 			m_lastFlick = Interfaces::m_pGlobalVars->curtime;
 			cmd->viewangles.y = flYaw;
+			const float signedDelta = randomDelta ? (settings->break_delta < 0 ? -flickDelta : flickDelta) : static_cast<float>(settings->break_delta);
+			if (randomDelta) // the next flick's, ready for its pre-flick ticks
+				m_flickDelta = RandomBreakDelta(std::uniform_real_distribution<float>(0.f, 1.f)(generator));
 			switch (settings->yaw) {
 			case 4:  // pre-flick: real +-delta, alternating
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * flickDelta);
@@ -587,12 +639,12 @@ namespace Interfaces
 				break;
 
 			case 1: // twist
-				cmd->viewangles.y += negative ? settings->break_delta : -settings->break_delta;
+				cmd->viewangles.y += negative ? signedDelta : -signedDelta;
 				negative = !negative;
 				break;
 
 			case 2: // static		
-				cmd->viewangles.y += settings->break_delta;
+				cmd->viewangles.y += signedDelta;
 				break;
 
 			case 3: // break logic: real +160 and +40, alternating (what it did when the fake sat opposite the real)
@@ -609,6 +661,8 @@ namespace Interfaces
 		// The LBY guard runs again after it, or a wide sway carried the real back onto the LBY
 		if (!flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket || fakeLagOff)) {
 			Distort(cmd);
+			if (haveEnemy) // the sway must not carry it sideways either
+				cmd->viewangles.y = NotSideways(cmd->viewangles.y, enemyYaw);
 			if (onGround && !move && g_Vars.globals.manual_aa == -1)
 				cmd->viewangles.y = LbyGuard(cmd->viewangles.y, guardDelta);
 		}
@@ -728,7 +782,15 @@ namespace Interfaces
 		if (attacker > 0 && attacker < 65) {
 			m_hurtAt[attacker] = Interfaces::m_pGlobalVars->realtime;
 			m_pending[attacker].active = false; // that bullet hit: not a miss
-			m_miss[attacker].until = 0.f;       // and whatever we hid behind after their last miss didn't work
+			// where our head was, across their view, is a side they found: move off it
+			C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+			C_CSPlayer* shooter = C_CSPlayer::GetPlayerByIndex(attacker);
+			if (local && shooter) {
+				const Vector to = shooter->m_vecOrigin() - local->m_vecOrigin();
+				m_miss[attacker].Add(HeadSide(m_lastReal, RAD2DEG(std::atan2(to.y, to.x))));
+				PickAgainst(m_miss[attacker], Interfaces::m_pGlobalVars->realtime);
+				m_lastMiss = attacker;
+			}
 		}
 	}
 
@@ -789,8 +851,6 @@ namespace Interfaces
 		MissMemory& memory = m_miss[index];
 		++memory.count;
 		static const char* const AIMED[] = { "none of your angles", "your real", "your fake", "your LBY" };
-		static const char* const REACTION[] = { "real goes where the bullet passed", "real switches sides",
-			"kept as it is (they believe the fake)", "real moves further from the LBY" };
 		int kind = MISS_ELSEWHERE;
 		float realSide = 0.f, fakeSide = 0.f, lbySide = 0.f;
 		if (snap) {
@@ -810,36 +870,18 @@ namespace Interfaces
 			consider(fakeSide, MISS_FAKE);
 		}
 		memory.kind = kind;
-		memory.until = kind == MISS_FAKE ? 0.f : now + 4.f;
-		const char* reaction = REACTION[kind];
-		switch (kind) {
-		case MISS_REAL: { // they nearly had it: the same angle from them, on the other side
-			memory.hideYaw = Math::AngleNormalize(2.f * shooterYaw - snap->real);
-			// a real pointing at them or away mirrors onto itself: turn square to them, away from the bullet's side
-			if (AngleDistance(memory.hideYaw, snap->real) < 40.f)
-				memory.hideYaw = Math::AngleNormalize(shooterYaw + (side >= 0.f ? -90.f : 90.f));
-			break;
+		// a shot beside where our head can be (body aim, a stale spot) says nothing about our head: not counted
+		const bool counted = std::fabs(side) <= HEAD_OUT * 1.5f;
+		if (counted) {
+			memory.Add(side);
+			PickAgainst(memory, now);
 		}
-		case MISS_LBY: { // an LBY resolver: keep the real at least 60 from it, on the side it was on
-			const float gap = Math::AngleNormalize(snap->real - snap->lby);
-			memory.hideYaw = std::fabs(gap) >= 60.f ? snap->real : Math::AngleNormalize(snap->lby + (gap >= 0.f ? 60.f : -60.f));
-			break;
-		}
-		default: { // their resolver just ruled that spot out: the yaw that puts the head there, the one nearer our real
-			// Not when it passed further out than our head can reach: that shot was at none of our angles (their body
-			// aim, a stale spot), and chasing it turned us square to them with the head out sideways, where a brute
-			// force's next guess goes (logs: passed 21 units out, real swung square, their next shot hit the head)
-			if (!snap || std::fabs(side) > HEAD_OUT * 1.5f) {
-				memory.until = 0.f; // no reaction: the anti-aim carries on as it was
-				reaction = "kept as it is (it passed beyond where your head can be)";
-				break;
-			}
-			const float turn = RAD2DEG(std::asin(std::clamp(side / HEAD_OUT, -1.f, 1.f)));
-			const float toward = Math::AngleNormalize(shooterYaw + turn), away = Math::AngleNormalize(shooterYaw + 180.f - turn);
-			memory.hideYaw = snap && AngleDistance(toward, snap->real) < AngleDistance(away, snap->real) ? toward : away;
-			break;
-		}
-		}
+		char reaction[96];
+		if (counted)
+			snprintf(reaction, sizeof(reaction), "head goes to %+.0f, furthest from the %d side%s they shot at", memory.pickedSide,
+				memory.sideCount, memory.sideCount == 1 ? "" : "s");
+		else
+			snprintf(reaction, sizeof(reaction), "not counted (it passed beyond where your head can be)");
 		if (memory.until > now)
 			m_lastMiss = index;
 
@@ -859,7 +901,13 @@ namespace Interfaces
 	}
 
 	// the reaction that applies now: the nearest enemy's own, else the newest one still running
-	const C_AntiAimbot::MissMemory* C_AntiAimbot::ActiveMiss(C_CSPlayer* local) const {
+	// a new side against this enemy, for a while (anti-brute)
+	void C_AntiAimbot::PickAgainst(MissMemory& memory, float now) {
+		memory.pickedSide = PickHeadSide(memory.sides, memory.sideCount, std::uniform_real_distribution<float>(0.f, 1.f)(generator));
+		memory.until = now + 8.f;
+	}
+
+	const C_AntiAimbot::MissMemory* C_AntiAimbot::ActiveMiss(C_CSPlayer* local, int* index) const {
 		const float now = Interfaces::m_pGlobalVars->realtime;
 		float best = FLT_MAX;
 		int nearest = 0;
@@ -873,10 +921,14 @@ namespace Interfaces
 				nearest = i;
 			}
 		}
-		if (nearest && m_miss[nearest].until > now)
+		if (nearest && m_miss[nearest].until > now) {
+			*index = nearest;
 			return &m_miss[nearest];
-		if (m_lastMiss > 0 && m_lastMiss < 65 && m_miss[m_lastMiss].until > now)
+		}
+		if (m_lastMiss > 0 && m_lastMiss < 65 && m_miss[m_lastMiss].until > now) {
+			*index = m_lastMiss;
 			return &m_miss[m_lastMiss];
+		}
 		return nullptr;
 	}
 
