@@ -35,6 +35,8 @@ REWORDED = [  # applied in order: a line inside a longer one goes first
     ("README credits Jake and FamilyHook's author; RESEARCH.md records FamilyHook's anti-aim.", ""),
     ("Pastedora zeroed temp-entity", "The old code zeroed temp-entity"),
     ("ESP in the onetap-js style:", "ESP: new style with"),
+    ("importer for the OTC v3 community file v3_helper.data", "importer for v1pix's nade helper file v3_helper.data"),
+    ("OTC landing heights", "Imported landing heights"),
     ("Research notes gain stickrpghook and the FamilyHook search.", ""),
     ("Ported csgo-legacy's animfix and rebuilt", "New animation fix; rebuilt"),
     ("panels after Mikecool's Lua (", "new panels ("),

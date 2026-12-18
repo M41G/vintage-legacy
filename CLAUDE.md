@@ -10,7 +10,7 @@ Vintage is the owner's own internal HvH cheat for the **2018 CS:GO legacy client
 It builds `Vintage.dll` and runs on community HvH servers launched with `-insecure`, where every
 player has agreed to play against cheats.
 
-Base: Pandora, made by Jake (FamilyHook) and passed on by Drew, published as [Qualize/pastedora](https://github.com/Qualize/pastedora) (its commit history is kept here as
+Base: Pandora, from Qualize's [Qualize/pastedora](https://github.com/Qualize/pastedora) (its commit history is kept here as
 credit; it was published without a license, so this repo has none either). Improvements ported from
 [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy) and studied from the sources
 listed below.
