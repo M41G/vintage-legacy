@@ -91,19 +91,25 @@ fn find_game() -> Option<PathBuf> {
 }
 
 // Steam's install path from the registry, plus every "path" in its libraryfolders.vdf
-fn steam_libraries() -> Vec<PathBuf> {
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+// a text value under HKCU\Software\Valve\Steam, where Steam keeps its install path and exe
+fn steam_string(name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let mut buffer = vec![0u16; 1024];
     let mut size = (buffer.len() * 2) as u32;
     let found = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, wide(r"Software\Valve\Steam").as_ptr(), wide("SteamPath").as_ptr(), RRF_RT_REG_SZ,
+        RegGetValueW(HKEY_CURRENT_USER, wide(r"Software\Valve\Steam").as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ,
             std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size)
     } == 0;
-    if !found {
-        return Vec::new();
-    }
-    let steam = PathBuf::from(String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]));
+    found.then(|| String::from_utf16_lossy(&buffer[..(size as usize / 2).saturating_sub(1)]))
+}
+
+fn steam_libraries() -> Vec<PathBuf> {
+    let Some(steam) = steam_string("SteamPath") else { return Vec::new() };
+    let steam = PathBuf::from(steam);
     let mut libraries = vec![steam.clone()];
     if let Ok(vdf) = std::fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")) {
         for line in vdf.lines() {
@@ -143,6 +149,48 @@ pub fn launch(settings: &Settings) -> Result<u32, String> {
         .spawn()
         .map_err(|e| format!("Couldn't start the game: {e}"))?;
     Ok(child.id())
+}
+
+// Steam is up and signed in: its process is running and it has set the signed-in account
+fn steam_ready() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut user = 0u32;
+    let mut size = 4u32;
+    let signed_in = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(r"Software\Valve\Steam\ActiveProcess").as_ptr(), wide("ActiveUser").as_ptr(),
+            RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut user as *mut u32).cast(), &mut size)
+    } == 0 && user != 0;
+    // ActiveUser can be left set after a crash, so the process must be there too
+    signed_in && process_running("steam.exe")
+}
+
+fn process_running(name: &str) -> bool {
+    let Ok(mut system) = sysinfo::System::new() else { return false };
+    system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+    system.processes().values().any(|p| p.name().eq_ignore_ascii_case(name))
+}
+
+// the game quits at once without a signed-in Steam: start Steam when it isn't running and wait for it
+pub fn ensure_steam(report: impl Fn(&str)) -> Result<(), String> {
+    if steam_ready() {
+        return Ok(());
+    }
+    if !process_running("steam.exe") {
+        let exe = steam_string("SteamExe").ok_or("Steam isn't installed, or its path isn't in the registry.")?;
+        report("Starting Steam...");
+        Command::new(&exe).arg("-silent").spawn().map_err(|e| format!("Couldn't start Steam: {e}"))?;
+    }
+    report("Waiting for Steam to sign in...");
+    let started = Instant::now();
+    while !steam_ready() {
+        if started.elapsed() > Duration::from_secs(120) {
+            return Err("Steam didn't sign in within 2 minutes. Sign in, then press Launch again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    // signed in comes a moment before Steam answers games; give it time to settle
+    std::thread::sleep(Duration::from_secs(3));
+    Ok(())
 }
 
 pub fn wait_for_window(pid: u32) -> Result<(), String> {
