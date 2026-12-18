@@ -17,10 +17,10 @@ NOT_LISTED = re.compile(r"(Site|README|Docs|AGENTS)\b|.*\bbranding\b")
 
 # The page names no other cheat (the credits do that). Commit messages may, so the lines that do are reworded here,
 # old text to new; a point left empty is dropped. A new commit that names one stops the run at OTHER_CHEATS below.
-REWORDED = [
-    (" after Fatality 2018", " rework"),
-    (", as Fatality 2018 does;", ";"),
+REWORDED = [  # applied in order: a line inside a longer one goes first
     ("Fake duck, after Fatality 2018's:", "Fake duck:"),
+    (", as Fatality 2018 does;", ";"),
+    (" after Fatality 2018", " rework"),
     ("instead of Pandora's raw writes", "instead of raw writes"),
     ("solace ports, safe points", "Safe points"),
     (" (ideas from emilyinure/solace-csgo):", ":"),
@@ -81,7 +81,7 @@ def reword(text):
         text = text.replace(old, new)
     return text.strip()
 FIELD, RECORD = "\x1f", "\x1e"
-TRAILER = re.compile(r"[\w-]+: .*<\S+@\S+>$")  # Co-Authored-By and the like
+TRAILER = re.compile(r"[\w-]+: .*<\S+@\S+>$|(Co-Authored-By|Signed-off-by|Reviewed-by|Reported-by): ", re.I)  # with or without an address
 
 
 def points(body):
@@ -106,7 +106,7 @@ def points(body):
 
 def kind(subject):
     """Which dot the entry gets. Only what the subject says outright: no guessing at added against changed."""
-    return "fix" if re.search(r"\bfix|crash|audit", subject, re.I) else "change"
+    return "fix" if re.search(r"\bfix|audit|\bcrash(es|ed)?\b(?! log)", subject, re.I) else "change"  # "crash logging" is a feature
 
 
 def commits():
@@ -123,12 +123,19 @@ def commits():
 
 if __name__ == "__main__":
     assert points("- a\n  b\n- c\n\nd\ne\n\nCo-Authored-By: X <x@y.z>") == ["a b", "c", "d e"]
-    assert [kind(s) for s in ("Fix the freeze", "Menu: tabs", "ESP and README: audit fixes")] == ["fix", "change", "fix"]
+    assert [kind(s) for s in ("Fix the freeze", "Menu: tabs", "ESP and README: audit fixes", "Skins: no crash on exit",
+                              "Nade helper, unload and crash logging")] == ["fix", "change", "fix", "fix", "change"]
+    assert reword("Fake duck, after Fatality 2018's: 15") == "Fake duck: 15"
+    assert TRAILER.match("Co-authored-by: Someone") and not TRAILER.match("Menu: tabs")
     assert all(NOT_LISTED.match(s) for s in ("Site: icons", "README and site: 1.0.0", "Docs: credits", "Vintage Legacy branding and a site"))
     assert not any(NOT_LISTED.match(s) for s in ("ESP, clan tag and README: audit fixes", "Launcher: redesign to match the menu and site"))
     entries = list(commits())
     named = [text for entry in entries for text in [entry["s"], *entry["b"]] if OTHER_CHEATS.search(text)]
     assert not named, "names another cheat, add a line to REWORDED:\n" + "\n".join(named)
+    # nothing private goes on a public page: no address, no local path
+    private = [text for entry in entries for text in [entry["s"], *entry["b"]]
+               if re.search(r"\S+@\S+\.\w|\b[A-Za-z]:[\\/]|\\Users\\|/Users/", text)]
+    assert not private, "would publish an address or a local path:\n" + "\n".join(private)
     vague = [entry["s"] for entry in entries if re.search(r"\baudit", entry["s"], re.I)]
     assert not vague, "says \"audit\", not what changed; add a line to RETITLED:\n" + "\n".join(vague)
     lines = ",\n".join(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) for entry in entries)
