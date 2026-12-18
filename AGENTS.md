@@ -11,7 +11,7 @@ HvH servers started with `-insecure`, where every player has agreed to play agai
 
 - Repo: private GitHub `M41G/vintage-legacy`, branch `main`.
 - Local tree: the repository root, code in `CSGO SDK\`.
-- Base: Pandora by Michal, published as Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
+- Base: Pandora, made by Jake (FamilyHook) and passed on by Drew, published as Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
   (see README credits).
 - Game install used for testing: the 1.36.2.9 client folder, for example `Documents\My Games\Legacy` (its `csgo/bin/client.dll` and
   `bin/engine.dll` are the reference binaries for offsets and signatures).

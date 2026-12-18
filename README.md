@@ -257,10 +257,8 @@ damage, lineups) lives in small headers that are self-tested on their own.
 
 ## Credits
 
-> **Under review.** These credits are being corrected: some sources are missing or described wrongly. The list below
-> stands until the corrected one replaces it.
-
-- Pandora by Michal, published as [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repository.
+- Pandora, made by Jake (FamilyHook) and passed on by Drew, published as [Qualize/pastedora](https://github.com/Qualize/pastedora): the
+  base. Its history is kept in this repository.
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
 - [VeryElusive/game-hack](https://github.com/VeryElusive/game-hack) (2023 CS:GO, concepts re-checked for 2018): the
   real-command shift behind air jump.
@@ -275,9 +273,8 @@ damage, lineups) lives in small headers that are self-tested on their own.
   the resolver, lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.
 - Jake: shared his FamilyHook research and Synergy source for study, which shaped the resolver's FamilyHook handling.
 - FamilyHook's author: allowed the cheat to be studied; its anti-aim ideas are noted in `docs/RESEARCH.md`.
-- [Nekiplay/GrenadeHelper](https://github.com/Nekiplay/GrenadeHelper) and the OTC v3 helper data by
-  Neki_play and v1pix: the lineup format the importer reads. The data itself is not included.
-- Mikecool's primordial indicator script: the style of the indicator panels.
+- v1pix: the OTC v3 nade helper, whose lineup format the importer reads. The data itself is not included.
+- M41G's primordial indicator script: the style of the indicator panels.
 - [Pixel Operator](https://www.dafont.com/pixel-operator.font) by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
 
 ## Brand
