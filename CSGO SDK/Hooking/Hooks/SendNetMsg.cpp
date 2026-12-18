@@ -119,17 +119,26 @@ int __fastcall Hooked::SendDatagram(INetChannel* pNetChan, void* edx, void* buf)
 	if (pNetChan != Interfaces::m_pEngine->GetNetChannelInfo() || !g_Vars.globals.HackIsReady || !g_Vars.misc.extended_backtrack || !g_Vars.misc.extended_backtrack_key.enabled)
 		return oSendDatagram(pNetChan, buf);
 
+	// Not on a local server: loopback packets don't come one per tick, so the sequence we'd claim rarely has a recorded
+	// reliable state, and the server then rejects our packets, shots included ("loopback:reliable state invalid", logs)
+	if (pNetChan->IsLoopback())
+		return oSendDatagram(pNetChan, buf);
+
 	auto v10 = pNetChan->m_nInSequenceNr;
 	auto v16 = pNetChan->m_nInReliableState;
 	auto v17 = pNetChan->GetLatency(FLOW_OUTGOING);
-	if (v17 < g_Vars.misc.extended_backtrack_time) {
-		auto v13 = pNetChan->m_nInSequenceNr - TIME_TO_TICKS(g_Vars.misc.extended_backtrack_time - v17);
-		pNetChan->m_nInSequenceNr = v13;
+	// the server rewinds 200 ms at most: a longer fake ping only delays us and backtracks records it won't accept
+	const float target = std::min(g_Vars.misc.extended_backtrack_time, 0.2f);
+	if (v17 < target) {
+		auto v13 = pNetChan->m_nInSequenceNr - TIME_TO_TICKS(target - v17);
+		// only with that sequence's own reliable state: claiming the sequence with today's state is what the server
+		// rejects as invalid, so with none recorded the packet goes out unchanged
 		for (auto& seq : IncomingSequences) {
 			if (seq.InSequence != v13)
 				continue;
-
+			pNetChan->m_nInSequenceNr = v13;
 			pNetChan->m_nInReliableState = seq.ReliableState;
+			break;
 		}
 	}
 

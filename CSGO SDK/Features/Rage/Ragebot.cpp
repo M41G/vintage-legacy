@@ -975,8 +975,10 @@ namespace Interfaces
 	// How far our eye may sit pulled below standing height and still shoot. The pull moves the bullet's whole line by
 	// about that much at the target, and the server's pull can differ from ours by up to all of it: 3 units stays
 	// inside a head. Held at 1 unit, a landing's slow last half unit of pull held scoped shots 50-58 ticks standing
-	// still in the open (logs: "58 hit chance", landing flag 1, eye 63.9 of 64.1)
-	constexpr float EYE_PULL_TOLERANCE = 3.f;
+	// still in the open (logs: "58 hit chance", landing flag 1, eye 63.9 of 64.1). At 3 units a crouched, still bot was
+	// missed inside the cone with the eye at 61.5 of 64.1, so 1.5: past the landing's slow last half unit, under a head's
+	// margin
+	constexpr float EYE_PULL_TOLERANCE = 1.5f;
 
 	bool C_Ragebot::IsPointAccurate(C_AimPoint* point, const Vector& start) {
 		m_rage_data->m_bHeldForEye = false;
@@ -1853,6 +1855,18 @@ namespace Interfaces
 					bestPoint->damage = spreadDamage;
 			}
 
+			// first tick a peek makes them shootable, still moving: the line may only just clear the corner we're peeking,
+			// and the server's eye can trail ours by part of a tick (logs: "blocked by a wall", bullet stopped 60 and 152
+			// units out, our trace clear). Hold this one tick unless the shot also works from a tick back
+			if (accurate && !m_rage_data->m_iReadyCommand && m_rage_data->m_pLocal->m_vecVelocity().Length2D() > 5.0f) {
+				const Vector eye = m_rage_data->m_vecEyePos;
+				m_rage_data->m_vecEyePos -= m_rage_data->m_pLocal->m_vecVelocity() * Interfaces::m_pGlobalVars->interval_per_tick;
+				const float trailing = GetDamage(bestPoint->target->player, bestPoint->position, bestPoint->record, bestPoint->hitboxIndex);
+				m_rage_data->m_vecEyePos = eye;
+				if (trailing < mindmg && trailing < hp)
+					accurate = false;
+			}
+
 			if (!m_rage_data->m_iReadyCommand)
 				m_rage_data->m_iReadyCommand = m_rage_data->m_pCmd->command_number;
 			if (!accurate) {
@@ -2514,9 +2528,11 @@ namespace Interfaces
 			return &record;
 		}
 
-		// Prefer backtrack: a record up to 100 ms behind the newest wins when a quick probe of its head and stomach
-		// centres takes at least as much damage. Not further back: near the 200 ms limit a wobble in our ping makes
-		// the server rewind to another moment. A resolved pick is never traded for an unresolved one
+		// Prefer backtrack: the record we'd shoot stays first while a quick probe of its head and stomach centres still
+		// reaches the minimum damage. Only when it doesn't (they've pulled back) does a record up to 100 ms behind get a
+		// look, and the one that takes the most damage wins. Ties used to go to the older record, which shot backtrack
+		// even when the newest was just as easy. Not further back than 100 ms: near the 200 ms limit a wobble in our ping
+		// makes the server rewind to another moment. A resolved pick is never traded for an unresolved one
 		if (g_Vars.rage.prefer_backtrack) {
 			constexpr float PREFER_WINDOW = 0.1f;
 			auto* hdr = Interfaces::m_pModelInfo->GetStudiomodel(player->GetModel());
@@ -2532,14 +2548,15 @@ namespace Interfaces
 				};
 				float bestDamage = probe(pBestRecord);
 				const float newest = arrRecords[0]->m_flSimulationTime;
-				for (int i = 1; i < recordsCount; ++i) { // newest first: the window ends at the first one too old
+				const bool easy = bestDamage >= MinDamage(player->m_iHealth()) || bestDamage >= player->m_iHealth();
+				for (int i = 1; !easy && i < recordsCount; ++i) { // newest first: the window ends at the first one too old
 					Engine::C_LagRecord* candidate = arrRecords[i];
 					if (newest - candidate->m_flSimulationTime > PREFER_WINDOW)
 						break;
 					if (candidate == pBestRecord || (pBestRecord->m_bResolved && !candidate->m_bResolved))
 						continue;
 					const float damage = probe(candidate);
-					if (damage > 0.0f && damage >= bestDamage) {
+					if (damage > bestDamage) {
 						pBestRecord = candidate;
 						bestDamage = damage;
 					}
