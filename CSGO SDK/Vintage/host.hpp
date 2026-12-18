@@ -36,6 +36,10 @@ namespace vintage::host
 	// Frees a picture LoadTrimmed made, before Shutdown would (a skin picture replaced by another)
 	void Release(void* picture);
 
+	// A picture that changes: `pixels` (width * height, 0xAARRGGBB) written into `picture`, which is made, or made
+	// again at a new size, as needed. Returns the picture to draw and to pass next time; null on failure.
+	void* UpdatePicture(void* picture, const unsigned* pixels, int width, int height);
+
 	// A cut-out picture (a figure on a transparent background) as the three textures a preview dresses it with,
 	// all the picture's size and kept until Shutdown. ImTextureIDs; null until LoadCutout succeeds.
 	struct Cutout

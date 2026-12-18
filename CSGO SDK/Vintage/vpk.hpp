@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -148,4 +150,20 @@ namespace vpk
 					}
 		}
 	};
+
+	// A game file by its path ("models/weapons/w_rif_ak47_dropped.mdl"): from the game's pak, opened on first use
+	// into `pak`, else loose in the game's folder (items_game.txt is not in the pak). Paths are relative to the
+	// game's folder, like the config files. `pakMissing` remembers a pak that would not open.
+	inline bool ReadGameFile(Directory& pak, bool& pakMissing, const std::string& path, std::vector<unsigned char>& out)
+	{
+		if (pak.bytes.empty() && !pakMissing && !pak.Open("csgo/pak01_dir.vpk"))
+			pakMissing = true;
+		if (!pak.bytes.empty() && pak.Read(path, out))
+			return true;
+		std::ifstream file("csgo/" + path, std::ios::binary);
+		if (!file)
+			return false;
+		out.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+		return !out.empty();
+	}
 }

@@ -230,6 +230,10 @@
       <AdditionalIncludeDirectories>Vintage\menu;Vintage\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ObjectFileName>$(IntDir)vintage_%(Filename).obj</ObjectFileName>
     </ClCompile>
+    <!-- the software renderers and file readers of the 3D previews: this project passes no /O flag, and unoptimised they stall the frame -->
+    <ClCompile Update="Vintage\weapon_model.cpp;Vintage\player_model.cpp;Vintage\vtf_image.cpp;Vintage\studio_model.cpp">
+      <Optimization>MaxSpeed</Optimization>
+    </ClCompile>
     <ClCompile Include="SDK\Utils\Print.cpp" />
     <ClCompile Include="Features\Rage\TickbaseShift.cpp" />
     <ClCompile Include="Utils\Threading\atomic_lock.cpp" />

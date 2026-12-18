@@ -7,7 +7,7 @@
 #include "bindings.hpp"
 #include "host.hpp"
 #include "vpk.hpp"
-#include "paint.hpp"
+#include "weapon_model.hpp"
 
 #include "defs.h"
 #include "style.h"
@@ -25,10 +25,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
-#include <sstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -235,72 +234,85 @@ namespace menu::skins
 			return picture;
 		}
 
-		/* ---- the picture in the skin it wears: the plain one painted with the skin's pattern (paint.hpp) ---- */
+		/* ---- the picture in the skin it wears: the weapon's own model in that skin, drawn from the side (weapon_model.hpp) ---- */
 
-		std::map<int, paint::Kit> paintKits; // from the game's items_game.txt, read the first time a skin is shown
-		bool paintKitsRead = false;
-		const paint::Kit* PaintKit(int id)
+		bool ReadGameFile(const std::string& path, std::vector<unsigned char>& out)
 		{
-			if (!paintKitsRead) {
-				paintKitsRead = true;
-				std::ifstream file("csgo/scripts/items/items_game.txt", std::ios::binary); // relative to the game's folder
-				std::stringstream text;
-				text << file.rdbuf();
-				paintKits = paint::ParsePaintKits(text.str());
-			}
-			const auto it = paintKits.find(id);
-			return it == paintKits.end() ? nullptr : &it->second;
+			return vpk::ReadGameFile(pak, pakMissing, path, out);
 		}
 
-		// the pattern's texture, in its style's folder or a workshop folder under it; the others as a fallback
-		bool PatternFile(const paint::Kit& kit, std::vector<unsigned char>& file)
-		{
-			const std::string root = "materials/models/weapons/customization/paints/";
-			const char* folders[] = { paint::StyleFolder(kit.style), "hydrographic", "spray", "anodized_multi", "anodized_air", "custom",
-				"antiqued", "gunsmith" };
-			for (const char* folder : folders)
-				if (folder && (pak.Read(root + folder + "/" + kit.pattern + ".vtf", file) || pak.Read(root + folder + "/workshop/" + kit.pattern + ".vtf", file)))
-					return true;
-			return false;
-		}
-
-		struct Painted { int kit = 0; Picture picture; };
+		struct Painted { int kit = 0, seed = 0, wearStep = -1; Picture picture; };
 		std::map<int, Painted> painted; // by item id: its picture in the skin it shows now
+		std::unique_ptr<weaponview::WeaponModel> tileModel; // draws them, one at a time; let go once none is waiting
+		int tileJob = 0, tileJobFrame = -1;                 // the item being drawn, and the frame it last moved on
 
-		// The item's picture in skin `kitId` (0: the plain one). Painted once per skin it is set to, at most one a frame:
-		// until then the plain picture shows. The one it replaces is freed
-		const Picture& PictureOf(const Item& item, int kitId)
+		// The item's picture in skin `kitId` (0: the plain one) at that wear and seed. Drawn once per finish it is set
+		// to, a step a frame and one tile at a time: until it is ready the last one shows, or the plain picture.
+		const Picture& PictureOf(const Item& item, int kitId, float itemWear, int itemSeed)
 		{
-			const Picture& plain = PictureOf(item);
-			if (kitId == 0 || !plain.texture)
-				return plain;
-			Painted& entry = painted[item.id];
-			if (entry.kit == kitId && entry.picture.tried)
-				return entry.picture.texture ? entry.picture : plain;
-			picturesPending = true; // keeps the pak open until this one is painted
-			static int paintedOnFrame = -1;
-			if (paintedOnFrame == ImGui::GetFrameCount())
-				return entry.picture.texture ? entry.picture : plain;
-			// the pak is let go once every plain picture is in; a skin picked after that opens it again
-			if (pak.bytes.empty() && !pak.Open("csgo/pak01_dir.vpk"))
-				return plain;
-			paintedOnFrame = ImGui::GetFrameCount();
+			constexpr int WIDTH = 480, HEIGHT = 270; // a rifle comes out about 265 across: a tile's width
+			constexpr int WEAR_STEPS = 20;           // a wear slider dragged redraws it this many times at most
 
-			if (entry.picture.texture)
-				vintage::host::Release(entry.picture.texture);
-			entry = Painted{ kitId, Picture{ {}, 0, 0, true } };
-			const paint::Kit* kit = PaintKit(kitId);
-			std::vector<unsigned char> file, pattern;
-			if (!kit || !pak.Read("resource/flash/econ/weapons/base_weapons/" + item.picture + ".png", file))
+			const Picture& plain = PictureOf(item);
+			if (kitId == 0)
 				return plain;
-			unsigned patternW = 0, patternH = 0;
-			std::vector<unsigned char> patternFile;
-			const bool havePattern = !kit->pattern.empty() && PatternFile(*kit, patternFile)
-				&& paint::DecodeVtf(patternFile, 256, pattern, patternW, patternH);
-			entry.picture.texture = static_cast<ImTextureID>(vintage::host::LoadTrimmed(file.data(), static_cast<unsigned>(file.size()),
-				entry.picture.width, entry.picture.height, [&](std::vector<unsigned char>& bgra, unsigned w, unsigned h) {
-					paint::Paint(bgra, w, h, *kit, havePattern ? &pattern : nullptr, patternW, patternH);
-				}));
+			Painted&       entry = painted[item.id];
+			const Picture& shown = entry.picture.texture ? entry.picture : plain;
+			const int      wearStep = int(std::clamp(itemWear, 0.0f, 1.0f) * WEAR_STEPS + 0.5f);
+			if (entry.picture.tried && entry.kit == kitId && entry.seed == itemSeed && entry.wearStep == wearStep)
+				return shown;
+
+			picturesPending = true; // keeps the pak and the model until this one is drawn
+			const int frame = ImGui::GetFrameCount();
+			// a tile scrolled out of sight stops asking, and so gives up its turn
+			const bool othersTurn = tileJob != 0 && tileJob != item.id && frame - tileJobFrame <= 1;
+			if (tileJobFrame == frame || othersTurn)
+				return shown;
+			tileJob = item.id;
+			tileJobFrame = frame;
+			if (!tileModel)
+				tileModel = std::make_unique<weaponview::WeaponModel>();
+
+			weaponview::View view;
+			view.definition = item.id;
+			view.paintKit = kitId;
+			view.painted = true;
+			view.wear = wearStep / float(WEAR_STEPS);
+			view.seed = itemSeed;
+			view.yaw = view.pitch = 0.0f; // flat from the side, as the plain pictures are
+			tileModel->Update(ReadGameFile, view, WIDTH, HEIGHT);
+			if (!tileModel->Ready() && !tileModel->Failed())
+				return shown;
+
+			tileJob = 0;
+			entry.kit = kitId;
+			entry.seed = itemSeed;
+			entry.wearStep = wearStep;
+			entry.picture.tried = true;
+
+			// the weapon alone, cut out of the picture it was drawn in
+			const std::vector<std::uint32_t>& pixels = tileModel->Pixels();
+			const int width = tileModel->Width(), height = tileModel->Height();
+			int left = width, top = height, right = -1, bottom = -1;
+			if (!tileModel->Failed())
+				for (int y = 0; y < height; ++y)
+					for (int x = 0; x < width; ++x)
+						if (pixels[size_t(y) * width + x] >> 24) {
+							left = (std::min)(left, x), right = (std::max)(right, x);
+							top = (std::min)(top, y), bottom = (std::max)(bottom, y);
+						}
+			if (right < left) { // no model for this weapon (the pak doesn't carry every one): the plain picture
+				vintage::host::Release(entry.picture.texture);
+				entry.picture = Picture{ {}, 0, 0, true };
+				return plain;
+			}
+			const int cutWidth = right - left + 1, cutHeight = bottom - top + 1;
+			std::vector<unsigned> cut(size_t(cutWidth) * cutHeight);
+			for (int y = 0; y < cutHeight; ++y)
+				std::copy_n(&pixels[size_t(top + y) * width + left], cutWidth, &cut[size_t(y) * cutWidth]);
+			entry.picture.texture = static_cast<ImTextureID>(vintage::host::UpdatePicture(entry.picture.texture, cut.data(), cutWidth, cutHeight));
+			entry.picture.width = cutWidth;
+			entry.picture.height = cutHeight;
 			return entry.picture.texture ? entry.picture : plain;
 		}
 
@@ -345,6 +357,14 @@ namespace menu::skins
 			return data && data->m_enabled ? data->m_paint_kit : 0;
 		}
 
+		// The item's picture as it stands: the open item's from the editor's live wear and seed, the others' as saved
+		const Picture& PictureOf(int slot, const Item& item)
+		{
+			const auto* data = DataFor(item.id);
+			const bool  live = slot == weapon;
+			return PictureOf(item, KitIdOf(slot, item), live ? wear : data ? data->m_wear : 0.0f, live ? seed : data ? int(data->m_seed) : 0);
+		}
+
 		// One weapon: its picture, its name, the skin it wears. True when clicked.
 		bool Tile(int slot, ImVec2 topLeft, float width, bool editing)
 		{
@@ -366,7 +386,7 @@ namespace menu::skins
 
 			// the picture, as large as its box allows
 			const ImVec2   boxMin(topLeft.x + pad, topLeft.y + pad), boxMax(bottomRight.x - pad, topLeft.y + pad + Scaled(PICTURE_HEIGHT));
-			const Picture& picture = PictureOf(item, KitIdOf(slot, item));
+			const Picture& picture = PictureOf(slot, item);
 			if (picture.texture) {
 				const float  scale = (std::min)((boxMax.x - boxMin.x) / picture.width, (boxMax.y - boxMin.y) / picture.height);
 				const ImVec2 size(picture.width * scale, picture.height * scale);
@@ -405,12 +425,80 @@ namespace menu::skins
 			return length == 0;
 		}
 
+		/* ---- the editor's 3D preview: the weapon's own model in the skin being edited (weapon_model.hpp) ---- */
+
+		weaponview::WeaponModel preview;
+		weaponview::View        previewView;        // its camera stays as left between weapons
+		ImTextureID             previewTexture = 0;
+		int                     previewWidth = 0, previewHeight = 0;
+		int                     previewDefinition = 0; // the weapon the picture shows: the last one stays up inside the model while the next loads
+		bool                    previewLoading = false; // the editor is up: keeps the pak open, as each skin picked reads more files
+
+		// The preview in `boxMin`..`boxMax`: left drag turns it, right drag moves it, the wheel zooms, a double click
+		// puts the camera back. False when the model can't be drawn (the caller shows the flat picture instead)
+		bool DrawPreview3D(ImDrawList* drawList, ImVec2 boxMin, ImVec2 boxMax, const Item& item)
+		{
+			using namespace weaponview;
+			const int width = int(boxMax.x - boxMin.x), height = int(boxMax.y - boxMin.y);
+			if (width < 16 || height < 16)
+				return false;
+
+			ImGui::SetCursorScreenPos(boxMin);
+			ImGui::InvisibleButton("##preview3d", ImVec2(float(width), float(height)),
+			                       ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+			const ImGuiIO& io = ImGui::GetIO();
+			const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+			View& view = previewView;
+			if (held && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+				view.yaw = std::fmod(view.yaw + io.MouseDelta.x * YAW_PER_PIXEL, 360.0f);
+				view.pitch = std::clamp(view.pitch + io.MouseDelta.y * PITCH_PER_PIXEL, MIN_PITCH, MAX_PITCH);
+			}
+			else if (held && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+				view.panX = std::clamp(view.panX + io.MouseDelta.x, -MAX_PAN_X * width, MAX_PAN_X * width);
+				view.panY = std::clamp(view.panY + io.MouseDelta.y, -MAX_PAN_Y * height, MAX_PAN_Y * height);
+			}
+			if (hovered && io.MouseWheel != 0.0f)
+				view.zoom = std::clamp(view.zoom * std::pow(ZOOM_STEP, io.MouseWheel), MIN_ZOOM, MAX_ZOOM);
+			if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+				view.yaw = START_YAW, view.pitch = START_PITCH, view.zoom = START_ZOOM;
+				view.panX = view.panY = 0.0f;
+			}
+
+			const int kitId = kit >= 0 && kit < int(kitIds.size()) ? kitIds[kit] : 0;
+			view.definition = item.id;
+			view.paintKit = kitId;
+			view.painted = enabled && kitId != 0;
+			view.wear = wear;
+			view.seed = seed;
+			view.dragging = held; // a moving view is drawn coarser, so it keeps up with the mouse
+			if (preview.Update(ReadGameFile, view, width, height)) {
+				previewTexture = static_cast<ImTextureID>(vintage::host::UpdatePicture(previewTexture, preview.Pixels().data(), preview.Width(), preview.Height()));
+				previewWidth = preview.Width();
+				previewDefinition = item.id;
+				previewHeight = preview.Height();
+			}
+			previewLoading = true;
+			if (preview.Failed() || !previewTexture || previewWidth <= 0 || previewDefinition != item.id)
+				return false;
+
+			drawList->AddImage(previewTexture, boxMin, ImVec2(boxMin.x + float(width), boxMin.y + float(height)));
+			if (hovered && !held) {
+				const char* hint = "drag to turn, wheel to zoom";
+				const Fonts& fonts = Panel::GetFonts();
+				const ImVec2 size = fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, hint);
+				drawList->AddText(fonts.monospace, fonts.monospace->FontSize,
+				                  ImVec2(boxMax.x - size.x - Scaled(6.0f), boxMax.y - size.y - Scaled(4.0f)), TEXT_DIM, hint);
+			}
+			return true;
+		}
+
 		void DrawEditor(bool justOpened)
 		{
 			constexpr int   VISIBLE_KITS   = 8;
-			constexpr float PREVIEW_HEIGHT = 84.0f;
+			constexpr float PREVIEW_HEIGHT = 150.0f;
 			constexpr float FIRST_GUESS    = 520.0f;
 
+			previewLoading = false; // set again below while the editor is drawn
 			const Fonts& fonts = Panel::GetFonts();
 			const float  pad = Scaled(layout.groupPadding), width = Scaled(280.0f), inner = width - pad * 2.0f;
 			const float  gap = Scaled(layout.controlGap), fieldHeight = Scaled(28.0f);
@@ -449,10 +537,11 @@ namespace menu::skins
 				// the weapon in the skin picked, large, over its name and the skin's
 				{
 					const Item&    item = ItemAt(weapon);
-					const Picture& picture = PictureOf(item, KitIdOf(weapon, item));
+					const Picture& picture = PictureOf(weapon, item);
 					const ImVec2   boxMin(x, y), boxMax(x + inner, y + Scaled(PREVIEW_HEIGHT));
 					drawList->AddRectFilled(boxMin, boxMax, SUNKEN_BG, Scaled(cardRadius) * 0.6f);
-					if (picture.texture) {
+					// the weapon in 3D; its flat picture when the model can't be read (a weapon the pak doesn't carry)
+					if (!DrawPreview3D(drawList, boxMin, boxMax, item) && picture.texture) {
 						const float  scale = (std::min)((inner - Scaled(16.0f)) / picture.width, (Scaled(PREVIEW_HEIGHT) - Scaled(12.0f)) / picture.height);
 						const ImVec2 size(picture.width * scale, picture.height * scale);
 						const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
@@ -678,8 +767,10 @@ namespace menu::skins
 			weapon = clickedSlot;
 
 		// the pak's directory is several megabytes: let it go once every tile has its picture
-		if (!picturesPending)
+		if (!picturesPending && !previewLoading) { // kept while the editor is up: each skin, seed or wear picked redraws a tile
+			tileModel.reset();
 			pak = {};
+		}
 
 		// the cursor ends under the last tile, on an item, so the page knows how far it scrolls
 		ImGui::SetCursorScreenPos(ImVec2(origin.x, bottom - Scaled(TILE_GAP)));

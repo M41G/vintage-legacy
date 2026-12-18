@@ -1,14 +1,16 @@
-// The Players tab's preview pane: a picture of a player wearing the ESP, chams and glow settings as they stand, so
-// a toggle or a colour shows the moment it changes. It is drawn with ImGui and not by the game: the fonts are
-// close, not identical, and chams show as a flat colour over the picture whatever their material.
+// The Players tab's preview pane: a player wearing the ESP, chams and glow settings as they stand, so a toggle or a
+// colour shows the moment it changes. It is drawn with ImGui and not by the game: the fonts are close, not identical.
 //
-// The picture is the owner's own (assets/preview-figure.png, cut from its backdrop by scratchpad cutout.py) and is
-// carried in the DLL (figure_png.hpp).
+// The player is the game's own model, read from its files and drawn in software (player_model.hpp), so chams show
+// in their material and a drag turns it. When the model can't be read, the owner's flat picture stands in
+// (assets/preview-figure.png, carried in the DLL as figure_png.hpp), with chams as a flat colour over it.
 
 #include "bindings.hpp"
 #include "figure_png.hpp"
 #include "viewmodel_png.hpp"
 #include "host.hpp"
+#include "player_model.hpp"
+#include "vpk.hpp"
 #include "style.h"
 #include "menu.h"
 #include "imgui.h"
@@ -22,6 +24,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
+#include <vector>
 
 namespace menu
 {
@@ -72,12 +76,13 @@ namespace menu
 
 		struct Figure
 		{
-			ImVec2 min; // the picture's top left
+			ImVec2 min; // the flat picture's top left; the model's own, for the one in 3D
 			float  width, height;
+			float  middle = 0.0f, right = 0.0f; // the line through the head, and the ESP box's right edge
 
 			ImVec2 At(float x, float y) const { return ImVec2(min.x + x * width, min.y + y * height); }
-			float  Middle() const { return std::floor(min.x + BODY_MIDDLE * width); }
-			Rect   Box() const { return { min, ImVec2(std::floor(min.x + BODY_RIGHT * width), min.y + height) }; }
+			float  Middle() const { return std::floor(middle); }
+			Rect   Box() const { return { min, ImVec2(std::floor(right), min.y + height) }; }
 		};
 
 		void Picture(ImDrawList* drawList, const Figure& figure, ImTextureID texture, ImU32 tint = IM_COL32_WHITE, ImVec2 shift = ImVec2(0.0f, 0.0f))
@@ -411,14 +416,143 @@ namespace menu
 			const float fitsWidth = (frame.max.x - frame.min.x - Scaled(70.0f)) * pictures.height / pictures.width;
 			const float height = std::floor((std::min)({ room, fitsWidth, Scaled(470.0f) }));
 			const float width  = std::floor(height * pictures.width / pictures.height);
-			return { ImVec2(std::floor((frame.min.x + frame.max.x) * 0.5f + shiftX - width * BODY_MIDDLE), std::floor(frame.min.y + Scaled(66.0f))), width, height };
+			const ImVec2 min(std::floor((frame.min.x + frame.max.x) * 0.5f + shiftX - width * BODY_MIDDLE), std::floor(frame.min.y + Scaled(66.0f)));
+			return { min, width, height, min.x + width * BODY_MIDDLE, min.x + width * BODY_RIGHT };
+		}
+
+		/* ---- the figure in 3D: the game's own player model, drawn in software (player_model.hpp) ---- */
+
+		constexpr char  ENEMY_MODEL[] = "models/player/custom_player/legacy/tm_phoenix";
+		constexpr char  LOCAL_MODEL[] = "models/player/custom_player/legacy/ctm_sas";
+		constexpr float START_TURN    = 20.0f; // degrees: a little of its side showing
+		constexpr float FAKE_TURN     = 55.0f; // how far round from the body the fake ghost stands
+		constexpr float WALL_SHARE    = 0.55f; // with behind-wall chams on, the legs stand behind a wall to show them
+
+		struct Body3D
+		{
+			weaponview::PlayerModel model;
+			ImTextureID texture = 0;
+			ImVec2      origin;            // the picture's top left on screen
+			int         width = 0, height = 0;
+		};
+		Body3D enemyBody, localBody;  // one each: a switch of view shows its own model at once, with nothing read again
+		std::unique_ptr<Body3D> fake; // the fake ghost, only while it shows
+		float  turn = START_TURN;     // dragged
+		Rect   turnArea;              // the body as drawn this frame: a drag across it turns it
+		bool   turnShown = false;
+		vpk::Directory gameFiles;     // open only while a model is being read
+		bool   gameFilesMissing = false, gameFilesWanted = false;
+
+		// One chams pass in the renderer's terms. The menu's materials (Off, Flat, Material, Ghost, Outline, Shiny,
+		// Metallic, Crystal) as its nearest (see player_model.hpp); an inner glow is its silhouette material.
+		weaponview::PlayerPass Pass(bool on, int material, const FloatColor& color, bool rim, const FloatColor& rimColor, float rimStrength)
+		{
+			static constexpr int NEAREST[] = { 0, 1, 0, 5, 4, 2, 3, 5 };
+			weaponview::PlayerPass pass;
+			pass.enabled  = on && material > 0;
+			pass.material = NEAREST[std::clamp(material, 0, int(IM_ARRAYSIZE(NEAREST)) - 1)];
+			pass.color    = Ink(color);
+			if (rim) {
+				pass.material  = 4;
+				pass.secondary = Ink(rimColor, 0.45f + 0.55f * std::clamp(rimStrength / 100.0f, 0.0f, 1.0f));
+			}
+			return pass;
+		}
+
+		enum class Stood { Nothing, Flat, Model }; // nothing to draw yet; the flat picture instead; the model
+
+		// The model `path` dressed in `scene`, standing where the flat picture would. Fills `figure` when it is drawn
+		Stood Stand3D(Body3D& who, const char* path, const weaponview::PlayerScene& scene, const Rect& frame, float shiftX, Figure& figure)
+		{
+			constexpr float ASPECT = 0.66f; // the pose's width over its height from the front, with a little to spare
+			const float room = frame.max.y - frame.min.y - Scaled(150.0f); // as the flat picture's
+			if (room < Scaled(90.0f))
+				return Stood::Nothing;
+			const int tall   = int((std::min)({ room, (frame.max.x - frame.min.x - Scaled(110.0f)) / ASPECT, Scaled(470.0f) }));
+			const int margin = weaponview::GlowMargin(tall) + 4; // the glow reaches past the body
+			const int width  = int(tall * ASPECT) + margin * 2, height = tall + margin * 2;
+			who.origin = ImVec2(std::floor((frame.min.x + frame.max.x) * 0.5f + shiftX - width * 0.5f), std::floor(frame.min.y + Scaled(66.0f)) - margin);
+
+			const auto read = [](const std::string& file, std::vector<unsigned char>& out) {
+				return vpk::ReadGameFile(gameFiles, gameFilesMissing, file, out);
+			};
+			if (who.model.Update(read, path, scene, width, height, float(margin), float(margin + tall), width * 0.5f)) {
+				who.texture = static_cast<ImTextureID>(vintage::host::UpdatePicture(who.texture, who.model.Pixels().data(), who.model.Width(), who.model.Height()));
+				who.width   = who.model.Width();
+				who.height  = who.model.Height();
+			}
+			if (who.model.Failed())
+				return Stood::Flat;
+			if (!who.model.Ready())
+				gameFilesWanted = true; // more of it to read next frame
+			if (!who.texture || who.width <= 0)
+				return Stood::Nothing;
+			figure = { ImVec2(who.origin.x + who.model.Left(), who.origin.y + who.model.Top()),
+			           who.model.Right() - who.model.Left(), who.model.Bottom() - who.model.Top(),
+			           who.origin.x + who.width * 0.5f, who.origin.x + who.model.Right() };
+			return Stood::Model;
+		}
+
+		void DrawModel(ImDrawList* drawList, const Body3D& who)
+		{
+			drawList->AddImage(who.texture, who.origin, ImVec2(who.origin.x + who.width, who.origin.y + who.height));
+		}
+
+		void Skeleton3D(ImDrawList* drawList, const Body3D& who, ImU32 color)
+		{
+			for (const weaponview::PlayerLine& line : who.model.Skeleton())
+				drawList->AddLine(ImVec2(who.origin.x + line.x0, who.origin.y + line.y0), ImVec2(who.origin.x + line.x1, who.origin.y + line.y1), color, Scaled(1.0f));
+		}
+
+		// the wall the legs stand behind while behind-wall chams show: a faint slab with a lit top edge
+		void Wall(ImDrawList* drawList, const Figure& figure)
+		{
+			const float top = std::floor(figure.min.y + figure.height * WALL_SHARE), out = Scaled(16.0f);
+			const ImVec2 min(figure.min.x - out, top), max(figure.min.x + figure.width + out, figure.min.y + figure.height + Scaled(4.0f));
+			drawList->AddRectFilled(min, max, Hex(0x7A88A6, 22));
+			drawList->AddLine(min, ImVec2(max.x, min.y), Hex(0xA6B4D0, 80), Scaled(1.0f));
+		}
+
+		// A drag across the body turns it; a double click puts it back. Submitted after the ESP's elements, which
+		// keep the mouse where they overlap it (ImGui gives a spot to the first item there)
+		void Turn()
+		{
+			const ImVec2 cursor = ImGui::GetCursorScreenPos();
+			ImGui::SetCursorScreenPos(turnArea.min);
+			ImGui::InvisibleButton("##turnModel", ImVec2(turnArea.max.x - turnArea.min.x, turnArea.max.y - turnArea.min.y));
+			if (ImGui::IsItemActive())
+				turn = std::fmod(turn + ImGui::GetIO().MouseDelta.x * 0.75f, 360.0f);
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+				if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+					turn = START_TURN;
+			}
+			ImGui::SetCursorScreenPos(cursor);
 		}
 
 		void DrawEnemy(ImDrawList* drawList, const Rect& frame)
 		{
 			const auto&  esp    = g_Vars.esp;
 			const Fonts& fonts  = Panel::GetFonts();
-			const Figure figure = Stand(frame, -Scaled(22.0f)); // left of the middle: the rifle and the flags are on the right
+			const float shiftX = -Scaled(22.0f); // left of the middle: the flags are on the right
+			const bool  rim    = esp.chams_enemy && esp.chams_enemy_outline;
+
+			// the model: visible chams on what stands clear, behind-wall chams on the legs behind a wall
+			weaponview::PlayerScene scene;
+			scene.yaw       = turn;
+			scene.visible   = Pass(esp.chams_enemy && esp.enemy_chams_vis, esp.enemy_chams_mat, esp.enemy_chams_color_vis, rim, esp.chams_enemy_outline_color, esp.chams_enemy_outline_value);
+			scene.occluded  = Pass(esp.chams_enemy && esp.enemy_chams_xqz, esp.enemy_chams_mat, esp.enemy_chams_color_xqz, rim, esp.chams_enemy_outline_color, esp.chams_enemy_outline_value);
+			scene.wallShare = scene.occluded.enabled ? WALL_SHARE : -1.0f;
+			scene.glow      = esp.glow_enemy;
+			scene.glowColor = Ink(esp.glow_enemy_color);
+			scene.glowStyle = std::clamp(esp.glow_type, 0, 3);
+
+			Figure      figure{};
+			const Stood stood = Stand3D(enemyBody, ENEMY_MODEL, scene, frame, shiftX, figure);
+			if (stood == Stood::Nothing)
+				return;
+			if (stood == Stood::Flat)
+				figure = Stand(frame, shiftX);
 			if (figure.height <= 0.0f)
 				return;
 
@@ -426,25 +560,35 @@ namespace menu
 			const float tiny = fonts.pixel->FontSize; // the ESP's pixel face, at its own size
 			Stage(drawList, figure);
 
-			if (esp.glow_enemy)
-				Halo(drawList, figure, esp.glow_enemy_color);
-
-			// the player in the open: the visible chams colour, or the behind-wall one when only that is on (a wall
-			// slab over half the figure to show both read as a black silhouette)
-			const bool chams = esp.chams_enemy && (esp.enemy_chams_vis || esp.enemy_chams_xqz);
-			Look look;
-			look.chams       = chams;
-			look.body        = esp.enemy_chams_vis ? esp.enemy_chams_color_vis : esp.enemy_chams_color_xqz;
-			look.rim         = esp.chams_enemy && esp.chams_enemy_outline;
-			look.rimColor    = esp.chams_enemy_outline_color;
-			look.rimStrength = esp.chams_enemy_outline_value;
-			DrawFigure(drawList, figure, look);
+			if (stood == Stood::Model) {
+				if (scene.wallShare >= 0.0f)
+					Wall(drawList, figure);
+				DrawModel(drawList, enemyBody);
+				turnArea  = box;
+				turnShown = true;
+			}
+			else {
+				if (esp.glow_enemy)
+					Halo(drawList, figure, esp.glow_enemy_color);
+				// the flat picture: the visible chams colour, or the behind-wall one when only that is on
+				Look look;
+				look.chams       = esp.chams_enemy && (esp.enemy_chams_vis || esp.enemy_chams_xqz);
+				look.body        = esp.enemy_chams_vis ? esp.enemy_chams_color_vis : esp.enemy_chams_color_xqz;
+				look.rim         = rim;
+				look.rimColor    = esp.chams_enemy_outline_color;
+				look.rimStrength = esp.chams_enemy_outline_value;
+				DrawFigure(drawList, figure, look);
+			}
 
 			if (!esp.esp_enable)
 				return;
 
-			if (esp.skeleton)
-				Skeleton(drawList, figure, Ink(esp.skeleton_color));
+			if (esp.skeleton) {
+				if (stood == Stood::Model)
+					Skeleton3D(drawList, enemyBody, Ink(esp.skeleton_color));
+				else
+					Skeleton(drawList, figure, Ink(esp.skeleton_color));
+			}
 
 			if (esp.box) {
 				drawList->AddRect(ImVec2(box.min.x - 1.0f, box.min.y - 1.0f), ImVec2(box.max.x + 1.0f, box.max.y + 1.0f), SHADOW);
@@ -579,18 +723,60 @@ namespace menu
 		{
 			const auto&  esp    = g_Vars.esp;
 			const Fonts& fonts  = Panel::GetFonts();
-			const Figure figure = Stand(frame, -Scaled(esp.chams_ghost ? 34.0f : 22.0f));
+			const float shiftX = -Scaled(esp.chams_ghost ? 34.0f : 22.0f);
+			const float tiny   = fonts.monospace->FontSize * 0.78f;
+
+			weaponview::PlayerScene scene;
+			scene.yaw       = turn;
+			scene.visible   = Pass(esp.chams_local, esp.chams_local_mat, esp.chams_local_color, esp.chams_local && esp.chams_local_outline,
+			                       esp.chams_local_outline_color, esp.chams_local_outline_value);
+			scene.glow      = esp.glow_local;
+			scene.glowColor = Ink(esp.glow_local_color);
+			scene.glowStyle = std::clamp(esp.glow_type, 0, 3);
+
+			Figure      figure{};
+			const Stood stood = Stand3D(localBody, LOCAL_MODEL, scene, frame, shiftX, figure);
+			if (stood == Stood::Nothing)
+				return;
+			if (stood == Stood::Model) {
+				const float label = figure.min.y + figure.height + Scaled(10.0f);
+				Stage(drawList, figure);
+				// the fake ghost: the same model in one flat colour, turned to where the fake angle is, behind the body
+				if (esp.chams_ghost) {
+					if (!fake)
+						fake = std::make_unique<Body3D>();
+					weaponview::PlayerScene ghost;
+					ghost.yaw     = turn + FAKE_TURN;
+					ghost.visible = Pass(true, 1, esp.chams_desync_color, esp.chams_ghost_outline, esp.chams_ghost_outline_color, esp.chams_ghost_outline_value);
+					Figure at{};
+					if (Stand3D(*fake, LOCAL_MODEL, ghost, frame, shiftX + Scaled(30.0f), at) == Stood::Model) {
+						DrawModel(drawList, *fake);
+						Text(drawList, fonts.monospace, tiny, ImVec2(at.right + Scaled(14.0f), label), TEXT_DIM, esp.chams_ghost_mode == 0 ? "FAKE" : "LBY", true);
+					}
+				}
+				else if (fake) {
+					vintage::host::Release(fake->texture); // its picture is the host's, not the model's
+					fake.reset();
+				}
+				DrawModel(drawList, localBody);
+				turnArea  = figure.Box();
+				turnShown = true;
+				Text(drawList, fonts.monospace, tiny, ImVec2(figure.Middle(), label), TEXT_DIM, "YOU", true);
+				return;
+			}
+
+			// the model can't be read: the flat picture
+			figure = Stand(frame, shiftX);
 			if (figure.height <= 0.0f)
 				return;
 
-			const float tiny  = fonts.monospace->FontSize * 0.78f;
 			const float label = figure.min.y + figure.height + Scaled(10.0f);
 			Stage(drawList, figure);
 
 			// the fake ghost stands where the fake angle is: here, a step to the side and behind. In game it is the
 			// model in one flat colour, so here it is the shape alone
 			if (esp.chams_ghost) {
-				const Figure ghost = { ImVec2(figure.min.x + figure.width * 0.30f, figure.min.y), figure.width, figure.height };
+				const Figure ghost = { ImVec2(figure.min.x + figure.width * 0.30f, figure.min.y), figure.width, figure.height, figure.middle + figure.width * 0.30f };
 				Picture(drawList, ghost, Pictures().mask, Ink(esp.chams_desync_color));
 				if (esp.chams_ghost_outline)
 					Picture(drawList, ghost, Pictures().rim, Ink(esp.chams_ghost_outline_color, 0.45f + 0.55f * std::clamp(esp.chams_ghost_outline_value / 100.0f, 0.0f, 1.0f)));
@@ -703,6 +889,7 @@ namespace menu
 		}
 
 		drawList->PushClipRect(frame.min, frame.max, true);
+		turnShown = gameFilesWanted = false;
 		switch (playersView) {
 		case 1:  DrawLocal(drawList, frame); break;
 		case 2:  DrawViewmodel(drawList, frame); break;
@@ -715,6 +902,10 @@ namespace menu
 			drawList->AddText(fonts.monospace, size, ImVec2(std::floor((frame.min.x + frame.max.x - extent.x) * 0.5f), std::floor(frame.max.y - Scaled(14.0f) - extent.y)),
 			                  TEXT_DIM, hint);
 		}
+		if (turnShown)
+			Turn();
+		if (!gameFilesWanted)
+			gameFiles = {};
 		ElementMenu();
 		FlagMenu();
 

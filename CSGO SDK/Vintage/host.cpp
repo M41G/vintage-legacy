@@ -323,6 +323,33 @@ namespace vintage::host
 		pictures.erase(it);
 	}
 
+	void* UpdatePicture(void* picture, const unsigned* pixels, int width, int height)
+	{
+		auto texture = static_cast<IDirect3DTexture9*>(picture);
+		if (std::find(pictures.begin(), pictures.end(), texture) == pictures.end())
+			texture = nullptr; // not one of ours (or already released)
+		D3DSURFACE_DESC size{};
+		const bool usable = gameDevice && pixels && width > 0 && height > 0;
+		if (texture && (!usable || FAILED(texture->GetLevelDesc(0, &size)) || int(size.Width) != width || int(size.Height) != height)) {
+			Release(texture);
+			texture = nullptr;
+		}
+		if (!usable)
+			return nullptr;
+		if (!texture) {
+			if (FAILED(gameDevice->CreateTexture(UINT(width), UINT(height), 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr)))
+				return nullptr;
+			pictures.push_back(texture);
+		}
+		D3DLOCKED_RECT locked;
+		if (FAILED(texture->LockRect(0, &locked, nullptr, 0)))
+			return static_cast<ImTextureID>(texture); // keeps what it showed
+		for (int row = 0; row < height; ++row)
+			std::memcpy(static_cast<BYTE*>(locked.pBits) + size_t(locked.Pitch) * row, pixels + size_t(row) * width, size_t(width) * 4);
+		texture->UnlockRect(0);
+		return static_cast<ImTextureID>(texture);
+	}
+
 	void* LoadTrimmed(const unsigned char* data, unsigned size, int& width, int& height,
 	                  const std::function<void(std::vector<unsigned char>&, unsigned, unsigned)>& paint)
 	{
