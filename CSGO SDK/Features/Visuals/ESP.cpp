@@ -388,7 +388,12 @@ void CEsp::Indicators() {
 	list.push_back({ "lc", !(pLocal->m_fFlags() & FL_ONGROUND) && g_Vars.esp.indicator_breaklc, brokeLC ? green : red, "LC",
 		brokeLC ? "broken" : "" });
 
-	const float lbyDelta = std::abs(Math::AngleNormalize(g_Vars.globals.m_flBody - g_Vars.globals.RegularAngles.y));
+	// green when the LBY is more than 35 from our real head: an LBY resolver then shoots where the head isn't. Measured on
+	// the LBY the server last sent us, against the real the anti-aim gives choked ticks. It used to compare our LBY
+	// guess with the sent tick's yaw, which is the fake: an LBY sitting on the fake (what a breaker wants) showed red
+	const QAngle& real = g_Vars.globals.m_angLastReal;
+	const bool haveReal = g_Vars.antiaim.enabled && (real.x != 0.f || real.y != 0.f);
+	const float lbyDelta = std::abs(Math::AngleNormalize(g_Vars.globals.m_flServerLby - (haveReal ? real.y : g_Vars.globals.RegularAngles.y)));
 	// the anti-aim's own timer, on the same clock (tickbase); the old one only ticked on packet starts
 	const float untilUpdate = g_Vars.globals.m_flNextLbyUpdate - TICKS_TO_TIME(pLocal->m_nTickBase());
 	snprintf(buf, sizeof(buf), "%.1fs", untilUpdate);

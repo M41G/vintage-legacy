@@ -278,17 +278,18 @@ namespace Engine {
 		record->m_resolver_mode = XorStr("freestand");
 		record->m_resolver_mode2 = XorStr("FREESTAND");
 
-		// set angles.
+		// set angles: the covered side first; after a miss the open side, as a player peeking with the real out keeps it
+		// there (they told us: "my whole real is peeking" while we shot the covered side), then the sides between
 		if (lag_data->m_iMissedShotsFreestand < 1)
 			record->m_angEyeAngles.y = bestYaw;
-		else if (bFacingright && lag_data->m_iMissedShotsFreestand < 2)
-			record->m_angEyeAngles.y = bestYaw + 90.f;
-		else if (bFacingleft && lag_data->m_iMissedShotsFreestand < 2)
-			record->m_angEyeAngles.y = bestYaw - 90.f;
-		else if (lag_data->m_iMissedShotsFreestand == 2 || lag_data->m_iMissedShotsFreestand == 4)
+		else if (lag_data->m_iMissedShotsFreestand == 1)
 			record->m_angEyeAngles.y = bestYaw + 180.f;
+		else if (bFacingright)
+			record->m_angEyeAngles.y = bestYaw + 90.f;
+		else if (bFacingleft)
+			record->m_angEyeAngles.y = bestYaw - 90.f;
 		else
-			record->m_angEyeAngles.y = bestYaw;
+			record->m_angEyeAngles.y = bestYaw + 90.f;
 		return true;
 	}
 
