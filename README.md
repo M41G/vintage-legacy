@@ -257,6 +257,9 @@ damage, lineups) lives in small headers that are self-tested on their own.
 
 ## Credits
 
+> **Under review.** These credits are being corrected: some sources are missing or described wrongly. The list below
+> stands until the corrected one replaces it.
+
 - Pandora by Michal, published as [Qualize/pastedora](https://github.com/Qualize/pastedora): the base. Its history is kept in this repository.
 - [VeryElusive/csgo-legacy](https://github.com/VeryElusive/csgo-legacy): animation-fix and lag-compensation ideas.
 - [VeryElusive/game-hack](https://github.com/VeryElusive/game-hack) (2023 CS:GO, concepts re-checked for 2018): the
