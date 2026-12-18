@@ -471,6 +471,7 @@ namespace menu::skins
 		/* ---- the editor: a popup beside the clicked tile ---- */
 
 		char   editorSearch[48] = "";
+		int    rarityFilter = 0; // index into RARITY_FILTERS
 		bool   editorOpenNext = false;
 
 		bool ContainsNoCase(const char* text, const char* part)
@@ -668,14 +669,33 @@ namespace menu::skins
 			return top + barHeight + Scaled(layout.controlGap) + Scaled(4.0f);
 		}
 
-		void DrawEditor(bool justOpened, const ImRect& page)
+		// the grade filter over the skin grid: 0 is every grade, then the grades as the game names them
+		constexpr const char* RARITY_FILTERS[] = { "Any rarity", "Consumer Grade", "Industrial Grade", "Mil-Spec", "Restricted",
+		                                           "Classified", "Covert", "Contraband" };
+
+		// A framed square button with a drawn cross, as the menu's header buttons
+		bool CloseButton(ImDrawList* drawList, ImVec2 min, float size)
+		{
+			ImGui::SetCursorScreenPos(min);
+			const bool clicked = ImGui::InvisibleButton("##close", ImVec2(size, size));
+			const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+			FramedRect(drawList, min, ImVec2(min.x + size, min.y + size), Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hover), BUTTON_RING);
+			const ImVec2 mid(min.x + size * 0.5f, min.y + size * 0.5f);
+			const float  arm = Scaled(4.5f);
+			const ImU32  ink = Mix(TEXT_LABEL, TEXT_TITLE, hover);
+			drawList->AddLine(ImVec2(mid.x - arm, mid.y - arm), ImVec2(mid.x + arm, mid.y + arm), ink, Scaled(1.6f));
+			drawList->AddLine(ImVec2(mid.x + arm, mid.y - arm), ImVec2(mid.x - arm, mid.y + arm), ink, Scaled(1.6f));
+			return clicked;
+		}
+
+		void DrawEditor(bool justOpened, const ImRect& menuRect)
 		{
 			static const char* const MODEL_OPTIONS[]   = { "Global", "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
 			static const char* const OVERLAY_OPTIONS[] = { "Global", "Off", "Glow", "Wireframe" };
 
 			previewLoading = false; // set again below while the editor is drawn
-			ImGui::SetNextWindowPos(page.Min);
-			ImGui::SetNextWindowSize(page.GetSize());
+			ImGui::SetNextWindowPos(menuRect.Min);
+			ImGui::SetNextWindowSize(menuRect.GetSize());
 			// popped once after the popup, so no early return between here and there
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 			if (!ImGui::BeginPopup("##skin", ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
@@ -686,8 +706,10 @@ namespace menu::skins
 			}
 			const Fonts& fonts = Panel::GetFonts();
 			ImDrawList*  drawList = ImGui::GetWindowDrawList();
-			const ImVec2 topLeft = page.Min, bottomRight = page.Max;
-			PopupFrame(drawList, topLeft, bottomRight);
+			const ImVec2 topLeft = menuRect.Min, bottomRight = menuRect.Max;
+			// over the whole menu, as the game's own item inspect: the menu shows faintly through
+			drawList->AddRectFilled(topLeft, bottomRight, (PANEL_BG & 0x00FFFFFFu) | (246u << 24), Scaled(panelRadius));
+			drawList->AddRect(topLeft, bottomRight, CARD_RING, Scaled(panelRadius));
 
 			const Item& item = ItemAt(weapon);
 			if (kitPaintedItem != item.id) {
@@ -698,69 +720,94 @@ namespace menu::skins
 			const itemsets::Grade grade = GradeOf(kitId);
 			const ImU32 gradeColor = grade.color ? grade.color : accent;
 
-			const float pad = Scaled(layout.groupPadding), gap = Scaled(12.0f), radius = Scaled(cardRadius);
-			const float leftMin = topLeft.x + pad, rightMax = bottomRight.x - pad;
+			const float pad = Scaled(18.0f), gap = Scaled(12.0f), radius = Scaled(cardRadius);
+			const float leftMin = topLeft.x + pad, rightMax = bottomRight.x - pad, middle = (topLeft.x + bottomRight.x) * 0.5f;
 			float y = topLeft.y + pad;
 
-			// header: back, then the weapon and its finish over the collection and the grade, in the grade's colour
+			// header: the weapon and its finish centred, the collection and grade under it, a bar in the grade's colour;
+			// the close button at the right
 			{
-				const float back = Scaled(30.0f);
-				ImGui::SetCursorScreenPos(ImVec2(leftMin, y));
-				if (ImGui::InvisibleButton("##back", ImVec2(back, back)))
+				const float close = Scaled(30.0f);
+				if (CloseButton(drawList, ImVec2(rightMax - close, y), close))
 					ImGui::CloseCurrentPopup();
-				const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
-				FramedRect(drawList, ImVec2(leftMin, y), ImVec2(leftMin + back, y + back), Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hover), BUTTON_RING);
-				const ImVec2 mid(leftMin + back * 0.5f, y + back * 0.5f);
-				const float  arm = Scaled(4.5f);
-				drawList->AddLine(ImVec2(mid.x + arm * 0.5f, mid.y - arm), ImVec2(mid.x - arm * 0.5f, mid.y), Mix(TEXT_LABEL, TEXT_TITLE, hover), Scaled(1.6f));
-				drawList->AddLine(ImVec2(mid.x - arm * 0.5f, mid.y), ImVec2(mid.x + arm * 0.5f, mid.y + arm), Mix(TEXT_LABEL, TEXT_TITLE, hover), Scaled(1.6f));
 
-				const float textX = leftMin + back + Scaled(12.0f);
 				std::string title = item.name;
 				if (kitId)
 					title += std::string("  |  ") + kitNames[kit];
-				drawList->AddText(fonts.title, fonts.title->FontSize, ImVec2(textX, y - Scaled(2.0f)), TEXT_TITLE, title.c_str());
-				const float subY = y + fonts.title->FontSize + Scaled(2.0f);
+				const float titleWidth = fonts.title->CalcTextSizeA(fonts.title->FontSize, FLT_MAX, 0.0f, title.c_str()).x;
+				drawList->AddText(fonts.title, fonts.title->FontSize, ImVec2(std::floor(middle - titleWidth * 0.5f), y), TEXT_TITLE, title.c_str());
+				y += fonts.title->FontSize + Scaled(4.0f);
+
 				const char* collection = kitId ? CollectionOf(item, kitId) : "Default finish";
-				drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(textX, subY), TEXT_DIM, collection);
+				const float collectionWidth = fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, collection).x;
+				const float gradeWidth = *grade.name ? Scaled(16.0f) + fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, grade.name).x : 0.0f;
+				float x = std::floor(middle - (collectionWidth + gradeWidth) * 0.5f);
+				drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(x, y), TEXT_DIM, collection);
 				if (*grade.name) {
-					const float after = *collection ? fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, collection).x + Scaled(10.0f) : 0.0f;
-					drawList->AddCircleFilled(ImVec2(textX + after + Scaled(3.0f), subY + fonts.monospace->FontSize * 0.55f), Scaled(3.0f), grade.color);
-					drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(textX + after + Scaled(11.0f), subY), grade.color, grade.name);
+					x += collectionWidth + Scaled(8.0f);
+					drawList->AddCircleFilled(ImVec2(x + Scaled(3.0f), y + fonts.monospace->FontSize * 0.55f), Scaled(3.0f), grade.color);
+					drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(x + Scaled(10.0f), y), grade.color, grade.name);
 				}
-				y = (std::max)(y + back, subY + fonts.monospace->FontSize) + Scaled(10.0f);
-				drawList->AddRectFilledMultiColor(ImVec2(leftMin, y), ImVec2(rightMax, y + Scaled(2.5f)), gradeColor,
-				                                  (gradeColor & 0x00FFFFFFu) | (40u << 24), (gradeColor & 0x00FFFFFFu) | (40u << 24), gradeColor);
-				y += Scaled(2.5f) + gap;
+				y += fonts.monospace->FontSize + Scaled(8.0f);
+
+				const float barHalf = (std::max)(titleWidth, collectionWidth + gradeWidth) * 0.5f + Scaled(60.0f), barHeight = Scaled(3.0f);
+				drawList->AddRectFilled(ImVec2(middle - barHalf, y), ImVec2(middle + barHalf, y + barHeight), gradeColor, barHeight * 0.5f);
+				y = (std::max)(y + barHeight, topLeft.y + pad + close) + gap;
 			}
 			const float bodyTop = y, bodyBottom = bottomRight.y - pad;
-			const float rightWidth = std::clamp((rightMax - leftMin) * 0.42f, Scaled(250.0f), Scaled(340.0f));
-			const float leftMax = rightMax - rightWidth - gap, rightMin = leftMax + gap;
+			const float rightWidth = std::clamp((rightMax - leftMin) * 0.34f, Scaled(260.0f), Scaled(330.0f));
+			const float rightMin = rightMax - rightWidth;
 
-			// the weapon in 3D across the whole width, a little under half the height
-			const float viewHeight = std::clamp((bodyBottom - bodyTop) * 0.48f, Scaled(180.0f), Scaled(380.0f));
+			// the weapon in 3D, large and unframed, with a soft light in the grade's colour behind it
+			const float viewHeight = std::clamp((bodyBottom - bodyTop) * 0.46f, Scaled(200.0f), Scaled(440.0f));
+			const float viewBottom = bodyTop + viewHeight;
 			{
-				const ImVec2 boxMin(leftMin, bodyTop), boxMax(rightMax, bodyTop + viewHeight);
-				drawList->AddRectFilled(boxMin, boxMax, SUNKEN_BG, radius);
-				// a faint light from above in the grade's colour, so the weapon doesn't float in a flat box
-				drawList->AddRectFilledMultiColor(ImVec2(boxMin.x + radius, boxMin.y + 1.0f), ImVec2(boxMax.x - radius, boxMin.y + viewHeight * 0.6f),
-				                                  (gradeColor & 0x00FFFFFFu) | (26u << 24), (gradeColor & 0x00FFFFFFu) | (26u << 24),
-				                                  gradeColor & 0x00FFFFFFu, gradeColor & 0x00FFFFFFu);
-				drawList->AddRect(boxMin, boxMax, CARD_RING, radius);
+				const ImVec2 boxMin(leftMin, bodyTop), boxMax(rightMin - gap, viewBottom);
+				const ImVec2 centre((boxMin.x + boxMax.x) * 0.5f, (boxMin.y + boxMax.y) * 0.5f);
+				const float  glow = (std::min)(boxMax.x - boxMin.x, viewHeight) * 0.5f;
+				for (int ring = 0; ring < 6; ++ring) // rings that stack up toward the centre: a soft spot without a gradient
+					drawList->AddCircleFilled(centre, glow * (1.0f - ring * 0.15f), (gradeColor & 0x00FFFFFFu) | (5u << 24), 48);
 				const Picture& picture = PictureOf(item);
 				if (!DrawPreview3D(drawList, boxMin, boxMax, item) && picture.texture) { // a weapon the pak has no model for
 					const float  scale = (std::min)((boxMax.x - boxMin.x - Scaled(40.0f)) / picture.width, (viewHeight - Scaled(40.0f)) / picture.height);
 					const ImVec2 size(picture.width * scale, picture.height * scale);
-					const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
+					const ImVec2 min(std::floor(centre.x - size.x * 0.5f), std::floor(centre.y - size.y * 0.5f));
 					drawList->AddImage(picture.texture, min, ImVec2(min.x + size.x, min.y + size.y));
 				}
 			}
 
-			const float fieldHeight = Scaled(28.0f), fieldTop = bodyTop + viewHeight + gap;
+			// filters across the full width: the grade, then the search
+			const float fieldHeight = Scaled(30.0f), fieldTop = viewBottom + gap;
 			{
-				const ImVec2 fieldMin(leftMin, fieldTop), fieldMax(leftMax, fieldTop + fieldHeight);
+				const float chooserWidth = Scaled(170.0f);
+				const ImVec2 chooserMin(leftMin, fieldTop), chooserMax(leftMin + chooserWidth, fieldTop + fieldHeight);
+				ImGui::SetCursorScreenPos(chooserMin);
+				if (ImGui::InvisibleButton("##rarityButton", ImVec2(chooserWidth, fieldHeight)))
+					ImGui::OpenPopup("##rarity");
+				const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+				FramedRect(drawList, chooserMin, chooserMax, Mix(SUNKEN_BG, BUTTON_FACE_HOVER, hover), INPUT_RING);
+				const float textY = std::floor(fieldTop + (fieldHeight - ImGui::GetFontSize()) * 0.5f);
+				drawList->AddText(ImVec2(chooserMin.x + Scaled(10.0f), textY), TEXT_STRONG, RARITY_FILTERS[rarityFilter]);
+				const ImVec2 arrow(chooserMax.x - Scaled(14.0f), fieldTop + fieldHeight * 0.5f);
+				const float  arm = Scaled(3.5f);
+				drawList->AddLine(ImVec2(arrow.x - arm, arrow.y - arm * 0.5f), ImVec2(arrow.x, arrow.y + arm * 0.5f), TEXT_LABEL, Scaled(1.4f));
+				drawList->AddLine(ImVec2(arrow.x, arrow.y + arm * 0.5f), ImVec2(arrow.x + arm, arrow.y - arm * 0.5f), TEXT_LABEL, Scaled(1.4f));
+				ImGui::SetNextWindowPos(ImVec2(chooserMin.x, chooserMax.y + Scaled(4.0f)));
+				ImGui::SetNextWindowSize(ImVec2(chooserWidth, 0.0f));
+				ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Scaled(6.0f), Scaled(6.0f)));
+				if (ImGui::BeginPopup("##rarity")) {
+					PopupFrame(ImGui::GetWindowDrawList(), ImGui::GetWindowPos(),
+					           ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x, ImGui::GetWindowPos().y + ImGui::GetWindowSize().y));
+					for (int option = 0; option < IM_ARRAYSIZE(RARITY_FILTERS); ++option)
+						if (ImGui::Selectable(RARITY_FILTERS[option], option == rarityFilter))
+							rarityFilter = option;
+					ImGui::EndPopup();
+				}
+				ImGui::PopStyleVar();
+
+				const ImVec2 fieldMin(chooserMax.x + Scaled(8.0f), fieldTop), fieldMax(rightMin - gap, fieldTop + fieldHeight);
 				FramedRect(drawList, fieldMin, fieldMax, SUNKEN_BG, INPUT_RING);
-				ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + Scaled(10.0f), std::floor(fieldMin.y + (fieldHeight - ImGui::GetFontSize()) * 0.5f)));
+				ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + Scaled(10.0f), textY));
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 				ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
 				ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
@@ -770,14 +817,16 @@ namespace menu::skins
 				ImGui::PopStyleVar();
 			}
 
-			// the skins this item can wear, each a tile in its own finish; a child, so the wheel and scrollbar are its own
+			// the skins this item can wear, each a tile in its own finish with its name under it; a child, so the wheel and
+			// scrollbar are its own
 			{
-				const float tileWidth = Scaled(112.0f), tileHeight = Scaled(92.0f), tileGap = Scaled(8.0f);
-				const ImVec2 gridMin(leftMin, fieldTop + fieldHeight + Scaled(8.0f));
+				const float tileWidth = Scaled(132.0f), pictureHeight = Scaled(82.0f), nameHeight = Scaled(24.0f), tileGap = Scaled(10.0f);
+				const float tileHeight = pictureHeight + nameHeight;
+				const ImVec2 gridMin(leftMin, fieldTop + fieldHeight + Scaled(10.0f));
 				ImGui::SetCursorScreenPos(gridMin);
-				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tileGap, tileGap));
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tileGap, Scaled(4.0f)));
 				ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
-				if (ImGui::BeginChild("##kits", ImVec2(leftMax - leftMin, (std::max)(tileHeight, bodyBottom - gridMin.y)))) {
+				if (ImGui::BeginChild("##kits", ImVec2(rightMin - gap - leftMin, (std::max)(tileHeight, bodyBottom - gridMin.y)))) {
 					ImDrawList* list = ImGui::GetWindowDrawList();
 					const float room = ImGui::GetContentRegionAvail().x;
 					const int   columns = (std::max)(1, int((room + tileGap) / (tileWidth + tileGap)));
@@ -788,16 +837,20 @@ namespace menu::skins
 						const char* name = kitIds[index] ? kitNames[index] : "Default"; // the first entry is no skin at all
 						if (!ContainsNoCase(name, editorSearch))
 							continue;
+						const int tileKit = kitIds[index];
+						const itemsets::Grade tileGrade = GradeOf(tileKit);
+						if (rarityFilter && std::strcmp(tileGrade.name, RARITY_FILTERS[rarityFilter]) != 0)
+							continue;
 						if (shown++ % columns)
 							ImGui::SameLine();
 
-						const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + width, min.y + tileHeight);
+						const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + width, min.y + pictureHeight);
 						ImGui::PushID(index);
 						ImGui::InvisibleButton("##kit", ImVec2(width, tileHeight));
 						const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
 						if (ImGui::IsItemClicked()) {
 							kit = index;
-							if (kitIds[index])
+							if (tileKit)
 								enabled = true; // picking a skin means wanting to see it
 						}
 						const bool visible = ImGui::IsItemVisible();
@@ -808,28 +861,25 @@ namespace menu::skins
 						if (!visible)
 							continue;
 
-						list->AddRectFilled(min, max, chosen ? SELECTED_BG : Mix(CARD_BG, HOVER_BG, hover), corner);
-						list->AddRect(min, max, chosen ? accent : Mix(CARD_RING, SUNKEN_RING, hover), corner, 0, chosen ? Scaled(1.5f) : 1.0f);
+						const ImU32 stripColor = tileGrade.color ? tileGrade.color : RULE;
+						list->AddRectFilled(min, max, chosen ? SELECTED_BG : Mix(CARD_BG, HOVER_BG, hover), corner, ImDrawFlags_RoundCornersTop);
+						list->AddRect(min, ImVec2(max.x, max.y + Scaled(3.0f)), chosen ? accent : Mix(CARD_RING, SUNKEN_RING, hover), corner, 0,
+						              chosen ? Scaled(1.5f) : 1.0f);
+						list->AddRectFilled(ImVec2(min.x, max.y), ImVec2(max.x, max.y + Scaled(3.0f)), stripColor, corner, ImDrawFlags_RoundCornersBottom);
 						if (chosen)
 							list->AddCircleFilled(ImVec2(max.x - Scaled(10.0f), min.y + Scaled(10.0f)), Scaled(3.0f), accent);
 
-						const int   tileKit = kitIds[index];
 						const Picture& picture = tileKit ? PaintedPicture(kitPainted[tileKit], KIT_JOBS + tileKit, item, tileKit, 0.0f, 0)
 						                                 : PictureOf(item);
-						const float textHeight = Scaled(26.0f);
 						if (picture.texture) {
-							const float  scale = (std::min)((width - Scaled(20.0f)) / picture.width, (tileHeight - textHeight - Scaled(14.0f)) / picture.height);
+							const float  scale = (std::min)((width - Scaled(18.0f)) / picture.width, (pictureHeight - Scaled(14.0f)) / picture.height);
 							const ImVec2 size(picture.width * scale, picture.height * scale);
-							const ImVec2 at(std::floor(min.x + (width - size.x) * 0.5f), std::floor(min.y + Scaled(8.0f) + (tileHeight - textHeight - Scaled(14.0f) - size.y) * 0.5f));
+							const ImVec2 at(std::floor(min.x + (width - size.x) * 0.5f), std::floor(min.y + (pictureHeight - size.y) * 0.5f));
 							list->AddImage(picture.texture, at, ImVec2(at.x + size.x, at.y + size.y));
 						}
-						list->PushClipRect(ImVec2(min.x + Scaled(8.0f), min.y), ImVec2(max.x - Scaled(8.0f), max.y), true);
-						list->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(min.x + Scaled(10.0f), max.y - textHeight + Scaled(3.0f)),
-						              chosen ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hover), name);
+						list->PushClipRect(ImVec2(min.x, max.y), ImVec2(max.x, min.y + tileHeight), true);
+						list->AddText(ImVec2(min.x + Scaled(2.0f), max.y + Scaled(7.0f)), chosen ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hover), name);
 						list->PopClipRect();
-						const itemsets::Grade tileGrade = GradeOf(tileKit);
-						list->AddRectFilled(ImVec2(min.x + corner, max.y - Scaled(3.0f)), ImVec2(max.x - corner, max.y - Scaled(1.0f)),
-						                    tileGrade.color ? tileGrade.color : RULE, Scaled(1.0f));
 					}
 				}
 				ImGui::EndChild();
@@ -839,9 +889,9 @@ namespace menu::skins
 
 			// right: the finish and this weapon's chams, in a child of their own so they scroll when the page is short; each
 			// card's frame is drawn under it once its height is known
-			ImGui::SetCursorScreenPos(ImVec2(rightMin, fieldTop));
+			ImGui::SetCursorScreenPos(ImVec2(rightMin, bodyTop));
 			ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
-			if (ImGui::BeginChild("##settings", ImVec2(rightWidth, bodyBottom - fieldTop))) {
+			if (ImGui::BeginChild("##settings", ImVec2(rightWidth, bodyBottom - bodyTop))) {
 				ImDrawList* cards = ImGui::GetWindowDrawList();
 				const float cardPad = Scaled(12.0f), controlGap = Scaled(layout.controlGap);
 				const float left = ImGui::GetCursorScreenPos().x, inner = ImGui::GetContentRegionAvail().x - cardPad * 2.0f, x = left + cardPad;
@@ -1071,6 +1121,7 @@ namespace menu::skins
 			if (Tile(slot, at, columnWidth, editorOpen && slot == weapon)) {
 				clickedSlot     = slot;
 				editorSearch[0] = '\0';
+				rarityFilter    = 0;
 				editorOpenNext  = true;
 			}
 			at.y += Scaled(TILE_HEIGHT + TILE_GAP);
@@ -1099,6 +1150,6 @@ namespace menu::skins
 		ImGui::SetCursorScreenPos(ImVec2(origin.x, bottom - Scaled(TILE_GAP)));
 		ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
-		DrawEditor(justOpened, ImGui::GetCurrentWindow()->InnerRect);
+		DrawEditor(justOpened, ImGui::GetCurrentWindow()->RootWindow->Rect()); // over the whole menu
 	}
 }
