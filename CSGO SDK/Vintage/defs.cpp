@@ -755,6 +755,10 @@ namespace menu
 				"This turns your head 90\xC2\xB0 away as you slow to a stop, so that first shot goes where your "
 				"head isn't.\n\n"
 				"Safe with freestanding: it only turns to a side that's still behind cover."),
+			Info(MakeToggle("antiAimNeverSideways", "Never sideways", g_Vars.antiaim.never_sideways),
+				"Your real head never turns sideways to the nearest enemy, the easiest head to hit. Whatever picked the "
+				"angle (freestanding, the decoy, the anti-brute), it's turned to within 45\xC2\xB0 of facing them or "
+				"away. Manual left and right are left alone."),
 			Info(MakeToggle("antiAimRandomBreakDelta", "Random breaker delta", g_Vars.antiaim.random_break_delta),
 				"Every LBY flick lands at a new, random delta instead of your Delta slider, never on the 90, 120 or 180 "
 				"that resolvers try first. Their LBY guesses stop lining up from one flick to the next."),

@@ -863,6 +863,7 @@ public:
 	config_option(bool, at_targets, false);       // base yaw from the nearest enemy, not our crosshair
 	config_option(bool, last_move_decoy, false);  // turn the real away while we slow to a stop
 	config_option(bool, random_break_delta, true); // a new LBY breaker delta each flick, off the brute-forced ones
+	config_option(bool, never_sideways, true);     // the real never 45-135 off the nearest enemy
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
 	config_option(bool, freestand_disable_fakewalk, false);

@@ -533,7 +533,7 @@ namespace Interfaces
 		// never sideways to the nearest enemy, whatever chose the yaw (freestanding, the decoy, anti-brute); a manual
 		// direction is the player's own choice and stays
 		const float enemyYaw = TargetYaw(LocalPlayer, FLT_MAX);
-		const bool haveEnemy = enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1;
+		const bool haveEnemy = g_Vars.antiaim.never_sideways && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1;
 		if (haveEnemy)
 			flYaw = NotSideways(flYaw, enemyYaw);
 
