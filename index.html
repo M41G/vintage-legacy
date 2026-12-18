@@ -316,16 +316,26 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
       </div>
       <details class="spoiler">
         <summary>Show credits</summary>
-        <p class="credits">
-        Started from <a href="https://github.com/Qualize/pastedora">Pandora</a> by Jake of FamilyHook, passed on by Drew (the base, history kept),
-        <a href="https://github.com/VeryElusive/csgo-legacy">VeryElusive/csgo-legacy</a> (animation fix and lag compensation),
-        <a href="https://github.com/VeryElusive/game-hack">VeryElusive/game-hack</a> (air jump),
-        <a href="https://github.com/emilyinure/solace-csgo">solace-csgo</a> (safe points),
-        Fatality 2018 by philip015 with DucaRii and Jewls, released as CC0
-        (<a href="https://github.com/UnsereKleineHacker/fatality2018">older source</a>; ideas only, rewritten here) and
-        v1pix's nade helper (lineup format).
-      </p>
-      <p class="fine">Thanks also to supremacy, Haskihook, Vader.tech, Mutiny, OneTap v1, Jake, Drew, FamilyHook, v1pix, M41G, Cortico (3D previews) and Jayvee Enaguas (Pixel Operator).</p>
+        <ul class="credits">
+          <li><b>Pandora</b>, made by Jake (FamilyHook) and passed on by Drew, published as
+            <a href="https://github.com/Qualize/pastedora">Qualize/pastedora</a>: the base. Its history is kept in the repository.</li>
+          <li><a href="https://github.com/VeryElusive/csgo-legacy">VeryElusive/csgo-legacy</a>: animation-fix and lag-compensation ideas.</li>
+          <li><a href="https://github.com/VeryElusive/game-hack">VeryElusive/game-hack</a> (2023 CS:GO, re-checked for 2018): the real-command shift behind air jump.</li>
+          <li><a href="https://github.com/emilyinure/solace-csgo">emilyinure/solace-csgo</a>: safe points, view-relative multipoints, miss elimination on every hitbox and the move-layer speed formula.</li>
+          <li><b>Fatality 2018</b> by philip015, with DucaRii (Lua and scripting) and Jewls (visuals), released by philip015 as CC0
+            (<a href="https://github.com/UnsereKleineHacker/fatality2018">source of an older version</a>): ideas for the freestanding peek sweep,
+            sticky targets, the automatic body-aim rules, dormant ESP that follows sound, fake duck's packet layout and the dropped weapon and bomb ESP.
+            Studied as source only and rewritten here; none of its code is included.</li>
+          <li><b>supremacy, Haskihook, Vader.tech, Mutiny and OneTap v1</b>, all released by their own authors: references for the resolver,
+            lag compensation and double tap; Vader.tech's flying-grenade badges inspired ours.</li>
+          <li><b>Jake</b>: his FamilyHook research and Synergy source, studied for the resolver's FamilyHook handling.</li>
+          <li><b>FamilyHook's author</b>: allowed the cheat to be studied; its anti-aim ideas are noted in <code>docs/RESEARCH.md</code>.</li>
+          <li><b>v1pix</b>: the OTC v3 nade helper, whose lineup format the importer reads. The data itself isn't included.</li>
+          <li><b>M41G</b>'s primordial indicator script: the style of the indicator panels.</li>
+          <li><b>Cortico</b>: the 3D model renderer (model, texture and rasteriser code) behind the weapon and player previews.</li>
+          <li><a href="https://www.dafont.com/pixel-operator.font">Pixel Operator</a> by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
+            Smallest Pixel-7 by Style-7 is supported but not shipped (personal-use licence).</li>
+        </ul>
       </details>
     </section>
   </main>

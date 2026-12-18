@@ -313,9 +313,10 @@ div.log-line > .log-time { margin-right: 24px; } /* no arrow on a row without de
 .spoiler[open] summary::after { content: " −"; }
 .spoiler summary:hover { color: var(--cloud); border-color: var(--accent); }
 .spoiler[open] summary { margin-bottom: 12px; }
-.credits { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.credits { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.6; display: grid; gap: 4px; }
+.credits b { color: var(--cloud); font-weight: 600; }
+.credits code { font-size: 11px; }
 .credits a { color: var(--cloud); text-decoration-color: rgba(76, 141, 255, 0.6); text-underline-offset: 3px; }
-.fine { margin: 0; color: #6F7889; font-size: 10px; line-height: 1.5; }
 
 .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; padding: 32px clamp(20px, 5vw, 64px); border-top: 1px solid var(--steel); color: var(--muted); font-size: 14px; }
 .footer-brand { display: flex; align-items: center; gap: 12px; color: var(--cloud); font-weight: 600; }
