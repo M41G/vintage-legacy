@@ -321,6 +321,7 @@ namespace Index
 			OverrideView = 18,
 			ShouldDrawFog = 17,
 			ShouldDrawParticles = 16,
+			ShouldDrawViewModel = 27, // ClientModeCSNormal's in the 1.36.2.9 client.dll: compares our FOV with the default one
 		};
 	}
 	namespace DirectX

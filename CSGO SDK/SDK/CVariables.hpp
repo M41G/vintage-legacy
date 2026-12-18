@@ -1166,6 +1166,7 @@ public:
 	config_option(int, remove_scope_type, 0);
 	config_option(bool, remove_scope_zoom, false);
 	config_option(bool, remove_scope_blur, false);
+	config_option(bool, viewmodel_in_scope, false); // keep the gun on screen while a sniper is scoped
 	config_option(bool, remove_recoil_shake, false);
 	config_option(bool, remove_recoil_punch, false);
 	config_option(bool, remove_flash, false);

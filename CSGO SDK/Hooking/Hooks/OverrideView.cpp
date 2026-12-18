@@ -47,3 +47,15 @@ void __fastcall Hooked::OverrideView(void* ECX, int EDX, CViewSetup* vsView) {
 
 	oOverrideView(ECX, vsView);
 }
+
+// Viewmodel in scope: the game hides the gun while a sniper is zoomed in ClientModeCSNormal::ShouldDrawViewModel (it
+// compares our FOV with the default one, then reads the weapon's hide-when-zoomed setting). Scoped in first person with
+// the option on, the gun stays drawn; everything else is the game's own answer
+bool __fastcall Hooked::ShouldDrawViewModel(void* ECX, int EDX) {
+	if (g_Vars.esp.viewmodel_in_scope && !Interfaces::m_pInput->m_fCameraInThirdPerson) {
+		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+		if (local && !local->IsDead() && local->m_bIsScoped())
+			return true;
+	}
+	return oShouldDrawViewModel(ECX);
+}

@@ -669,9 +669,9 @@ namespace menu
 				"Aims first where the enemy's real, LBY and fake models overlap: those spots hit whichever one is real."),
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
 			Info(MakeToggle("preferBacktrack", "Prefer backtrack", g_Vars.rage.prefer_backtrack),
-				"Shoots where the enemy was up to 100 ms ago when that spot takes as much damage as where they are now, "
-				"so a peek is caught before they pull back. Never further back than 100 ms, where the server's rewind is "
-				"the most exact."),
+				"Shoots where the enemy is now whenever that still does your minimum damage. Only when it doesn't (they've "
+				"pulled back behind cover) does it shoot where they were up to 100 ms ago, at whichever moment takes the "
+				"most damage, so a peek is still caught."),
 		};
 		static Control rageExploits[] = {
 			MakeToggle("doubleTap", "Double tap", g_Vars.rage.exploit), // the id stays: saved configs carry it
@@ -688,7 +688,7 @@ namespace menu
 		};
 		static Control rageBacktrack[] = {
 			MakeToggle("extendedBacktrack", "Extended backtrack", g_Vars.misc.extended_backtrack),
-			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 1.0f, 2, " s"),
+			MakeSlider("extendedBacktrackTime", "Extended backtrack time", g_Vars.misc.extended_backtrack_time, 0.0f, 0.2f, 2, " s"),
 		};
 		static Control rageOther[] = {
 			MakeToggle("knifeBot", "Knife bot", g_Vars.misc.knife_bot),
@@ -1155,6 +1155,8 @@ namespace menu
 			BindFlags("removals", "Remove", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
 				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
 			MakeDropdown("scopeEffectType", "Scope effect", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
+			Info(MakeToggle("viewmodelInScope", "Viewmodel in scope", esp.viewmodel_in_scope),
+				"Keeps your gun on screen while a sniper is scoped, instead of the game hiding it."),
 			MakeToggle("removeSleeves", "Remove sleeves", esp.remove_sleeves),
 			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
 			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),

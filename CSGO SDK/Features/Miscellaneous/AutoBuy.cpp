@@ -28,6 +28,8 @@ void CAutoBuy::Main() {
 	next = 0.f;
 	moneyAtLastTry = -1;
 	refusedTries = 0;
+	// the first buys go now, with the event, not on the next command: up to a tick sooner. The retries stay on Think
+	Think();
 }
 
 void CAutoBuy::Think() {

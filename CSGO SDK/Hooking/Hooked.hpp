@@ -60,6 +60,10 @@ namespace Hooked
 	inline OverrideViewFn oOverrideView;
 	void __fastcall OverrideView(void* ECX, int EDX, CViewSetup* vsView);
 
+	using ShouldDrawViewModelFn = bool(__thiscall*)(void*);
+	inline ShouldDrawViewModelFn oShouldDrawViewModel;
+	bool __fastcall ShouldDrawViewModel(void* ECX, int EDX);
+
 	using BeginFrameFn = void(__thiscall*)(void* ECX, float ft);
 	inline BeginFrameFn oBeginFrame;
 	void __fastcall BeginFrame(void* ECX, void* EDX, float ft);
