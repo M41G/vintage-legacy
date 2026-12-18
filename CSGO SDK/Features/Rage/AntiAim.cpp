@@ -536,12 +536,26 @@ namespace Interfaces
 		const bool haveEnemy = g_Vars.antiaim.never_sideways && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1;
 		if (haveEnemy)
 			flYaw = NotSideways(flYaw, enemyYaw);
+		// the LBY guard after it can push the real back sideways (45 from them, LBY at 40: out to 75). Then the nearest
+		// edge of facing them or away that is still 35+ from the LBY
+		const auto guard = [&](float yaw) {
+			const float guarded = LbyGuard(yaw, guardDelta);
+			if (!haveEnemy || NotSideways(guarded, enemyYaw) == guarded)
+				return guarded;
+			float best = guarded, nearest = FLT_MAX;
+			for (const float edge : { SIDEWAYS_FROM, -SIDEWAYS_FROM, SIDEWAYS_TO, -SIDEWAYS_TO }) {
+				const float candidate = Math::AngleNormalize(enemyYaw + edge);
+				if (AngleDistance(candidate, g_Vars.globals.m_flServerLby) >= 35.f && AngleDistance(candidate, guarded) < nearest)
+					best = candidate, nearest = AngleDistance(candidate, guarded);
+			}
+			return best;
+		};
 
 		// standing, the real never sits within 35 of our LBY: freestand switching sides, jitter or hide-in-miss can
 		// carry it back onto the flicked LBY between flicks (logs: LBY 3 from the real 0.14 s after a flick), and
 		// an enemy resolving our LBY then has our head. Pushed just past 35, on the side it was already on
 		if (onGround && !move && g_Vars.globals.manual_aa == -1)
-			flYaw = LbyGuard(flYaw, guardDelta);
+			flYaw = guard(flYaw);
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		// the fake rides sent ticks and the real choked ones; when fake lag chokes nothing (off, or on but its
@@ -582,10 +596,12 @@ namespace Interfaces
 				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180.f);
 			// against an enemy who has shot at us the fake puts the head on the other side: a 180 fake of a real facing
 			// them or away puts the head in the same middle spot, so a shot at the fake hit the real (logs: 2 units apart)
+			// Fully out on that side (10 units): mirrored at the same distance it was real+180, and with the real near
+			// the middle the two heads sat 2 units apart
 			if (settings->fake_yaw != 0 && m_antiBrute) {
 				float toward, away;
-				YawsForSide(-m_antiBruteSide, m_antiBruteShooterYaw, toward, away);
-				cmd->viewangles.y = AngleDistance(toward, flYaw) >= AngleDistance(away, flYaw) ? toward : away;
+				YawsForSide(m_antiBruteSide >= 0.f ? -HEAD_OUT : HEAD_OUT, m_antiBruteShooterYaw, toward, away);
+				cmd->viewangles.y = toward;
 			}
 		}
 
@@ -664,11 +680,12 @@ namespace Interfaces
 			if (haveEnemy) // the sway must not carry it sideways either
 				cmd->viewangles.y = NotSideways(cmd->viewangles.y, enemyYaw);
 			if (onGround && !move && g_Vars.globals.manual_aa == -1)
-				cmd->viewangles.y = LbyGuard(cmd->viewangles.y, guardDelta);
+				cmd->viewangles.y = guard(cmd->viewangles.y);
 		}
 
 		// what ideal tick's teleport extras carry: RegularAngles holds the shot command's aim angles by then
-		if (!*bSendPacket || !*bFinalPacket || fakeLagOff)
+		// (not a flick or pre-flick tick: those carry the flick, not the head, and the LBY indicator read them as the real)
+		if ((!*bSendPacket || !*bFinalPacket || fakeLagOff) && !flickTick && !preFlickTick)
 			g_Vars.globals.m_angLastReal = cmd->viewangles;
 
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
@@ -785,7 +802,7 @@ namespace Interfaces
 			// where our head was, across their view, is a side they found: move off it
 			C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
 			C_CSPlayer* shooter = C_CSPlayer::GetPlayerByIndex(attacker);
-			if (local && shooter) {
+			if (local && shooter && !shooter->IsTeammate(local)) { // friendly fire teaches nothing about enemies
 				const Vector to = shooter->m_vecOrigin() - local->m_vecOrigin();
 				m_miss[attacker].Add(HeadSide(m_lastReal, RAD2DEG(std::atan2(to.y, to.x))));
 				PickAgainst(m_miss[attacker], Interfaces::m_pGlobalVars->realtime);
@@ -925,7 +942,9 @@ namespace Interfaces
 			*index = nearest;
 			return &m_miss[nearest];
 		}
-		if (m_lastMiss > 0 && m_lastMiss < 65 && m_miss[m_lastMiss].until > now) {
+		// (alive, in view and an enemy: once we killed them their corpse steered our head for the rest of the 8 s)
+		C_CSPlayer* last = m_lastMiss > 0 && m_lastMiss < 65 ? C_CSPlayer::GetPlayerByIndex(m_lastMiss) : nullptr;
+		if (last && !last->IsDead() && !last->IsDormant() && !last->IsTeammate(local) && m_miss[m_lastMiss].until > now) {
 			*index = m_lastMiss;
 			return &m_miss[m_lastMiss];
 		}
