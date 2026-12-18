@@ -286,9 +286,13 @@ std::array<std::uint8_t, 3> parse_rgb_triplet(std::string_view s) noexcept {
     for (int i = 0; i < 3 && p < end; ++i) {
         while (p < end && (*p == ' ' || *p == '\t'))
             ++p;
+        if (p < end && *p == '+')
+            ++p;
         long v = 0; // from_chars stops at `end`; strtol read on past a view that ends in a number
         const auto [next, error] = std::from_chars(p, end, v);
-        if (error != std::errc{})
+        if (error == std::errc::result_out_of_range)
+            v = *p == '-' ? 0 : 255; // too many digits: as far as it goes, not left at the default
+        else if (error != std::errc{})
             break;
         out[std::size_t(i)] = std::uint8_t(std::clamp(v, 0L, 255L));
         p = next;
@@ -527,7 +531,7 @@ bool decode_vtf(std::span<const unsigned char> bytes, RgbaImage& out, std::int32
         !read_pod(bytes, 52, high_fmt) || !read_pod(bytes, 56, mip_count) ||
         !read_pod(bytes, 57, low_fmt) || !read_pod(bytes, 61, low_w) || !read_pod(bytes, 62, low_h))
         return false;
-    if (width == 0 || height == 0 || mip_count == 0)
+    if (width == 0 || height == 0 || mip_count == 0 || mip_count > 16) // 16 levels already reach 1x1 from 65535
         return false;
     if (frames == 0)
         frames = 1;
@@ -568,7 +572,7 @@ bool decode_vtf(std::span<const unsigned char> bytes, RgbaImage& out, std::int32
         return false;
 
     const std::size_t faces = (flags & 0x4000u) ? ((ver_minor < 5) ? 7u : 6u) : 1u;
-    const std::size_t slices = std::size_t(frames) * faces * std::size_t(depth);
+    const std::uint64_t slices = std::uint64_t(frames) * faces * depth; // 64-bit: frames x faces x depth can pass 2^32
 
     // Mipmaps are stored smallest-first (index mip_count-1 down to 0).
     std::size_t cursor = data_offset;
@@ -580,7 +584,7 @@ bool decode_vtf(std::span<const unsigned char> bytes, RgbaImage& out, std::int32
         const auto slice_bytes = vtf_mip_bytes(high_fmt, mw, mh);
         if (!slice_bytes)
             return false;
-        const auto total_bytes = slice_bytes * slices;
+        const std::uint64_t total_bytes = std::uint64_t(slice_bytes) * slices;
         if (cursor > bytes.size() || total_bytes > bytes.size() - cursor)
             break;
         if (best_w == 0 || (mw <= max_dimension && mh <= max_dimension)) {
@@ -588,9 +592,10 @@ bool decode_vtf(std::span<const unsigned char> bytes, RgbaImage& out, std::int32
             best_w = mw;
             best_h = mh;
         }
-        cursor += total_bytes;
+        cursor += std::size_t(total_bytes); // fits: checked against the file above
     }
-    if (best_w <= 0 || best_h <= 0)
+    // no mip small enough: a little over the limit is drawn, a texture with one huge level (64 MB decoded) is not
+    if (best_w <= 0 || best_h <= 0 || best_w > 4 * max_dimension || best_h > 4 * max_dimension)
         return false;
     if (!decode_mip(bytes.subspan(best_offset), high_fmt, best_w, best_h, out))
         return false;
@@ -702,7 +707,9 @@ const PaintKitInfo* find_paintkit_info(const ReadFile& read, std::int32_t paintk
 
 bool load_paintkit_pattern(const ReadFile& read, const PaintKitInfo& kit, RgbaImage& out,
                            std::int32_t max_dimension) {
-    if (kit.pattern.empty() || kit.pattern == "none" || !read)
+    // the name comes from items_game: like every other path read from a game file, it must not lead out of the game's folders
+    if (kit.pattern.empty() || kit.pattern == "none" || !read || kit.pattern.find("..") != std::string::npos ||
+        kit.pattern.find(':') != std::string::npos)
         return false;
     std::vector<unsigned char> data;
     auto try_path = [&](const std::string& vtf_path) -> bool {

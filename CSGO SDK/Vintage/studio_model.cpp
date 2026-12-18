@@ -158,6 +158,9 @@ bool read_triangles(Image& m, Image& t, StudioMesh& mesh) {
     if (!m.ok || !t.ok || parts <= 0 || parts > max_body_parts || vtx_parts != parts ||
         !m.holds(first_part, parts, body_part_size) || !t.holds(vtx_first, parts, vtx_model_size))
         return false;
+    // every strip header costs a read even when empty; each cap alone allows 8M of them, so the whole model gets one budget
+    constexpr std::int64_t max_strip_headers = 16384; // the game's largest model has a few hundred
+    std::int64_t strip_headers = 0;
     for (std::int32_t p = 0; p < parts; ++p) {
         const std::int64_t part = std::int64_t(first_part) + p * body_part_size;
         if (m.at<std::int32_t>(part + 4) <= 0)
@@ -203,7 +206,8 @@ bool read_triangles(Image& m, Image& t, StudioMesh& mesh) {
                            strip_count = t.at<std::int32_t>(group + 16),
                            strip_start = t.at<std::int32_t>(group + 20);
                 // the game's models have at most 3 strips a group; a damaged count stalled the read for seconds
-                if (!t.ok || strip_count > max_strips ||
+                strip_headers += std::max(strip_count, 0);
+                if (!t.ok || strip_count > max_strips || strip_headers > max_strip_headers ||
                     !t.holds(group + vertex_start, vertex_count, vtx_vertex_size) ||
                     !t.holds(group + index_start, index_count, 2) ||
                     !t.holds(group + strip_start, strip_count, vtx_strip_size))

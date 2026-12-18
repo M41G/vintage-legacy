@@ -61,9 +61,9 @@ namespace vpk
 			if (signature != SIGNATURE || (version != 1 && version != 2))
 				return false;
 			treeStart = version == 2 ? HEADER_V2 : HEADER_V1;
-			treeEnd   = treeStart + treeSize;
-			if (treeEnd > read.size())
+			if (treeSize > read.size() - treeStart) // compared before adding, so a huge size can't wrap past the check
 				return false;
+			treeEnd = treeStart + treeSize;
 
 			archivePrefix = path.substr(0, path.size() - SUFFIX_LENGTH);
 			bytes = std::move(read);
@@ -101,19 +101,26 @@ namespace vpk
 			out.assign(bytes.begin() + preloadAt, bytes.begin() + preloadAt + preload); // a file's first bytes can sit in the tree
 			if (length == 0)
 				return true;
-			out.resize(preload + size_t(length));
+			// the file's place is checked before its room is made: a corrupt record mustn't cost a 64 MB allocation
 			bool read = false;
 			if (archive == IN_DIRECTORY) {
 				const size_t data = bytes.size() - treeEnd;
 				read = offset <= data && length <= data - offset;
-				if (read)
+				if (read) {
+					out.resize(preload + size_t(length));
 					std::memcpy(&out[preload], &bytes[treeEnd + offset], length);
+				}
 			}
 			else {
 				char number[16];
 				std::snprintf(number, sizeof(number), "%03u.vpk", unsigned(archive));
 				if (std::FILE* archiveFile = std::fopen((archivePrefix + number).c_str(), "rb")) {
-					read = std::fseek(archiveFile, long(offset), SEEK_SET) == 0 && std::fread(&out[preload], 1, length, archiveFile) == length;
+					const bool fits = std::fseek(archiveFile, 0, SEEK_END) == 0 && std::ftell(archiveFile) >= 0 &&
+					                  uint64_t(offset) + length <= uint64_t(std::ftell(archiveFile));
+					if (fits && std::fseek(archiveFile, long(offset), SEEK_SET) == 0) {
+						out.resize(preload + size_t(length));
+						read = std::fread(&out[preload], 1, length, archiveFile) == length;
+					}
 					std::fclose(archiveFile);
 				}
 			}

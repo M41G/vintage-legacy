@@ -41,7 +41,7 @@ namespace Hooked
 		auto animState = ecx->m_PlayerAnimState();
 
 		if (!animState)
-			_do_extra_bone_processing(ecx, hdr, pos, rotations, transforma, bone_list, ik_context);
+			return _do_extra_bone_processing(ecx, hdr, pos, rotations, transforma, bone_list, ik_context);
 
 		const auto backup_tickcount = *reinterpret_cast<int32_t*>(animState + 8);
 		*reinterpret_cast<int32_t*>(animState + 8) = 0;

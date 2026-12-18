@@ -153,8 +153,8 @@ long __stdcall CrashHandler::OnCrashProgramm( struct _EXCEPTION_POINTERS* Except
 
 // A fault in our code, heap corruption or a stack overflow goes to log.crash in the game folder, with the offsets of
 // our functions found on the stack (read them against Vintage.map.live), then carries on as it would have. First
-// chance, because the game installs its own crash handler over ours. Stack buffers and plain file calls only: the
-// heap may be the thing that broke.
+// chance, because the game installs its own crash handler over ours. Stack buffers and plain file calls only, as the
+// heap may be the thing that broke; CreateFileW still takes a little of it, so a heap-corruption entry can be lost.
 long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 	constexpr DWORD HEAP_CORRUPTION = 0xC0000374;
 	const DWORD code = info->ExceptionRecord->ExceptionCode;
@@ -221,7 +221,7 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 		--size;
 	if (size + 10 < MAX_PATH) {
 		wcscpy_s(path + size, MAX_PATH - size, L"log.crash");
-		const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 		if (file != INVALID_HANDLE_VALUE) {
 			DWORD written;
 			WriteFile(file, text, DWORD(length), &written, nullptr);
