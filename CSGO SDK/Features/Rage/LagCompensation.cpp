@@ -227,8 +227,17 @@ namespace Engine
 		bool isTeam = local->IsTeammate(player);
 
 
+		// the newest record so far, before this one goes in front of it
+		const bool hadPrev = !pThis->m_History.empty();
+		const Vector prevVelocity = hadPrev ? pThis->m_History.front().m_vecVelocity : Vector{};
+		const float prevSimTime = hadPrev ? pThis->m_History.front().m_flSimulationTime : 0.f;
+		const bool prevInAir = hadPrev && !(pThis->m_History.front().m_iFlags & FL_ONGROUND);
+
 		// add new record and get reference to newly added record.
 		auto record = Encrypted_t<C_LagRecord>(&pThis->m_History.emplace_front());
+		record->m_vecPrevVelocity = prevVelocity;
+		record->m_flPrevSimulationTime = prevSimTime;
+		record->m_bPrevInAir = prevInAir;
 
 		record->Setup(player);
 		record->m_flRealTime = Interfaces::m_pEngine->GetLastTimeStamp();

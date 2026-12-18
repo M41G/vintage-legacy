@@ -2385,17 +2385,16 @@ namespace Interfaces
 		}
 	}
 
-	// how their air strafe was curving: the turn per tick between their two newest records, both in the air (0 otherwise)
-	template <typename LagData>
-	static float StrafeTurn(LagData lagData, const Engine::C_LagRecord& newest) {
-		if (newest.m_iFlags & FL_ONGROUND || lagData->m_History.size() < 2)
-			return 0.f;
-		const Engine::C_LagRecord& before = *std::next(lagData->m_History.begin());
-		const int ticks = TIME_TO_TICKS(newest.m_flSimulationTime - before.m_flSimulationTime);
-		if (before.m_iFlags & FL_ONGROUND || ticks <= 0 || newest.m_vecVelocity.Length2D() < 50.f || before.m_vecVelocity.Length2D() < 50.f)
+	// how their air strafe was curving: the turn per tick from the record before this one to it, both in the air (0
+	// otherwise). The record carries the one before it: their history is cut to one record while they break lag comp
+	static float StrafeTurn(const Engine::C_LagRecord& newest) {
+		const Vector& before = newest.m_vecPrevVelocity;
+		const int ticks = TIME_TO_TICKS(newest.m_flSimulationTime - newest.m_flPrevSimulationTime);
+		if (newest.m_iFlags & FL_ONGROUND || !newest.m_bPrevInAir || ticks <= 0 || ticks > 32
+			|| newest.m_vecVelocity.Length2D() < 50.f || before.Length2D() < 50.f)
 			return 0.f;
 		return Engine::StrafeTurnPerTick(RAD2DEG(std::atan2(newest.m_vecVelocity.y, newest.m_vecVelocity.x)),
-			RAD2DEG(std::atan2(before.m_vecVelocity.y, before.m_vecVelocity.x)), ticks);
+			RAD2DEG(std::atan2(before.y, before.x)), ticks);
 	}
 
 	Engine::C_LagRecord* C_Ragebot::GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup) {
@@ -2433,7 +2432,7 @@ namespace Interfaces
 			static Engine::C_LagRecord predicted[65];
 			auto& copy = predicted[player->EntIndex()];
 			copy = record;
-			PredictMovement(copy, ticks, StrafeTurn(lagData, record));
+			PredictMovement(copy, ticks, StrafeTurn(record));
 			copy.m_bExtrapolated = true;
 			copy.m_iPredictedTicks = ticks;
 			return &copy;
@@ -2481,7 +2480,7 @@ namespace Interfaces
 			auto& copy = extrapolated[player->EntIndex()];
 			copy = record;
 			if (ahead > 0.f)
-				PredictMovement(copy, TIME_TO_TICKS(ahead), StrafeTurn(lagData, record));
+				PredictMovement(copy, TIME_TO_TICKS(ahead), StrafeTurn(record));
 			copy.m_bExtrapolated = true;
 			return &copy;
 		}

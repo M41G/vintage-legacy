@@ -76,6 +76,11 @@ namespace Engine
 		bool m_bTeleportDistance = false; // teleport distance was broken
 		bool m_bExtrapolated = false;     // copy moved forward to where the server will rewind to (high ping)
 		int m_iPredictedTicks = 0;        // lag breaker: copy moved this far ahead, to where their next packets put them
+		// the record before this one, as it was when this one came in: an air lag breaker's history is cut to the newest
+		// record every frame, so the strafe curve (StrafeTurn) reads it from here
+		Vector m_vecPrevVelocity{};
+		float m_flPrevSimulationTime = 0.f;
+		bool m_bPrevInAir = false;
 
 		float GetAbsYaw();
 		matrix3x4_t* GetBoneMatrix();

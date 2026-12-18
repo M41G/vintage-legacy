@@ -34,6 +34,12 @@ Vector AutoPeekPos;
 int LastShotTime = 0;
 int OutgoingTickcount = 0;
 
+// hide shots' manual click: a click held off a packet's first command, fired on the next; the player's own attack key
+// last command (a semi-auto only fires on a fresh press); the buttons the last command went out with
+static bool s_heldClick = false;
+static bool s_userAttackBefore = false;
+static int  s_lastButtons = 0;
+
 void PreserveKillfeed() {
 	auto local = C_CSPlayer::GetLocalPlayer();
 
@@ -371,6 +377,8 @@ namespace Hooked
 		if (!pLocal || pLocal->IsDead()) {
 			g_Vars.globals.WasShootingInPeek = false;
 			AutoPeekPos.Set();
+			s_heldClick = s_userAttackBefore = false; // a click from the last life fires nothing in the next
+			s_lastButtons = 0;
 
 			// the server resets our tickbase on spawn
 			g_DoubleTap = DoubleTap_t{ };
@@ -574,17 +582,21 @@ namespace Hooked
 
 		// hide shots, a manual click: never on a packet's first command, the one the server animates (its pose would face
 		// the aim). Hold it one command, choked, and fire on the next. Not a double tap shot, which isn't hidden
-		static bool heldClick = false;
+		// Only a fresh press: holding a semi-auto, stripping attack for a command reads as a release to the server and
+		// putting it back as a new press, so it fired again every time the gun was ready
+		const bool userAttack = cmd->buttons & IN_ATTACK;
+		const bool freshClick = weaponInfo.IsValid() && (weaponInfo->m_bFullAuto || !s_userAttackBefore);
+		s_userAttackBefore = userAttack;
 		bool holdClickHere = false;
-		if (heldClick) {
+		if (s_heldClick) {
 			cmd->buttons |= IN_ATTACK;
-			heldClick = false;
+			s_heldClick = false;
 		}
-		else if (g_Vars.rage.hide_shots && (cmd->buttons & IN_ATTACK) && g_Vars.globals.bCanWeaponFire
+		else if (g_Vars.rage.hide_shots && userAttack && freshClick && g_Vars.globals.bCanWeaponFire
 			&& Interfaces::m_pClientState->m_nChokedCommands() == 0 && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
 			&& weaponInfo.IsValid() && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN) {
 			cmd->buttons &= ~IN_ATTACK;
-			heldClick = holdClickHere = true;
+			s_heldClick = holdClickHere = true;
 		}
 
 		//g_TickbaseController.PreMovement( );
@@ -719,9 +731,8 @@ namespace Hooked
 
 			// a semi-auto gun only fires on a fresh press: attack held since the last command, with the gun ready, isn't
 			// a shot, and choking it choked every command until the key was let go
-			static int lastButtons = 0;
-			const bool freshPress = weaponInfo->m_bFullAuto || !(lastButtons & IN_ATTACK);
-			lastButtons = cmd->buttons;
+			const bool freshPress = weaponInfo->m_bFullAuto || !(s_lastButtons & IN_ATTACK);
+			s_lastButtons = cmd->buttons;
 			if (bCanShoot && bInAttack && freshPress && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE && weaponInfo->m_iWeaponType != WEAPONTYPE_C4) {
 				if (!g_Vars.globals.Fakewalking)
 					*bSendPacket = false;
