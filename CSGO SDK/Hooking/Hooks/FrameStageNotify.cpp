@@ -10,6 +10,7 @@
 #include "../../Features/Visuals/ESP.hpp"
 #include "../../Renderer/Render.hpp"
 #include "../../Features/Visuals/ExtendedEsp.hpp"
+#include "../../Features/Miscellaneous/SkinChanger.hpp"
 #include "../../Features/Miscellaneous/Movement.hpp"
 #include "../../Utils/InputSys.hpp"
 #include "../../SDK/Classes/Exploits.hpp"
@@ -218,6 +219,8 @@ namespace Hooked
 	void __fastcall FrameStageNotify(void* ecx, void* edx, ClientFrameStage_t stage) {
 		g_Vars.globals.szLastHookCalled = XorStr("9");
 		auto local = C_CSPlayer::GetLocalPlayer();
+		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
+			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
 
 		static auto mat_postprocess_enable = Interfaces::m_pCvar->FindVar(XorStr("mat_postprocess_enable"));
 

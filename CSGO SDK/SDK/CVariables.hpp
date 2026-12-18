@@ -563,6 +563,13 @@ public:
 	uint16_t m_definition_index = 0;
 	bool m_executed = false;
 
+	// this weapon's own viewmodel chams, saved in vintage_skins.txt; 0 in either follows the Players page's weapon chams
+	int m_chams_material = 0;      // 1 + a chams material (1 is Off)
+	FloatColor m_chams_color = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
+	int m_chams_overlay = 0;       // 1 Off, 2 Glow, 3 Wireframe glow
+	FloatColor m_overlay_color = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
+	float m_overlay_strength = 50.0f; // 1..100, as the Players page's glow strength
+
 	group_end();
 
 	group_begin(skin_changer_global_data);

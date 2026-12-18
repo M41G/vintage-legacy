@@ -539,16 +539,29 @@ namespace Interfaces
 		}
 
 		if (client_class->m_ClassID == ClassId_t::CPredictedViewModel) {
-			if (!g_Vars.esp.chams_weapon)
+			// the weapon in hand can carry its own chams from the skin changer; what it leaves at 0 follows the global ones
+			const CVariables::skin_changer_data* own = nullptr;
+			if (const auto weapon = (C_BaseAttributableItem*)((C_BaseViewModel*)entity)->m_hWeapon().Get()) {
+				const int definition = weapon->m_Item().m_iItemDefinitionIndex(); // a knife reads as the knife chosen
+				for (size_t i = 0; i < g_Vars.m_skin_changer.Size() && !own; ++i)
+					if (g_Vars.m_skin_changer[i]->m_definition_index == definition)
+						own = g_Vars.m_skin_changer[i];
+			}
+			const bool ownModel = own && own->m_chams_material > 0, ownOverlay = own && own->m_chams_overlay > 0;
+			const bool model   = ownModel ? own->m_chams_material > 1 : g_Vars.esp.chams_weapon;
+			const bool overlay = ownOverlay ? own->m_chams_overlay > 1 : g_Vars.esp.chams_weapon && g_Vars.esp.chams_weapon_outline;
+			if (!model && !overlay)
 				goto end;
 
-			int material = g_Vars.esp.weapon_chams_mat;
-
-			OverrideMaterial(false, material, g_Vars.esp.weapon_chams_color, 0.f);
+			if (model)
+				OverrideMaterial(false, ownModel ? own->m_chams_material - 1 : g_Vars.esp.weapon_chams_mat,
+				                 ownModel ? own->m_chams_color : g_Vars.esp.weapon_chams_color, 0.f);
 			Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
 
-			if (g_Vars.esp.chams_weapon_outline) {
-				OverrideMaterial(true, MATERIAL_GLOW, g_Vars.esp.chams_weapon_outline_color, std::clamp<float>((100.0f - g_Vars.esp.chams_weapon_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_weapon_outline_wireframe);
+			if (overlay) {
+				OverrideMaterial(true, MATERIAL_GLOW, ownOverlay ? own->m_overlay_color : g_Vars.esp.chams_weapon_outline_color,
+				                 std::clamp<float>((100.0f - (ownOverlay ? own->m_overlay_strength : g_Vars.esp.chams_weapon_outline_value)) * 0.2f, 1.f, 20.f),
+				                 ownOverlay ? own->m_chams_overlay == 3 : g_Vars.esp.chams_weapon_outline_wireframe);
 				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
 			}
 

@@ -8,6 +8,8 @@
 #include "host.hpp"
 #include "vpk.hpp"
 #include "weapon_model.hpp"
+#include "vtf_image.hpp"
+#include "item_sets.hpp"
 
 #include "defs.h"
 #include "style.h"
@@ -57,6 +59,21 @@ namespace menu::skins
 		bool enabled = false;
 		int weapon = 0, kit = 0, seed = 0, statTrak = 0;
 		float wear = 0.0f;
+		int chamsMaterial = 0, chamsOverlay = 0; // 0 each: the weapon chams on the Players page
+		ColorValue chamsColor, overlayColor;
+		float chamsStrength = 50.0f;             // the overlay glow's
+
+		FloatColor ToFloat(const ColorValue& value)
+		{
+			return FloatColor(value.primary[0], value.primary[1], value.primary[2], value.primary[3]);
+		}
+
+		ColorValue FromFloat(const FloatColor& color)
+		{
+			ColorValue value;
+			value.primary[0] = color.r, value.primary[1] = color.g, value.primary[2] = color.b, value.primary[3] = color.a;
+			return value;
+		}
 
 		int SelectedItem()
 		{
@@ -112,6 +129,23 @@ namespace menu::skins
 			wear = data && std::isfinite(data->m_wear) ? std::clamp(data->m_wear, 0.0f, 1.0f) : 0.0f;
 			seed = data ? int(data->m_seed) : 0;
 			statTrak = data ? int(data->m_stat_trak) : 0;
+			chamsMaterial = data ? std::clamp(data->m_chams_material, 0, 8) : 0;
+			chamsOverlay  = data ? std::clamp(data->m_chams_overlay, 0, 3) : 0;
+			chamsColor    = FromFloat(data ? data->m_chams_color : FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+			overlayColor  = FromFloat(data ? data->m_overlay_color : FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+			chamsStrength = data ? std::clamp(data->m_overlay_strength, 1.0f, 100.0f) : 50.0f;
+		}
+
+		// editor -> the item's chams: live, as they need no full update to show
+		void StoreChams(int id)
+		{
+			if (auto* data = DataFor(id)) {
+				data->m_chams_material = chamsMaterial;
+				data->m_chams_color = ToFloat(chamsColor);
+				data->m_chams_overlay = chamsOverlay;
+				data->m_overlay_color = ToFloat(overlayColor);
+				data->m_overlay_strength = chamsStrength;
+			}
 		}
 
 		void StoreGlobal()
@@ -144,12 +178,20 @@ namespace menu::skins
 				return;
 			const auto& global = g_Vars.m_global_skin_changer;
 			std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak>\n");
+			std::fprintf(file, "# chams <definition index> <model 0 global, 1 off, 2+ material> <r g b a> <overlay 0 global, 1 off, 2 glow, 3 wireframe> <r g b a> <glow strength>\n");
 			std::fprintf(file, "active %d\nknife %d\n", int(global.m_active), global.m_knife_idx);
 			auto& all = g_Vars.m_skin_changer;
 			for (size_t i = 0; i < all.Size(); ++i)
 				if (all[i]->m_enabled || all[i]->m_paint_kit)
 					std::fprintf(file, "item %d %d %d %.4f %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
 						all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak));
+			for (size_t i = 0; i < all.Size(); ++i)
+				if (all[i]->m_chams_material || all[i]->m_chams_overlay) {
+					const FloatColor& m = all[i]->m_chams_color;
+					const FloatColor& o = all[i]->m_overlay_color;
+					std::fprintf(file, "chams %d %d %.3f %.3f %.3f %.3f %d %.3f %.3f %.3f %.3f %.0f\n", int(all[i]->m_definition_index),
+						all[i]->m_chams_material, m.r, m.g, m.b, m.a, all[i]->m_chams_overlay, o.r, o.g, o.b, o.a, all[i]->m_overlay_strength);
+				}
 			std::fclose(file);
 		}
 
@@ -160,8 +202,8 @@ namespace menu::skins
 				return;
 			char line[160];
 			while (std::fgets(line, sizeof(line), file)) {
-				int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0;
-				float wearValue = 0.0f;
+				int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0, model = 0, overlay = 0;
+				float wearValue = 0.0f, mc[4] = {}, oc[4] = {}, strength = 50.0f;
 				if (std::sscanf(line, "active %d", &a) == 1)
 					active = a != 0;
 				else if (std::sscanf(line, "knife %d", &id) == 1)
@@ -175,6 +217,16 @@ namespace menu::skins
 							: std::numeric_limits<float>::min();
 						data->m_seed = float(seedValue);
 						data->m_stat_trak = float(statTrakValue);
+					}
+				else if (std::sscanf(line, "chams %d %d %f %f %f %f %d %f %f %f %f %f", &id, &model, &mc[0], &mc[1], &mc[2], &mc[3],
+				                     &overlay, &oc[0], &oc[1], &oc[2], &oc[3], &strength) >= 11)
+					if (auto* data = DataFor(id)) {
+						const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 1.0f; };
+						data->m_chams_material = std::clamp(model, 0, 8);
+						data->m_chams_color = FloatColor(unit(mc[0]), unit(mc[1]), unit(mc[2]), unit(mc[3]));
+						data->m_chams_overlay = std::clamp(overlay, 0, 3);
+						data->m_overlay_color = FloatColor(unit(oc[0]), unit(oc[1]), unit(oc[2]), unit(oc[3]));
+						data->m_overlay_strength = std::isfinite(strength) ? std::clamp(strength, 1.0f, 100.0f) : 50.0f;
 					}
 			}
 			std::fclose(file);
@@ -248,7 +300,10 @@ namespace menu::skins
 
 		// The item's picture in skin `kitId` (0: the plain one) at that wear and seed. Drawn once per finish it is set
 		// to, a step a frame and one tile at a time: until it is ready the last one shows, or the plain picture.
-		const Picture& PictureOf(const Item& item, int kitId, float itemWear, int itemSeed)
+		// `job` names the tile asking (an item id for the grid's, KIT_JOBS + a kit id for the editor's), so a tile
+		// that stops asking gives up its turn
+		constexpr int KIT_JOBS = 1 << 20;
+		const Picture& PaintedPicture(Painted& entry, int job, const Item& item, int kitId, float itemWear, int itemSeed)
 		{
 			constexpr int WIDTH = 480, HEIGHT = 270; // a rifle comes out about 265 across: a tile's width
 			constexpr int WEAR_STEPS = 20;           // a wear slider dragged redraws it this many times at most
@@ -256,7 +311,6 @@ namespace menu::skins
 			const Picture& plain = PictureOf(item);
 			if (kitId == 0)
 				return plain;
-			Painted&       entry = painted[item.id];
 			const Picture& shown = entry.picture.texture ? entry.picture : plain;
 			const int      wearStep = int(std::clamp(itemWear, 0.0f, 1.0f) * WEAR_STEPS + 0.5f);
 			if (entry.picture.tried && entry.kit == kitId && entry.seed == itemSeed && entry.wearStep == wearStep)
@@ -265,10 +319,10 @@ namespace menu::skins
 			picturesPending = true; // keeps the pak and the model until this one is drawn
 			const int frame = ImGui::GetFrameCount();
 			// a tile scrolled out of sight stops asking, and so gives up its turn
-			const bool othersTurn = tileJob != 0 && tileJob != item.id && frame - tileJobFrame <= 1;
+			const bool othersTurn = tileJob != 0 && tileJob != job && frame - tileJobFrame <= 1;
 			if (tileJobFrame == frame || othersTurn)
 				return shown;
-			tileJob = item.id;
+			tileJob = job;
 			tileJobFrame = frame;
 			if (!tileModel)
 				tileModel = std::make_unique<weaponview::WeaponModel>();
@@ -314,6 +368,11 @@ namespace menu::skins
 			entry.picture.width = cutWidth;
 			entry.picture.height = cutHeight;
 			return entry.picture.texture ? entry.picture : plain;
+		}
+
+		const Picture& PictureOf(const Item& item, int kitId, float itemWear, int itemSeed)
+		{
+			return PaintedPicture(painted[item.id], item.id, item, kitId, itemWear, itemSeed);
 		}
 
 		/* ---- the grid ---- */
@@ -411,10 +470,8 @@ namespace menu::skins
 
 		/* ---- the editor: a popup beside the clicked tile ---- */
 
-		ImVec2 editorAnchorMin, editorAnchorMax; // the clicked tile
 		char   editorSearch[48] = "";
 		bool   editorOpenNext = false;
-		float  editorHeight = 0.0f;              // measured as it is drawn; a guess on the frame it opens
 
 		bool ContainsNoCase(const char* text, const char* part)
 		{
@@ -433,6 +490,7 @@ namespace menu::skins
 		int                     previewWidth = 0, previewHeight = 0;
 		int                     previewDefinition = 0; // the weapon the picture shows: the last one stays up inside the model while the next loads
 		bool                    previewLoading = false; // the editor is up: keeps the pak open, as each skin picked reads more files
+		int                     gridFrame = -1;         // the last frame the grid was drawn on: the menu can close with the editor up
 
 		// The preview in `boxMin`..`boxMax`: left drag turns it, right drag moves it, the wheel zooms, a double click
 		// puts the camera back. False when the model can't be drawn (the caller shows the flat picture instead)
@@ -482,6 +540,15 @@ namespace menu::skins
 				return false;
 
 			drawList->AddImage(previewTexture, boxMin, ImVec2(boxMin.x + float(width), boxMin.y + float(height)));
+			if (hovered || held) {
+				// where the camera is, to read off a view worth keeping; the position is a share of the box, so it holds at any menu scale
+				char readout[96];
+				std::snprintf(readout, sizeof readout, "yaw %.0f  pitch %.0f  x %+.0f%%  y %+.0f%%  zoom %.2f",
+				              view.yaw < 0.0f ? view.yaw + 360.0f : view.yaw, view.pitch,
+				              100.0f * view.panX / float(width), 100.0f * view.panY / float(height), view.zoom);
+				const Fonts& fonts = Panel::GetFonts();
+				drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(boxMin.x + Scaled(6.0f), boxMin.y + Scaled(4.0f)), TEXT_DIM, readout);
+			}
 			if (hovered && !held) {
 				const char* hint = "drag to turn, wheel to zoom";
 				const Fonts& fonts = Panel::GetFonts();
@@ -492,152 +559,379 @@ namespace menu::skins
 			return true;
 		}
 
-		void DrawEditor(bool justOpened)
+		/* ---- the editor: the weapon large with its finish and chams beside it, every skin it can wear under it ---- */
+
+		// A finish's grade and collection, from items_game.txt (item_sets.hpp), read when an editor first opens
+		itemsets::Sets itemSets;
+		bool itemSetsRead = false;
+		std::map<std::string, std::string> setNames; // "#CSGO_set_x" -> "The X Collection", as the game words it
+
+		const std::string* CodeNameOf(int kitId)
 		{
-			constexpr int   VISIBLE_KITS   = 8;
-			constexpr float PREVIEW_HEIGHT = 150.0f;
-			constexpr float FIRST_GUESS    = 520.0f;
+			const auto* info = kitId ? weaponview::find_paintkit_info(ReadGameFile, kitId) : nullptr;
+			return info ? &info->name : nullptr;
+		}
 
-			previewLoading = false; // set again below while the editor is drawn
+		itemsets::Grade GradeOf(int kitId)
+		{
+			if (!itemSetsRead) {
+				itemSetsRead = true;
+				std::vector<unsigned char> text;
+				if (ReadGameFile("scripts/items/items_game.txt", text))
+					itemSets = itemsets::Parse({ reinterpret_cast<const char*>(text.data()), text.size() });
+			}
+			const std::string* code = CodeNameOf(kitId);
+			const auto rarity = code ? itemSets.rarity.find(*code) : itemSets.rarity.end();
+			return rarity == itemSets.rarity.end() ? itemsets::Grade{ "", 0 } : itemsets::GradeOf(rarity->second);
+		}
+
+		// "The Dust Collection", or "" when the finish belongs to none (knife finishes, a kit this weapon isn't sold in)
+		const char* CollectionOf(const Item& item, int kitId)
+		{
+			const std::string* code = CodeNameOf(kitId);
+			const auto set = code ? itemSets.set.find("[" + *code + "]" + item.picture) : itemSets.set.end();
+			if (set == itemSets.set.end() || set->second.size() < 2)
+				return "";
+			auto [name, added] = setNames.try_emplace(set->second);
+			if (added)
+				if (const wchar_t* wide = Interfaces::m_pLocalize->Find(set->second.c_str() + 1)) { // the token without its '#'
+					char text[128] = "";
+					WideCharToMultiByte(CP_UTF8, 0, wide, -1, text, sizeof(text), nullptr, nullptr);
+					name->second = text;
+				}
+			return name->second.c_str();
+		}
+
+		// the viewed item's skins as tiles, by kit id: let go when another item is viewed or the editor closes
+		std::map<int, Painted> kitPainted;
+		int kitPaintedItem = -1;
+
+		void ForgetKitPictures()
+		{
+			for (auto& [id, entry] : kitPainted)
+				vintage::host::Release(entry.picture.texture);
+			kitPainted.clear();
+			kitPaintedItem = -1;
+		}
+
+		// The game's wear bands, in the colours its own wear bar uses
+		struct WearBand { float upTo; const char* name; ImU32 color; };
+		constexpr WearBand WEAR_BANDS[] = {
+			{ 0.07f, "Factory New",    IM_COL32(46, 126, 142, 255) },
+			{ 0.15f, "Minimal Wear",   IM_COL32(112, 168, 72, 255) },
+			{ 0.38f, "Field-Tested",   IM_COL32(232, 222, 104, 255) },
+			{ 0.45f, "Well-Worn",      IM_COL32(240, 152, 72, 255) },
+			{ 1.00f, "Battle-Scarred", IM_COL32(228, 82, 62, 255) },
+		};
+
+		// "Wear" and the band it falls in over a bar of the five bands, a marker at the value: drag along it, or wheel
+		// over it for a hundredth a notch. Returns where the next row starts
+		float WearBar(ImDrawList* drawList, ImVec2 at, float width, float* value)
+		{
 			const Fonts& fonts = Panel::GetFonts();
-			const float  pad = Scaled(layout.groupPadding), width = Scaled(280.0f), inner = width - pad * 2.0f;
-			const float  gap = Scaled(layout.controlGap), fieldHeight = Scaled(28.0f);
-			const float  kitHeight = Scaled(24.0f), listHeight = kitHeight * VISIBLE_KITS;
-			const float  height = editorHeight > 0.0f ? editorHeight : Scaled(FIRST_GUESS);
-
-			// beside the tile, on whichever side has the room, and kept inside the menu (it ran off its foot)
-			const ImGuiWindow* root = ImGui::GetCurrentWindow()->RootWindow;
-			const ImVec2 areaMin = root->Pos, areaMax(root->Pos.x + root->Size.x, root->Pos.y + root->Size.y);
-			const float  edge = Scaled(10.0f);
-			ImVec2 position(editorAnchorMax.x + Scaled(8.0f), editorAnchorMin.y);
-			if (position.x + width > areaMax.x - edge)
-				position.x = editorAnchorMin.x - Scaled(8.0f) - width;
-			position.x = std::clamp(position.x, areaMin.x + edge, (std::max)(areaMin.x + edge, areaMax.x - edge - width));
-			position.y = std::clamp(position.y, areaMin.y + edge, (std::max)(areaMin.y + edge, areaMax.y - edge - height));
-			ImGui::SetNextWindowPos(position);
-			ImGui::SetNextWindowSize(ImVec2(width, height));
-
-			// popped once after the popup, so no early return between here and there
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-			if (ImGui::BeginPopup("##skin", ImGuiWindowFlags_NoBackground)) {
-				ImDrawList*  drawList = ImGui::GetWindowDrawList();
-				const ImVec2 topLeft = ImGui::GetWindowPos();
-				const ImVec2 bottomRight(topLeft.x + width, topLeft.y + height);
-				// the page behind it dimmed, so the editor stands out from the grid, then the small popups' frame
-				drawList->PushClipRectFullScreen();
-				drawList->AddRectFilled(areaMin, areaMax, IM_COL32(4, 4, 6, 110), Scaled(panelRadius));
-				drawList->PopClipRect();
-				PopupFrame(drawList, topLeft, bottomRight);
-
-				const float x = topLeft.x + pad;
-				float       y = topLeft.y + pad;
-				// a control advances the cursor by its own height: the next row starts a full gap under it
-				const auto below = [&]() { y = (std::max)(ImGui::GetItemRectMax().y + gap, ImGui::GetCursorScreenPos().y); };
-
-				// the weapon in the skin picked, large, over its name and the skin's
-				{
-					const Item&    item = ItemAt(weapon);
-					const Picture& picture = PictureOf(weapon, item);
-					const ImVec2   boxMin(x, y), boxMax(x + inner, y + Scaled(PREVIEW_HEIGHT));
-					drawList->AddRectFilled(boxMin, boxMax, SUNKEN_BG, Scaled(cardRadius) * 0.6f);
-					// the weapon in 3D; its flat picture when the model can't be read (a weapon the pak doesn't carry)
-					if (!DrawPreview3D(drawList, boxMin, boxMax, item) && picture.texture) {
-						const float  scale = (std::min)((inner - Scaled(16.0f)) / picture.width, (Scaled(PREVIEW_HEIGHT) - Scaled(12.0f)) / picture.height);
-						const ImVec2 size(picture.width * scale, picture.height * scale);
-						const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
-						drawList->AddImage(picture.texture, min, ImVec2(min.x + size.x, min.y + size.y));
-					}
-					y = boxMax.y + gap;
-					bool        custom = false;
-					const char* skin = SkinOf(weapon, item, custom);
-					drawList->AddText(fonts.tabLabel, fonts.tabLabel->FontSize, ImVec2(x, y), TEXT_TITLE, item.name);
-					const float nameWidth = fonts.tabLabel->CalcTextSizeA(fonts.tabLabel->FontSize, FLT_MAX, 0.0f, item.name).x;
-					drawList->AddText(fonts.monospace, fonts.monospace->FontSize,
-					                  ImVec2(x + nameWidth + Scaled(8.0f), y + (fonts.tabLabel->FontSize - fonts.monospace->FontSize) * 0.5f),
-					                  custom ? accent : TEXT_DIM, skin ? skin : "Default");
-					y += fonts.tabLabel->FontSize + gap;
+			const float  rowHeight = Scaled(layout.rowHeight), barHeight = Scaled(6.0f), marker = Scaled(4.5f);
+			const WearBand* band = &WEAR_BANDS[IM_ARRAYSIZE(WEAR_BANDS) - 1];
+			for (const WearBand& candidate : WEAR_BANDS)
+				if (*value < candidate.upTo) {
+					band = &candidate;
+					break;
 				}
 
-				ImGui::PushItemWidth(inner);
-				ImGui::SetCursorScreenPos(ImVec2(x, y));
-				Checkbox("Custom skin", &enabled);
-				below();
+			const float textY = std::floor(at.y + (rowHeight - ImGui::GetFontSize()) * 0.5f);
+			drawList->AddText(ImVec2(at.x, textY), TEXT_LABEL, "Wear");
+			char number[16];
+			std::snprintf(number, sizeof number, "%.4f", *value);
+			const float numberWidth = fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, number).x;
+			const float nameWidth = ImGui::CalcTextSize(band->name).x;
+			drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(at.x + width - numberWidth, textY + Scaled(1.0f)), TEXT_DIM, number);
+			drawList->AddText(ImVec2(at.x + width - numberWidth - Scaled(8.0f) - nameWidth, textY), TEXT_TITLE, band->name);
 
-				const ImVec2 fieldMin(x, y), fieldMax(x + inner, y + fieldHeight);
+			const float top = at.y + rowHeight + marker * 1.6f;
+			ImGui::SetCursorScreenPos(ImVec2(at.x, top - marker * 2.0f - Scaled(2.0f)));
+			ImGui::InvisibleButton("##wear", ImVec2(width, barHeight + marker * 2.0f + Scaled(8.0f)));
+			if (ImGui::IsItemActive())
+				*value = std::clamp((ImGui::GetIO().MousePos.x - at.x) / width, 0.0f, 1.0f);
+			if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.0f)
+				*value = std::clamp(*value + ImGui::GetIO().MouseWheel * 0.01f, 0.0f, 1.0f);
+
+			float from = 0.0f;
+			for (int i = 0; i < IM_ARRAYSIZE(WEAR_BANDS); ++i) {
+				const ImDrawFlags ends = i == 0 ? ImDrawFlags_RoundCornersLeft
+				                       : i == IM_ARRAYSIZE(WEAR_BANDS) - 1 ? ImDrawFlags_RoundCornersRight : ImDrawFlags_RoundCornersNone;
+				drawList->AddRectFilled(ImVec2(at.x + from * width, top), ImVec2(at.x + WEAR_BANDS[i].upTo * width, top + barHeight),
+				                        WEAR_BANDS[i].color, barHeight * 0.5f, ends);
+				from = WEAR_BANDS[i].upTo;
+			}
+			const float x = std::floor(at.x + *value * width) + 0.5f;
+			drawList->AddTriangleFilled(ImVec2(x - marker, top - marker * 1.6f - Scaled(2.0f)), ImVec2(x + marker, top - marker * 1.6f - Scaled(2.0f)),
+			                            ImVec2(x, top - Scaled(2.0f)), TEXT_TITLE);
+			return top + barHeight + Scaled(layout.controlGap) + Scaled(4.0f);
+		}
+
+		void DrawEditor(bool justOpened, const ImRect& page)
+		{
+			static const char* const MODEL_OPTIONS[]   = { "Global", "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
+			static const char* const OVERLAY_OPTIONS[] = { "Global", "Off", "Glow", "Wireframe" };
+
+			previewLoading = false; // set again below while the editor is drawn
+			ImGui::SetNextWindowPos(page.Min);
+			ImGui::SetNextWindowSize(page.GetSize());
+			// popped once after the popup, so no early return between here and there
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+			if (!ImGui::BeginPopup("##skin", ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+			                                 ImGuiWindowFlags_NoScrollWithMouse)) {
+				ImGui::PopStyleVar();
+				ForgetKitPictures();
+				return;
+			}
+			const Fonts& fonts = Panel::GetFonts();
+			ImDrawList*  drawList = ImGui::GetWindowDrawList();
+			const ImVec2 topLeft = page.Min, bottomRight = page.Max;
+			PopupFrame(drawList, topLeft, bottomRight);
+
+			const Item& item = ItemAt(weapon);
+			if (kitPaintedItem != item.id) {
+				ForgetKitPictures();
+				kitPaintedItem = item.id;
+			}
+			const int kitId = kitIds[std::clamp(kit, 0, int(kitIds.size()) - 1)];
+			const itemsets::Grade grade = GradeOf(kitId);
+			const ImU32 gradeColor = grade.color ? grade.color : accent;
+
+			const float pad = Scaled(layout.groupPadding), gap = Scaled(12.0f), radius = Scaled(cardRadius);
+			const float leftMin = topLeft.x + pad, rightMax = bottomRight.x - pad;
+			float y = topLeft.y + pad;
+
+			// header: back, then the weapon and its finish over the collection and the grade, in the grade's colour
+			{
+				const float back = Scaled(30.0f);
+				ImGui::SetCursorScreenPos(ImVec2(leftMin, y));
+				if (ImGui::InvisibleButton("##back", ImVec2(back, back)))
+					ImGui::CloseCurrentPopup();
+				const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+				FramedRect(drawList, ImVec2(leftMin, y), ImVec2(leftMin + back, y + back), Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hover), BUTTON_RING);
+				const ImVec2 mid(leftMin + back * 0.5f, y + back * 0.5f);
+				const float  arm = Scaled(4.5f);
+				drawList->AddLine(ImVec2(mid.x + arm * 0.5f, mid.y - arm), ImVec2(mid.x - arm * 0.5f, mid.y), Mix(TEXT_LABEL, TEXT_TITLE, hover), Scaled(1.6f));
+				drawList->AddLine(ImVec2(mid.x - arm * 0.5f, mid.y), ImVec2(mid.x + arm * 0.5f, mid.y + arm), Mix(TEXT_LABEL, TEXT_TITLE, hover), Scaled(1.6f));
+
+				const float textX = leftMin + back + Scaled(12.0f);
+				std::string title = item.name;
+				if (kitId)
+					title += std::string("  |  ") + kitNames[kit];
+				drawList->AddText(fonts.title, fonts.title->FontSize, ImVec2(textX, y - Scaled(2.0f)), TEXT_TITLE, title.c_str());
+				const float subY = y + fonts.title->FontSize + Scaled(2.0f);
+				const char* collection = kitId ? CollectionOf(item, kitId) : "Default finish";
+				drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(textX, subY), TEXT_DIM, collection);
+				if (*grade.name) {
+					const float after = *collection ? fonts.monospace->CalcTextSizeA(fonts.monospace->FontSize, FLT_MAX, 0.0f, collection).x + Scaled(10.0f) : 0.0f;
+					drawList->AddCircleFilled(ImVec2(textX + after + Scaled(3.0f), subY + fonts.monospace->FontSize * 0.55f), Scaled(3.0f), grade.color);
+					drawList->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(textX + after + Scaled(11.0f), subY), grade.color, grade.name);
+				}
+				y = (std::max)(y + back, subY + fonts.monospace->FontSize) + Scaled(10.0f);
+				drawList->AddRectFilledMultiColor(ImVec2(leftMin, y), ImVec2(rightMax, y + Scaled(2.5f)), gradeColor,
+				                                  (gradeColor & 0x00FFFFFFu) | (40u << 24), (gradeColor & 0x00FFFFFFu) | (40u << 24), gradeColor);
+				y += Scaled(2.5f) + gap;
+			}
+			const float bodyTop = y, bodyBottom = bottomRight.y - pad;
+			const float rightWidth = std::clamp((rightMax - leftMin) * 0.42f, Scaled(250.0f), Scaled(340.0f));
+			const float leftMax = rightMax - rightWidth - gap, rightMin = leftMax + gap;
+
+			// the weapon in 3D across the whole width, a little under half the height
+			const float viewHeight = std::clamp((bodyBottom - bodyTop) * 0.48f, Scaled(180.0f), Scaled(380.0f));
+			{
+				const ImVec2 boxMin(leftMin, bodyTop), boxMax(rightMax, bodyTop + viewHeight);
+				drawList->AddRectFilled(boxMin, boxMax, SUNKEN_BG, radius);
+				// a faint light from above in the grade's colour, so the weapon doesn't float in a flat box
+				drawList->AddRectFilledMultiColor(ImVec2(boxMin.x + radius, boxMin.y + 1.0f), ImVec2(boxMax.x - radius, boxMin.y + viewHeight * 0.6f),
+				                                  (gradeColor & 0x00FFFFFFu) | (26u << 24), (gradeColor & 0x00FFFFFFu) | (26u << 24),
+				                                  gradeColor & 0x00FFFFFFu, gradeColor & 0x00FFFFFFu);
+				drawList->AddRect(boxMin, boxMax, CARD_RING, radius);
+				const Picture& picture = PictureOf(item);
+				if (!DrawPreview3D(drawList, boxMin, boxMax, item) && picture.texture) { // a weapon the pak has no model for
+					const float  scale = (std::min)((boxMax.x - boxMin.x - Scaled(40.0f)) / picture.width, (viewHeight - Scaled(40.0f)) / picture.height);
+					const ImVec2 size(picture.width * scale, picture.height * scale);
+					const ImVec2 min(std::floor((boxMin.x + boxMax.x - size.x) * 0.5f), std::floor((boxMin.y + boxMax.y - size.y) * 0.5f));
+					drawList->AddImage(picture.texture, min, ImVec2(min.x + size.x, min.y + size.y));
+				}
+			}
+
+			const float fieldHeight = Scaled(28.0f), fieldTop = bodyTop + viewHeight + gap;
+			{
+				const ImVec2 fieldMin(leftMin, fieldTop), fieldMax(leftMax, fieldTop + fieldHeight);
 				FramedRect(drawList, fieldMin, fieldMax, SUNKEN_BG, INPUT_RING);
-				ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + Scaled(8.0f), std::floor(fieldMin.y + (fieldHeight - ImGui::GetFontSize()) * 0.5f)));
+				ImGui::SetCursorScreenPos(ImVec2(fieldMin.x + Scaled(10.0f), std::floor(fieldMin.y + (fieldHeight - ImGui::GetFontSize()) * 0.5f)));
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 				ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
 				ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
-				ImGui::SetNextItemWidth(inner - Scaled(16.0f));
+				ImGui::SetNextItemWidth(fieldMax.x - fieldMin.x - Scaled(20.0f));
 				ImGui::InputTextWithHint("##search", "Search skins", editorSearch, sizeof(editorSearch));
 				ImGui::PopStyleColor(2);
 				ImGui::PopStyleVar();
-				y = fieldMax.y + gap;
+			}
 
-				// the skins this item can wear; an ImGui child, so the wheel and the scrollbar are its own
-				const ImVec2 listMin(x, y), listMax(x + inner, y + listHeight);
-				FramedRect(drawList, listMin, listMax, SUNKEN_BG, INPUT_RING);
-				ImGui::SetCursorScreenPos(ImVec2(listMin.x + 1.0f, listMin.y + 1.0f));
-				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
+			// the skins this item can wear, each a tile in its own finish; a child, so the wheel and scrollbar are its own
+			{
+				const float tileWidth = Scaled(112.0f), tileHeight = Scaled(92.0f), tileGap = Scaled(8.0f);
+				const ImVec2 gridMin(leftMin, fieldTop + fieldHeight + Scaled(8.0f));
+				ImGui::SetCursorScreenPos(gridMin);
+				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(tileGap, tileGap));
 				ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
-				if (ImGui::BeginChild("##kits", ImVec2(inner - 2.0f, listHeight - 2.0f))) {
-					ImDrawList* listDraw = ImGui::GetWindowDrawList();
+				if (ImGui::BeginChild("##kits", ImVec2(leftMax - leftMin, (std::max)(tileHeight, bodyBottom - gridMin.y)))) {
+					ImDrawList* list = ImGui::GetWindowDrawList();
+					const float room = ImGui::GetContentRegionAvail().x;
+					const int   columns = (std::max)(1, int((room + tileGap) / (tileWidth + tileGap)));
+					const float width = std::floor((room - tileGap * (columns - 1)) / columns);
+					const float corner = radius * 0.8f;
+					int shown = 0;
 					for (int index = 0; index < int(kitNames.size()); ++index) {
 						const char* name = kitIds[index] ? kitNames[index] : "Default"; // the first entry is no skin at all
 						if (!ContainsNoCase(name, editorSearch))
 							continue;
+						if (shown++ % columns)
+							ImGui::SameLine();
 
-						const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-						const ImVec2 rowMax(rowMin.x + ImGui::GetContentRegionAvail().x, rowMin.y + kitHeight);
+						const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + width, min.y + tileHeight);
 						ImGui::PushID(index);
-						ImGui::InvisibleButton("##kit", ImVec2(rowMax.x - rowMin.x, kitHeight));
+						ImGui::InvisibleButton("##kit", ImVec2(width, tileHeight));
 						const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
 						if (ImGui::IsItemClicked()) {
 							kit = index;
 							if (kitIds[index])
 								enabled = true; // picking a skin means wanting to see it
 						}
+						const bool visible = ImGui::IsItemVisible();
 						ImGui::PopID();
-
 						const bool chosen = index == kit;
-						if (chosen) {
-							listDraw->AddRectFilled(rowMin, rowMax, SELECTED_BG);
-							listDraw->AddRectFilled(rowMin, ImVec2(rowMin.x + Scaled(2.0f), rowMax.y), accent);
-							if (justOpened)
-								ImGui::SetScrollHereY(0.5f);
+						if (chosen && justOpened)
+							ImGui::SetScrollHereY(0.3f);
+						if (!visible)
+							continue;
+
+						list->AddRectFilled(min, max, chosen ? SELECTED_BG : Mix(CARD_BG, HOVER_BG, hover), corner);
+						list->AddRect(min, max, chosen ? accent : Mix(CARD_RING, SUNKEN_RING, hover), corner, 0, chosen ? Scaled(1.5f) : 1.0f);
+						if (chosen)
+							list->AddCircleFilled(ImVec2(max.x - Scaled(10.0f), min.y + Scaled(10.0f)), Scaled(3.0f), accent);
+
+						const int   tileKit = kitIds[index];
+						const Picture& picture = tileKit ? PaintedPicture(kitPainted[tileKit], KIT_JOBS + tileKit, item, tileKit, 0.0f, 0)
+						                                 : PictureOf(item);
+						const float textHeight = Scaled(26.0f);
+						if (picture.texture) {
+							const float  scale = (std::min)((width - Scaled(20.0f)) / picture.width, (tileHeight - textHeight - Scaled(14.0f)) / picture.height);
+							const ImVec2 size(picture.width * scale, picture.height * scale);
+							const ImVec2 at(std::floor(min.x + (width - size.x) * 0.5f), std::floor(min.y + Scaled(8.0f) + (tileHeight - textHeight - Scaled(14.0f) - size.y) * 0.5f));
+							list->AddImage(picture.texture, at, ImVec2(at.x + size.x, at.y + size.y));
 						}
-						else if (hover > 0.0f)
-							listDraw->AddRectFilled(rowMin, rowMax, Mix(HOVER_BG & 0x00FFFFFFu, HOVER_BG, hover));
-						listDraw->AddText(ImVec2(rowMin.x + Scaled(9.0f), std::floor(rowMin.y + (kitHeight - ImGui::GetFontSize()) * 0.5f)),
-						                  chosen ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hover), name);
+						list->PushClipRect(ImVec2(min.x + Scaled(8.0f), min.y), ImVec2(max.x - Scaled(8.0f), max.y), true);
+						list->AddText(fonts.monospace, fonts.monospace->FontSize, ImVec2(min.x + Scaled(10.0f), max.y - textHeight + Scaled(3.0f)),
+						              chosen ? TEXT_TITLE : Mix(TEXT_LABEL, TEXT_TITLE, hover), name);
+						list->PopClipRect();
+						const itemsets::Grade tileGrade = GradeOf(tileKit);
+						list->AddRectFilled(ImVec2(min.x + corner, max.y - Scaled(3.0f)), ImVec2(max.x - corner, max.y - Scaled(1.0f)),
+						                    tileGrade.color ? tileGrade.color : RULE, Scaled(1.0f));
 					}
 				}
 				ImGui::EndChild();
 				ImGui::PopStyleColor();
 				ImGui::PopStyleVar();
-				y = listMax.y + gap;
+			}
 
-				ImGui::SetCursorScreenPos(ImVec2(x, y));
-				Slider("Wear", &wear, 0.0f, 1.0f, 2);
+			// right: the finish and this weapon's chams, in a child of their own so they scroll when the page is short; each
+			// card's frame is drawn under it once its height is known
+			ImGui::SetCursorScreenPos(ImVec2(rightMin, fieldTop));
+			ImGui::PushStyleColor(ImGuiCol_ChildBg, 0);
+			if (ImGui::BeginChild("##settings", ImVec2(rightWidth, bodyBottom - fieldTop))) {
+				ImDrawList* cards = ImGui::GetWindowDrawList();
+				const float cardPad = Scaled(12.0f), controlGap = Scaled(layout.controlGap);
+				const float left = ImGui::GetCursorScreenPos().x, inner = ImGui::GetContentRegionAvail().x - cardPad * 2.0f, x = left + cardPad;
+				const float cardRight = left + inner + cardPad * 2.0f;
+				float cardTop = ImGui::GetCursorScreenPos().y, cy = 0.0f;
+				cards->ChannelsSplit(2);
+				cards->ChannelsSetCurrent(1);
+				const auto beginCard = [&](const char* title) {
+					cards->AddText(fonts.groupHeader, fonts.groupHeader->FontSize, ImVec2(x, cardTop + cardPad), TEXT_CARD_TITLE, title);
+					cy = cardTop + cardPad + fonts.groupHeader->FontSize + Scaled(8.0f);
+				};
+				const auto below = [&]() { cy = (std::max)(ImGui::GetItemRectMax().y + controlGap, ImGui::GetCursorScreenPos().y); };
+				const auto endCard = [&]() {
+					const float bottom = cy - controlGap + cardPad;
+					cards->ChannelsSetCurrent(0);
+					cards->AddRectFilled(ImVec2(left, cardTop), ImVec2(cardRight, bottom), CARD_BG, radius);
+					cards->AddRect(ImVec2(left, cardTop), ImVec2(cardRight, bottom), CARD_RING, radius);
+					cards->ChannelsSetCurrent(1);
+					cardTop = bottom + gap;
+				};
+				ImGui::PushItemWidth(inner);
+
+				beginCard("FINISH");
+				ImGui::SetCursorScreenPos(ImVec2(x, cy));
+				Checkbox("Custom skin", &enabled);
 				below();
-				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				cy = WearBar(cards, ImVec2(x, cy), inner, &wear);
+				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Slider("Pattern seed", &seed, 0, 1000);
 				below();
-				ImGui::SetCursorScreenPos(ImVec2(x, y));
+				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Slider("StatTrak (0 = off)", &statTrak, 0, 9999);
 				below();
-				ImGui::PopItemWidth();
+				endCard();
 
-				editorHeight = y - gap + pad - topLeft.y;
-				ImGui::EndPopup();
+				// the choice, then a swatch at the row's end: "Model   Flat v  [swatch]"
+				beginCard("CHAMS");
+				const float swatchRoom = Scaled(42.0f + 10.0f);
+				const auto chamsRow = [&](const char* label, int* choice, const char* const* options, int count, ColorValue* color) {
+					const float rowTop = cy;
+					ImGui::PushItemWidth(inner - swatchRoom);
+					ImGui::SetCursorScreenPos(ImVec2(x, rowTop));
+					Dropdown(label, choice, options, count);
+					ImGui::PopItemWidth();
+					below();
+					const float after = cy;
+					const ImVec2 swatchTopRight(x + inner, rowTop);
+					ImGui::PushID(label);
+					ColorSwatch(label, color, nullptr, 0, &swatchTopRight);
+					ImGui::PopID();
+					cy = after;
+				};
+				chamsRow("Model", &chamsMaterial, MODEL_OPTIONS, IM_ARRAYSIZE(MODEL_OPTIONS), &chamsColor);
+				chamsRow("Overlay", &chamsOverlay, OVERLAY_OPTIONS, IM_ARRAYSIZE(OVERLAY_OPTIONS), &overlayColor);
+				if (chamsOverlay >= 2) { // its own glow: how strong
+					ImGui::SetCursorScreenPos(ImVec2(x, cy));
+					Slider("Glow strength", &chamsStrength, 1.0f, 100.0f, 0);
+					below();
+				}
+				ImGui::SetCursorScreenPos(ImVec2(x, cy));
+				ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + inner); // in the child's own coordinates
+				ImGui::PushFont(fonts.monospace);
+				ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
+				ImGui::TextUnformatted("Global follows the weapon chams on the Players page. Shown in first person only.");
+				ImGui::PopStyleColor();
+				ImGui::PopFont();
+				ImGui::PopTextWrapPos();
+				below();
+				endCard();
+
+				ImGui::PopItemWidth();
+				cards->ChannelsMerge();
+				ImGui::SetCursorScreenPos(ImVec2(left, cardTop - gap)); // the child scrolls to the last card's foot
+				ImGui::Dummy(ImVec2(1.0f, 1.0f));
 			}
+			ImGui::EndChild();
+			ImGui::PopStyleColor();
+
+			ImGui::EndPopup();
 			ImGui::PopStyleVar();
 		}
 	}
 
 	void Sync()
 	{
+		if (gridFrame != ImGui::GetFrameCount()) { // the tab isn't shown: nothing is waiting on the pak
+			previewLoading = false;
+			tileModel.reset();
+			pak = {};
+		}
 		if (!Ready())
 			return;
 
@@ -650,18 +944,36 @@ namespace menu::skins
 		static bool pending = false;
 		static double changedAt = 0.0;
 
+		struct Look {
+			int material, overlay; ColorValue model, glow; float strength;
+			bool operator==(const Look& other) const
+			{
+				return material == other.material && overlay == other.overlay && strength == other.strength &&
+				       !std::memcmp(model.primary, other.model.primary, sizeof model.primary) &&
+				       !std::memcmp(glow.primary, other.glow.primary, sizeof glow.primary);
+			}
+		};
+		static Look lastLook{};
+		static bool lookPending = false;
+		static double lookChangedAt = 0.0;
+		const Look look{ chamsMaterial, chamsOverlay, chamsColor, overlayColor, chamsStrength };
+
 		View now{ active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
 		if (first) {
 			// Ready() already loaded and queued the update: start from here, not from a zeroed view
 			first = false;
 			last = now;
+			lastLook = look;
 			return;
 		}
+
 		if (now.item != last.item) {
 			// another item shown: keep the old one's rows, show the new one's. Browsing alone changes
 			// nothing; picking another knife model does, so that one still applies
 			StoreItem(last.item);
+			StoreChams(last.item);
 			ViewItem();
+			lastLook = { chamsMaterial, chamsOverlay, chamsColor, overlayColor, chamsStrength };
 			if (now.knife != last.knife || now.active != last.active)
 				pending = true, changedAt = ImGui::GetTime();
 			now = { active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
@@ -670,13 +982,25 @@ namespace menu::skins
 			pending = true;
 			changedAt = ImGui::GetTime();
 		}
+		else if (!(look == lastLook)) {
+			StoreChams(now.item);
+			lookPending = true;
+			lookChangedAt = ImGui::GetTime();
+			lastLook = look;
+		}
 		last = now;
+		if (lookPending && !pending && ImGui::GetTime() - lookChangedAt > 0.4) {
+			Save();
+			lookPending = false;
+		}
 
 		// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
 		if (pending && ImGui::GetTime() - changedAt > 0.4) {
 			StoreGlobal();
 			StoreItem(now.item);
+			StoreChams(now.item);
 			Save();
+			lookPending = false;
 			g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
 			pending = false;
 		}
@@ -684,6 +1008,7 @@ namespace menu::skins
 
 	void DrawGrid()
 	{
+		gridFrame = ImGui::GetFrameCount();
 		ImDrawList*  drawList = ImGui::GetWindowDrawList();
 		const Fonts& fonts    = Panel::GetFonts();
 		const ImVec2 origin   = ImGui::GetCursorScreenPos();
@@ -697,7 +1022,7 @@ namespace menu::skins
 
 		// which guns stand in which column, by definition index, in buy-menu order
 		constexpr int COLUMNS = 3;
-		static const char* const TITLES[COLUMNS] = { "PISTOLS", "SMGS AND HEAVY", "RIFLES" };
+		static const char* const TITLES[COLUMNS] = { "PISTOLS", "MID-TIER", "RIFLES" };
 		static const std::vector<int> COLUMN_ITEMS[COLUMNS] = {
 			{ 4, 32, 61, 2, 36, 30, 3, 63, 1, 64 },             // Glock, P2000, USP-S, Dualies, P250, Tec-9, Five-SeveN, CZ75, Deagle, R8
 			{ 17, 34, 33, 24, 19, 26, 35, 25, 29, 27, 14, 28 }, // MAC-10, MP9, MP7, UMP, P90, Bizon, Nova, XM1014, Sawed-Off, MAG-7, M249, Negev
@@ -745,8 +1070,6 @@ namespace menu::skins
 		const auto tile = [&](int slot) {
 			if (Tile(slot, at, columnWidth, editorOpen && slot == weapon)) {
 				clickedSlot     = slot;
-				editorAnchorMin = at;
-				editorAnchorMax = ImVec2(at.x + columnWidth, at.y + Scaled(TILE_HEIGHT));
 				editorSearch[0] = '\0';
 				editorOpenNext  = true;
 			}
@@ -776,6 +1099,6 @@ namespace menu::skins
 		ImGui::SetCursorScreenPos(ImVec2(origin.x, bottom - Scaled(TILE_GAP)));
 		ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
-		DrawEditor(justOpened);
+		DrawEditor(justOpened, ImGui::GetCurrentWindow()->InnerRect);
 	}
 }

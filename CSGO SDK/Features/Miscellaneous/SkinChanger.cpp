@@ -22,6 +22,7 @@ public:
 	void Create() override;
 	void Destroy() override;
 	void OnNetworkUpdate(bool start = true) override;
+	void HoldView(bool renderStart) override;
 private:
 	void PostDataUpdateStart(C_CSPlayer* local);
 	void EraseOverrideIfExistsByIndex(const int definition_index);
@@ -41,7 +42,8 @@ private:
 	// the full update that applies a skin re-creates our player and copies the server's eye angles (anti-aim
 	// pitch) into the view: keep the view from just before the update that does it
 	float viewKeepUntil = 0.0f;
-	QAngle viewBefore;
+	QAngle viewHeld;
+	bool viewHeldSet = false;
 };
 
 ISkinChanger* ISkinChanger::Get() {
@@ -62,25 +64,33 @@ void CSkinChanger::Destroy() {
 	m_sequence_hook.reset();
 }
 
+// The full update recreates the local player, and the new one takes the view the server holds, which is the angle our
+// anti-aim sent, not where we look. It can land in any entity's update, so the whole network update is watched: the
+// view noted at the last render start (after our own mouse input) is put back while the window after a skin change lasts.
+void CSkinChanger::HoldView(bool renderStart) {
+	if (!Interfaces::m_pEngine->IsInGame()) {
+		viewHeldSet = false;
+		return;
+	}
+	if (renderStart) {
+		Interfaces::m_pEngine->GetViewAngles(viewHeld);
+		viewHeldSet = true;
+		return;
+	}
+	if (!viewHeldSet || Interfaces::m_pGlobalVars->realtime >= viewKeepUntil)
+		return;
+	QAngle now;
+	Interfaces::m_pEngine->GetViewAngles(now);
+	if (now.x != viewHeld.x || now.y != viewHeld.y)
+		Interfaces::m_pEngine->SetViewAngles(viewHeld);
+}
+
 void CSkinChanger::OnNetworkUpdate(bool start) {
 	auto& global = g_Vars.m_global_skin_changer;
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	if (!local)
 		return;
-
-	if (Interfaces::m_pGlobalVars->realtime < viewKeepUntil) {
-		if (start)
-			Interfaces::m_pEngine->GetViewAngles(viewBefore);
-		else {
-			QAngle viewAfter;
-			Interfaces::m_pEngine->GetViewAngles(viewAfter);
-			if (viewAfter.x != viewBefore.x || viewAfter.y != viewBefore.y) {
-				Interfaces::m_pEngine->SetViewAngles(viewBefore);
-				viewKeepUntil = 0.0f;
-			}
-		}
-	}
 
 	if (!start) {
 		if (global.m_update_skins && !global.m_update_gloves) {
