@@ -582,6 +582,7 @@ namespace Hooked
 		auto& prediction = Engine::Prediction::Instance();
 
 		movement->PrePrediction(cmd, pLocal, bSendPacket, bFinalTick, nullptr);
+		bool hidingShot = false; // this command fires with hide shots on: choked, and checked once the packet goes
 		prediction.Begin(cmd, bSendPacket, cmd->command_number);
 		{
 			g_Vars.globals.m_bAimbotShot = false;
@@ -706,9 +707,13 @@ namespace Hooked
 					*bSendPacket = false;
 			}
 
-			// hide shots: the aimbot's shot is choked even fake-walking or with the revolver, which the rule above lets
-			// through; the next command is sent (Movement) with the anti-aim's angle, the one the server networks
-			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot)
+			// hide shots: every shot is choked, the aimbot's and a manual click, even fake-walking or with the revolver,
+			// which the rule above lets through; the next command is sent (Movement) with the anti-aim's angle, the one
+			// the server networks. Not a double tap shot: the send rule after this lets it go on purpose
+			// (WasShooting, the shot check above: bCanShoot here reads the gun after prediction fired it, so it was never
+			// true on a manual shot's own command)
+			hidingShot = g_Vars.rage.hide_shots && (g_Vars.globals.m_bAimbotShot || g_Vars.globals.WasShooting);
+			if (hidingShot)
 				*bSendPacket = false;
 
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
@@ -779,7 +784,7 @@ namespace Hooked
 		{
 			static int hiddenCommand = 0;
 			static QAngle hiddenAngles;
-			if (g_Vars.rage.hide_shots && g_Vars.globals.m_bAimbotShot) {
+			if (hidingShot) {
 				if (*bSendPacket) {
 					HideShotsLog("SHOWN: shot cmd %d went out on its own tick, aim yaw %.0f (%s)", cmd->command_number, cmd->viewangles.y,
 						g_DoubleTap.shiftAmount > 0 ? "double tap shot" : "the send was forced");

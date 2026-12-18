@@ -668,13 +668,17 @@ namespace menu
 			Info(MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
 				"Aims first where the enemy's real, LBY and fake models overlap: those spots hit whichever one is real."),
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
+			Info(MakeToggle("preferBacktrack", "Prefer backtrack", g_Vars.rage.prefer_backtrack),
+				"Shoots where the enemy was up to 100 ms ago when that spot takes as much damage as where they are now, "
+				"so a peek is caught before they pull back. Never further back than 100 ms, where the server's rewind is "
+				"the most exact."),
 		};
 		static Control rageExploits[] = {
 			MakeToggle("doubleTap", "Double tap", g_Vars.rage.exploit), // the id stays: saved configs carry it
 			Info(MakeToggle("hideShots", "Hide shots", g_Vars.rage.hide_shots),
-				"Enemies waiting for you to shoot can't catch your on-shot: the shot is held back and goes out together with "
-				"the next tick, under your anti-aim angle, so nobody sees you face them. No faster shooting, no charge. "
-				"Not on double tap shots."),
+				"Your on-shot never shows: every shot, the aimbot's and your own clicks, is held back and sent behind the "
+				"next tick's anti-aim angle, so enemies never see you face them. No faster shooting, no charge. "
+				"Double tap shots aren't hidden."),
 			Info(MakeToggle("airJump", "Air jump", g_Vars.misc.air_jump),
 				"Spends the double tap charge to jump again in mid-air. Needs Double tap on and charged."),
 		};

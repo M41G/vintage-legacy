@@ -2367,6 +2367,40 @@ namespace Interfaces
 			return &record;
 		}
 
+		// Prefer backtrack: a record up to 100 ms behind the newest wins when a quick probe of its head and stomach
+		// centres takes at least as much damage. Not further back: near the 200 ms limit a wobble in our ping makes
+		// the server rewind to another moment. A resolved pick is never traded for an unresolved one
+		if (g_Vars.rage.prefer_backtrack) {
+			constexpr float PREFER_WINDOW = 0.1f;
+			auto* hdr = Interfaces::m_pModelInfo->GetStudiomodel(player->GetModel());
+			auto* hitboxSet = hdr ? hdr->pHitboxSet(player->m_nHitboxSet()) : nullptr;
+			if (hitboxSet) {
+				const auto probe = [&](Engine::C_LagRecord* candidate) {
+					candidate->Apply(player);
+					float damage = 0.0f;
+					for (const int index : { int(HITBOX_HEAD), int(HITBOX_STOMACH) })
+						if (auto* hitbox = hitboxSet->pHitbox(index))
+							damage = std::max(damage, GetDamage(player, player->m_CachedBoneData().Base()[hitbox->bone].at(3), candidate, index));
+					return damage;
+				};
+				float bestDamage = probe(pBestRecord);
+				const float newest = arrRecords[0]->m_flSimulationTime;
+				for (int i = 1; i < recordsCount; ++i) { // newest first: the window ends at the first one too old
+					Engine::C_LagRecord* candidate = arrRecords[i];
+					if (newest - candidate->m_flSimulationTime > PREFER_WINDOW)
+						break;
+					if (candidate == pBestRecord || (pBestRecord->m_bResolved && !candidate->m_bResolved))
+						continue;
+					const float damage = probe(candidate);
+					if (damage > 0.0f && damage >= bestDamage) {
+						pBestRecord = candidate;
+						bestDamage = damage;
+					}
+				}
+				backup->Apply(player);
+			}
+		}
+
 		return pBestRecord;
 	}
 
