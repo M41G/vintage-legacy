@@ -184,7 +184,7 @@
             <ul class="ticks">
               <li>Hit chance over all 256 of the game's spread seeds</li>
               <li>Autowall that matches the server's own wall maths</li>
-              <li>Early auto stop: slow before the enemy even shows</li>
+              <li>Early auto stop: slow before the enemy shows, then walk out already accurate</li>
               <li>Safe points where the real, LBY and fake models overlap</li>
             </ul>
             <div class="fx-chips"><span>256 spread seeds</span><span>early stop</span><span>safe points</span><span>multipoint</span></div>
@@ -206,15 +206,16 @@
               <li>Speed taken from the server's own animation layers</li>
               <li>Your shoot position exactly as the server sees it</li>
               <li>Backtrack that follows the server's record rules</li>
+              <li>Lag-compensation breakers predicted one packet ahead, mid-air too</li>
             </ul>
-            <div class="fx-chips"><span>server-exact</span><span>200 ms backtrack</span><span>eye position</span><span>high ping</span></div>
+            <div class="fx-chips"><span>server-exact</span><span>200 ms backtrack</span><span>lag breakers</span><span>eye position</span><span>high ping</span></div>
           </article>
           <article class="fx-panel" id="fx-aa" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L5 13h6l-1 9 8-11h-6z"/></svg></span><div><h3>Anti-aim and exploits</h3><p class="fx-pitch">Netcode tricks tuned from real match logs.</p></div></div>
             <ul class="ticks">
               <li>Double tap: the follow-up shot about 31 ms after the first</li>
-              <li>Hide shots: the shot goes out between anti-aim ticks, never shown</li>
-              <li>Fake duck: look fully crouched, shoot from the height the server allows</li>
+              <li>Hide shots: aimbot shots and your own clicks go out between anti-aim ticks</li>
+              <li>Fake duck: always shown fully crouched, rising for one packet only to shoot</li>
               <li>Freestanding, and automatic reactions to each enemy's misses</li>
             </ul>
             <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>miss reaction</span><span>choke on peek</span></div>
@@ -223,7 +224,7 @@
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><h3>Visuals</h3><p class="fx-pitch">A clean read on every player and the map.</p></div></div>
             <ul class="ticks">
               <li>ESP you drag and resize on a live 3D player model</li>
-              <li>Skins shown on 3D weapons, drawn from the game's own files</li>
+              <li>A full-menu skin editor: 3D weapon, wear bar, grades and per-weapon chams</li>
               <li>Chams, glow, grey dormant players and dropped-item ESP</li>
               <li>Glass indicator pills and a watermark with ping and fps</li>
               <li>Fog, night mode and world tint saved per map</li>
@@ -263,7 +264,7 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
           <span class="num">2</span>
           <div>
             <h3>Launch</h3>
-            <p>The Vintage launcher (or <code>play.ps1</code>) finds the 2018 client and refuses any other build, installs what's missing, starts it borderless with <code>-insecure</code> and injects <code>Vintage.dll</code> once the window is up.</p>
+            <p>The Vintage launcher (or <code>play.ps1</code>) finds the 2018 client and refuses any other build, installs what's missing, starts Steam if it isn't running, starts the game borderless with <code>-insecure</code> and injects <code>Vintage.dll</code> once the window is up.</p>
 <pre><code>powershell -ExecutionPolicy Bypass -File scripts\play.ps1</code></pre>
           </div>
         </div>
