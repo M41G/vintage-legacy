@@ -114,8 +114,8 @@ namespace nade {
 				&& std::fabs(a.pitch - b.pitch) < 0.05f && std::fabs(Math::AngleNormalize(a.yaw - b.yaw)) < 0.05f;
 		}
 
-		// the OTC v3 helper's community file, for this map; -1 when the file isn't there
-		int ImportOtcFile() {
+		// v1pix's nade helper file (v3_helper.data), for this map; -1 when the file isn't there
+		int ImportHelperFile() {
 			std::ifstream in(Folder() + L"v3_helper.data");
 			if (!in)
 				return -1;
@@ -123,7 +123,7 @@ namespace nade {
 			std::string line;
 			while (std::getline(in, line)) {
 				std::optional<std::pair<std::string, Lineup>> parsed;
-				try { parsed = ParseOtcV3(line); }
+				try { parsed = ParseHelperLine(line); }
 				catch (...) { continue; } // a malformed line is skipped, not a crash in CreateMove
 				if (!parsed || parsed->first != mapName)
 					continue;
@@ -167,7 +167,7 @@ namespace nade {
 						catch (...) {} // one bad entry (wrong type) is skipped, not a crash
 					}
 			}
-			else if (ImportOtcFile() > 0) {
+			else if (ImportHelperFile() > 0) {
 				Save();
 				Print("imported " + std::to_string(lineups.size()) + " lineups for " + map + " from v3_helper.data");
 			}
@@ -296,7 +296,7 @@ namespace nade {
 			const Action action = pending;
 			pending = Action::None;
 			if (action == Action::Import) {
-				const int added = ImportOtcFile();
+				const int added = ImportHelperFile();
 				if (added > 0)
 					Save();
 				Print(added < 0 ? "no v3_helper.data in the game folder" : "imported " + std::to_string(added) + " new lineups for " + mapName);
@@ -751,7 +751,7 @@ namespace nade {
 	void RenameSelected() { pending = Action::Rename; }
 	void DeleteSelected() { pending = Action::Delete; }
 	void MoveSelectedHere() { pending = Action::MoveHere; }
-	void ImportOtc() { pending = Action::Import; }
+	void ImportHelper() { pending = Action::Import; }
 
 	void CreateMove(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon) {
 		const char* map = Interfaces::m_pEngine->GetLevelNameShort();

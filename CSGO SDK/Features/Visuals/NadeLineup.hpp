@@ -6,7 +6,7 @@
 #include <utility>
 #include "../../Libraries/json.h"
 
-// Grenade lineups: what one holds, its JSON form (one file per map), the OTC v3 helper's
+// Grenade lineups: what one holds, its JSON form (one file per map), v1pix's nade helper's
 // community file converted to it, and the short text that describes a throw.
 namespace nade {
 	enum class Kind { None, HE, Smoke, Fire, Flash, Decoy }; // Fire: molotov and incendiary fly alike
@@ -154,10 +154,10 @@ namespace nade {
 		return l;
 	}
 
-	// One line of the OTC v3 helper's v3_helper.data:
+	// One line of v1pix's nade helper file, v3_helper.data:
 	//   ["map", [x, y, z], [pitch, yaw, roll], "type", "name", "move", runTicks, "fakelag_off" or '', jumpTicks or '', [landing]],
 	// Its moves: Throw, Runthrow, Jumpthrow, RunJumpthrow(+Back), Half throw, Jump+Half throw, Runleft/right (jump).
-	inline std::optional<std::pair<std::string, Lineup>> ParseOtcV3(std::string line) {
+	inline std::optional<std::pair<std::string, Lineup>> ParseHelperLine(std::string line) {
 		const size_t open = line.find('['), close = line.rfind(']');
 		if (open == std::string::npos || close == std::string::npos || close < open || line.find("//") < open)
 			return std::nullopt;

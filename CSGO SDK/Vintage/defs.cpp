@@ -1255,7 +1255,7 @@ namespace menu
 			MakeToggle("nadeHelper", "Nade helper", misc.nade_helper),
 			MakeToggle("nadeAssist", "Auto throw", misc.nade_assist),
 			MakeToggle("nadeRecord", "Record throws", misc.nade_record),
-			MakeAction("nadeImport", "Import v3_helper.data", nade::ImportOtc),
+			MakeAction("nadeImport", "Import v3_helper.data", nade::ImportHelper),
 			// the editor rows below show the lineup you stand on; saved in a config, loading it wrote stale values over that lineup
 			Transient(MakeText("nadeName", "Name", nadeEditor.name)),
 			MakeAction("nadeRename", "Rename this lineup", nade::RenameSelected),

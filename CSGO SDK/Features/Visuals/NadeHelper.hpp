@@ -28,5 +28,5 @@ namespace nade {
 	void RenameSelected();
 	void DeleteSelected();
 	void MoveSelectedHere();
-	void ImportOtc();
+	void ImportHelper();
 }
