@@ -18,4 +18,7 @@ namespace menu
 
 	// the Players tab's pane: a figure wearing the ESP, chams and glow settings as they stand
 	void DrawPlayersPreview(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight);
+
+	// Every frame after the menu draws: frees the preview's models and pictures when the page wasn't shown
+	void ReleaseIdlePreviews();
 }

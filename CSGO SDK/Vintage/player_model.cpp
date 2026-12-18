@@ -93,10 +93,13 @@ Color shade(const PlayerPass* pass, Vec n, const Color& surface) noexcept {
     case 1: // Solid: flat color, no lighting
         out = c;
         break;
-    case 2: { // Shaded: the menu's alpha is 255 minus the phong exponent
+    case 2: { // Shaded: a white phong highlight as bright as the shine, the second color a reflection
+              // strongest toward the edge (the game's shiny material: $phongboost and $envmaptint)
         const float spec =
-            0.5f * std::pow(saturate(dot(n, half_vector)), 4.0f + (1.0f - s.a) * 60.0f);
-        out = {out.r + s.r * spec, out.g + s.g * spec, out.b + s.b * spec, c.a};
+            pass->shine * std::pow(saturate(dot(n, half_vector)), 4.0f + (1.0f - s.a) * 60.0f);
+        const float reflection = 0.35f + 0.65f * rim;
+        out = {out.r + spec + s.r * reflection, out.g + spec + s.g * reflection,
+               out.b + spec + s.b * reflection, c.a};
         break;
     }
     case 3: { // Metallic: a blurred room reflected, weaker toward the middle when the alpha says so
@@ -107,9 +110,11 @@ Color shade(const PlayerPass* pass, Vec n, const Color& surface) noexcept {
                c.b * lit * 0.7f + s.b * environment * fresnel * 0.8f, c.a};
         break;
     }
-    case 4: // Glow: the second color along the silhouette
-        out = {out.r + s.r * rim * 1.4f, out.g + s.g * rim * 1.4f, out.b + s.b * rim * 1.4f, c.a};
+    case 4: { // Glow: the second color along the silhouette, as wide as the rim width says
+        const float glow = std::pow(edge, pass->rimWidth) * 1.4f;
+        out = {out.r + s.r * glow, out.g + s.g * glow, out.b + s.b * glow, c.a};
         break;
+    }
     case 5: // Bubble: mostly see-through, bright at the edge
         out = {c.r * lit * 0.5f + s.r * rim * 1.5f, c.g * lit * 0.5f + s.g * rim * 1.5f,
                c.b * lit * 0.5f + s.b * rim * 1.5f, c.a * (0.30f + 0.70f * rim)};
@@ -189,7 +194,8 @@ struct Sample {
 // top of its head on row `top`, centered on column `center`, turned by `yaw`. `nearest` receives
 // width * samples by height * samples samples. The friend kept the normal and texture coordinates
 // per sample; a triangle and two weights are a third less memory, and they are kept between
-// pictures, so a new colour does not pay for this pass again.
+// pictures, so a new colour does not pay for this pass again at the same sample count (the coarse
+// picture while something changes and the full one after it each run it once).
 Projection rasterize(const StudioMesh& mesh, const Placement& place, std::vector<Sample>& nearest) {
     Projection projection;
     const float radians = place.yaw * 3.14159265f / 180.0f;
@@ -517,6 +523,7 @@ bool PlayerModel::Update(const ReadFile& read, const std::string& model, const P
                    top, bottom, center},
                   scene};
         shot.scene.yaw = shot.scene.wallShare = 0.0f;
+        shot.scene.held = false;
         if (scene.wallShare >= 0.0f) // false for a NaN
             shot.wall_row = std::clamp(
                 std::int32_t(std::lround(top + std::min(scene.wallShare, 1.0f) * (bottom - top))), 0,
@@ -534,6 +541,9 @@ bool PlayerModel::Update(const ReadFile& read, const std::string& model, const P
             if (!(s.shot == coarse)) {
                 shot = coarse;
                 s.still = 0;
+            } else if (scene.held) { // a slow drag holds still between mouse steps: no full picture mid-drag
+                s.still = 0;
+                return false;
             } else if (++s.still < SETTLED_CALLS)
                 return false;
         }

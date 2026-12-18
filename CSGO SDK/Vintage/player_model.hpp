@@ -23,6 +23,8 @@ struct PlayerPass {
     bool enabled = false;
     int  material = 0;
     std::uint32_t color = 0xFFFFFFFFu, secondary = 0xFFFFFFFFu;
+    float shine = 0.5f;     // Shaded: how bright the phong highlight is (the menu's shine, 0..1)
+    float rimWidth = 2.5f;  // Glow: the falloff power of the rim, lower is wider (the menu's glow strength)
     bool operator==(const PlayerPass&) const = default;
 };
 
@@ -34,6 +36,7 @@ struct PlayerScene {
     bool glow = false;
     std::uint32_t glowColor = 0; // 0xAABBGGRR
     int  glowStyle = 0; // 0 Default (halo), 1 Rim Glow 3D, 2 Edge Highlight, 3 Pulse (drawn still), 4 Full bloom
+    bool held = false;  // the mouse is down, so more changes are coming: drawn coarse until it is let go (not part of the scene)
     bool operator==(const PlayerScene&) const = default;
 };
 

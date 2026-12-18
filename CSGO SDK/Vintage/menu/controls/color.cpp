@@ -94,12 +94,12 @@ namespace menu
          * exposes interface scale as a live slider (interfaceScale), so the
          * defect only shows up once somebody drags it.
          */
-        constexpr float POPUP_WIDTH          = 258.0f;
-        constexpr float POPUP_PADDING        = 10.0f;
-        constexpr float POPUP_HEADER_HEIGHT  = 28.0f;
-        constexpr float POPUP_ROW_HEIGHT     = 22.0f;
-        constexpr float PICKER_FIELD_HEIGHT  = 108.0f;
-        constexpr float STRIP_HEIGHT         = 11.0f;
+        constexpr float POPUP_WIDTH          = 272.0f;
+        constexpr float POPUP_PADDING        = 12.0f;
+        constexpr float POPUP_HEADER_HEIGHT  = 36.0f;  /* the title, then the first row */
+        constexpr float POPUP_ROW_HEIGHT     = 26.0f;
+        constexpr float PICKER_FIELD_HEIGHT  = 150.0f;
+        constexpr float STRIP_HEIGHT         = 12.0f;
         constexpr float POPUP_GAP            = 8.0f;
         constexpr float SWATCH_WIDTH         = 42.0f;
         constexpr float SWATCH_HEIGHT        = 16.0f;
@@ -364,6 +364,93 @@ namespace menu
             drawList->AddRect(handleTopLeft, handleBottomRight, OUTLINE);
         }
 
+        /** The picker's body colour: the config popup's (PopupFrame). */
+        ImU32 PanelFill() { return Mix(CARD_BG, HOVER_BG, 0.6f); }
+
+        /**
+         * Rounds a fill drawn square: a ring in the panel's colour over what lies
+         * outside the rounded edge. A ring as thick as the radius reaches the
+         * square corner, which sits radius * (sqrt 2 - 1) past the arc.
+         */
+        void RoundOff(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight, float radius)
+        {
+            const float half = radius * 0.5f;
+            drawList->AddRect(ImVec2(topLeft.x - half, topLeft.y - half),
+                              ImVec2(bottomRight.x + half, bottomRight.y + half), PanelFill(),
+                              radius + half, 0, radius);
+        }
+
+        /**
+         * A row of choices in one sunken track with the chosen one lifted, as the
+         * page tabs (Enemy / Local / Viewmodel). Returns the segment clicked, or -1.
+         * `marks`, when given, puts a bar of that colour under each segment.
+         */
+        int Segments(const char* id, ImVec2 topLeft, ImVec2 bottomRight, const char* const* names,
+                     int count, int selected, const ImU32* marks = nullptr)
+        {
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            ImFont*     font = Panel::GetFonts().monospace;
+            const float radius = Scaled(7.0f), inset = Scaled(2.0f);
+            drawList->AddRectFilled(topLeft, bottomRight, SUNKEN_BG, radius);
+            drawList->AddRect(topLeft, bottomRight, INPUT_RING, radius);
+            const float width = (bottomRight.x - topLeft.x - inset * 2.0f) / count;
+            int picked = -1;
+            ImGui::PushID(id);
+            for (int i = 0; i < count; ++i)
+            {
+                const ImVec2 min(topLeft.x + inset + width * i, topLeft.y + inset);
+                const ImVec2 max(min.x + width, bottomRight.y - inset);
+                ImGui::SetCursorScreenPos(min);
+                ImGui::PushID(i);
+                ImGui::InvisibleButton("##segment", ImVec2(width, max.y - min.y));
+                if (ImGui::IsItemClicked())
+                    picked = i;
+                const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+                ImGui::PopID();
+                if (i == selected)
+                {
+                    drawList->AddRectFilled(min, max, Mix(SELECTED_BG, accent, 0.2f), radius - inset);
+                    drawList->AddRect(min, max, Mix(INPUT_RING, accent, 0.7f), radius - inset);
+                }
+                const ImVec2 size = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, names[i]);
+                drawList->AddText(font, font->FontSize,
+                                  ImVec2(std::floor((min.x + max.x - size.x) * 0.5f),
+                                         std::floor((min.y + max.y - size.y) * 0.5f)),
+                                  i == selected ? TEXT_TITLE : Mix(TEXT_DIM, TEXT_LABEL, hover), names[i]);
+                if (marks)
+                    drawList->AddRectFilled(ImVec2(min.x + Scaled(8.0f), max.y - Scaled(4.0f)),
+                                            ImVec2(max.x - Scaled(8.0f), max.y - Scaled(2.0f)), marks[i],
+                                            Scaled(1.0f));
+            }
+            ImGui::PopID();
+            return picked;
+        }
+
+        /** A square icon button: copy (two sheets) or paste (a clipboard). */
+        bool IconButton(const char* id, ImVec2 topLeft, ImVec2 bottomRight, bool paste)
+        {
+            ImGui::SetCursorScreenPos(topLeft);
+            ImGui::InvisibleButton(id, ImVec2(bottomRight.x - topLeft.x, bottomRight.y - topLeft.y));
+            const bool  clicked = ImGui::IsItemClicked();
+            const float hover = HoverFade(ImGui::GetItemID(), ImGui::IsItemHovered());
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            FramedRect(drawList, topLeft, bottomRight, Mix(BUTTON_FACE, BUTTON_FACE_HOVER, hover), BUTTON_RING);
+            const ImU32  ink = Mix(TEXT_LABEL, TEXT_TITLE, hover);
+            const ImVec2 mid((topLeft.x + bottomRight.x) * 0.5f, (topLeft.y + bottomRight.y) * 0.5f);
+            const float  s = Scaled(4.5f), line = Scaled(1.4f);
+            if (paste)
+            {
+                drawList->AddRect(ImVec2(mid.x - s, mid.y - s + Scaled(1.0f)), ImVec2(mid.x + s, mid.y + s + Scaled(1.5f)), ink, Scaled(1.5f), 0, line);
+                drawList->AddRectFilled(ImVec2(mid.x - s * 0.5f, mid.y - s - Scaled(1.0f)), ImVec2(mid.x + s * 0.5f, mid.y - s + Scaled(2.0f)), ink, Scaled(1.0f));
+            }
+            else
+            {
+                drawList->AddRect(ImVec2(mid.x - s + Scaled(2.5f), mid.y - s - Scaled(0.5f)), ImVec2(mid.x + s + Scaled(1.0f), mid.y + s - Scaled(2.5f)), ink, Scaled(1.5f), 0, line);
+                drawList->AddRect(ImVec2(mid.x - s - Scaled(1.0f), mid.y - s + Scaled(2.5f)), ImVec2(mid.x + s - Scaled(2.5f), mid.y + s + Scaled(0.5f)), ink, Scaled(1.5f), 0, line);
+            }
+            return clicked;
+        }
+
         /** A small labelled button in the panel's button style. */
         bool Chip(const char* id, ImVec2 topLeft, ImVec2 bottomRight, const char* label,
                   bool active)
@@ -544,23 +631,16 @@ namespace menu
                                                             ? 0 : edited.mode];
         const float panelWidth = Scaled(POPUP_WIDTH);
         const float innerWidth = panelWidth - Scaled(POPUP_PADDING) * 2.0f;
+        const float row = Scaled(POPUP_ROW_HEIGHT), gap = Scaled(POPUP_GAP);
         const float panelHeight =
-            Scaled(POPUP_HEADER_HEIGHT) + Scaled(POPUP_PADDING) +
-            Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) +                          /* mode row */
-            (stopCount > 1 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) + /* stop row */
-            (edited.mode == 3 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) + /* speed */
-            Scaled(PICKER_FIELD_HEIGHT) + Scaled(POPUP_GAP) +
-            Scaled(STRIP_HEIGHT) + Scaled(POPUP_GAP) + Scaled(STRIP_HEIGHT) + Scaled(POPUP_GAP) +
-            Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) +                        /* readout row */
-            Scaled(SWATCH_HEIGHT) + Scaled(POPUP_PADDING) +                        /* recent row */
-            (tabCount > 1 ? Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP) : 0.0f) +  /* tab row */
-            /*
-             * The extras are ordinary rows whose heights only they know (a slider
-             * stacks under a long label), so the sum uses what they measured last
-             * frame, and a guess on the frame the popup opens.
-             */
+            Scaled(POPUP_HEADER_HEIGHT) +
+            (tabCount > 1 ? row + gap : 0.0f) + row + gap +                 /* colour tabs, mode */
+            (stopCount > 1 ? row + gap : 0.0f) + (edited.mode == 3 ? row + gap : 0.0f) +
+            Scaled(PICKER_FIELD_HEIGHT) + gap + Scaled(STRIP_HEIGHT) + gap + Scaled(STRIP_HEIGHT) + gap +
+            row + gap + row + gap +                                         /* H S V, hex */
+            Scaled(SWATCH_HEIGHT) + Scaled(POPUP_PADDING) +                 /* recent */
             (extraRowCount == 0 ? 0.0f
-                 : Scaled(POPUP_GAP) * 2.0f +
+                 : gap * 2.0f +
                        (open && pickerState.extrasHeight > 0.0f
                             ? pickerState.extrasHeight
                             : extraRowCount * (Scaled(layout.rowHeight) + Scaled(layout.controlGap)) -
@@ -613,299 +693,222 @@ namespace menu
             const ImVec2 windowTopLeft = ImGui::GetWindowPos();
             const ImVec2 windowBottomRight = ImVec2(windowTopLeft.x + panelWidth,
                                                     windowTopLeft.y + panelHeight);
-
-            /*
-             * The body has to round by the same value the header cap below is
-             * stamped with, which is why this reads panelRadius rather than a
-             * literal. The Style tab drives panelRadius as far as 16, and a
-             * body frozen at 3 leaves the cap's arc cutting inside the body's
-             * near-square corner: POPUP_BG survives outside the arc and shows
-             * as a wedge of body colour in each top corner of the popup.
-             */
-            const float popupRounding = Scaled(panelRadius);
-            popupDrawList->AddRectFilled(windowTopLeft, windowBottomRight, POPUP_BG,
-                                         popupRounding);
-            popupDrawList->AddRect(ImVec2(windowTopLeft.x - 1, windowTopLeft.y - 1),
-                                   ImVec2(windowBottomRight.x + 1, windowBottomRight.y + 1),
-                                   POPUP_RING, popupRounding);
-            popupDrawList->AddRect(windowTopLeft, windowBottomRight, OUTLINE, popupRounding);
-
-            const ImVec2 headerMax(windowBottomRight.x,
-                                   windowTopLeft.y + Scaled(POPUP_HEADER_HEIGHT));
-            VerticalGradient(popupDrawList, windowTopLeft, headerMax, HEADER_TOP,
-                             GROUP_HEADER_BOTTOM, Scaled(panelRadius),
-                             ImDrawFlags_RoundCornersTop);
-            popupDrawList->AddLine(ImVec2(windowTopLeft.x, headerMax.y),
-                                   ImVec2(windowBottomRight.x, headerMax.y), OUTLINE);
+            PopupFrame(popupDrawList, windowTopLeft, windowBottomRight); /* the config popup's card and shadow */
 
             char caption[48];
             std::snprintf(caption, sizeof(caption), "%s", label);
             for (char* letter = caption; *letter; ++letter)
                 *letter = static_cast<char>(std::toupper(static_cast<unsigned char>(*letter)));
             ImFont* capsFont = Panel::GetFonts().groupHeader;
-            popupDrawList->AddText(capsFont, capsFont->FontSize,
-                                   ImVec2(windowTopLeft.x + Scaled(9.0f),
-                                          windowTopLeft.y +
-                                              (Scaled(POPUP_HEADER_HEIGHT) - capsFont->FontSize) *
-                                                  0.5f),
-                                   TEXT_PICKER_TITLE, caption);
-
+            ImFont* monoFont = Panel::GetFonts().monospace;
             const float contentLeft = windowTopLeft.x + Scaled(POPUP_PADDING);
-            float       rowTop      = headerMax.y + Scaled(POPUP_PADDING);
+            popupDrawList->AddText(capsFont, capsFont->FontSize,
+                                   ImVec2(contentLeft, windowTopLeft.y + Scaled(13.0f)), TEXT_CARD_TITLE, caption);
+            float rowTop = windowTopLeft.y + Scaled(POPUP_HEADER_HEIGHT);
 
             /* ---- colour tabs, only when the extras bring colours of their own ---- */
             if (tabCount > 1)
             {
-                const float tabWidth = (innerWidth - Scaled(3.0f) * (tabCount - 1)) / tabCount;
-                for (int i = 0; i < tabCount; ++i)
+                const int tab = Segments("##tabs", ImVec2(contentLeft, rowTop),
+                                         ImVec2(contentLeft + innerWidth, rowTop + row), tabNames, tabCount,
+                                         pickerState.tab);
+                if (tab >= 0 && tab != pickerState.tab)
                 {
-                    const ImVec2 chipTopLeft(contentLeft + (tabWidth + Scaled(3.0f)) * i, rowTop);
-                    const ImVec2 chipBottomRight(chipTopLeft.x + tabWidth,
-                                                 rowTop + Scaled(POPUP_ROW_HEIGHT));
-                    ImGui::PushID(400 + i);
-                    if (Chip("##tab", chipTopLeft, chipBottomRight, tabNames[i],
-                             pickerState.tab == i))
-                    {
-                        /* An external write to PickerState, like a stop change: adopt the new colour. */
-                        pickerState.tab = i;
-                        pickerState.stop = 0;
-                        AdoptStop(*tabColors[i]);
-                    }
-                    ImGui::PopID();
+                    /* An external write to PickerState, like a stop change: adopt the new colour. */
+                    pickerState.tab = tab;
+                    pickerState.stop = 0;
+                    AdoptStop(*tabColors[tab]);
                 }
-                rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
+                rowTop += row + gap;
             }
 
-            /* ---- mode row ---- */
-            const float modeChipWidth = (innerWidth - Scaled(3.0f) * 3.0f) / 4.0f;
-            for (int i = 0; i < 4; ++i)
+            /* ---- mode ---- */
             {
-                const ImVec2 chipTopLeft(contentLeft + (modeChipWidth + Scaled(3.0f)) * i, rowTop);
-                const ImVec2 chipBottomRight(chipTopLeft.x + modeChipWidth,
-                                             rowTop + Scaled(POPUP_ROW_HEIGHT));
-                ImGui::PushID(i);
-                if (Chip("##mode", chipTopLeft, chipBottomRight, COLOR_MODE_NAMES[i],
-                         edited.mode == i))
+                const int mode = Segments("##mode", ImVec2(contentLeft, rowTop),
+                                          ImVec2(contentLeft + innerWidth, rowTop + row), COLOR_MODE_NAMES, 4,
+                                          edited.mode);
+                if (mode >= 0 && mode != edited.mode)
                 {
-                    edited.mode = i;
-                    /*
-                     * Solid has one stop; leaving the selection on stop 3 after
-                     * a switch down would point the whole picker at a stop the
-                     * new mode never reads, so edits would go nowhere visible.
-                     */
-                    if (pickerState.stop >= COLOR_MODE_STOP_COUNTS[i])
+                    edited.mode = mode;
+                    if (pickerState.stop >= COLOR_MODE_STOP_COUNTS[mode])
                     {
                         pickerState.stop = 0;
                         AdoptStop(edited);
                     }
                     changed = true;
                 }
-                ImGui::PopID();
+                rowTop += row + gap;
             }
-            rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
 
-            /* ---- stop row, only when the mode has more than one ---- */
+            /* ---- stop, only when the mode has more than one: each marked in its own colour ---- */
             if (stopCount > 1)
             {
                 static const char* const STOP_LABELS[] = { "1", "2", "3" };
+                ImU32 marks[3];
                 for (int i = 0; i < stopCount; ++i)
+                    marks[i] = Pack(StopOf(edited, i));
+                const int stop = Segments("##stops", ImVec2(contentLeft, rowTop),
+                                          ImVec2(contentLeft + innerWidth, rowTop + row), STOP_LABELS, stopCount,
+                                          pickerState.stop, marks);
+                if (stop >= 0 && stop != pickerState.stop)
                 {
-                    const ImVec2 chipTopLeft(
-                        contentLeft + (Scaled(CHIP_WIDTH) + Scaled(3.0f)) * i, rowTop);
-                    const ImVec2 chipBottomRight(chipTopLeft.x + Scaled(CHIP_WIDTH),
-                                                 rowTop + Scaled(POPUP_ROW_HEIGHT));
-                    ImGui::PushID(100 + i);
-                    if (Chip("##stop", chipTopLeft, chipBottomRight, STOP_LABELS[i],
-                             pickerState.stop == i))
-                    {
-                        /*
-                         * Changing which stop is edited is an external write as
-                         * far as PickerState is concerned: without the adopt,
-                         * the next drag publishes stop 1's hue onto stop 2.
-                         */
-                        pickerState.stop = i;
-                        AdoptStop(edited);
-                    }
-                    ImGui::PopID();
-
-                    /* A dot of the stop's own colour, so the numbers mean something. */
-                    const float* stopRgba = StopOf(edited, i);
-                    popupDrawList->AddRectFilled(
-                        ImVec2(chipTopLeft.x + Scaled(3.0f), chipBottomRight.y - Scaled(5.0f)),
-                        ImVec2(chipBottomRight.x - Scaled(3.0f), chipBottomRight.y - Scaled(2.0f)),
-                        Pack(stopRgba));
+                    pickerState.stop = stop;
+                    AdoptStop(edited);
                 }
-                rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
+                rowTop += row + gap;
             }
 
             /* ---- pulse speed ---- */
             if (edited.mode == 3)
             {
                 const ImVec2 barTopLeft(contentLeft, rowTop);
-                const ImVec2 barBottomRight(contentLeft + innerWidth,
-                                            rowTop + Scaled(POPUP_ROW_HEIGHT));
+                const ImVec2 barBottomRight(contentLeft + innerWidth, rowTop + row);
                 float speedFraction = (edited.speed - 0.1f) / 9.9f;
                 if (DragArea("##speed", barTopLeft, barBottomRight, &speedFraction, nullptr))
                 {
                     edited.speed = 0.1f + speedFraction * 9.9f;
                     changed = true;
                 }
-                FramedRect(popupDrawList, barTopLeft, barBottomRight, SUNKEN_BG, SUNKEN_RING);
-                popupDrawList->AddRectFilled(
-                    ImVec2(barTopLeft.x + 1, barTopLeft.y + 1),
-                    ImVec2(barTopLeft.x + 1 + (innerWidth - 2) * speedFraction,
-                           barBottomRight.y - 1),
-                    accent);
+                const float radius = Scaled(7.0f);
+                popupDrawList->AddRectFilled(barTopLeft, barBottomRight, SUNKEN_BG, radius);
+                popupDrawList->AddRectFilled(barTopLeft, ImVec2(barTopLeft.x + innerWidth * Saturate(speedFraction), barBottomRight.y),
+                                             Mix(SUNKEN_BG, accent, 0.55f), radius);
+                popupDrawList->AddRect(barTopLeft, barBottomRight, INPUT_RING, radius);
                 char speedText[24];
-                std::snprintf(speedText, sizeof(speedText), "speed %.1f/s",
-                              static_cast<double>(edited.speed));
-                ImFont* monoFont = Panel::GetFonts().monospace;
+                std::snprintf(speedText, sizeof(speedText), "Pulse  %.1f / s", static_cast<double>(edited.speed));
                 popupDrawList->AddText(monoFont, monoFont->FontSize,
-                                       ImVec2(barTopLeft.x + Scaled(7.0f),
-                                              barTopLeft.y +
-                                                  (Scaled(POPUP_ROW_HEIGHT) - monoFont->FontSize) *
-                                                      0.5f),
+                                       ImVec2(barTopLeft.x + Scaled(9.0f), barTopLeft.y + (row - monoFont->FontSize) * 0.5f),
                                        TEXT_STRONG, speedText);
-                rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
+                rowTop += row + gap;
             }
 
-            /* ---- saturation / value square ---- */
+            /* ---- saturation (across) by brightness (down), in the hue ---- */
+            const float  fieldRadius = Scaled(7.0f);
             const ImVec2 svMin(contentLeft, rowTop);
             const ImVec2 svMax(contentLeft + innerWidth, rowTop + Scaled(PICKER_FIELD_HEIGHT));
-            /*
-             * DragArea hands back Y in screen order, top-down. Value runs the
-             * other way, so it is flipped here and flipped again where the
-             * marker is placed below. The two flips are a pair: change one and
-             * the square inverts, so dragging to the top gives black.
-             */
             if (DragArea("##sv", svMin, svMax, &pickerState.saturation, &pickerState.value))
             {
                 pickerState.value = 1.0f - pickerState.value;
                 changed = true;
             }
             const ImU32 hueColor = Opaque(pickerState.hue, 1.0f, 1.0f);
-            popupDrawList->AddRectFilledMultiColor(svMin, svMax, Hex(0xFFFFFF), hueColor,
-                                                   hueColor, Hex(0xFFFFFF));
-            popupDrawList->AddRectFilledMultiColor(svMin, svMax, Hex(0x000000, 0),
-                                                   Hex(0x000000, 0), Hex(0x000000),
-                                                   Hex(0x000000));
-            popupDrawList->AddRect(svMin, svMax, OUTLINE, Scaled(cardRadius));
+            popupDrawList->AddRectFilledMultiColor(svMin, svMax, Hex(0xFFFFFF), hueColor, hueColor, Hex(0xFFFFFF));
+            popupDrawList->AddRectFilledMultiColor(svMin, svMax, Hex(0x000000, 0), Hex(0x000000, 0), Hex(0x000000), Hex(0x000000));
+            RoundOff(popupDrawList, svMin, svMax, fieldRadius);
+            popupDrawList->AddRect(svMin, svMax, IM_COL32(255, 255, 255, 18), fieldRadius);
+            const ImU32  solidColor = Opaque(pickerState.hue, pickerState.saturation, pickerState.value);
             const ImVec2 marker(svMin.x + (svMax.x - svMin.x) * pickerState.saturation,
                                 svMin.y + (svMax.y - svMin.y) * (1.0f - pickerState.value));
-            popupDrawList->AddCircle(marker, Scaled(MARKER_RADIUS), Hex(0x000000), 12,
-                                     Scaled(2.5f));
-            popupDrawList->AddCircle(marker, Scaled(MARKER_RADIUS), Hex(0xFFFFFF), 12,
-                                     Scaled(1.2f));
+            popupDrawList->AddCircleFilled(marker, Scaled(7.0f), solidColor, 20);
+            popupDrawList->AddCircle(marker, Scaled(7.0f), Hex(0xFFFFFF), 20, Scaled(2.0f));
+            popupDrawList->AddCircle(marker, Scaled(8.5f), IM_COL32(0, 0, 0, 90), 20, Scaled(1.0f));
+
+            /* A round knob riding a pill bar, filled with what the bar is at that point. */
+            const auto knob = [&](float x, ImVec2 barMin, ImVec2 barMax, ImU32 fill) {
+                const float  half = Scaled(5.0f);
+                const ImVec2 min(x - half, barMin.y - Scaled(3.0f)), max(x + half, barMax.y + Scaled(3.0f));
+                popupDrawList->AddRectFilled(ImVec2(min.x - 1.0f, min.y - 1.0f), ImVec2(max.x + 1.0f, max.y + 1.0f), IM_COL32(0, 0, 0, 90), half + 1.0f);
+                popupDrawList->AddRectFilled(min, max, Hex(0xFFFFFF), half);
+                popupDrawList->AddRectFilled(ImVec2(min.x + Scaled(2.0f), min.y + Scaled(2.0f)),
+                                             ImVec2(max.x - Scaled(2.0f), max.y - Scaled(2.0f)), fill, half - Scaled(2.0f));
+            };
 
             /* ---- hue ---- */
-            rowTop = svMax.y + Scaled(POPUP_GAP);
+            rowTop = svMax.y + gap;
+            const float  barRadius = Scaled(STRIP_HEIGHT) * 0.5f;
             const ImVec2 hueMin(contentLeft, rowTop);
             const ImVec2 hueMax(contentLeft + innerWidth, rowTop + Scaled(STRIP_HEIGHT));
-            if (DragArea("##hue", hueMin, hueMax, &pickerState.hue, nullptr))
+            if (DragArea("##hue", ImVec2(hueMin.x, hueMin.y - Scaled(3.0f)), ImVec2(hueMax.x, hueMax.y + Scaled(3.0f)), &pickerState.hue, nullptr))
                 changed = true;
             const float segmentWidth = (hueMax.x - hueMin.x) / 6.0f;
             for (int i = 0; i < 6; ++i)
             {
                 const ImU32 leftColor  = Opaque(i / 6.0f, 1.0f, 1.0f);
                 const ImU32 rightColor = Opaque((i + 1) / 6.0f, 1.0f, 1.0f);
-                popupDrawList->AddRectFilledMultiColor(
-                    ImVec2(hueMin.x + segmentWidth * i, hueMin.y),
-                    ImVec2(hueMin.x + segmentWidth * (i + 1), hueMax.y),
-                    leftColor, rightColor, rightColor, leftColor);
+                popupDrawList->AddRectFilledMultiColor(ImVec2(hueMin.x + segmentWidth * i, hueMin.y),
+                                                       ImVec2(hueMin.x + segmentWidth * (i + 1), hueMax.y),
+                                                       leftColor, rightColor, rightColor, leftColor);
             }
-            popupDrawList->AddRect(hueMin, hueMax, OUTLINE, Scaled(cardRadius));
-            DrawHandle(popupDrawList, hueMin.x + (hueMax.x - hueMin.x) * pickerState.hue,
-                       hueMin, hueMax);
+            RoundOff(popupDrawList, hueMin, hueMax, barRadius);
+            knob(hueMin.x + (hueMax.x - hueMin.x) * pickerState.hue, hueMin, hueMax, hueColor);
 
-            /* ---- alpha ---- */
-            rowTop = hueMax.y + Scaled(POPUP_GAP);
+            /* ---- opacity ---- */
+            rowTop = hueMax.y + gap;
             const ImVec2 alphaMin(contentLeft, rowTop);
             const ImVec2 alphaMax(contentLeft + innerWidth, rowTop + Scaled(STRIP_HEIGHT));
-            if (DragArea("##alpha", alphaMin, alphaMax, &pickerState.alpha, nullptr))
+            if (DragArea("##alpha", ImVec2(alphaMin.x, alphaMin.y - Scaled(3.0f)), ImVec2(alphaMax.x, alphaMax.y + Scaled(3.0f)), &pickerState.alpha, nullptr))
                 changed = true;
-            const ImU32 solidColor = Opaque(pickerState.hue, pickerState.saturation,
-                                            pickerState.value);
-            /*
-             * Under-layer is linear-gradient(90deg,#14141a,#2e2e38), a ramp
-             * between the two shades the checkerboard would tile.
-             */
-            popupDrawList->AddRectFilledMultiColor(alphaMin, alphaMax, Hex(0x14141A),
-                                                   Hex(0x2E2E38), Hex(0x2E2E38), Hex(0x14141A));
-            popupDrawList->AddRectFilledMultiColor(alphaMin, alphaMax, solidColor & 0x00FFFFFFu,
-                                                   solidColor, solidColor,
+            Checkerboard(popupDrawList, alphaMin, alphaMax, Scaled(4.0f));
+            popupDrawList->AddRectFilledMultiColor(alphaMin, alphaMax, solidColor & 0x00FFFFFFu, solidColor, solidColor,
                                                    solidColor & 0x00FFFFFFu);
-            popupDrawList->AddRect(alphaMin, alphaMax, OUTLINE, Scaled(cardRadius));
-            DrawHandle(popupDrawList,
-                       alphaMin.x + (alphaMax.x - alphaMin.x) * pickerState.alpha,
-                       alphaMin, alphaMax);
+            RoundOff(popupDrawList, alphaMin, alphaMax, barRadius);
+            knob(alphaMin.x + (alphaMax.x - alphaMin.x) * pickerState.alpha, alphaMin, alphaMax,
+                 (solidColor & 0x00FFFFFFu) | (ImU32(pickerState.alpha * 255.0f + 0.5f) << 24));
 
-            /*
-             * After all three drags and before `liveStop` is taken below. Format
-             * the readout first and the hex string shows the colour from before
-             * this frame's drag, so the number lags the marker by a frame for
-             * the whole gesture.
-             */
             if (changed)
                 PublishStop(edited);
 
-            /* ---- format, editable readout, copy, paste ---- */
-            rowTop = alphaMax.y + Scaled(POPUP_GAP);
-            const float* liveStop = StopOf(edited, pickerState.stop);
-            /*
-             * Only refilled while the field is idle. Refill unconditionally and
-             * every keystroke is overwritten by the formatted current colour,
-             * so the field cannot be typed into at all.
-             */
-            if (!pickerState.editing)
-                FormatValue(liveStop, pickerState.format, pickerState.text,
-                            sizeof(pickerState.text));
-
-            const ImVec2 formatMin(contentLeft, rowTop);
-            const ImVec2 formatMax(contentLeft + Scaled(42.0f),
-                                   rowTop + Scaled(POPUP_ROW_HEIGHT));
-            ImGui::PushID(200);
-            if (Chip("##format", formatMin, formatMax,
-                     pickerState.format == 0 ? "HEX" : "RGB", false))
-            {
-                pickerState.format = 1 - pickerState.format;
-                FormatValue(liveStop, pickerState.format, pickerState.text,
-                            sizeof(pickerState.text));
-            }
-            ImGui::PopID();
-
-            const float  buttonWidth = Scaled(42.0f);
-            const ImVec2 fieldMin(formatMax.x + Scaled(4.0f), rowTop);
-            const ImVec2 fieldMax(contentLeft + innerWidth - (buttonWidth + Scaled(4.0f)) * 2.0f,
-                                  rowTop + Scaled(POPUP_ROW_HEIGHT));
-            FramedRect(popupDrawList, fieldMin, fieldMax, SUNKEN_BG, INPUT_RING);
-
-            ImFont* monoFont = Panel::GetFonts().monospace;
+            /* A number field: a sunken box with the text inside, no frame of ImGui's own. */
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
             ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
             ImGui::PushStyleColor(ImGuiCol_Text, TEXT_STRONG);
             ImGui::PushFont(monoFont);
-            ImGui::SetCursorScreenPos(
-                ImVec2(fieldMin.x + Scaled(6.0f),
-                       fieldMin.y + (Scaled(POPUP_ROW_HEIGHT) - monoFont->FontSize) * 0.5f));
-            ImGui::SetNextItemWidth(fieldMax.x - fieldMin.x - Scaled(10.0f));
+            const auto field = [&](ImVec2 min, ImVec2 max) {
+                FramedRect(popupDrawList, min, max, SUNKEN_BG, INPUT_RING);
+                ImGui::SetCursorScreenPos(ImVec2(min.x + Scaled(8.0f), min.y + (max.y - min.y - monoFont->FontSize) * 0.5f));
+                ImGui::SetNextItemWidth(max.x - min.x - Scaled(12.0f));
+            };
+            bool typing = false;
+
+            /* ---- H S V: the hue in degrees, saturation and brightness in percent ---- */
+            rowTop = alphaMax.y + gap;
+            {
+                popupDrawList->AddText(monoFont, monoFont->FontSize, ImVec2(contentLeft, rowTop + (row - monoFont->FontSize) * 0.5f),
+                                       TEXT_DIM, "HSV");
+                const float boxWidth = Scaled(54.0f), boxGap = Scaled(5.0f);
+                float* const targets[3] = { &pickerState.hue, &pickerState.saturation, &pickerState.value };
+                const float  scales[3] = { 360.0f, 100.0f, 100.0f };
+                static const char* const IDS[3] = { "##hsvh", "##hsvs", "##hsvv" };
+                for (int i = 0; i < 3; ++i)
+                {
+                    const ImVec2 min(contentLeft + innerWidth - (boxWidth + boxGap) * (3 - i) + boxGap, rowTop);
+                    const ImVec2 max(min.x + boxWidth, rowTop + row);
+                    field(min, max);
+                    int number = int(std::lround(*targets[i] * scales[i]));
+                    if (ImGui::InputScalar(IDS[i], ImGuiDataType_S32, &number, nullptr, nullptr, "%d"))
+                    {
+                        *targets[i] = Saturate(float(number) / scales[i]);
+                        changed = true;
+                    }
+                    typing |= ImGui::IsItemActive();
+                    if (ImGui::IsItemHovered() && !ImGui::IsItemActive() && ImGui::GetIO().MouseWheel != 0.0f)
+                    {
+                        *targets[i] = Saturate(*targets[i] + ImGui::GetIO().MouseWheel / scales[i]);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                    PublishStop(edited);
+                rowTop += row + gap;
+            }
+
+            /* ---- hex, copy, paste ---- */
+            const float* liveStop = StopOf(edited, pickerState.stop);
+            pickerState.format = 0;
+            if (!pickerState.editing)
+                FormatValue(liveStop, pickerState.format, pickerState.text, sizeof(pickerState.text));
+            const float iconSize = row;
+            const ImVec2 fieldMin(contentLeft, rowTop);
+            const ImVec2 fieldMax(contentLeft + innerWidth - (iconSize + Scaled(5.0f)) * 2.0f, rowTop + row);
+            field(fieldMin, fieldMax);
             ImGui::InputText("##value", pickerState.text, sizeof(pickerState.text));
-            /*
-             * Read here rather than near the recent-palette latch at the bottom,
-             * where it would be last frame's flag and a colour would be filed
-             * while the user is still mid-word in this field.
-             */
+            /* While the field has focus the text is the user's: don't overwrite it with the live colour. */
             pickerState.editing = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivatedAfterEdit())
             {
                 float parsed[4];
                 if (ParseColor(pickerState.text, parsed))
                 {
-                    /*
-                     * Writes RGB straight into the stop, behind PickerState's
-                     * back, so it has to be adopted back in. It also has to
-                     * happen after the PublishStop above, or this frame's HSV
-                     * overwrites the typed value before anyone sees it.
-                     */
                     float* stopRgba = StopOf(edited, pickerState.stop);
                     for (int i = 0; i < 4; ++i)
                         stopRgba[i] = parsed[i];
@@ -916,28 +919,22 @@ namespace menu
             ImGui::PopFont();
             ImGui::PopStyleColor(2);
             ImGui::PopStyleVar();
+            pickerState.editing |= typing;
 
-            const ImVec2 copyMin(fieldMax.x + Scaled(4.0f), rowTop);
-            const ImVec2 copyMax(copyMin.x + buttonWidth, rowTop + Scaled(POPUP_ROW_HEIGHT));
-            ImGui::PushID(201);
-            if (Chip("##copy", copyMin, copyMax, "COPY", false))
+            const ImVec2 copyMin(fieldMax.x + Scaled(5.0f), rowTop), copyMax(copyMin.x + iconSize, rowTop + row);
+            if (IconButton("##copy", copyMin, copyMax, false))
             {
                 char clipText[32];
-                FormatValue(liveStop, pickerState.format, clipText, sizeof(clipText));
+                FormatValue(liveStop, 0, clipText, sizeof(clipText));
                 ImGui::SetClipboardText(clipText);
             }
-            ImGui::PopID();
-
-            const ImVec2 pasteMin(copyMax.x + Scaled(4.0f), rowTop);
-            const ImVec2 pasteMax(pasteMin.x + buttonWidth, rowTop + Scaled(POPUP_ROW_HEIGHT));
-            ImGui::PushID(202);
-            if (Chip("##paste", pasteMin, pasteMax, "PASTE", false))
+            const ImVec2 pasteMin(copyMax.x + Scaled(5.0f), rowTop), pasteMax(pasteMin.x + iconSize, rowTop + row);
+            if (IconButton("##paste", pasteMin, pasteMax, true))
             {
                 float parsed[4];
                 const char* clipboard = ImGui::GetClipboardText();
                 if (clipboard && ParseColor(clipboard, parsed))
                 {
-                    /* AdoptStop again, for the same reason as the text parse. */
                     float* stopRgba = StopOf(edited, pickerState.stop);
                     for (int i = 0; i < 4; ++i)
                         stopRgba[i] = parsed[i];
@@ -945,31 +942,22 @@ namespace menu
                     changed = true;
                 }
             }
-            ImGui::PopID();
 
             /* ---- recently used ---- */
-            rowTop += Scaled(POPUP_ROW_HEIGHT) + Scaled(POPUP_GAP);
-            const float slotWidth = (innerWidth - Scaled(3.0f) * (RECENT_SLOTS - 1)) / RECENT_SLOTS;
+            rowTop += row + gap;
+            const float slotWidth = (innerWidth - Scaled(5.0f) * (RECENT_SLOTS - 1)) / RECENT_SLOTS;
             for (int i = 0; i < RECENT_SLOTS; ++i)
             {
-                const ImVec2 slotTopLeft(contentLeft + (slotWidth + Scaled(3.0f)) * i, rowTop);
-                const ImVec2 slotBottomRight(slotTopLeft.x + slotWidth,
-                                             rowTop + Scaled(SWATCH_HEIGHT));
-
+                const ImVec2 slotTopLeft(contentLeft + (slotWidth + Scaled(5.0f)) * i, rowTop);
+                const ImVec2 slotBottomRight(slotTopLeft.x + slotWidth, rowTop + Scaled(SWATCH_HEIGHT));
+                const float  slotRadius = Scaled(4.0f);
                 if (i < recentColorCount)
                 {
                     ImGui::SetCursorScreenPos(slotTopLeft);
                     ImGui::PushID(300 + i);
-                    ImGui::InvisibleButton("##recent",
-                                           ImVec2(slotBottomRight.x - slotTopLeft.x,
-                                                  slotBottomRight.y - slotTopLeft.y));
+                    ImGui::InvisibleButton("##recent", ImVec2(slotBottomRight.x - slotTopLeft.x, slotBottomRight.y - slotTopLeft.y));
                     if (ImGui::IsItemClicked())
                     {
-                        /*
-                         * Third external write to a stop in this popup, and the
-                         * third AdoptStop. Drop it and the next drag republishes
-                         * the old hue, discarding the swatch a frame later.
-                         */
                         const ImVec4 picked = ImGui::ColorConvertU32ToFloat4(recentColors[i]);
                         float* stopRgba = StopOf(edited, pickerState.stop);
                         stopRgba[0] = picked.x; stopRgba[1] = picked.y;
@@ -978,14 +966,15 @@ namespace menu
                         changed = true;
                     }
                     ImGui::PopID();
-                    ColorRect(popupDrawList, slotTopLeft, slotBottomRight, recentColors[i],
-                              Scaled(4.0f));
+                    ColorRect(popupDrawList, slotTopLeft, slotBottomRight, recentColors[i], Scaled(4.0f));
+                    RoundOff(popupDrawList, slotTopLeft, slotBottomRight, slotRadius);
+                    popupDrawList->AddRect(slotTopLeft, slotBottomRight, IM_COL32(255, 255, 255, 24), slotRadius);
                 }
                 else
                 {
-                    popupDrawList->AddRectFilled(slotTopLeft, slotBottomRight, SUNKEN_BG);
+                    popupDrawList->AddRectFilled(slotTopLeft, slotBottomRight, SUNKEN_BG, slotRadius);
+                    popupDrawList->AddRect(slotTopLeft, slotBottomRight, INPUT_RING, slotRadius);
                 }
-                popupDrawList->AddRect(slotTopLeft, slotBottomRight, OUTLINE);
             }
 
             /*
@@ -1014,8 +1003,8 @@ namespace menu
             if (extraRowCount > 0)
             {
                 rowTop += Scaled(SWATCH_HEIGHT) + Scaled(POPUP_GAP);
-                popupDrawList->AddLine(ImVec2(windowTopLeft.x, rowTop),
-                                       ImVec2(windowBottomRight.x, rowTop), OUTLINE);
+                popupDrawList->AddLine(ImVec2(contentLeft, rowTop),
+                                       ImVec2(contentLeft + innerWidth, rowTop), RULE);
                 rowTop += Scaled(POPUP_GAP);
                 ImGui::PushItemWidth(innerWidth);
                 /* A dropdown down here opens its own popup, which wants the padding this one zeroed. */

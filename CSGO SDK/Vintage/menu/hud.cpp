@@ -605,7 +605,23 @@ namespace menu::hud
             ImVec2 placed{ -1.0f, -1.0f };
             bool   loaded = false, dragging = false;
             ImVec2 grab;
+            float  shown = 0.0f, height = 0.0f, width = 0.0f; // eased: the card fades, grows and narrows toward its rows
+            int    lastCount = 0;                             // the rows it had, kept up while it fades out: copies, as
+            char   lastNames[16][64]{};                       // a spectator's name lives only as long as the frame
+            char   lastStates[16][16]{};
+            const char* nameOf[16]{};
+            const char* stateOf[16]{};
         };
+
+        // Text that reads on any background: a dark outline all round instead of a drop shadow
+        void OutlinedText(ImDrawList* drawList, ImFont* font, ImVec2 position, const char* text, ImU32 color, float alpha)
+        {
+            const ImU32 edge = IM_COL32(0, 0, 0, static_cast<int>(200.0f * alpha));
+            static constexpr float AROUND[8][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+            for (const auto& offset : AROUND)
+                drawList->AddText(font, font->FontSize, ImVec2(position.x + offset[0], position.y + offset[1]), edge, text);
+            drawList->AddText(font, font->FontSize, position, WithAlpha(color, alpha * (((color >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f)), text);
+        }
 
         /*
          * A HUD list: the accent bar, a dark header box with the title centred in lower case, then the rows on
@@ -625,8 +641,31 @@ namespace menu::hud
                     std::fclose(file);
                 }
             }
-            if (count == 0 && !movable)
+            // the card fades in with its first row and out after its last; while it fades out it keeps those rows
+            const bool  wanted = count > 0 || movable;
+            const float ease = 1.0f - std::exp(-ImGui::GetIO().DeltaTime * 14.0f);
+            place.shown += ((wanted ? 1.0f : 0.0f) - place.shown) * ease;
+            if (!wanted && place.shown < 0.02f)
+            {
+                place.shown = 0.0f;
+                place.lastCount = 0;
                 return;
+            }
+            if (count > 0 || movable)
+            {
+                place.lastCount = count < 16 ? count : 16;
+                for (int i = 0; i < place.lastCount; ++i)
+                {
+                    std::snprintf(place.lastNames[i], sizeof place.lastNames[i], "%s", names[i] ? names[i] : "");
+                    std::snprintf(place.lastStates[i], sizeof place.lastStates[i], "%s", states && states[i] ? states[i] : "");
+                }
+            }
+            for (int i = 0; i < 16; ++i)
+                place.nameOf[i] = place.lastNames[i], place.stateOf[i] = place.lastStates[i];
+            names = place.nameOf;
+            states = place.stateOf;
+            count = place.lastCount;
+            const float alpha = place.shown;
 
             const float barHeight = std::floor(Scaled(BAR_HEIGHT));
             const float rowHeight = RowHeight(font);
@@ -675,21 +714,64 @@ namespace menu::hud
                 }
             }
 
-            const float right     = topLeft.x + width;
-            const float barBottom = topLeft.y + barHeight;
+            // the card eases toward its size: rows slide in and out under the header instead of popping
+            const float targetHeight = barHeight + rowHeight * (count + 1) + (count > 0 ? Scaled(6.0f) : Scaled(2.0f));
+            place.height = place.height <= 0.0f ? targetHeight : place.height + (targetHeight - place.height) * ease;
+            place.width  = place.width <= 0.0f ? width : place.width + (width - place.width) * ease;
+            const float k = Scaled(1.0f), radius = Scaled(9.0f);
+            const float right = std::floor(topLeft.x + place.width), bottom = std::floor(topLeft.y + place.height);
+            const ImVec2 p0(topLeft.x, topLeft.y), p1(right, bottom);
 
-            // only the bar and the header box get a backdrop; the rows sit on the world
             ImDrawList* drawList = ImGui::GetForegroundDrawList();
-            Chrome(drawList, topLeft, right, barBottom + rowHeight, barHeight, accentColor, rowHeight, LIST_BG);
-            ShadowedText(drawList, font, ImVec2(std::floor(topLeft.x + (width - headerWidth) * 0.5f), barBottom + (rowHeight - font->FontSize) * 0.5f), title);
+            // a soft shadow under the card
+            for (int ring = 8; ring >= 1; --ring)
+            {
+                const float grow = ring * 1.2f * k;
+                drawList->AddRectFilled(ImVec2(p0.x - grow, p0.y - grow + 3.0f * k), ImVec2(p1.x + grow, p1.y + grow + 3.0f * k),
+                                        IM_COL32(0, 0, 0, static_cast<int>(10 * alpha)), radius + grow);
+            }
+            // frosted glass: dark, a little of the accent from the left, a sheen fading down from the top edge
+            const ImU32 dark = IM_COL32(13, 15, 21, 255);
+            const int   glassStart = drawList->VtxBuffer.Size;
+            drawList->AddRectFilled(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(222 * alpha)), radius);
+            ImGui::ShadeVertsLinearColorGradientKeepAlpha(drawList, glassStart, drawList->VtxBuffer.Size,
+                p0, ImVec2(p1.x, p1.y), Mix(dark, accentColor, 0.12f), dark);
+            const float titleBottom = topLeft.y + barHeight + rowHeight; // after a drag moved it
+            const int   sheenStart = drawList->VtxBuffer.Size;
+            drawList->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, titleBottom), IM_COL32(255, 255, 255, 255),
+                                    radius - 1.0f, ImDrawFlags_RoundCornersTop);
+            for (int v = sheenStart; v < drawList->VtxBuffer.Size; ++v)
+            {
+                const float t = std::fmin(std::fmax((drawList->VtxBuffer[v].pos.y - p0.y) / (titleBottom - p0.y), 0.0f), 1.0f);
+                drawList->VtxBuffer[v].col = IM_COL32(255, 255, 255, static_cast<int>(16.0f * alpha * (1.0f - t)));
+            }
+            // the accent along the top, glowing down a little, and a faint line under the title
+            for (int ring = 4; ring >= 1; --ring)
+                drawList->AddRectFilled(ImVec2(p0.x + radius, p0.y), ImVec2(p1.x - radius, p0.y + barHeight + ring * 1.5f * k),
+                                        WithAlpha(accentColor, 0.06f * alpha), barHeight);
+            drawList->AddRectFilled(ImVec2(p0.x + radius, p0.y), ImVec2(p1.x - radius, p0.y + barHeight), WithAlpha(accentColor, alpha), barHeight);
+            if (count > 0)
+                drawList->AddLine(ImVec2(p0.x + sidePad, titleBottom), ImVec2(p1.x - sidePad, titleBottom),
+                                  IM_COL32(255, 255, 255, static_cast<int>(18 * alpha)));
+            drawList->AddRect(p0, p1, IM_COL32(255, 255, 255, static_cast<int>(26 * alpha)), radius, 0, 1.0f);
 
+            const float barBottom = topLeft.y + barHeight;
+            OutlinedText(drawList, font, ImVec2(std::floor(topLeft.x + (place.width - headerWidth) * 0.5f), barBottom + (rowHeight - font->FontSize) * 0.5f),
+                         title, Hex(0xF2F4F8), alpha);
+
+            // the rows, clipped to the card as it grows, each fading in as the card reaches it
+            drawList->PushClipRect(ImVec2(p0.x, titleBottom), ImVec2(p1.x, p1.y - 1.0f), true);
             for (int i = 0; i < count; ++i)
             {
-                const float textY = barBottom + rowHeight * static_cast<float>(i + 1) + (rowHeight - font->FontSize) * 0.5f;
-                ShadowedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), names[i]);
+                const float rowTop = titleBottom + Scaled(3.0f) + rowHeight * static_cast<float>(i);
+                const float reach = std::fmin(std::fmax((bottom - rowTop) / rowHeight, 0.0f), 1.0f);
+                const float textY = rowTop + (rowHeight - font->FontSize) * 0.5f;
+                OutlinedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), names[i], Hex(0xE6EAF2), alpha * reach);
                 if (states && states[i] && states[i][0])
-                    ShadowedText(drawList, font, ImVec2(std::floor(right - sidePad - textWidth(states[i])), textY), states[i]);
+                    OutlinedText(drawList, font, ImVec2(std::floor(right - sidePad - textWidth(states[i])), textY), states[i],
+                                 Mix(Hex(0x9AA0AB), accentColor, 0.35f), alpha * reach);
             }
+            drawList->PopClipRect();
         }
     }
 

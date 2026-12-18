@@ -930,10 +930,10 @@ namespace menu
 		};
 		hitsoundControl = &playersHits[3];
 
-		// What a chams colour is tied to. These are drawn inside that colour's picker: the Colors as tabs next to
-		// it, the rest as rows under it. Their ids are the ones they had as rows, so saved configs still load.
+		// What a chams colour is tied to, apart from its material (a row of its own on the card). These are drawn inside
+		// that colour's picker: the Colors as tabs next to it, the rest as rows under it. Their ids are the ones they had
+		// as rows, so saved configs still load.
 		static Control enemyMaterial[] = {
-			MakeDropdown("enemyChamsMaterial", "Material", esp.enemy_chams_mat, SHINY_MAT_OPTIONS),
 			MakeSlider("enemyShine", "Shine (shiny)", esp.chams_enemy_shine, 0.0f, 100.0f, 0),
 			MakeSlider("enemyPearlescence", "Pearl (shiny)", esp.chams_enemy_pearlescence, 0.0f, 100.0f, 0),
 			BindColor("enemyPearlescenceColor", "Pearl", esp.chams_enemy_pearlescence_color),
@@ -943,7 +943,6 @@ namespace menu
 			MakeToggle("enemyOutlineWireframe", "Glow wireframe", esp.chams_enemy_outline_wireframe),
 		};
 		static Control localMaterial[] = {
-			MakeDropdown("localChamsMaterial", "Material", esp.chams_local_mat, SHINY_MAT_OPTIONS),
 			MakeSlider("localShine", "Shine (shiny)", esp.chams_local_shine, 0.0f, 100.0f, 0),
 			MakeSlider("localPearlescence", "Pearl (shiny)", esp.chams_local_pearlescence, 0.0f, 100.0f, 0),
 			BindColor("localPearlescenceColor", "Pearl", esp.chams_local_pearlescence_color),
@@ -953,31 +952,24 @@ namespace menu
 			MakeToggle("localOutlineWireframe", "Glow wireframe", esp.chams_local_outline_wireframe),
 		};
 		static Control ghostMaterial[] = {
-			MakeDropdown("ghostChamsMaterial", "Material", esp.chams_desync_mat, SHINY_MAT_OPTIONS),
 			MakeToggle("ghostOutline", "Inner glow", esp.chams_ghost_outline),
 			BindColor("ghostOutlineColor", "Inner glow", esp.chams_ghost_outline_color),
 			MakeSlider("ghostOutlineStrength", "Glow strength", esp.chams_ghost_outline_value, 1.0f, 100.0f, 0),
 			MakeToggle("ghostOutlineWireframe", "Glow wireframe", esp.chams_ghost_outline_wireframe),
 		};
-		static Control historyMaterial[] = {
-			MakeDropdown("historyChamsMaterial", "Material", esp.chams_history_mat, MATERIAL_OPTIONS),
-		};
 		static Control weaponMaterial[] = {
-			MakeDropdown("weaponChamsMaterial", "Material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("weaponOutline", "Inner glow", esp.chams_weapon_outline),
 			BindColor("weaponOutlineColor", "Inner glow", esp.chams_weapon_outline_color),
 			MakeSlider("weaponOutlineStrength", "Glow strength", esp.chams_weapon_outline_value, 1.0f, 100.0f, 0),
 			MakeToggle("weaponOutlineWireframe", "Glow wireframe", esp.chams_weapon_outline_wireframe),
 		};
 		static Control handMaterial[] = {
-			MakeDropdown("handChamsMaterial", "Material", esp.hands_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("handOutline", "Inner glow", esp.chams_hands_outline),
 			BindColor("handOutlineColor", "Inner glow", esp.chams_hands_outline_color),
 			MakeSlider("handOutlineStrength", "Glow strength", esp.chams_hands_outline_value, 1.0f, 100.0f, 0),
 			MakeToggle("handOutlineWireframe", "Glow wireframe", esp.chams_hands_outline_wireframe),
 		};
 		static Control attachmentMaterial[] = {
-			MakeDropdown("attachmentChamsMaterial", "Material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("attachmentOutline", "Inner glow", esp.chams_attachments_outline),
 			BindColor("attachmentOutlineColor", "Inner glow", esp.chams_attachments_outline_color),
 			MakeSlider("attachmentOutlineStrength", "Glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
@@ -990,6 +982,7 @@ namespace menu
 			Extras(Inline(BindColor("enemyChamsVisibleColor", "Visible chams", esp.enemy_chams_color_vis)), enemyMaterial),
 			MakeToggle("enemyChamsHidden", "Behind wall chams", esp.enemy_chams_xqz),
 			Extras(Inline(BindColor("enemyChamsHiddenColor", "Behind wall chams", esp.enemy_chams_color_xqz)), enemyMaterial),
+			MakeDropdown("enemyChamsMaterial", "Material", esp.enemy_chams_mat, SHINY_MAT_OPTIONS),
 			MakeToggle("enemyGlow", "Glow outline", esp.glow_enemy),
 			Inline(BindColor("enemyGlowColor", "Glow outline", esp.glow_enemy_color)),
 			MakeDropdown("glowStyle", "Glow style", esp.glow_type, GLOW_STYLE_OPTIONS),
@@ -997,6 +990,7 @@ namespace menu
 		static Control playersLocal[] = {
 			MakeToggle("localChams", "Local chams", esp.chams_local),
 			Extras(Inline(BindColor("localChamsColor", "Local chams", esp.chams_local_color)), localMaterial),
+			MakeDropdown("localChamsMaterial", "Material", esp.chams_local_mat, SHINY_MAT_OPTIONS),
 			MakeToggle("localGlow", "Glow outline", esp.glow_local),
 			Inline(BindColor("localGlowColor", "Local glow outline", esp.glow_local_color)),
 			MakeToggle("scopeTransparency", "Transparency in scope", esp.blur_in_scoped),
@@ -1006,11 +1000,13 @@ namespace menu
 			Info(MakeToggle("ghostChams", "Ghost chams", esp.chams_ghost),
 				"Your fake or LBY model drawn where the server has it, seen in third person."),
 			Extras(Inline(BindColor("ghostChamsColor", "Ghost chams", esp.chams_desync_color)), ghostMaterial),
+			MakeDropdown("ghostChamsMaterial", "Material", esp.chams_desync_mat, SHINY_MAT_OPTIONS),
 			MakeDropdown("ghostChamsMode", "Ghost shows", esp.chams_ghost_mode, GHOST_MODE_OPTIONS),
 		};
 		static Control playersHistory[] = {
 			MakeToggle("historyChams", "Backtrack chams", esp.chams_history),
-			Extras(Inline(BindColor("historyChamsColor", "Backtrack chams", esp.chams_history_color)), historyMaterial),
+			Inline(BindColor("historyChamsColor", "Backtrack chams", esp.chams_history_color)),
+			MakeDropdown("historyChamsMaterial", "Material", esp.chams_history_mat, MATERIAL_OPTIONS),
 			MakeToggle("shotChams", "Shot chams", esp.hitmatrix),
 			Inline(BindColor("shotChamsColor", "Shot chams", esp.hitmatrix_color)),
 			MakeSlider("shotChamsTime", "Expire time", esp.hitmatrix_time, 1.0f, 10.0f, 0, " s"),
@@ -1020,10 +1016,13 @@ namespace menu
 		static Control playersViewmodel[] = {
 			MakeToggle("weaponChams", "Weapon chams", esp.chams_weapon),
 			Extras(Inline(BindColor("weaponChamsColor", "Weapon chams", esp.weapon_chams_color)), weaponMaterial),
+			MakeDropdown("weaponChamsMaterial", "Weapon material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("handChams", "Hand chams", esp.chams_hands),
 			Extras(Inline(BindColor("handChamsColor", "Hand chams", esp.hands_chams_color)), handMaterial),
+			MakeDropdown("handChamsMaterial", "Hand material", esp.hands_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("attachmentChams", "Attachment chams", esp.chams_attachments),
 			Extras(Inline(BindColor("attachmentChamsColor", "Attachment chams", esp.attachments_chams_color)), attachmentMaterial),
+			MakeDropdown("attachmentChamsMaterial", "Attachment material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
 		};
 		// a selector that never matches: these groups are never drawn as cards, only listed, so configs, keybinds
 		// and the search still reach the controls a picker holds
@@ -1049,7 +1048,6 @@ namespace menu
 			{ "ENEMY CHAMS COLOUR",      enemyMaterial,      IM_ARRAYSIZE(enemyMaterial),      &inPicker, 1 },
 			{ "LOCAL CHAMS COLOUR",      localMaterial,      IM_ARRAYSIZE(localMaterial),      &inPicker, 1 },
 			{ "GHOST CHAMS COLOUR",      ghostMaterial,      IM_ARRAYSIZE(ghostMaterial),      &inPicker, 1 },
-			{ "BACKTRACK CHAMS COLOUR",  historyMaterial,    IM_ARRAYSIZE(historyMaterial),    &inPicker, 1 },
 			{ "WEAPON CHAMS COLOUR",     weaponMaterial,     IM_ARRAYSIZE(weaponMaterial),     &inPicker, 1 },
 			{ "HAND CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
 			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial, IM_ARRAYSIZE(attachmentMaterial), &inPicker, 1 },
@@ -1372,6 +1370,7 @@ namespace menu
 		if (menu::UnloadRequested())
 			g_Vars.globals.hackUnload = true;
 		skins::Sync();
+		ReleaseIdlePreviews();
 		logos::Sync();
 		maps::Sync();
 		for (const ColorBinding& binding : colorBindings)

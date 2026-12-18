@@ -435,8 +435,24 @@ namespace menu
 			ImVec2      origin;            // the picture's top left on screen
 			int         width = 0, height = 0;
 		};
-		Body3D enemyBody, localBody;  // one each: a switch of view shows its own model at once, with nothing read again
+		// one each: a switch of view shows its own model at once, with nothing read again. All three go when the page does
+		std::unique_ptr<Body3D> enemyBody, localBody;
 		std::unique_ptr<Body3D> fake; // the fake ghost, only while it shows
+		int drawnFrame = -1;          // the last frame the page was drawn on
+
+		Body3D& Made(std::unique_ptr<Body3D>& who)
+		{
+			if (!who)
+				who = std::make_unique<Body3D>();
+			return *who;
+		}
+
+		void Forget(std::unique_ptr<Body3D>& who)
+		{
+			if (who)
+				vintage::host::Release(who->texture); // its picture is the host's, not the model's
+			who.reset();
+		}
 		float  turn = START_TURN;     // dragged
 		Rect   turnArea;              // the body as drawn this frame: a drag across it turns it
 		bool   turnShown = false;
@@ -445,16 +461,28 @@ namespace menu
 
 		// One chams pass in the renderer's terms. The menu's materials (Off, Flat, Material, Ghost, Outline, Shiny,
 		// Metallic, Crystal) as its nearest (see player_model.hpp); an inner glow is its silhouette material.
-		weaponview::PlayerPass Pass(bool on, int material, const FloatColor& color, bool rim, const FloatColor& rimColor, float rimStrength)
+		// Shine and pearl shape the Shiny material as they do in game: the highlight's strength, and the pearl colour
+		// reflected (scaled by its amount). The glow strength widens the inner glow, as its falloff does in game.
+		weaponview::PlayerPass Pass(bool on, int material, const FloatColor& color, bool rim, const FloatColor& rimColor, float rimStrength,
+		                            float shine = 50.0f, float pearl = 0.0f, const FloatColor& pearlColor = FloatColor(1.0f, 1.0f, 1.0f, 1.0f))
 		{
+			constexpr int SHINY = 5;
 			static constexpr int NEAREST[] = { 0, 1, 0, 5, 4, 2, 3, 5 };
 			weaponview::PlayerPass pass;
 			pass.enabled  = on && material > 0;
 			pass.material = NEAREST[std::clamp(material, 0, int(IM_ARRAYSIZE(NEAREST)) - 1)];
 			pass.color    = Ink(color);
+			if (material == SHINY) {
+				const float amount = std::clamp(pearl / 100.0f, 0.0f, 1.0f);
+				pass.shine     = std::clamp(shine / 100.0f, 0.0f, 1.0f);
+				pass.secondary = Ink(FloatColor(pearlColor.r * amount, pearlColor.g * amount, pearlColor.b * amount, 0.6f));
+			}
 			if (rim) {
 				pass.material  = 4;
-				pass.secondary = Ink(rimColor, 0.45f + 0.55f * std::clamp(rimStrength / 100.0f, 0.0f, 1.0f));
+				pass.secondary = Ink(rimColor);
+				// the game's falloff runs 20 (thin) to 1 (wide) as the strength goes 0 to 100
+				const float falloff = std::clamp((100.0f - rimStrength) * 0.2f, 1.0f, 20.0f);
+				pass.rimWidth = 0.6f + (falloff - 1.0f) / 19.0f * 5.0f;
 			}
 			return pass;
 		}
@@ -539,16 +567,19 @@ namespace menu
 
 			// the model: visible chams on what stands clear, behind-wall chams on the legs behind a wall
 			weaponview::PlayerScene scene;
+			scene.held = ImGui::IsMouseDown(ImGuiMouseButton_Left); // a turn or a colour being dragged
 			scene.yaw       = turn;
-			scene.visible   = Pass(esp.chams_enemy && esp.enemy_chams_vis, esp.enemy_chams_mat, esp.enemy_chams_color_vis, rim, esp.chams_enemy_outline_color, esp.chams_enemy_outline_value);
-			scene.occluded  = Pass(esp.chams_enemy && esp.enemy_chams_xqz, esp.enemy_chams_mat, esp.enemy_chams_color_xqz, rim, esp.chams_enemy_outline_color, esp.chams_enemy_outline_value);
+			scene.visible   = Pass(esp.chams_enemy && esp.enemy_chams_vis, esp.enemy_chams_mat, esp.enemy_chams_color_vis, rim, esp.chams_enemy_outline_color,
+			                       esp.chams_enemy_outline_value, esp.chams_enemy_shine, esp.chams_enemy_pearlescence, esp.chams_enemy_pearlescence_color);
+			scene.occluded  = Pass(esp.chams_enemy && esp.enemy_chams_xqz, esp.enemy_chams_mat, esp.enemy_chams_color_xqz, rim, esp.chams_enemy_outline_color,
+			                       esp.chams_enemy_outline_value, esp.chams_enemy_shine, esp.chams_enemy_pearlescence, esp.chams_enemy_pearlescence_color);
 			scene.wallShare = scene.occluded.enabled ? WALL_SHARE : -1.0f;
 			scene.glow      = esp.glow_enemy;
 			scene.glowColor = Ink(esp.glow_enemy_color);
 			scene.glowStyle = std::clamp(esp.glow_type, 0, 3);
 
 			Figure      figure{};
-			const Stood stood = Stand3D(enemyBody, ENEMY_MODEL, scene, frame, shiftX, figure);
+			const Stood stood = Stand3D(Made(enemyBody), ENEMY_MODEL, scene, frame, shiftX, figure);
 			if (stood == Stood::Nothing)
 				return;
 			if (stood == Stood::Flat)
@@ -563,7 +594,7 @@ namespace menu
 			if (stood == Stood::Model) {
 				if (scene.wallShare >= 0.0f)
 					Wall(drawList, figure);
-				DrawModel(drawList, enemyBody);
+				DrawModel(drawList, *enemyBody);
 				turnArea  = box;
 				turnShown = true;
 			}
@@ -585,7 +616,7 @@ namespace menu
 
 			if (esp.skeleton) {
 				if (stood == Stood::Model)
-					Skeleton3D(drawList, enemyBody, Ink(esp.skeleton_color));
+					Skeleton3D(drawList, *enemyBody, Ink(esp.skeleton_color));
 				else
 					Skeleton(drawList, figure, Ink(esp.skeleton_color));
 			}
@@ -727,15 +758,17 @@ namespace menu
 			const float tiny   = fonts.monospace->FontSize * 0.78f;
 
 			weaponview::PlayerScene scene;
+			scene.held = ImGui::IsMouseDown(ImGuiMouseButton_Left); // a turn or a colour being dragged
 			scene.yaw       = turn;
 			scene.visible   = Pass(esp.chams_local, esp.chams_local_mat, esp.chams_local_color, esp.chams_local && esp.chams_local_outline,
-			                       esp.chams_local_outline_color, esp.chams_local_outline_value);
+			                       esp.chams_local_outline_color, esp.chams_local_outline_value, esp.chams_local_shine, esp.chams_local_pearlescence,
+			                       esp.chams_local_pearlescence_color);
 			scene.glow      = esp.glow_local;
 			scene.glowColor = Ink(esp.glow_local_color);
 			scene.glowStyle = std::clamp(esp.glow_type, 0, 3);
 
 			Figure      figure{};
-			const Stood stood = Stand3D(localBody, LOCAL_MODEL, scene, frame, shiftX, figure);
+			const Stood stood = Stand3D(Made(localBody), LOCAL_MODEL, scene, frame, shiftX, figure);
 			if (stood == Stood::Nothing)
 				return;
 			if (stood == Stood::Model) {
@@ -746,6 +779,7 @@ namespace menu
 					if (!fake)
 						fake = std::make_unique<Body3D>();
 					weaponview::PlayerScene ghost;
+					ghost.held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 					ghost.yaw     = turn + FAKE_TURN;
 					ghost.visible = Pass(true, 1, esp.chams_desync_color, esp.chams_ghost_outline, esp.chams_ghost_outline_color, esp.chams_ghost_outline_value);
 					Figure at{};
@@ -754,11 +788,9 @@ namespace menu
 						Text(drawList, fonts.monospace, tiny, ImVec2(at.right + Scaled(14.0f), label), TEXT_DIM, esp.chams_ghost_mode == 0 ? "FAKE" : "LBY", true);
 					}
 				}
-				else if (fake) {
-					vintage::host::Release(fake->texture); // its picture is the host's, not the model's
-					fake.reset();
-				}
-				DrawModel(drawList, localBody);
+				else
+					Forget(fake);
+				DrawModel(drawList, *localBody);
 				turnArea  = figure.Box();
 				turnShown = true;
 				Text(drawList, fonts.monospace, tiny, ImVec2(figure.Middle(), label), TEXT_DIM, "YOU", true);
@@ -889,6 +921,7 @@ namespace menu
 		}
 
 		drawList->PushClipRect(frame.min, frame.max, true);
+		drawnFrame = ImGui::GetFrameCount();
 		turnShown = gameFilesWanted = false;
 		switch (playersView) {
 		case 1:  DrawLocal(drawList, frame); break;
@@ -910,5 +943,15 @@ namespace menu
 		FlagMenu();
 
 		drawList->PopClipRect();
+	}
+
+	void ReleaseIdlePreviews()
+	{
+		if (drawnFrame == ImGui::GetFrameCount())
+			return;
+		Forget(enemyBody);
+		Forget(localBody);
+		Forget(fake);
+		gameFiles = {};
 	}
 }
