@@ -616,11 +616,12 @@ namespace menu::hud
         // Text that reads on any background: a dark outline all round instead of a drop shadow
         void OutlinedText(ImDrawList* drawList, ImFont* font, ImVec2 position, const char* text, ImU32 color, float alpha)
         {
-            const ImU32 edge = IM_COL32(0, 0, 0, static_cast<int>(200.0f * alpha));
-            static constexpr float AROUND[8][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+            const float shown = alpha * (((color >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f);
+            const ImU32 edge = IM_COL32(0, 0, 0, static_cast<int>(120.0f * shown));
+            static constexpr float AROUND[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
             for (const auto& offset : AROUND)
                 drawList->AddText(font, font->FontSize, ImVec2(position.x + offset[0], position.y + offset[1]), edge, text);
-            drawList->AddText(font, font->FontSize, position, WithAlpha(color, alpha * (((color >> IM_COL32_A_SHIFT) & 0xFF) / 255.0f)), text);
+            drawList->AddText(font, font->FontSize, position, WithAlpha(color, shown), text);
         }
 
         /*
@@ -677,7 +678,7 @@ namespace menu::hud
             for (int i = 0; i < count; ++i)
             {
                 const bool hasState = states && states[i] && states[i][0];
-                const float row = sidePad * 2.0f + textWidth(names[i]) + (hasState ? Scaled(30.0f) + textWidth(states[i]) : 0.0f);
+                const float row = sidePad * 2.0f + textWidth(names[i]) + (hasState ? Scaled(42.0f) + textWidth(states[i]) : 0.0f);
                 widest = row > widest ? row : widest;
             }
             const float width = std::floor(widest > Scaled(170.0f) ? widest : Scaled(170.0f));
@@ -746,10 +747,18 @@ namespace menu::hud
                 drawList->VtxBuffer[v].col = IM_COL32(255, 255, 255, static_cast<int>(16.0f * alpha * (1.0f - t)));
             }
             // the accent along the top, glowing down a little, and a faint line under the title
-            for (int ring = 4; ring >= 1; --ring)
-                drawList->AddRectFilled(ImVec2(p0.x + radius, p0.y), ImVec2(p1.x - radius, p0.y + barHeight + ring * 1.5f * k),
-                                        WithAlpha(accentColor, 0.06f * alpha), barHeight);
-            drawList->AddRectFilled(ImVec2(p0.x + radius, p0.y), ImVec2(p1.x - radius, p0.y + barHeight), WithAlpha(accentColor, alpha), barHeight);
+            const float midX = std::floor((p0.x + p1.x) * 0.5f);
+            const auto  fadeLine = [&](float top, float bottomY, float strength) {
+                const ImU32 solid = WithAlpha(accentColor, strength * alpha), clear = WithAlpha(accentColor, 0.0f);
+                drawList->AddRectFilledMultiColor(ImVec2(p0.x + radius, top), ImVec2(midX, bottomY), clear, solid, solid, clear);
+                drawList->AddRectFilledMultiColor(ImVec2(midX, top), ImVec2(p1.x - radius, bottomY), solid, clear, clear, solid);
+            };
+            fadeLine(p0.y + 1.0f, p0.y + 1.0f + Scaled(2.0f), 1.0f);
+            const int glowStart = drawList->VtxBuffer.Size;
+            fadeLine(p0.y + 1.0f + Scaled(2.0f), p0.y + Scaled(12.0f), 0.18f);
+            for (int v = glowStart; v < drawList->VtxBuffer.Size; ++v) // the glow fades downward too
+                if (drawList->VtxBuffer[v].pos.y > p0.y + Scaled(6.0f))
+                    drawList->VtxBuffer[v].col &= 0x00FFFFFFu;
             if (count > 0)
                 drawList->AddLine(ImVec2(p0.x + sidePad, titleBottom), ImVec2(p1.x - sidePad, titleBottom),
                                   IM_COL32(255, 255, 255, static_cast<int>(18 * alpha)));
@@ -768,8 +777,15 @@ namespace menu::hud
                 const float textY = rowTop + (rowHeight - font->FontSize) * 0.5f;
                 OutlinedText(drawList, font, ImVec2(topLeft.x + sidePad, textY), names[i], Hex(0xE6EAF2), alpha * reach);
                 if (states && states[i] && states[i][0])
-                    OutlinedText(drawList, font, ImVec2(std::floor(right - sidePad - textWidth(states[i])), textY), states[i],
-                                 Mix(Hex(0x9AA0AB), accentColor, 0.35f), alpha * reach);
+                {
+                    const float  pillPad = Scaled(6.0f), stateWidth = textWidth(states[i]);
+                    const ImVec2 pillMin(std::floor(right - sidePad - stateWidth - pillPad * 2.0f), std::floor(textY - Scaled(2.0f)));
+                    const ImVec2 pillMax(std::floor(right - sidePad), std::floor(textY + font->FontSize + Scaled(2.0f)));
+                    drawList->AddRectFilled(pillMin, pillMax, WithAlpha(accentColor, 0.16f * alpha * reach), (pillMax.y - pillMin.y) * 0.5f);
+                    drawList->AddRect(pillMin, pillMax, WithAlpha(accentColor, 0.35f * alpha * reach), (pillMax.y - pillMin.y) * 0.5f);
+                    drawList->AddText(font, font->FontSize, ImVec2(pillMin.x + pillPad, textY),
+                                      WithAlpha(Mix(Hex(0xE6EAF2), accentColor, 0.35f), alpha * reach), states[i]);
+                }
             }
             drawList->PopClipRect();
         }
@@ -792,7 +808,7 @@ namespace menu::hud
             if (!hotkey || !hotkey->control || !hotkey->engaged)
                 continue;
             names[count]  = hotkey->control->label;
-            states[count] = hotkey->mode == HotkeyMode::Toggle ? "[toggled]" : "[holding]";
+            states[count] = hotkey->mode == HotkeyMode::Toggle ? "toggled" : "holding";
             ++count;
         }
         DrawList(font, accentColor, ImVec2(-1.0f, topY), "keybinds", names, states, count, movable, "vintage_keybinds.txt", place);
