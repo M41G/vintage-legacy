@@ -100,7 +100,7 @@ Command line:
 - **Build both configs** (`stable` and `Debug`) after every change; 0 errors before handing back.
 - **The owner tests in game, Claude doesn't.** Ask for the logs below instead of guessing; never claim
   an in-game result that wasn't reported.
-- **Menu:** the Vintage menu framework, vendored in `CSGO SDK/Vintage/` (from `C:\Users\you\vintage-menu`,
+- **Menu:** the Vintage menu framework, vendored in `CSGO SDK/Vintage/` (from the separate vintage-menu project,
   restyled here for the cheat; the public framework is untouched). Options live in `Vintage/defs.cpp`; new
   settings get controls there. Pandora's old menu (`Menu/`) still compiles but is no longer drawn.
 

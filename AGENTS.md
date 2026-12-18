@@ -10,10 +10,10 @@ March 2018: LBY era, before desync, no Panorama). It builds `Vintage.dll` (x86) 
 HvH servers started with `-insecure`, where every player has agreed to play against cheats.
 
 - Repo: private GitHub `M41G/vintage-legacy`, branch `main`.
-- Local tree: `C:\Users\you\2018 HvH\cheat\pastedora`, code in `CSGO SDK\`.
+- Local tree: the repository root, code in `CSGO SDK\`.
 - Base: Pandora by Michal, published as Qualize/pastedora (supremacy-family), with ideas ported from VeryElusive/csgo-legacy and others
   (see README credits).
-- Game install used for testing: `C:\Users\you\Documents\My Games\Legacy` (its `csgo/bin/client.dll` and
+- Game install used for testing: the 1.36.2.9 client folder, for example `Documents\My Games\Legacy` (its `csgo/bin/client.dll` and
   `bin/engine.dll` are the reference binaries for offsets and signatures).
 
 ## The limits (agreed with the owner, not negotiable)
@@ -71,7 +71,7 @@ rebuild, any DLL from strangers.
 ## Running it
 
 `scripts/play.ps1` starts the game with `-insecure` at 2560x1600 and injects `Vintage.dll` 5 s later
-(plain `LoadLibrary` injector at `C:\Users\you\2018 HvH\build_x86\Release\inject.exe`). Menu key opens
+(plain `LoadLibrary` injector such as `tools/launcher` or `scripts/play.ps1`). Menu key opens
 the Vintage menu. Configs are `default.cfg` / `hvh.cfg` in the game folder.
 
 ## Code map
