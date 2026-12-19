@@ -266,7 +266,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					g_Vars.globals.m_bLocalPlayerHarmedThisTick = true;
 					Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0);
 
-					if (g_Vars.misc.resolver_debug)
+					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_antiaim)
 						LogHitTaken(local, pAttacker, attacker_info.szName, dmg_to_health, HitgroupToString(hitgroup).data());
 				}
 			}

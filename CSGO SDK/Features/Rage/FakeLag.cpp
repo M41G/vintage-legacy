@@ -58,6 +58,7 @@ namespace Interfaces
 	private:
 		// can the nearest threat hit our head or chest where we stand (*now) and 2 ticks ahead (*ahead); false: no threat
 		bool Exposure(bool* now, bool* ahead);
+		bool ExposureUncached(bool* now, bool* ahead);
 
 	private:
 		__forceinline bool AlternativeChoke(bool* bSendPacket);
@@ -375,6 +376,21 @@ namespace Interfaces
 	}
 
 	bool C_FakeLag::Exposure(bool* exposedNow, bool* exposedAhead) {
+		// once a tick: peek detection and fake-walk-when-seen both ask, each up to four penetrating traces
+		static int cachedTick = -1;
+		static bool cachedResult = false, cachedNow = false, cachedAhead = false;
+		const int tick = Interfaces::m_pGlobalVars->tickcount;
+		if (tick != cachedTick) {
+			cachedTick = tick;
+			cachedNow = cachedAhead = false;
+			cachedResult = ExposureUncached(&cachedNow, &cachedAhead);
+		}
+		*exposedNow = cachedNow;
+		*exposedAhead = cachedAhead;
+		return cachedResult;
+	}
+
+	bool C_FakeLag::ExposureUncached(bool* exposedNow, bool* exposedAhead) {
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
 		if (!local || local->IsDead())
 			return false;

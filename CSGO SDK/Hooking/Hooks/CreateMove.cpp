@@ -797,7 +797,7 @@ namespace Hooked
 			if (g_Vars.rage.retro_fire && g_Vars.globals.m_bAimbotShot && bInAttack && freshPress && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE
 				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && !g_Vars.globals.FakeDucking && g_DoubleTap.charged == 0
 				&& g_DoubleTap.shiftAmount == 0 && pLocal->m_vecVelocity().Length2D() < 0.1f) {
-				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch); earlier > 0 && g_Vars.misc.resolver_debug)
+				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch); earlier > 0 && g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot)
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "[retro-fire] shot moved %d ticks earlier (cmd %d -> %d)\n",
 						earlier, cmd->command_number, cmd->command_number - earlier);
 			}

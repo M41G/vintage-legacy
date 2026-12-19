@@ -520,7 +520,7 @@ namespace Interfaces
 		if (m_rage_data->m_iStopStart && cmd->command_number - m_rage_data->m_iStopLast > 4) {
 			const float accurate = 0.34f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
 			// early stops always: one begun already slow (walking scoped) was silent while still holding us back
-			if (g_Vars.misc.resolver_debug && (m_rage_data->m_bStopEarly || m_rage_data->m_flStopSpeed > accurate)) {
+			if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot && (m_rage_data->m_bStopEarly || m_rage_data->m_flStopSpeed > accurate)) {
 				char line[256];
 				player_info_t info{};
 				const bool named = m_rage_data->m_bStopEarly && Interfaces::m_pEngine->GetPlayerInfo(m_rage_data->m_iEarlyTarget, &info);
@@ -1778,7 +1778,11 @@ namespace Interfaces
 					// that could have gone out was held (audit)
 					const bool pelvis = p.hitboxIndex == HITBOX_PELVIS, bestPelvis = bestPoint->hitboxIndex == HITBOX_PELVIS;
 					const bool better = (!bestPoint->center && p.target->hasCenter) || (!p.target->hasCenter && (int)p.damage >= (int)bestPoint->damage);
-					const auto usable = [&](const C_AimPoint& point) { return point.damage >= iHealth || point.damage >= MinDamage(iHealth); };
+					// each point against its own target's health: the list mixes players (audit)
+					const auto usable = [&](const C_AimPoint& point) {
+						const int health = point.target->player->m_iHealth();
+						return point.damage >= health || point.damage >= MinDamage(health);
+					};
 					if (!usable(p) && usable(*bestPoint))
 						continue;
 					if (!bestPoint->isBody || !usable(*bestPoint) || (pelvis && !bestPelvis) || (pelvis == bestPelvis && better))
@@ -1982,7 +1986,7 @@ namespace Interfaces
 				// a kill held for a third of a second: say why, once
 				const int waited = m_rage_data->m_iWaitGun + m_rage_data->m_iWaitSpeed + m_rage_data->m_iWaitEye + m_rage_data->m_iWaitHitchance;
 				// not when only the gun held it (a bolt or reload cycling is expected, not a missed kill)
-				if (g_Vars.misc.resolver_debug && bestPoint->damage >= hp && waited == 20 && m_rage_data->m_iWaitGun < waited) {
+				if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot && bestPoint->damage >= hp && waited == 20 && m_rage_data->m_iWaitGun < waited) {
 					player_info_t info{};
 					Interfaces::m_pEngine->GetPlayerInfo(bestPoint->target->player->EntIndex(), &info);
 					// eye holds: which of IsPointAccurate's two checks (pulled eye, or choking with a landing flag) and by how much
@@ -2571,7 +2575,9 @@ namespace Interfaces
 			// a shot fired right after their next packet arrives lands before the one after it: then their newest record
 			// is exactly where the server checks, no guess at all. Wait for that window when our ping leaves one; predict
 			// only when it never opens (logs: predicted 13 ticks of air strafe, the server had them 34 units off)
-			if (Engine::PacketsBeforeShot(roundTrip + TICKS_TO_TIME(ourHold), cycle, dt) == 0)
+			// with the same margin the shot itself needs, or a window that opens only in its last two ticks was waited
+			// for and never taken: the breaker went unshot (audit)
+			if (Engine::PacketsBeforeShot(roundTrip + TICKS_TO_TIME(ourHold) + 2.f * dt, cycle, dt) == 0)
 				return nullptr;
 			if (ticks > 16 || record.m_bSkipDueToResolver)
 				return nullptr;

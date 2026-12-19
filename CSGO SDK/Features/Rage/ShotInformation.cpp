@@ -310,7 +310,7 @@ namespace Engine
 
 				// one line per shot for tuning the resolver: console + log.resolver in the game folder
 				auto LogShotDebug = [&](const std::string& outcome) {
-					if (!g_Vars.misc.resolver_debug)
+					if (!g_Vars.misc.resolver_debug || !g_Vars.misc.debug_shots)
 						return;
 
 					const auto& shot = *it->snapshot;
@@ -524,8 +524,16 @@ namespace Engine
 							++lag_data->m_iMissedShotsBrute;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR)
 							++lag_data->m_iMissedShotsAir;
-						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK)
-							++lag_data->m_iMissedShotsWalk;
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK) {
+							// the walk resolver skips slots that repeat an earlier one: count on from the slot actually shot,
+							// or a skip followed by a miss landed on the same guess again (audit)
+							const int shot = it->snapshot->resolve_record.m_iResolverStep;
+							if (shot >= 0)
+								// (1..5, never 0: a miss count of 0 reads as no misses, and "body aim after a miss" switched off)
+								lag_data->m_iMissedShotsWalk = 1 + ((shot - lag_data->m_iLearnedStep[RESOLVE_WALK]) % 5 + 5) % 5;
+							else
+								++lag_data->m_iMissedShotsWalk;
+						}
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_FAKEWALK)
 							++lag_data->m_iMissedShotsFakewalk;
 						else
@@ -540,7 +548,7 @@ namespace Engine
 						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType);
 						if (ruled) {
 							const int added = RuleOutCrossedYaws(judgedRecord, it->snapshot->eye_pos, last_impact, it->snapshot->Hitbox, *ruled);
-							if (g_Vars.misc.resolver_debug) {
+							if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
 								char line[160];
 								snprintf(line, sizeof(line), "   ruled out: %d yaw(s) this bullet crossed, %d in total for this player", added, ruled->count);
 								PrintDebugLine(line, Color(255, 200, 120));
@@ -612,7 +620,7 @@ namespace Engine
 					}
 
 					// what the hit tells us: where the winning guess sat relative to the angles we can see
-					if (g_Vars.misc.resolver_debug) {
+					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
 						auto rel = [](float a, float b) { return Math::AngleNormalize(a - b); };
 						char line[512];
 						snprintf(line, sizeof(line),

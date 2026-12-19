@@ -34,7 +34,6 @@ namespace Interfaces
 		virtual float GetAntiAimX(Encrypted_t<CVariables::ANTIAIM_STATE> settings, float viewPitch);
 		virtual float GetAntiAimY(Encrypted_t<CVariables::ANTIAIM_STATE> settings, Encrypted_t<CUserCmd> cmd);
 
-		virtual void Distort(Encrypted_t<CUserCmd> cmd);
 
 		// scores head positions around us against every enemy and stores the picks; false when
 		// there is no threat to hide from
@@ -93,6 +92,8 @@ namespace Interfaces
 		struct FirstCommand { int command = 0; float time = 0.f; };
 		FirstCommand m_firstCommands[64]; int m_firstCommandNext = 0; // each packet's first command and its tickbase time
 		int m_ackBefore = 0; // the last command the server had run, as of the snapshot before this one
+		float m_packetReal = FLT_MAX; // the real on this packet's first command (after distortion), for the fake's line check
+		float m_lastMoveYaw = 0.f, m_lastMoveTime = -1.f; // our LBY when we last moved (resolvers try it +-35 after we stop)
 		float m_roundTripAverage = 0.f; bool m_pingSpike = false; // the ping guard on the flick
 		bool  m_antiBrute = false; float m_antiBruteShooterYaw = 0.f, m_antiBruteSide = 0.f; // this tick's pick, for the fake
 
@@ -395,7 +396,7 @@ namespace Interfaces
 	static constexpr float AIR_REAL_OFFSET = 45.f;        // real off straight back, toward one side, in the air
 	// one [lby] debug line, angles already relative to the real
 	static void LogLby(const char* format, ...) {
-		if (!g_Vars.misc.resolver_debug)
+		if (!g_Vars.misc.resolver_debug || !g_Vars.misc.debug_antiaim)
 			return;
 		char line[256];
 		va_list args;
@@ -595,6 +596,33 @@ namespace Interfaces
 		if (onGround && !move && g_Vars.globals.manual_aa == -1)
 			flYaw = guard(flYaw);
 
+		// misdirection (AntiAimMath.hpp, MisdirectionYaw): standing, the real moved off every angle a resolver tries first
+		// (ours, StandBruteYaw: backwards from the shooter, the covered side, the LBY and LBY +-120/+180, the last moving
+		// LBY +-35, facing them). A plain 180 sat on the first and freestanding on the second. Not while the anti-brute has
+		// picked a side against someone who shot: that pick is already their answer
+		if (g_Vars.antiaim.misdirection && onGround && !move && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1 && !m_antiBrute) {
+			const float lby = g_Vars.globals.m_flServerLby;
+			float guesses[9];
+			int count = 0;
+			guesses[count++] = enemyYaw + 180.f;
+			if (g_Vars.antiaim.freestand && m_freestandValid)
+				guesses[count++] = m_freestandReal;
+			guesses[count++] = lby;
+			guesses[count++] = lby + 120.f;
+			guesses[count++] = lby - 120.f;
+			guesses[count++] = lby + 180.f;
+			if (m_lastMoveTime >= 0.f && now - m_lastMoveTime < 30.f) {
+				guesses[count++] = m_lastMoveYaw + 35.f;
+				guesses[count++] = m_lastMoveYaw - 35.f;
+			}
+			guesses[count++] = enemyYaw;
+			const auto allowed = [&](float yaw) {
+				return SafeYaw(yaw) && AngleDistance(yaw, lby) >= 36.f
+					&& (!g_Vars.antiaim.never_sideways || NotSideways(yaw, enemyYaw) == yaw);
+			};
+			flYaw = MisdirectionYaw(flYaw, guesses, count, 90.f, allowed);
+		}
+
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		// the fake rides sent ticks and the real choked ones; when fake lag chokes nothing (off, or on but its
 		// conditions say no: "in air" off while hopping) every tick is sent, so the fake was all the server ever saw:
@@ -655,6 +683,10 @@ namespace Interfaces
 				YawsForSide(m_antiBruteSide >= 0.f ? -HEAD_OUT : HEAD_OUT, m_antiBruteShooterYaw, toward, away);
 				cmd->viewangles.y = toward;
 			}
+			// and never on the enemy's line to the real head: with the real facing away, a fake 180 from it faced them, both
+			// heads sat on one line from their eye, and a shot at the fake went on into the real (AntiAimMath.hpp)
+			if (settings->fake_yaw != 0 && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1)
+				cmd->viewangles.y = FakeOffLine(cmd->viewangles.y, m_packetReal != FLT_MAX ? m_packetReal : flYaw, enemyYaw);
 		}
 
 		// pre-flick: the server only moves a standing LBY when our yaw is 35+ from the feet. Turning past the flick
@@ -676,8 +708,8 @@ namespace Interfaces
 		// a timer far in the future means server time restarted (map change, reconnect): start over
 		if (m_nextLbyUpdate - now > 1.5f)
 			m_nextLbyUpdate = now;
-		if (m_flickStart > now || m_bodyChangedAt > now || m_feetTime > now) { // the rest too, or the re-sync waits for them
-			m_flickStart = m_bodyChangedAt = m_feetTime = -1.f;
+		if (m_flickStart > now || m_bodyChangedAt > now || m_feetTime > now || m_lastMoveTime > now) { // the rest too, or the re-sync waits for them
+			m_flickStart = m_bodyChangedAt = m_feetTime = m_lastMoveTime = -1.f;
 			m_flickPending = false;
 		}
 
@@ -731,6 +763,10 @@ namespace Interfaces
 					}
 					if (dueTime >= 0.f)
 						updateTime = dueTime;
+					// a window wider than a round trip and a packet (anti-aim was off: freeze time, holding E) holds stale
+					// records: the time is guessed, not the oldest first command in the ring (audit)
+					if (ack - m_ackBefore > static_cast<int>(settle / Interfaces::m_pGlobalVars->interval_per_tick) + 16)
+						updateTime = -1.f;
 					// ours if it's where we flicked, also when fake walk's moving ticks stopped the wait for it (logs: "server set
 					// -161, not our flick (ours -161)")
 					const bool ours = YawDistance(serverLby, g_Vars.globals.m_flBody) < 25.f && (m_flickPending || now - m_flickStart < settle + 0.5f);
@@ -871,15 +907,29 @@ namespace Interfaces
 			++m_flickPackets;
 			m_flickOffset = std::remainder(cmd->viewangles.y - flYaw, 360.f);
 		}
-		// distortion sways the real; the sent tick carries the fake untouched (with fake lag off it carries the real)
-		// never on the flick or pre-flick ticks: swaying those moves the LBY away from where we placed it.
-		// The LBY guard runs again after it, or a wide sway carried the real back onto the LBY
+		// distortion (AntiAimMath.hpp, DistortYaw): standing, on a packet's first command only, the one the server builds
+		// our hitbox from (it swayed every command, and nearly all of it was never seen). Every angle it moves to keeps
+		// the head in cover, not sideways to an enemy and 35+ from the LBY the server sent; never on flick or pre-flick
+		// ticks, which carry the LBY, not the head
 		if (!flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket || fakeLagOff)) {
-			Distort(cmd);
-			if (haveEnemy) // the sway must not carry it sideways either
-				cmd->viewangles.y = NotSideways(cmd->viewangles.y, enemyYaw);
-			if (onGround && !move && g_Vars.globals.manual_aa == -1)
-				cmd->viewangles.y = guard(cmd->viewangles.y);
+			const int distortMode = g_Vars.antiaim.distort_mode;
+			if (distortMode != DISTORT_OFF && firstCommand && onGround && !move && g_Vars.globals.manual_aa == -1) {
+				const float phase = distortMode == DISTORT_SWAY
+					? std::fmod(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * 0.5f, 1.f)
+					: std::uniform_real_distribution<float>(0.f, 1.f)(generator);
+				const auto allowed = [&](float yaw) {
+					if (!SafeYaw(yaw) || AngleDistance(yaw, g_Vars.globals.m_flServerLby) < 35.f)
+						return false;
+					if (haveEnemy && NotSideways(yaw, enemyYaw) != yaw)
+						return false;
+					// Dodge: the head stays on the side the anti-brute picked against whoever shot last
+					return distortMode != DISTORT_DODGE || !m_antiBrute || HeadSide(yaw, m_antiBruteShooterYaw) * m_antiBruteSide >= 0.f;
+				};
+				cmd->viewangles.y = DistortYaw(distortMode == DISTORT_DODGE ? DISTORT_HOP : distortMode, cmd->viewangles.y,
+					g_Vars.antiaim.distort_range, phase, allowed);
+			}
+			if (firstCommand)
+				m_packetReal = cmd->viewangles.y;
 		}
 
 		// what ideal tick's teleport extras carry: RegularAngles holds the shot command's aim angles by then
@@ -902,6 +952,8 @@ namespace Interfaces
 				g_Vars.globals.m_flBody = yaw;
 				m_feetYaw = yaw;
 				m_bodyChangedAt = now;
+				m_lastMoveYaw = yaw;
+				m_lastMoveTime = now;
 			}
 			else {
 				const float feetAfter = StandingFeet(m_feetYaw, yaw, g_Vars.globals.m_flBody, feetDt);
@@ -1146,7 +1198,7 @@ namespace Interfaces
 		if (memory.until > now)
 			m_lastMiss = index;
 
-		if (g_Vars.misc.resolver_debug) {
+		if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_antiaim) {
 			player_info_t info;
 			const char* name = Interfaces::m_pEngine->GetPlayerInfo(index, &info) ? info.szName : "?";
 			char line[512];
@@ -1234,10 +1286,15 @@ namespace Interfaces
 			: crouched ? &g_Vars.antiaim_crouch
 			: moving ? &g_Vars.antiaim_move
 			: &g_Vars.antiaim_stand;
-		// a condition with anything set (pitch, yaw, fake or body yaw) uses it; one left all Off falls back to
-		// standing's unless its toggle asks for exactly that
-		const bool configured = state->pitch != 0 || state->base_yaw != 0 || state->fake_yaw != 0 || state->yaw != 0;
-		return state->override_stand || configured ? state : &g_Vars.antiaim_stand;
+		// its own settings when its Own settings toggle is on, else Global's (the modes below are always set now, so
+		// "anything set" no longer says anything)
+		CVariables::ANTIAIM_STATE* chosen = state->override_stand ? state : &g_Vars.antiaim_stand;
+		// the menu's card is sliders: they fill in the modes the rest of the anti-aim reads. Jitter above 0: the jitter
+		// yaw (random); LBY breaker above 0: pre-flick, the server-timed breaker
+		chosen->base_yaw = chosen->jitter_amount != 0 ? 3 : 1;
+		chosen->jitter_mode = 0;
+		chosen->yaw = chosen->break_delta != 0 ? 4 : 0;
+		return chosen;
 	}
 
 	float C_AntiAimbot::GetAntiAimX(Encrypted_t<CVariables::ANTIAIM_STATE> settings, float viewPitch) {
@@ -1327,95 +1384,6 @@ namespace Interfaces
 
 
 		return flRetValue;
-	}
-
-	void C_AntiAimbot::Distort(Encrypted_t<CUserCmd> cmd) {
-		auto local = C_CSPlayer::GetLocalPlayer();
-		if (!local || local->IsDead())
-			return;
-
-		if (!g_Vars.antiaim.distort)
-			return;
-
-		bool bDoDistort = true;
-
-		if (g_Vars.antiaim.distort_disable_fakewalk && g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled)
-			bDoDistort = false;
-
-		if (g_Vars.antiaim.distort_disable_air && !(local->m_fFlags() & FL_ONGROUND))
-			bDoDistort = false;
-
-		static float flLastMoveTime = FLT_MAX;
-		static float flLastMoveYaw = FLT_MAX;
-		static bool bGenerate = true;
-		static float flGenerated = 0.f;
-
-		if (local->m_vecVelocity().Length() > 0.1f && g_Vars.globals.m_bGround) {
-			flLastMoveTime = Interfaces::m_pGlobalVars->realtime;
-			flLastMoveYaw = local->m_flLowerBodyYawTarget();
-
-			if (g_Vars.antiaim.distort_disable_run)
-				bDoDistort = false;
-		}
-
-		if (g_Vars.globals.manual_aa != -1 && !g_Vars.antiaim.distort_manual_aa)
-			bDoDistort = false;
-
-		if (flLastMoveTime == FLT_MAX)
-			return;
-
-		if (flLastMoveYaw == FLT_MAX)
-			return;
-
-		if (!bDoDistort) {
-			bGenerate = true;
-		}
-
-		// with freestanding hiding the head, the full sway or spin still runs, but it jumps over the yaws freestanding
-		// found unsafe: a distorted yaw not between two covered scored yaws goes to the nearest covered one instead
-		const auto skipUnsafe = [&](float yaw) {
-			if (g_Vars.globals.manual_aa != -1 || SafeYaw(yaw))
-				return yaw;
-			int nearestSafe = -1;
-			for (int i = 0; i < FREESTAND_YAWS; ++i)
-				if (m_freestandSafe[i] && (nearestSafe < 0 || AngleDistance(yaw, m_freestandYaws[i]) < AngleDistance(yaw, m_freestandYaws[nearestSafe])))
-					nearestSafe = i;
-			return nearestSafe < 0 ? yaw : m_freestandYaws[nearestSafe];
-		};
-
-		if (!g_Vars.antiaim.distort_spin) {
-			if (bDoDistort) {
-
-				if (true) {
-					// speed 1 sways once every 2 s, 10 five times a second
-					float flDistortion = std::sin(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * DirectX::XM_PI);
-
-					cmd->viewangles.y = skipUnsafe(Math::AngleNormalize(cmd->viewangles.y + g_Vars.antiaim.distort_range * flDistortion));
-					return;
-				}
-
-				if (bGenerate) {
-					float flNormalised = std::remainderf(g_Vars.antiaim.distort_range, 180.f);
-
-					flGenerated = RandomFloat(-flNormalised, flNormalised);
-					bGenerate = false;
-				}
-
-				float flDelta = fabs(flLastMoveYaw - local->m_flLowerBodyYawTarget());
-				cmd->viewangles.y += flDelta + flGenerated;
-			}
-		}
-		else {
-			bool bUsingManualAA = g_Vars.globals.manual_aa != -1;
-			if (bUsingManualAA && g_Vars.antiaim.distort_manual_aa)
-				return;
-
-			if (bDoDistort) {
-				if (true)
-					cmd->viewangles.y = skipUnsafe(Math::AngleNormalize(cmd->viewangles.y
-						+ std::fmod(Interfaces::m_pGlobalVars->realtime * (g_Vars.antiaim.distort_speed * 2) * 100, 360.f)));
-			}
-		}
 	}
 
 }

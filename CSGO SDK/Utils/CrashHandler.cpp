@@ -197,9 +197,14 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 	if (stackReadable)
 		for (auto p = top; p + 1 <= end && p < top + 64 && !weCalledIt; ++p)
 			weCalledIt = *p >= codeStart && *p < codeEnd;
-	static volatile LONG logged = 0;
-	constexpr LONG MOST_ENTRIES = 4;
-	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump && !weCalledIt) || InterlockedIncrement(&logged) > MOST_ENTRIES)
+	if (code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump && !weCalledIt)
+		return EXCEPTION_CONTINUE_SEARCH;
+	// two budgets: faults in game code we only called (the game's own memory probes, which it catches, mostly) get their
+	// own, or four of them used up the entries and the real crash after left none (audit)
+	static volatile LONG logged = 0, loggedCalled = 0;
+	constexpr LONG MOST_ENTRIES = 4, MOST_CALLED_ENTRIES = 3;
+	const bool calledOnly = code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump;
+	if (calledOnly ? InterlockedIncrement(&loggedCalled) > MOST_CALLED_ENTRIES : InterlockedIncrement(&logged) > MOST_ENTRIES)
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	char text[1536];

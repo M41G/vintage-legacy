@@ -638,7 +638,7 @@ namespace Hooked
 			if (g_DoubleTap.checkPending && local && acked >= g_DoubleTap.checkCommand - 1) {
 				g_DoubleTap.checkPending = false;
 
-				if (g_Vars.misc.resolver_debug) {
+				if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_exploits) {
 					const int expected = g_DoubleTap.checkTickbase + (acked + 1 - g_DoubleTap.checkCommand);
 					const int off = local->m_nTickBase() - expected;
 					DoubleTapLog("server answer: acked cmd %d (checking from %d), networked tickbase %d, expected %d, off %+d",

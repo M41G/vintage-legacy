@@ -51,14 +51,10 @@ namespace menu
 		const char* const AUTOSTOP_OPTIONS[]    = { "Between shots", "Full stop", "Duck", "Early" }; // bit order = AUTOSTOP_* in Movement.hpp
 
 		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
-		const char* const YAW_OPTIONS[]         = { "Off", "180", "180z", "Jitter" };
-		const char* const JITTER_OPTIONS[]      = { "Random", "Center" };
 		const char* const AA_CONDITION_OPTIONS[] = { "Global", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
 		constexpr int AA_CONDITION_COUNT = IM_ARRAYSIZE(AA_CONDITION_OPTIONS);
-		constexpr int YAW_JITTER = 3; // YAW_OPTIONS index of "Jitter"
-		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Static", "Default", "Freestand (exposed)" };
-		const char* const BODY_YAW_OPTIONS[]    = { "Off", "Twist", "Static", "Break logic", "Pre-flick" };
-		const char* const DISTORT_OFF_OPTIONS[] = { "Fakewalking", "Running", "Airborne" };
+		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Opposite", "Opposite, wobbling", "Freestand (exposed)" };
+		const char* const DISTORT_MODE_OPTIONS[] = { "Off", "Sway", "Hop", "Dodge" };
 		const char* const BODY_AIM_OPTIONS[]    = { "In air", "Yaw is a guess", "After a miss" };
 		const char* const LAG_WHEN_OPTIONS[]    = { "Moving", "In air", "On shot", "On peek", "LBY update", "Break LC" };
 		const char* const LAG_TYPE_OPTIONS[]    = { "Maximum", "Dynamic", "Fluctuate" };
@@ -102,6 +98,14 @@ namespace menu
 		Control Info(Control control, const char* text)
 		{
 			control.info = text;
+			return control;
+		}
+
+		// hides the row while *on is true or *zero is 0 (either may be null)
+		Control HiddenWhen(Control control, const bool* on, const int* zero)
+		{
+			control.hideWhenOn = on;
+			control.hideWhenZero = zero;
 			return control;
 		}
 
@@ -282,9 +286,8 @@ namespace menu
 		   has no override row since the others fall back to it. */
 		struct AntiAimCards
 		{
-			std::array<Control, 8> main;
+			std::array<Control, 6> main;
 			int                    mainCount;
-			std::array<Control, 2> jitter;
 		};
 
 		AntiAimCards AntiAimControls(const char* prefix, CVariables::ANTIAIM_STATE& state, bool standing)
@@ -294,18 +297,19 @@ namespace menu
 				Info(MakeToggle(id("Override"), "Own settings", state.override_stand),
 					"Off: this condition uses Global's settings. On: it uses its own below, even when they are all Off."),
 				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
-				MakeDropdown(id("Yaw"), "Yaw", state.base_yaw, YAW_OPTIONS),
-				MakeSlider(id("YawAddition"), "Yaw addition", state.yaw_addition, -180, 180, DEGREES),
-				MakeDropdown(id("FakeYaw"), "Fake yaw", state.fake_yaw, FAKE_YAW_OPTIONS),
-				MakeDropdown(id("BodyYaw"), "Body yaw", state.yaw, BODY_YAW_OPTIONS),
-				MakeSlider(id("Delta"), "Delta", state.break_delta, -179, 179, DEGREES),
-			} }, 7, { {
-				MakeDropdown(id("JitterMode"), "Jitter mode", state.jitter_mode, JITTER_OPTIONS),
-				MakeSlider(id("JitterAmount"), "Jitter amount", state.jitter_amount, -360, 360, DEGREES),
-			} } };
+				Info(MakeSlider(id("YawAddition"), "Yaw offset", state.yaw_addition, -180, 180, DEGREES),
+					"Turns your real from facing away from the enemy (0). Freestanding, when it finds cover, picks the angle "
+					"itself."),
+				Info(MakeSlider(id("JitterAmount"), "Jitter", state.jitter_amount, 0, 180, DEGREES),
+					"Your real wobbles randomly within this many degrees, kept inside cover. 0 holds it still."),
+				MakeDropdown(id("FakeYaw"), "Fake", state.fake_yaw, FAKE_YAW_OPTIONS),
+				Info(MakeSlider(id("Delta"), "LBY breaker", state.break_delta, 0, 170, DEGREES),
+					"Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle. 0 turns it off. "
+					"With Random breaker delta on, any value turns it on and each flick picks its own distance."),
+			} }, 6 };
 			if (standing) {
-				std::copy(cards.main.begin() + 1, cards.main.begin() + 7, cards.main.begin());
-				cards.mainCount = 6;
+				std::copy(cards.main.begin() + 1, cards.main.begin() + 6, cards.main.begin());
+				cards.mainCount = 5;
 			}
 			return cards;
 		}
@@ -767,12 +771,14 @@ namespace menu
 				"Your real head never turns sideways to the nearest enemy, the easiest head to hit. Whatever picked the "
 				"angle (freestanding, the decoy, the anti-brute), it's turned to within 45\xC2\xB0 of facing them or "
 				"away. Manual left and right are left alone."),
+			Info(MakeToggle("antiAimMisdirection", "Misdirection", g_Vars.antiaim.misdirection),
+				"Standing, resolvers try a fixed list of angles first: facing away from them, the side with the most cover, "
+				"your LBY and the usual breaker deltas off it, where you last moved. A plain 180 and freestanding put your "
+				"head on the first two. This picks the angle, still in cover and never sideways, furthest from all of them."),
 			Info(MakeToggle("antiAimRandomBreakDelta", "Random breaker delta", g_Vars.antiaim.random_break_delta),
 				"Every LBY flick lands at a new, random delta instead of your Delta slider, never on the 90, 120 or 180 "
 				"that resolvers try first. Their LBY guesses stop lining up from one flick to the next."),
 		};
-		CVariables::ANTIAIM_STATE* const conditionStates[AA_CONDITION_COUNT] = { &g_Vars.antiaim_stand, &g_Vars.antiaim_move,
-			&g_Vars.antiaim_air, &g_Vars.antiaim_fakewalk, &g_Vars.antiaim_crouch, &g_Vars.antiaim_air_crouch };
 		static AntiAimCards conditionCards[AA_CONDITION_COUNT] = {
 			AntiAimControls("antiAim", g_Vars.antiaim_stand, true),
 			AntiAimControls("antiAimMove", g_Vars.antiaim_move, false),
@@ -791,13 +797,16 @@ namespace menu
 			MakeToggle("antiAimManualRight", "Right", manualRight),
 		};
 		static Control antiAimDistortion[] = {
-			MakeToggle("distort", "Distortion", g_Vars.antiaim.distort),
-			MakeToggle("distortManual", "Manual override", g_Vars.antiaim.distort_manual_aa),
-			MakeToggle("distortSpin", "Spin", g_Vars.antiaim.distort_spin),
-			MakeSlider("distortSpeed", "Speed", g_Vars.antiaim.distort_speed, 1.0f, 10.0f, 1),
-			MakeSlider("distortRange", "Range", g_Vars.antiaim.distort_range, 0.0f, 360.0f, 0, DEGREES),
-			BindFlags("distortDisablers", "Disable when", { &g_Vars.antiaim.distort_disable_fakewalk,
-				&g_Vars.antiaim.distort_disable_run, &g_Vars.antiaim.distort_disable_air }, DISTORT_OFF_OPTIONS),
+			Info(MakeDropdown("distortMode", "Distortion", g_Vars.antiaim.distort_mode, DISTORT_MODE_OPTIONS),
+				"Standing, moves your real around so resolvers can't pin it down, but only to angles where your head stays "
+				"behind cover, isn't sideways to an enemy and keeps clear of your LBY. Sway: smoothly back and forth. Hop: a "
+				"new random angle every packet, nothing for a resolver to learn. Dodge: hops, but keeps your head on the side "
+				"away from where an enemy last shot. Moving, the game copies your real into the LBY, so it waits."),
+			HiddenWhen(Info(MakeSlider("distortRange", "Range", g_Vars.antiaim.distort_range, 0.0f, 90.0f, 0, DEGREES),
+				"How far either side of your real it may go. Less where cover is tight: it never leaves it."),
+				nullptr, &g_Vars.antiaim.distort_mode),
+			HiddenWhen(Info(MakeSlider("distortSpeed", "Sway speed", g_Vars.antiaim.distort_speed, 1.0f, 10.0f, 1),
+				"Sway only: 1 swings once every 2 seconds, 10 five times a second."), nullptr, &g_Vars.antiaim.distort_mode),
 		};
 		static Control antiAimFakeWalk[] = {
 			MakeToggle("fakeWalk", "Fake-walk", g_Vars.misc.slow_walk),
@@ -826,13 +835,12 @@ namespace menu
 		/* Left: the switches, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: protection,
 		   distortion, manual, fake-walk. */
 		constexpr int LEFT = 0, RIGHT = 1;
-		static Group antiAim[1 + AA_CONDITION_COUNT * 2 + 5];
+		static Group antiAim[1 + AA_CONDITION_COUNT + 5];
 		int groupCount = 0;
 		antiAim[groupCount++] = { "ANTI-AIM", antiAimMain, IM_ARRAYSIZE(antiAimMain), nullptr, 0, nullptr, 0, LEFT };
 		for (int condition = 0; condition < AA_CONDITION_COUNT; ++condition) {
 			AntiAimCards& cards = conditionCards[condition];
 			antiAim[groupCount++] = { CONDITION_TITLES[condition], cards.main.data(), cards.mainCount, &aaCondition, condition, nullptr, 0, LEFT };
-			antiAim[groupCount++] = { "JITTER", cards.jitter.data(), 2, &aaCondition, condition, &conditionStates[condition]->base_yaw, YAW_JITTER, LEFT };
 		}
 		antiAim[groupCount++] = { "FAKE LAG",   antiAimFakeLag,    IM_ARRAYSIZE(antiAimFakeLag),    nullptr, 0, nullptr, 0, LEFT };
 		antiAim[groupCount++] = { "PROTECTION", antiAimProtection, IM_ARRAYSIZE(antiAimProtection), nullptr, 0, nullptr, 0, RIGHT };
@@ -1249,7 +1257,6 @@ namespace menu
 				&esp.event_buy, &esp.event_resolver }, EVENT_OPTIONS),
 			MakeToggle("overrideLogColor", "Override log colour", misc.print_color),
 			Inline(BindColor("logColor", "Log colour", misc.log_color)),
-			MakeToggle("resolverDebug", "Resolver debug log", misc.resolver_debug),
 		};
 		static Control miscBuyBot[] = {
 			MakeToggle("buyBot", "Buy bot", misc.autobuy_enabled),
@@ -1323,6 +1330,32 @@ namespace menu
 		static Control styleActions[] = {
 			MakeAction("styleReset", "Reset to defaults", ResetStyleDefaults),
 		};
+		/* ---- Debug ---- */
+
+		static Control debugGeneral[] = {
+			Info(MakeToggle("resolverDebug", "Debug logs", misc.resolver_debug),
+				"Detailed logs in the console and in log files next to the game, for tuning and for sending in when "
+				"something misses. Pick which below."),
+		};
+		static Control debugLogs[] = {
+			Info(MakeToggle("debugShots", "Shot reports", misc.debug_shots),
+				"A full [shot] report for every shot: your speed and eye, the target's record and resolver, walls, timing, "
+				"where the bullets went, and what a hit taught the resolver."),
+			Info(MakeToggle("debugAimbot", "Aimbot", misc.debug_aimbot),
+				"[autostop] stops that ended without a shot, [rage] kills held back and why, [retro-fire] moved shots."),
+			Info(MakeToggle("debugAntiAim", "Anti-aim", misc.debug_antiaim),
+				"[aa] every shot at you (where it passed, what it aimed at) and [lby] every flick, whether it landed, and "
+				"your ping."),
+			Info(MakeToggle("debugExploits", "Exploits", misc.debug_exploits),
+				"Double tap charge and shots, hide shots, fake duck packets and the server's command limit."),
+			Info(MakeToggle("debugResolver", "Resolver", misc.debug_resolver),
+				"[resolver] what each player's movement taught it (which side their feet stood when they started moving)."),
+		};
+		static Group debug[] = {
+			{ "DEBUG", debugGeneral, IM_ARRAYSIZE(debugGeneral) },
+			{ "LOGS",  debugLogs,    IM_ARRAYSIZE(debugLogs) },
+		};
+
 		static Group style[] = {
 			{ "THEME",    styleTheme,    IM_ARRAYSIZE(styleTheme) },
 			{ "SHADOW",   styleShadow,   IM_ARRAYSIZE(styleShadow) },
@@ -1356,12 +1389,13 @@ namespace menu
 			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate, nullptr, skins::DrawGrid },
 			{ "Misc",     miscTab,  IM_ARRAYSIZE(miscTab),  TabIcon::Sliders },
 			{ "Style",    style,    IM_ARRAYSIZE(style),    TabIcon::Droplet },
+			{ "Debug",    debug,    IM_ARRAYSIZE(debug),    TabIcon::Terminal },
 		};
 
 		static Category categories[] = {
 			{ "Aimbot",        tabs + 0, 3 },
 			{ "Visuals",       tabs + 3, 3 },
-			{ "Miscellaneous", tabs + 6, 2 },
+			{ "Miscellaneous", tabs + 6, 3 },
 		};
 
 		tabTable = tabs;

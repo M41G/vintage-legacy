@@ -442,7 +442,12 @@ namespace Interfaces
 				const float realtime = Interfaces::m_pGlobalVars->realtime;
 				if (s_exposedUntil - realtime > 1.f) // realtime restarted (a new game)
 					s_exposedUntil = 0.f;
+				// on foot with a gun out (not a ladder, not rushing with the knife), and not with a double tap charge held:
+				// its budget sends every other command, which breaks the cycle into a crawl (audit)
 				const bool canAutoWalk = g_Vars.misc.auto_fake_walk && (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
+					&& m_movement_data->m_pLocal->m_MoveType() == MOVETYPE_WALK && weaponInfo.IsValid()
+					&& weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE
+					&& g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
 					&& !m_movement_data->m_bFakeducking && !g_Vars.globals.WasShootingInPeek
 					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off
 					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f);
@@ -550,7 +555,8 @@ namespace Interfaces
 
 		// the shot choked last command goes out with this one (not retracking: that choke is the point; not fake ducking:
 		// its packets are timed)
-		if (g_chokedShotCommand && m_movement_data->m_pCmd->command_number == g_chokedShotCommand + 1 && !fakeDucking
+		// (fake duck actually running, not its key: held in the air it isn't, and a manual shot waited out the choke)
+		if (g_chokedShotCommand && m_movement_data->m_pCmd->command_number == g_chokedShotCommand + 1 && !m_movement_data->m_bFakeducking
 			&& !(g_Vars.misc.retrack_peek && g_Vars.globals.WasShootingInPeek) && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
 			Interfaces::FakeLag::Get()->EndCycle();

@@ -13,9 +13,9 @@
 
 void* g_pLocal = nullptr;
 
-// one line to the console and to log.doubletap, under Misc -> Resolver debug log
+// one line to the console and to log.doubletap, under Debug -> Debug logs and Exploits
 static void ExploitLog(const char* tag, const char* format, va_list args) {
-	if (!g_Vars.misc.resolver_debug)
+	if (!g_Vars.misc.resolver_debug || !g_Vars.misc.debug_exploits)
 		return;
 	char body[480];
 	vsnprintf(body, sizeof(body), format, args);

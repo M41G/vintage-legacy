@@ -139,6 +139,18 @@ inline float NotSideways(float yaw, float enemyYaw) {
 	return std::remainder(enemyYaw + (rel < 0.f ? -edge : edge), 360.f);
 }
 
+// The fake's head off the shooter's line to the real head. A fake straight behind or in front of the real, as they see
+// it (the real facing away, the fake 180 from it), puts both heads on one line from their eye, and a bullet at the fake
+// went on into the real. Closer than two head widths across their view, the fake goes fully out to the side away from
+// the real: 90 off their line, which keeps it at least 90 from a real that isn't sideways
+constexpr float FAKE_HEAD_GAP = 8.f;
+inline float FakeOffLine(float fakeYaw, float realYaw, float shooterYaw) {
+	const float real = HeadSide(realYaw, shooterYaw);
+	if (std::fabs(HeadSide(fakeYaw, shooterYaw) - real) >= FAKE_HEAD_GAP)
+		return std::remainder(fakeYaw, 360.f);
+	return std::remainder(shooterYaw + (real >= 0.f ? -90.f : 90.f), 360.f);
+}
+
 // The two reals that put the head at `side`: one facing the shooter, one facing away
 inline void YawsForSide(float side, float shooterYaw, float& toward, float& away) {
 	const float turn = std::asin(std::clamp(side / HEAD_OUT, -1.f, 1.f)) * 57.2957795f;
@@ -204,4 +216,46 @@ inline float ClearFlick(float wanted, float feet, float lby, float dt) {
 			return flick;
 	}
 	return std::remainder(feet + side * (STANDING_MAX_YAW + 2.f), 360.f);
+}
+
+// ---- distortion: the real moved about, only where the server reads it and only where it stays hidden ----
+// Applied on a packet's first command (the one the server builds our hitbox from), standing. `phase` is 0..1: Sway's
+// position in its cycle, or Hop's random pick. The offset from `base` is tried at full size, then shrunk toward the
+// base until `allowed` (cover, not sideways, clear of the LBY) takes it; nothing allowed leaves the base as it was
+enum DistortMode { DISTORT_OFF = 0, DISTORT_SWAY, DISTORT_HOP, DISTORT_DODGE };
+
+template <class Allowed>
+inline float DistortYaw(int mode, float base, float range, float phase, Allowed allowed) {
+	if (mode == DISTORT_OFF || range <= 0.f)
+		return std::remainder(base, 360.f);
+	const float offset = mode == DISTORT_SWAY ? range * std::sin(phase * 6.28318531f) : range * (2.f * phase - 1.f);
+	for (const float scale : { 1.f, 0.75f, 0.5f, 0.25f }) {
+		const float yaw = std::remainder(base + offset * scale, 360.f);
+		if (allowed(yaw))
+			return yaw;
+	}
+	return std::remainder(base, 360.f);
+}
+
+// ---- misdirection: the real away from every angle a resolver tries first ----
+// Standing, resolvers (ours: ResolverMath.hpp, StandBruteYaw) try backwards from the shooter first, then the side with
+// the most cover, the LBY, LBY +-120 and +180, the last moving LBY +-35, then facing the shooter. Backwards and the
+// covered side are exactly where a plain 180 and freestanding put the real. Among the allowed yaws (cover, not
+// sideways, clear of the LBY) within `searchRange` of `base`, the one whose nearest guess is furthest; a head is about
+// 30 degrees wide at its distance from the origin, so 30 clear of every guess is a miss. Nearer `base` wins near-ties
+template <class Allowed>
+inline float MisdirectionYaw(float base, const float* guesses, int count, float searchRange, Allowed allowed) {
+	float best = std::remainder(base, 360.f), bestScore = -1.f;
+	for (float offset = -searchRange; offset <= searchRange + 0.01f; offset += 5.f) {
+		const float yaw = std::remainder(base + offset, 360.f);
+		if (!allowed(yaw))
+			continue;
+		float nearest = 180.f;
+		for (int i = 0; i < count; ++i)
+			nearest = std::min(nearest, YawDistance(yaw, guesses[i]));
+		const float score = std::min(nearest, 45.f) - std::fabs(offset) * 0.02f; // past 45 clear, closer to base is better
+		if (score > bestScore)
+			bestScore = score, best = yaw;
+	}
+	return best;
 }

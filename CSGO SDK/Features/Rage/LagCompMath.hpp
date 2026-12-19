@@ -66,6 +66,8 @@ namespace Engine {
 	// from the server running their newest packet (its simulation time) to our shot running there
 	inline int PacketsBeforeShotSafe(float elapsed, int cycleTicks, float interval, float margin) {
 		const float cycle = std::max(cycleTicks, 1) * interval;
+		// a quarter of the cycle at most: under 5 ticks no point is two ticks clear of both packets (audit)
+		margin = std::min(margin, cycle * 0.25f);
 		if (elapsed < 0.f)
 			return 0;
 		const int packets = int(elapsed / cycle);

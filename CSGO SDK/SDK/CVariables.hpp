@@ -854,6 +854,7 @@ public:
 
 	config_option(float, distort_speed, 5.0f);
 	config_option(float, distort_range, 180.0f);
+	config_option(int, distort_mode, 0); // Off, Sway, Hop, Dodge (AntiAimMath.hpp: DistortYaw)
 	config_option(bool, distort_manual_aa, false);
 	config_option(bool, distort_twist, false);
 	config_option(bool, distort_spin, false);
@@ -864,6 +865,7 @@ public:
 	config_option(bool, at_targets, false);       // base yaw from the nearest enemy, not our crosshair
 	config_option(bool, last_move_decoy, false);  // turn the real away while we slow to a stop
 	config_option(bool, random_break_delta, true); // a new LBY breaker delta each flick, off the brute-forced ones
+	config_option(bool, misdirection, true); // standing, the real kept off every angle resolvers try first
 	config_option(bool, never_sideways, true);     // the real never 45-135 off the nearest enemy
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
@@ -1373,7 +1375,13 @@ public:
 	config_option(bool, print_color, false);
 	config_option(FloatColor, log_color, FloatColor(0.647058824f, 0.57254902f, 0.952941176f, 1.0f));
 	config_option(bool, clantag_changer, false);
-	config_option(bool, resolver_debug, false);
+	config_option(bool, resolver_debug, false); // the Debug page's master switch (saved as resolverDebug, as before)
+	// which debug logs run under it
+	config_option(bool, debug_shots, true);    // [shot] reports, hit learning, ruled-out yaws
+	config_option(bool, debug_aimbot, true);   // [autostop], [rage] holds, [retro-fire]
+	config_option(bool, debug_antiaim, true);  // [aa], [lby]
+	config_option(bool, debug_exploits, true); // double tap, hide shots, fake duck, [tick limit]
+	config_option(bool, debug_resolver, true); // [resolver]
 	config_option(int, menu_scale, 0); // 0 = 100%, 1 = 125%, 2 = 150%
 
 	config_option(bool, chat_spammer, false);

@@ -35,7 +35,12 @@ namespace Engine {
 			candidate = 0;
 			// chokes are capped under the estimate, so a packet can never prove more than it: one that ran in full at
 			// the cap steps it up a command, and a wrong step is caught by the next two short packets (audit: a false
-			// low reading stuck until disconnect)
+			// low reading stuck until disconnect). Only a packet with no shortfall at all: one or two short counted as
+			// noise let it climb past a lowered server's limit to 16 (audit)
+			// and one or two short at the cap steps it back down, it had climbed one too far; at 16 (the default, nothing
+			// measured lower) that is the server's clock correction
+			if (shortfall > 0)
+				return current < 16 && sent >= current - 1 ? std::max(current - 1, 4) : current;
 			return std::max(current, std::min(sent >= current - 1 ? std::max(sent, current + 1) : sent, 16));
 		}
 		const int ran = std::clamp(sent - shortfall, 4, 16);

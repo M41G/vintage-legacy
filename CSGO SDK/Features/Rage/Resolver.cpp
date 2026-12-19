@@ -429,7 +429,7 @@ namespace Engine {
 		g_ResolverData[player->EntIndex()].m_iMoveStartSide = g_ResolverData[player->EntIndex()].m_bBreaksLby ? side : 0;
 		if (!side || !g_ResolverData[player->EntIndex()].m_bBreaksLby)
 			return;
-		if (g_Vars.misc.resolver_debug) {
+		if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_resolver) {
 			player_info_t info{};
 			Interfaces::m_pEngine->GetPlayerInfo(player->EntIndex(), &info);
 			char line[160];

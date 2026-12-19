@@ -199,6 +199,11 @@ namespace menu
         /** A Color's picker also holds these: the Colors among them as tabs, the rest as rows under the picker. */
         const Control*     extras = nullptr;
         int                extrasCount = 0;
+
+        // the row is hidden while *hideWhenOn is true or *hideWhenZero is 0: a setting that does nothing then (Delta,
+        // with Body yaw Off or a random breaker delta). Both point at live settings, read every frame
+        const bool*        hideWhenOn = nullptr;
+        const int*         hideWhenZero = nullptr;
     };
 
     /**
@@ -248,6 +253,7 @@ namespace menu
         List,        /* a roster                      */
         Droplet,     /* styling, colour and corners   */
         Rifle,       /* weapons: the AK-47 glyph of the weapon icon font */
+        Terminal,    /* debug: a prompt                */
     };
 
     struct Tab

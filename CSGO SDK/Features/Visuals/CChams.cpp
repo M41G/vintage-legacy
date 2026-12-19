@@ -621,7 +621,11 @@ namespace Interfaces
 				// LBY, drawn first so the real model sits on top; skipped while the two line up
 				const bool ghostIsLby = g_Vars.esp.chams_ghost_mode == 1;
 				const float ghostTarget = ghostIsLby ? entity->m_flLowerBodyYawTarget() : g_Vars.globals.m_FakeAngles.y;
-				const float ghostYaw = Math::AngleNormalize(ghostTarget - entity->GetAbsAngles().y);
+				// turned by the head's yaw (the anim state's eye yaw), not the feet's (abs yaw): the head sits up to 58 off
+				// the feet while the LBY breaker runs, and the ghost's head landed that far from the fake, on the real's side
+				const auto* ghostState = entity->m_PlayerAnimState();
+				const float shownEyeYaw = ghostState ? ghostState->m_flEyeYaw : entity->GetAbsAngles().y;
+				const float ghostYaw = Math::AngleNormalize(ghostTarget - shownEyeYaw);
 				const bool ghostHasData = ghostIsLby || g_Vars.antiaim.enabled;
 				CStudioHdr* studioHdr = entity->m_pStudioHdr();
 				if (g_Vars.esp.chams_ghost && ghostHasData && !invalid && pBoneToWorld && studioHdr && std::abs(ghostYaw) >= 1.0f) {

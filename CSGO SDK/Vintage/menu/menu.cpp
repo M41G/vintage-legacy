@@ -387,6 +387,13 @@ namespace menu
                 drawList->AddLine(point(0.42f, 0.40f), point(0.42f, 0.90f), color, thickness);
                 break;
 
+            case TabIcon::Terminal:
+                // a prompt: a chevron and a cursor bar
+                drawList->AddLine(point(0.12f, 0.28f), point(0.42f, 0.52f), color, thickness);
+                drawList->AddLine(point(0.42f, 0.52f), point(0.12f, 0.76f), color, thickness);
+                drawList->AddLine(point(0.52f, 0.78f), point(0.90f, 0.78f), color, thickness);
+                break;
+
             case TabIcon::Sliders:
                 drawList->AddLine(point(0.06f, 0.32f), point(0.94f, 0.32f), color, thickness);
                 drawList->AddCircleFilled(point(0.68f, 0.32f), size * 0.15f, color);
@@ -3298,6 +3305,8 @@ namespace menu
                 const Control& control = group.controls[controlIndex];
                 if (&control == picker || control.inlined)
                     continue; // an inlined colour was drawn on the toggle's row above
+                if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenZero && *control.hideWhenZero == 0))
+                    continue; // does nothing with the setting it depends on as it is
 
                 /*
                  * The row's screen rect, captured before the widget and closed
