@@ -330,7 +330,8 @@ namespace Engine
 					// into big angles, so the cone test only means something when the bullet got near the target
 					const bool impactNearTarget = (last_impact - shot.eye_pos).Length() >= toAim.Length() * 0.5f;
 					const char* verdict = !impactNearTarget ? "n/a (bullet stopped well short of the target)"
-						: offDeg <= coneDeg * 1.1f ? "inside cone (real spread)" : "OUTSIDE cone (aim or eye position off)";
+						: offDeg <= coneDeg * 1.1f ? "inside cone (real spread)"
+						: offUnits <= 2.5f ? "outside cone, but within 2.5 units at the target (close range)" : "OUTSIDE cone (aim or eye position off)";
 
 					const float speed = record.m_vecVelocity.Length2D();
 
@@ -449,7 +450,11 @@ namespace Engine
 					const Vector toAimMiss = it->snapshot->AimPoint - it->snapshot->eye_pos;
 					const bool reachedTarget = (last_impact - it->snapshot->eye_pos).Length() >= toAimMiss.Length() * 0.5f;
 					const float offMiss = RAD2DEG(acosf(std::clamp(toAimMiss.Normalized().Dot((last_impact - it->snapshot->eye_pos).Normalized()), -1.f, 1.f)));
-					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f;
+					// and far off at the target, not only in angle: point blank a 2-unit miss is 3 degrees, far outside a
+					// 0.2-degree cone, though an eye that close to right changes nothing (logs: 38 units, 2 units off)
+					constexpr float OFF_AIM_UNITS = 2.5f;
+					const float offMissUnits = (last_impact - it->snapshot->eye_pos).Normalized().Cross(toAimMiss).Length();
+					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f && offMissUnits > OFF_AIM_UNITS;
 
 					if (lagMiss) {
 						if (g_Vars.esp.event_resolver)

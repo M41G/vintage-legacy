@@ -121,6 +121,12 @@ namespace Engine
 		if (flCycle - flTargetCycle > flStep * 0.5f)
 			--nTicks;
 
+		// the layer loops: across a long gap it can have wrapped more than once, and the count above sees only the last
+		// part (logs: choke 1 with 50 units moved). Add whole loops until it is nearest the simulation time's count
+		const float loopTicks = 1.f / (cur.m_flPlaybackRate * flInterval);
+		if (loopTicks >= 2.f && nSimulationTicks > nTicks)
+			nTicks += int(std::round(std::round((nSimulationTicks - nTicks) / loopTicks) * loopTicks));
+
 		return std::clamp(nTicks, 1, MAX_CHOKED_TICKS);
 	}
 
@@ -537,15 +543,16 @@ namespace Engine
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/game/client/c_baseplayer.cpp#L659
 		const Vector vecOriginDelta = record->m_vecOrigin - previous_record->m_vecOrigin;
 		record->m_bInPlace = record->m_iChokeTicks > 1 && vecOriginDelta.Length2D() < 1.f;
-		if (record->m_iChokeTicks > 0 && record->m_iChokeTicks < 16 && pThis->m_AnimationRecord.size() >= 2) {
+		// any choke length: skipped at 16+, a jumping lagger who moved 41 units read 0 velocity, "standing, in air",
+		// and the air resolver handed them to the stand one (logs: last move on a target in the air, choke 16)
+		if (record->m_iChokeTicks > 0 && pThis->m_AnimationRecord.size() >= 2) {
 			record->m_vecVelocity = vecOriginDelta * (1.f / record->m_flChokeTime);
 		}
 
 		const bool bRecordOnGround = record->m_fFlags & FL_ONGROUND;
 
-		// moved, yet the server's movement layer (6) isn't playing. Moved by velocity or by origin: at choke 16 the
-		// velocity fix above is skipped, and a fake-walker's networked velocity reads 0 (logs: "standing", choke 16,
-		// 45 units moved since the last update)
+		// moved, yet the server's movement layer (6) isn't playing. Moved by velocity or by origin: a fake-walker's
+		// networked velocity reads 0 (logs: "standing", choke 16, 45 units moved since the last update)
 		// and not a player who merely stopped on the last ticks of a choke: their movement layer played last update
 		const bool movedBetweenUpdates = record->m_iChokeTicks > 1 && vecOriginDelta.Length2D() > 1.f
 			&& previous_record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f;
