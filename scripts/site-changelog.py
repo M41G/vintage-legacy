@@ -18,6 +18,8 @@ NOT_LISTED = re.compile(r"(Site|README|Docs|AGENTS)\b|.*\bbranding\b")
 # The page names no other cheat (the credits do that). Commit messages may, so the lines that do are reworded here,
 # old text to new; a point left empty is dropped. A new commit that names one stops the run at OTHER_CHEATS below.
 REWORDED = [  # applied in order: a line inside a longer one goes first
+    (" (FamilyHook, with Jake's permission)", ""),
+    (": FamilyHook peek and fire ideas, audit fixes", ": peek detection, retro-fire, early stop, audit fixes"),
     ("Fake duck, after Fatality 2018's:", "Fake duck:"),
     (", as Fatality 2018 does;", ";"),
     (" after Fatality 2018", " rework"),
@@ -46,6 +48,10 @@ REWORDED = [  # applied in order: a line inside a longer one goes first
 # Subjects that said how the work came about ("audit fixes") or carried a verb where the area goes are given a
 # title that says what changed. A new subject with "audit" in it stops the run: add it here.
 RETITLED = {
+    "Visuals, menu, unload: audit fixes":
+        "Skins, unload restore, menu input, colour picker, ragdolls and crash guards",
+    "Ragebot, anti-aim, fake lag: FamilyHook peek and fire ideas, audit fixes":
+        "Ragebot, anti-aim, fake lag: peek detection, retro-fire, early stop scan, LBY prediction",
     "Second audit pass: follow-up flag, fake lag latch, Zeus, dropdowns, panel rows, ground ESP":
         "Fixes: double tap follow-up flag, fake lag latch, Zeus, dropdowns, panel rows, ground ESP",
     "ESP, clan tag and README: audit fixes":
