@@ -12,6 +12,25 @@ namespace Engine {
 	//   arrival           server time when the command runs (our predicted tickbase time)
 	//   serverOutLatency  the server's latency towards us = our outgoing + incoming latency
 	//   lerp              our interpolation as a float: the 2018 server adds m_fLerpTime unrounded
+	// Which of our records the server rewinds a player to for a shot it evaluates at `evalTime` (public SDK,
+	// CLagCompensationManager::BacktrackPlayer). Records newest first; brokeFromOlder[i] = record i is more than 64
+	// units from record i + 1. Walking older, a 64-unit jump means lag compensation is broken and the server doesn't
+	// rewind at all (the newest). Otherwise the first record at or before evalTime; between it and the newer one the
+	// server blends, and the nearer of the two stands in. None old enough: the oldest
+	inline int ServerRecordIndex(const float* simTimes, const bool* brokeFromOlder, int count, float evalTime) {
+		for (int i = 0; i < count; ++i) {
+			if (i > 0 && brokeFromOlder[i - 1])
+				return 0;
+			if (simTimes[i] <= evalTime) {
+				if (i == 0 || simTimes[i - 1] == simTimes[i])
+					return i;
+				const float frac = (evalTime - simTimes[i]) / (simTimes[i - 1] - simTimes[i]);
+				return frac > 0.5f ? i - 1 : i;
+			}
+		}
+		return count - 1;
+	}
+
 	inline float ServerEvalTime(float arrival, float serverOutLatency, float lerp, float simTime, float maxUnlag) {
 		const float correct = std::clamp(serverOutLatency + lerp, 0.f, maxUnlag);
 		if (std::abs(correct - (arrival - simTime)) > 0.2f)

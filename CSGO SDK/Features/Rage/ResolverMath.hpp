@@ -81,10 +81,14 @@ namespace Engine {
 	// A held LBY (no update well past 1.1 s: FamilyHook maintain / lock / lby twist) keeps the head
 	// within about 40 of it, so LBY and LBY +-40 go next. The side with the most cover (freestand) follows
 	// backwards when a trace found one, so it stays in the rotation after freestand mode gives up.
+	// moveStartSide (MoveStartSide, the side their feet stood on last time they started moving) puts the breaker
+	// delta on that side first
 	inline float StandBruteYaw(int misses, float awayYaw, float lby, bool hasLastMove, float lastMoveLby, bool lbyBroken = false, bool fakeOnLby = false, bool lbyHeld = false,
-		const RuledOutYaws* ruled = nullptr, int* index = nullptr, bool hasCover = false, float coverYaw = 0.f) {
-		float raw[16];
+		const RuledOutYaws* ruled = nullptr, int* index = nullptr, bool hasCover = false, float coverYaw = 0.f, int moveStartSide = 0) {
+		float raw[17];
 		int rawCount = 0;
+		if (moveStartSide)
+			raw[rawCount++] = lby + 120.f * float(moveStartSide);
 		if (fakeOnLby) {
 			raw[rawCount++] = lby + DEATOMIZER_FAKE_DELTA;
 			raw[rawCount++] = lby - DEATOMIZER_FAKE_DELTA;
@@ -108,6 +112,37 @@ namespace Engine {
 		}
 		raw[rawCount++] = awayYaw;
 		return PickYaw(misses, raw, rawCount, ruled, index);
+	}
+
+	// Move start (from FamilyHook, with Jake's permission): when a standing player starts moving, the 2018 anim state
+	// starts their movement layer (6) at the start cycle of one of 8 directions, picked by the angle between their
+	// velocity and their FEET (45-degree sectors; direction d is a move yaw of 180 - 45 d). It writes the update's
+	// cycle advance into the layer's playback rate, so cycle - rate is that start cycle. Matching it against the 8
+	// start cycles gives the feet's sector, and so which side of their standing LBY the feet were: a breaker's feet sit
+	// between the flicked LBY and the real (clamped toward the real), so that is the side they stand their real on.
+	inline bool StartCyclesMatch(float a, float b) {
+		const float d = std::fabs(a - b);
+		return d < 0.001f || std::fabs(1.f - d) < 0.001f; // 0 and 1 are the same point of the loop
+	}
+	// +1 / -1: the feet were clockwise-positive / negative of the standing LBY. 0: can't tell (no direction matched,
+	// more than one did, or the feet sat within a sector's half width of the LBY or its opposite). cycles[d] is the
+	// start cycle of direction d (anim tag d + 1)
+	inline int MoveStartSide(const float* cycles, float target, float velocityYaw, float standingLby) {
+		int found = -1;
+		for (int d = 0; d < 8; ++d) {
+			if (!StartCyclesMatch(cycles[d], target))
+				continue;
+			if (found >= 0)
+				return 0;
+			found = d;
+		}
+		if (found < 0)
+			return 0;
+		const float feet = velocityYaw - 180.f + 45.f * float(found);
+		const float diff = std::remainder(feet - standingLby, 360.f);
+		if (std::fabs(diff) <= 22.5f || std::fabs(diff) >= 157.5f)
+			return 0;
+		return diff > 0.f ? 1 : -1;
 	}
 
 	// Fake-walk yaw: facing away from us first (Vintage and FamilyHook fake-walk with the real backwards from

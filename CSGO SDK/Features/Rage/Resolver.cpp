@@ -6,6 +6,7 @@
 #include "../Rage/Ragebot.hpp"
 #include "../Rage/Autowall.h"
 #include "../Visuals/EventLogger.hpp"
+#include "../../Utils/LogSystem.hpp"
 #include "../../SDK/RayTracer.h"
 
 namespace Engine {
@@ -357,7 +358,7 @@ namespace Engine {
 				const bool hasCover = ShouldUseFreestand(player, record) && CoverYaw(player, coverYaw);
 				record->m_angEyeAngles.y = StandBruteYaw(step, angAway.y, record->m_flLowerBodyYawTarget,
 					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby, data.m_bFakeOnLby, data.m_bLbyHeld,
-					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw);
+					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw, data.m_iMoveStartSide);
 			}
 		}
 	}
@@ -375,8 +376,66 @@ namespace Engine {
 		return before.m_nSequence != layer.m_nSequence || before.m_flWeight != layer.m_flWeight || before.m_flCycle != layer.m_flCycle;
 	}
 
+	// The game's start cycle for a direction tag (1-8, N to NW) of a movement sequence: CBaseAnimating's
+	// GetFirstSequenceAnimTag at 0x101a1c20 in the 1.36.2.9 client.dll (thiscall on the player: sequence, tag, a third
+	// argument it ignores; ret 0xc). Found through its call in the anim state, which stores the result as the feet
+	// cycle (+0x98). It returns in xmm0, not st0, so it is called from inline asm. -1 when the call wasn't found
+	static float StartCycle(C_CSPlayer* player, int sequence, int tag) {
+		static const uintptr_t function = [] {
+			const auto call = Memory::Scan(XorStr("client.dll"), XorStr("E8 ? ? ? ? F3 0F 11 86 98 00 00 00 0F 57 DB"));
+			return call ? uintptr_t(call + 5 + *reinterpret_cast<const int32_t*>(call + 1)) : uintptr_t(0);
+		}();
+		if (!function || !player)
+			return -1.f;
+		uintptr_t target = function;
+		float result;
+		__asm {
+			push 0
+			push tag
+			push sequence
+			mov ecx, player
+			call target
+			movss result, xmm0
+		}
+		return result;
+	}
+
+	// When a standing player starts moving, read which side of their standing LBY their feet were on
+	// (ResolverMath.hpp MoveStartSide): the stand rotation tries the breaker delta on that side first next time
+	void CResolver::LearnMoveStart(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev) {
+		if (!prev || !(record->m_fFlags & FL_ONGROUND))
+			return;
+		const auto& movement = record->m_serverAnimOverlays[6];
+		const auto& before = prev->m_serverAnimOverlays[6];
+		if (before.m_flWeight > 0.f || before.m_flPlaybackRate > 0.f || movement.m_flPlaybackRate <= 0.f)
+			return; // not this update's start: they were already moving, or still aren't
+		// a direction from a crawl's velocity is noise (FamilyHook: a 1 u/s nudge must not turn it 10 degrees)
+		const Vector& velocity = record->m_vecVelocity;
+		if (velocity.Length2D() < 6.f)
+			return;
+		float cycles[8];
+		for (int direction = 0; direction < 8; ++direction)
+			if ((cycles[direction] = StartCycle(player, int(movement.m_nSequence), direction + 1)) < 0.f)
+				return;
+		const int side = MoveStartSide(cycles, movement.m_flCycle - movement.m_flPlaybackRate,
+			RAD2DEG(std::atan2(velocity.y, velocity.x)), prev->m_flLowerBodyYawTarget);
+		if (!side)
+			return;
+		g_ResolverData[player->EntIndex()].m_iMoveStartSide = side;
+		if (g_Vars.misc.resolver_debug) {
+			player_info_t info{};
+			Interfaces::m_pEngine->GetPlayerInfo(player->EntIndex(), &info);
+			char line[160];
+			snprintf(line, sizeof(line), "[resolver] %s started moving: feet stood %s of their LBY (%.0f), stand guesses start there",
+				info.szName, side > 0 ? "left" : "right", prev->m_flLowerBodyYawTarget);
+			Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+			ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+		}
+	}
+
 	void CResolver::DetectLbyBreaker(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev)
 	{
+		LearnMoveStart(player, record, prev);
 
 		auto& data = g_ResolverData[player->EntIndex()];
 
@@ -455,9 +514,14 @@ namespace Engine {
 			return;
 		}
 
-		// a shot record already has the real angle
+		// a shot record already has the real angle; so does a player with no fake, whose sent yaw is real: a predicted
+		// flick would swap it for an LBY up to 35 degrees stale
 		if (record->m_iResolverMode == EResolverModes::RESOLVE_SHOT)
 			return;
+		if (record->m_iResolverMode == EResolverModes::RESOLVE_NONE) {
+			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
+			return;
+		}
 
 		// fake-walkers have their own resolver; their flicks aren't reliable
 		if (record->m_bFakeWalking) {
@@ -546,12 +610,18 @@ namespace Engine {
 		record->m_resolver_mode = XorStr("moving");
 		record->m_resolver_mode2 = XorStr("MOVING");
 
-		// LBY tracks a moving player's yaw, but logs show runners whose sent yaw sits far from it and
-		// still dodge the LBY shot. Alternate the two on misses so a miss teaches us which one holds
+		// The server animates a moving player on the first command of each packet and sets their LBY to that
+		// command's yaw, the same pose lag compensation rewinds to: LBY is the real. Only fakers reach here (no fake
+		// is RESOLVE_NONE), so the sent yaw, the old second guess, was always their fake. After a miss the second guess
+		// is the LBY of their previous moving update when it differs by 35+ (a real that jitters between packets)
 		Encrypted_t<Engine::C_EntityLagData> walkData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 		const int walkStep = walkData.IsValid() ? walkData->m_iLearnedStep[RESOLVE_WALK] + walkData->m_iMissedShotsWalk : 0;
+		const auto& moveData = g_ResolverData[player->EntIndex()];
+		const float previousLby = moveData.m_sMoveData.m_flLowerBodyYawTarget;
+		const bool jitters = moveData.m_bCollectedValidMoveData
+			&& std::fabs(Math::AngleNormalize(previousLby - record->m_flLowerBodyYawTarget)) > 35.f;
 		record->m_iResolverStep = walkStep % 2;
-		record->m_angEyeAngles.y = (walkStep % 2 == 0) ? record->m_flLowerBodyYawTarget : record->m_flNetworkedEyeYaw;
+		record->m_angEyeAngles.y = (walkStep % 2 == 1 && jitters) ? previousLby : record->m_flLowerBodyYawTarget;
 		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 		Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
 

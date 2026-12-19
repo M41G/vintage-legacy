@@ -35,6 +35,7 @@ namespace Engine
 		bool scoped = false;
 		float lagCompMargin = 0.f; // seconds inside the server's backtrack limit (small = risky)
 		float latency = 0.f;       // our outgoing + incoming latency, seconds
+		float serverEvalTime = -1.f; // the moment the server will rewind this player to (LagCompMath ServerEvalTime)
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
 		float viewHeight = 0.f;    // the unpulled eye (view offset): eyeHeight below it means the head-bone pull was applied

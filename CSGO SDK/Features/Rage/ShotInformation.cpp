@@ -4,6 +4,10 @@
 #include <sstream>
 #include "Autowall.h"
 #include "Resolver.hpp"
+#include "LagCompMath.hpp"
+#include <optional>
+#include "TickbaseShift.hpp"
+#include "../../SDK/Classes/weapon.hpp"
 #include "../../Utils/LogSystem.hpp"
 
 namespace Engine
@@ -249,6 +253,11 @@ namespace Engine
 				}
 
 				auto& lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
+				if (!lag_data.IsValid()) { // cleared on a new map, or a player lag compensation never tracked
+					this->m_Shapshots.erase(it->snapshot);
+					it = this->m_Weaponfire.erase(it);
+					continue;
+				}
 
 				// only damage to this shot's target counts: a wallbang that hurts someone else is still a miss on it
 				it->damage.erase(std::remove_if(it->damage.begin(), it->damage.end(),
@@ -270,10 +279,30 @@ namespace Engine
 
 				// the trace only feeds the miss branch, and posing a dead player's entity is not worth the risk
 				std::vector<C_TraceData> trace_data;
+				// the record the server rewound to (ServerRecordIndex), when it isn't the one we aimed at: lag or our
+				// timing put the server on another moment, and only a miss on THAT record says the yaw guess was wrong
+				// (FamilyHook's miss check: an aimed-record miss alone was blamed on the resolver and ruled out yaws)
+				std::optional<C_LagRecord> serverRecord;
+				if (!targetDead && it->snapshot->serverEvalTime >= 0.f && !lag_data->m_History.empty()) {
+					constexpr int MAX_HISTORY = 64;
+					float simTimes[MAX_HISTORY];
+					bool brokeFromOlder[MAX_HISTORY];
+					const int count = std::min<int>(int(lag_data->m_History.size()), MAX_HISTORY);
+					for (int i = 0; i < count; ++i) {
+						simTimes[i] = lag_data->m_History[i].m_flSimulationTime;
+						brokeFromOlder[i] = lag_data->m_History[i].m_bTeleportDistance;
+					}
+					const int index = ServerRecordIndex(simTimes, brokeFromOlder, count, it->snapshot->serverEvalTime);
+					const auto& picked = lag_data->m_History[index];
+					if (std::fabs(picked.m_flSimulationTime - it->snapshot->resolve_record.m_flSimulationTime) > Interfaces::m_pGlobalVars->interval_per_tick * 0.5f)
+						serverRecord = picked;
+				}
 				if (!targetDead) {
 					C_BaseLagRecord backup;
 					backup.Setup(player);
 					TraceMatrix(it->snapshot->eye_pos, last_impact, &it->snapshot->resolve_record, player, trace_data, 0, did_hit, it->snapshot->Hitbox);
+					if (serverRecord)
+						TraceMatrix(it->snapshot->eye_pos, last_impact, &*serverRecord, player, trace_data, 0, did_hit, it->snapshot->Hitbox);
 					backup.Apply(player);
 				}
 
@@ -386,18 +415,24 @@ namespace Engine
 					float impact_lenght = last_impact.Length();
 
 					auto td = &trace_data[0];
+					// with the server on another record, its trace decides: crossing that record's hitbox and still missing
+					// is the resolver's; crossing only ours means the server shot a moment we didn't aim at
+					const bool otherRecord = trace_data.size() > 1;
+					const bool resolverIssue = otherRecord ? trace_data[1].is_resolver_issue : td->is_resolver_issue;
+					const bool lagMiss = otherRecord && td->is_resolver_issue && !trace_data[1].is_resolver_issue;
+					C_LagRecord* judgedRecord = otherRecord ? &*serverRecord : &it->snapshot->resolve_record;
 
 					auto AddMissLog = [&](std::string reason) -> void {
 						std::stringstream msg;
 						player_info_t info;
-						if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && !td->is_resolver_issue) {
+						if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && !resolverIssue) {
 
 							msg << XorStr("Missed shot due to ") << reason.data();
 
 							ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 25, 255), true);
 
 						}
-						else if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && td->is_resolver_issue)
+						else if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && resolverIssue)
 						{
 							msg << XorStr("Missed shot with ") << ResolverModeName(it->snapshot->ResolverType) << XorStr(" resolver");
 
@@ -408,12 +443,30 @@ namespace Engine
 					// legs barely move when the body turns, so a leg-aimed miss says little about the yaw guess
 					const bool legShot = it->snapshot->Hitbox >= HITBOX_RIGHT_THIGH && it->snapshot->Hitbox <= HITBOX_LEFT_FOOT;
 
-					if (td->is_resolver_issue && legShot) {
+					// a bullet that reached the target outside the spread cone left from somewhere other than where we
+					// aimed from (our eye: fake duck, landing): not the resolver's guess. Counted against it, it moved the
+					// next shot onto a worse guess (logs: fake duck shot "OUTSIDE cone" turned walk 0/7)
+					const Vector toAimMiss = it->snapshot->AimPoint - it->snapshot->eye_pos;
+					const bool reachedTarget = (last_impact - it->snapshot->eye_pos).Length() >= toAimMiss.Length() * 0.5f;
+					const float offMiss = RAD2DEG(acosf(std::clamp(toAimMiss.Normalized().Dot((last_impact - it->snapshot->eye_pos).Normalized()), -1.f, 1.f)));
+					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f;
+
+					if (lagMiss) {
+						if (g_Vars.esp.event_resolver)
+							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to lag (the server used another record)"), FloatColor(255, 255, 25, 255), true);
+						LogShotDebug(XorStr("MISS, lag: the bullet crossed the record we aimed at, not the one the server rewound to (resolver guess kept, not counted)"));
+					}
+					else if (resolverIssue && offAim) {
+						if (g_Vars.esp.event_resolver)
+							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to our eye position"), FloatColor(255, 255, 25, 255), true);
+						LogShotDebug(XorStr("MISS, outside the spread cone: our eye or aim was off (resolver guess kept, not counted)"));
+					}
+					else if (resolverIssue && legShot) {
 						if (g_Vars.esp.event_resolver)
 							AddMissLog(XorStr("resolver (leg shot, guess kept)"));
 						LogShotDebug(XorStr("MISS on a leg shot (resolver guess kept, not counted)"));
 					}
-					else if (td->is_resolver_issue) {
+					else if (resolverIssue) {
 
 						if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LBY_UPDATE)
 							++lag_data->m_iMissedShotsLBY;
@@ -440,7 +493,7 @@ namespace Engine
 						// the bullet line proves every yaw that would have put the aimed hitbox on it wrong
 						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType);
 						if (ruled) {
-							const int added = RuleOutCrossedYaws(&it->snapshot->resolve_record, it->snapshot->eye_pos, last_impact, it->snapshot->Hitbox, *ruled);
+							const int added = RuleOutCrossedYaws(judgedRecord, it->snapshot->eye_pos, last_impact, it->snapshot->Hitbox, *ruled);
 							if (g_Vars.misc.resolver_debug) {
 								char line[160];
 								snprintf(line, sizeof(line), "   ruled out: %d yaw(s) this bullet crossed, %d in total for this player", added, ruled->count);
@@ -577,8 +630,7 @@ namespace Engine
 		}
 
 		// A shot the server ran answers with weapon_fire about a round trip later (plus what was choked). One that
-		// hasn't by then never fired; left in the queue for the full 2.5 s, the next shot's events were matched to it
-		// (weapon_fire takes the oldest snapshot) and judged against the wrong record and target
+		// hasn't by then never fired; left in the queue for the full 2.5 s it also kept the list long
 		auto shotChannel = Interfaces::m_pEngine->GetNetChannelInfo();
 		// a choked shot waits in the packet before it even leaves: up to 15 ticks while fake ducking (logs: "never fired",
 		// then the hit 420 ms after the shot)
@@ -618,6 +670,12 @@ namespace Engine
 			if (!target || target == local || local->IsTeammate(target) || target->IsDormant())
 				return;
 
+			// our grenade, fire or knife landing in the same update isn't this bullet: it turned misses into hits
+			const char* weaponName = gameEvent->GetString(XorStr("weapon"));
+			if (weaponName && (strstr(weaponName, "grenade") || strstr(weaponName, "inferno") || strstr(weaponName, "molotov")
+				|| strstr(weaponName, "knife") || strstr(weaponName, "decoy")))
+				return;
+
 			auto& player_damage = this->m_Weaponfire.back().damage.emplace_back();
 			player_damage.playerIdx = target->m_entIndex;
 			player_damage.player = target;
@@ -638,14 +696,19 @@ namespace Engine
 			if (Interfaces::m_pEngine->GetPlayerForUserID(gameEvent->GetInt(XorStr("userid"))) != local->EntIndex())
 				return;
 
-			int nElement = int(this->m_Weaponfire.size()) / std::max(1, weapon_data->m_iBullets);
-
-			// will get iBullets weapon_fire events
-			if (nElement >= 0 && nElement < (int)this->m_Shapshots.size()) {
-				snapshot = this->m_Shapshots.begin() + nElement;
+			// the oldest shot not yet fired that the server can still be answering. Matching by queue position let one
+			// shot that never fired shift every later match by one, onto the wrong target and record. A shot the server
+			// ran more than 16 commands ago without firing is skipped: its answer would have come (the timeout clears it)
+			// shortcut: one event per shot; a shotgun sending one per pellet would claim later shots, check if shotguns mis-log
+			const int acked = Interfaces::m_pClientState->m_nLastCommandAck();
+			for (auto candidate = this->m_Shapshots.begin(); candidate != this->m_Shapshots.end(); ++candidate) {
+				if (candidate->fired || acked - candidate->outSequence > 16)
+					continue;
+				snapshot = candidate;
 				snapshot->fired = true;
 				auto& fire = this->m_Weaponfire.emplace_back();
 				fire.snapshotId = snapshot->id;
+				break;
 			}
 			break;
 		}
@@ -679,7 +742,26 @@ namespace Engine
 		snapshot.AimPoint = aimPoint;
 		snapshot.Hitgroup = hitgroup;
 		snapshot.m_nSelectedDamage = nDamage;
-		snapshot.backtrackTicks = TIME_TO_TICKS(player->m_flSimulationTime() - record->m_flSimulationTime);
+		// against the newest record, not the player: the Zeus bot has already applied the shot record to them, so it read 0
+		auto history = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
+		const float newest = history.IsValid() && !history->m_History.empty() ? history->m_History.front().m_flSimulationTime
+			: player->m_flSimulationTime();
+		snapshot.backtrackTicks = TIME_TO_TICKS(newest - record->m_flSimulationTime);
+		// the moment the server will rewind them to, worked out as IsRecordInBounds does: at a miss we find which record
+		// that is and trace it too, so a miss on a record the server didn't use isn't blamed on the yaw guess
+		if (auto* channel = Interfaces::m_pEngine->GetNetChannelInfo(); channel && C_CSPlayer::GetLocalPlayer()) {
+			const float arrival = TICKS_TO_TIME(C_CSPlayer::GetLocalPlayer()->m_nTickBase() - g_DoubleTap.charged);
+			snapshot.serverEvalTime = ServerEvalTime(arrival, channel->GetLatency(FLOW_OUTGOING) + channel->GetLatency(FLOW_INCOMING),
+				g_Vars.globals.m_lerp, record->m_flSimulationTime, g_Vars.sv_maxunlag->GetFloat());
+		}
+
+		// timing for the "never fired" line; the ragebot overwrites these with its own, the Zeus bot left them 0
+		if (auto* local = C_CSPlayer::GetLocalPlayer()) {
+			snapshot.tickbase = local->m_nTickBase();
+			if (auto* gun = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get())
+				snapshot.nextAttack = gun->m_flNextPrimaryAttack();
+			snapshot.dtCharged = g_DoubleTap.charged;
+		}
 
 		auto data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
 		if (data) {

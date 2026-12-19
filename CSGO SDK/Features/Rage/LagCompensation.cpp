@@ -9,6 +9,7 @@
 #include "../../SDK/CVariables.hpp"
 #include "../../SDK/Displacement.hpp"
 #include "../../SDK/core.hpp"
+#include "TickbaseShift.hpp"
 #include "../../Utils/FnvHash.hpp"
 
 #include "../Visuals/EventLogger.hpp"
@@ -129,8 +130,9 @@ namespace Engine
 		if (!pLocal)
 			return false;
 
-		// the server runs our command at about our predicted tickbase time
-		const float arrival = TICKS_TO_TIME(pLocal->m_nTickBase());
+		// the server runs our command at about our predicted tickbase time, less a held double tap charge (its dropped
+		// commands never ran on the server, as in CanShoot): with 14 held every limit here was 219 ms off
+		const float arrival = TICKS_TO_TIME(pLocal->m_nTickBase() - g_DoubleTap.charged);
 		const float maxUnlag = g_Vars.sv_maxunlag->GetFloat();
 		// the server adds our lerp unrounded. Its latency towards us is measured on its side as the round trip,
 		// which is our outgoing plus incoming (incoming alone is ~0 without fake latency, so records the server
@@ -196,7 +198,8 @@ namespace Engine
 			return;
 		}
 
-		if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance && !(pThis->m_History.front().player->m_fFlags() & FL_ONGROUND))
+		// the live player, not the record's stored pointer: a slot whose player left can hold a freed one
+		if (pThis->m_History.size() > 1 && pThis->m_History.front().m_bTeleportDistance && !(player->m_fFlags() & FL_ONGROUND))
 			pThis->m_History.resize(1);
 
 		if (info.userId != pThis->m_iUserID) {

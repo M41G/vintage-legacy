@@ -49,6 +49,7 @@ namespace Engine {
 		bool m_bFakeOnLby = false; // standing with a choked fake sent on their LBY: Deatomizer's signature
 		float m_flLbyChangeTime = 0.f; // simulation time their LBY last changed (or they last moved)
 		bool m_bLbyHeld = false;   // standing with no LBY update well past 1.1 s
+		int m_iMoveStartSide = 0;  // side of their standing LBY their feet were on at their last move start (MoveStartSide)
 	};
 
 	class CResolver {
@@ -61,6 +62,7 @@ namespace Engine {
 		bool ShouldUseFreestand(C_CSPlayer* player, C_AnimationRecord* record);
 		bool Freestand(C_CSPlayer* player, C_AnimationRecord* record);
 		bool CoverYaw(C_CSPlayer* player, float& yaw);
+		void LearnMoveStart(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev);
 		bool bFacingright;
 		bool bFacingleft;
 	public:
