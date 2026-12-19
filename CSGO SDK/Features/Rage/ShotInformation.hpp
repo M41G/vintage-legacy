@@ -39,6 +39,7 @@ namespace Engine
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
 		float viewHeight = 0.f;    // the unpulled eye (view offset): eyeHeight below it means the head-bone pull was applied
+		int command = 0;           // the shot's command, to find the packet that carried it (g_sentPackets)
 		int chokedAtShot = 0;      // commands choked when aimed: our anim state (and so the pull) is that many ticks old
 		bool landFlag = false;     // our anim state's landing flag (0x109) when aimed: one of the two pull triggers
 		float animDuck = 0.f;      // our anim state's duck amount when aimed: the other (any value above 0 pulls)

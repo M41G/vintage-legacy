@@ -490,7 +490,7 @@ namespace Hooked
 				DoubleTapLog("charge paused at 0: %s (cmd %d, %.0f u/s up)", wait, _cmd->command_number, pLocal->m_vecVelocity().z);
 			g_DoubleTap.lastWait = wait;
 		}
-		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE && g_DoubleTap.shiftAmount == 0
+		else if (g_DoubleTap.charged < DoubleTap_t::ChargeLimit() && g_DoubleTap.shiftAmount == 0
 			&& !(_cmd->buttons & IN_ATTACK)
 			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
 			// a charge starts on the tick after a send, never mid-choke: the choked commands carry the real, the
@@ -500,7 +500,7 @@ namespace Hooked
 			// finish as the gun is ready again (a slow gun's charge is no use before that)
 			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)
 			&& (g_DoubleTap.charged > 0 || (!g_Vars.globals.WasShootingInPeek
-				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::MAX_CHARGE)))) {
+				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::ChargeLimit())))) {
 			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
@@ -516,8 +516,8 @@ namespace Hooked
 			++g_DoubleTap.charged;
 			g_DoubleTap.lastChargeCommand = _cmd->command_number;
 			DoubleTapLog("  charge %d/%d: cmd %d dropped (tick_count INT_MAX), tickbase %d, sent with %d choked", g_DoubleTap.charged,
-				DoubleTap_t::MAX_CHARGE, _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
-			if (g_DoubleTap.charged == DoubleTap_t::MAX_CHARGE)
+				DoubleTap_t::ChargeLimit(), _cmd->command_number, pLocal->m_nTickBase(), Interfaces::m_pClientState->m_nChokedCommands());
+			if (g_DoubleTap.charged == DoubleTap_t::ChargeLimit())
 				DoubleTapLog("charged %d in %.0f ms (tickbase %d -> %d); holding until a shot", g_DoubleTap.charged,
 					(Interfaces::m_pGlobalVars->realtime - g_DoubleTap.chargeStart) * 1000.f, g_DoubleTap.chargeStartTickbase, pLocal->m_nTickBase());
 			_cmd->tick_count = INT_MAX;
@@ -529,7 +529,7 @@ namespace Hooked
 		}
 
 
-		else if (g_DoubleTap.charged < DoubleTap_t::MAX_CHARGE) {
+		else if (g_DoubleTap.charged < DoubleTap_t::ChargeLimit()) {
 			// not charging although not full: say why, once per reason
 			const char* wait = g_DoubleTap.shiftAmount ? "a shift is still waiting to be sent"
 				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
@@ -815,10 +815,15 @@ namespace Hooked
 			// retrack peek (FamilyHook): after an auto peek shot, keep choking while auto peek walks us back, so the packet
 			// that finally goes out already has us at the peek spot. 14 choked + the send stays inside the server's 16.
 			// Not with double tap or fake duck: both time their own packets
-			if (g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
+			const bool retracking = g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
 				&& g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero() && g_DoubleTap.charged == 0
-				&& g_DoubleTap.shiftAmount == 0 && !g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() < 14)
+				&& g_DoubleTap.shiftAmount == 0 && !g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
+			if (retracking)
 				*bSendPacket = false;
+
+			// a shot left choked: Movement sends the next command (g_chokedShotCommand)
+			// (hide shots' test: bCanShoot is read after prediction fired the gun, so it missed every manual shot)
+			g_chokedShotCommand = (g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress)) && !*bSendPacket ? cmd->command_number : 0;
 
 			// fake duck's packet ends at its 15th command whatever: a shot choked there made a 16-command packet
 			if (g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() >= Interfaces::FAKE_DUCK_CHOKE)
@@ -853,6 +858,7 @@ namespace Hooked
 
 		if (*bSendPacket) {
 			g_Vars.globals.WasShootingInChokeCycle = false;
+			g_sentPackets[g_sentPacketNext++ % 64] = { cmd->command_number, Interfaces::m_pGlobalVars->realtime };
 
 			g_Vars.globals.LastChokedCommands = Interfaces::m_pClientState->m_nChokedCommands();
 
@@ -862,6 +868,13 @@ namespace Hooked
 			}
 
 			OutgoingTickcount = Interfaces::m_pGlobalVars->tickcount;
+
+			// tick limit probe (CommandLimit.hpp): one packet at a time, a big one, and not near double tap's charge or
+			// shift, which move our tickbase on purpose
+			const int sentCommands = Interfaces::m_pClientState->m_nChokedCommands() + 1;
+			if (!Engine::g_commandProbe.pending && sentCommands >= 10 && g_DoubleTap.charged == 0 && g_DoubleTap.shiftAmount == 0
+				&& cmd->command_number - g_DoubleTap.lastChargeCommand > 64)
+				Engine::g_commandProbe = { cmd->command_number, pLocal->m_nTickBase(), sentCommands, true };
 
 			// TODO: make this lag compensated
 			g_Vars.globals.m_iNetworkedTick = pLocal->m_nTickBase();

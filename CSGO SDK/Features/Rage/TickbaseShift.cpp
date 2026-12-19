@@ -1,4 +1,5 @@
 #include "TickbaseShift.hpp"
+#include "../Visuals/EventLogger.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -20,7 +21,7 @@ static void ExploitLog(const char* tag, const char* format, va_list args) {
 	vsnprintf(body, sizeof(body), format, args);
 	char line[512];
 	snprintf(line, sizeof(line), "[%s] %s", tag, body);
-	Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 210, 120), "%s\n", line);
+	PrintDebugLine(line, Color(255, 210, 120));
 	ILogSystem::Get()->Log(XorStr(".doubletap"), "%s", line);
 }
 

@@ -823,6 +823,25 @@ namespace Engine
 				UpdateAnimations(player, simData.m_flTime, it == this->m_vecSimulationData.begin());
 
 				m_bForceVelocity = false;
+
+				// the server animates a packet ONCE, on its first command, with the whole gap since its last update as the
+				// step (server.dll: CCSGOPlayerAnimState::Update 0x104330C0 skips the frame's other commands), and lag
+				// compensation keeps that pose with the position after the last command. Stepping every choked tick put
+				// the feet and body where the server never had them (a 13-tick runner missed inside the cone). The record's
+				// own origin goes back on before the bones (SimulationRecordBackup below)
+				// ... and the packet's end state back on the player: the record copies velocity and flags from it, and the
+				// first tick's (part way through a speed-up) skewed extrapolation and the next record's previous velocity
+				const auto& last = this->m_vecSimulationData.back();
+				if (last.bOnGround)
+					player->m_fFlags() |= FL_ONGROUND;
+				else
+					player->m_fFlags() &= ~FL_ONGROUND;
+				player->m_vecOrigin() = last.m_vecOrigin;
+				player->m_flDuckAmount() = last.m_flDuckAmount;
+				player->m_vecVelocity() = last.m_vecVelocity;
+				player->SetAbsVelocity(last.m_vecVelocity);
+				player->SetAbsOrigin(last.m_vecOrigin);
+				break;
 			}
 		}
 		else {

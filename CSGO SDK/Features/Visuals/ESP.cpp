@@ -419,9 +419,9 @@ void CEsp::Indicators() {
 	if (!g_DoubleTap.weaponOk)
 		snprintf(buf, sizeof(buf), "no gun");
 	else
-		snprintf(buf, sizeof(buf), "%d/%d", charged, DoubleTap_t::MAX_CHARGE);
+		snprintf(buf, sizeof(buf), "%d/%d", charged, DoubleTap_t::ChargeLimit());
 	list.push_back({ "dt", g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && g_Vars.esp.indicator_exploits,
-		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::MAX_CHARGE ? white : red,
+		!g_DoubleTap.weaponOk ? grey : charged >= DoubleTap_t::ChargeLimit() ? white : red,
 		"DOUBLE TAP", buf });
 
 	// hide shots hands a charged tick shift its shot: that one is sent on purpose

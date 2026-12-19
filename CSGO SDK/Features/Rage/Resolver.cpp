@@ -435,7 +435,7 @@ namespace Engine {
 			char line[160];
 			snprintf(line, sizeof(line), "[resolver] %s started moving: feet stood %s of their LBY (%.0f), stand guesses start there",
 				info.szName, side > 0 ? "left" : "right", prev->m_flLowerBodyYawTarget);
-			Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+			PrintDebugLine(line, Color(160, 200, 255));
 			ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 		}
 	}
@@ -632,8 +632,30 @@ namespace Engine {
 		const float previousLby = moveData.m_sMoveData.m_flLowerBodyYawTarget;
 		const bool jitters = moveData.m_bCollectedValidMoveData
 			&& std::fabs(Math::AngleNormalize(previousLby - record->m_flLowerBodyYawTarget)) > 35.f;
-		record->m_iResolverStep = walkStep % 2;
-		record->m_angEyeAngles.y = (walkStep % 2 == 1 && jitters) ? previousLby : record->m_flLowerBodyYawTarget;
+		// after a miss (only real resolver misses count now: lag, prediction and our eye are left out) the LBY wasn't
+		// their head, so the rotation moves on instead of repeating it: their previous LBY when it jittered, facing away
+		// from us, then either side of the LBY (logs: a mover whose LBY sat at -72 for every update, missed twice on it,
+		// hit at LBY -75)
+		Vector towardUs;
+		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
+		const float lby = record->m_flLowerBodyYawTarget;
+		// fixed slots, the slot learned: a deduped list (PickYaw) drops the previous LBY when it doesn't jitter and
+		// whichever guesses happen to sit within 35 of each other, so a learned position named a different guess on the
+		// next record (audit). A slot that repeats an earlier one passes to the next
+		const float slots[5] = { lby, jitters ? previousLby : lby, towardUs.y + 180.f, lby + 90.f, lby - 90.f };
+		int slot = 0;
+		for (int k = 0; k < 5; ++k) {
+			const int candidate = (std::max(walkStep, 0) + k) % 5;
+			bool repeat = false;
+			for (int earlier = 0; earlier < candidate; ++earlier)
+				repeat |= std::abs(std::remainder(slots[candidate] - slots[earlier], 360.f)) < 35.f;
+			if (!repeat) {
+				slot = candidate;
+				break;
+			}
+		}
+		record->m_angEyeAngles.y = std::remainder(slots[slot], 360.f);
+		record->m_iResolverStep = slot;
 		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
 		Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
 

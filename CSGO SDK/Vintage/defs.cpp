@@ -802,6 +802,10 @@ namespace menu
 		static Control antiAimFakeWalk[] = {
 			MakeToggle("fakeWalk", "Fake-walk", g_Vars.misc.slow_walk),
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
+			Info(MakeToggle("autoFakeWalk", "Fake-walk when seen", g_Vars.misc.auto_fake_walk),
+				"Fake-walks by itself while an enemy can hit you, and lets you run again once you're out of sight. Moving, "
+				"the 2018 game puts your LBY right on your head, so anyone can resolve you; fake-walking you count as "
+				"standing and the LBY breaker covers you."),
 			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
 				"Hold the key: enemies see you fully crouched. When the aimbot can hit someone from standing height, you rise "
 				"for one packet (about a quarter second), shoot over the cover, and are crouched again on the next. Chokes 14 "

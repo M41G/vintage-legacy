@@ -18,6 +18,7 @@
 #include "../Game/SetupBones.hpp"
 #include "../../Utils/Threading/threading.h"
 #include "../Rage/TickbaseShift.hpp"
+#include "../Rage/CommandLimit.hpp"
 #include "../Visuals/NadeHelper.hpp"
 #include "../Visuals/EventLogger.hpp"
 #include "../Rage/Ragebot.hpp"
@@ -316,7 +317,8 @@ namespace Interfaces
 		// prediction, so our predicted eye height is the server's. IN_BULLRUSH keeps the duck speed up (no duck-spam
 		// penalty), or the duck can't swing all the way in 8 ticks
 		static bool wasFakeDucking = false;
-		const bool fakeDuck = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled
+		// not on a server that runs fewer commands per packet than fake duck's cycle needs (its packets would be cut)
+		const bool fakeDuck = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled && Engine::MaxChoke() >= FAKE_DUCK_CHOKE
 			&& (pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK;
 		m_movement_data->m_bFakeducking = g_Vars.globals.FakeDucking = fakeDuck;
 		m_movement_data->m_bFakeDuckAlign = fakeDuck && !wasFakeDucking;
@@ -433,7 +435,22 @@ namespace Interfaces
 			if (Weapon) {
 				auto weaponInfo = Weapon->GetCSWeaponData();
 				// the nade helper walks and runs lineups at their own speed
-				if (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled && !nade::Busy()) {
+				// fake-walk when seen: moving, the server sets our LBY to the packet's first command (our real) every packet,
+				// so any resolver reads the head; fake-walking we count as standing and the breaker works. Latched half a
+				// second past the last exposure so a corner doesn't flick it on and off every tick
+				static float s_exposedUntil = 0.f;
+				const float realtime = Interfaces::m_pGlobalVars->realtime;
+				if (s_exposedUntil - realtime > 1.f) // realtime restarted (a new game)
+					s_exposedUntil = 0.f;
+				const bool canAutoWalk = g_Vars.misc.auto_fake_walk && (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
+					&& !m_movement_data->m_bFakeducking && !g_Vars.globals.WasShootingInPeek
+					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off
+					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f);
+				if (canAutoWalk && Interfaces::FakeLag::Get()->Exposed())
+					s_exposedUntil = realtime + 0.5f;
+				const bool autoFakeWalk = canAutoWalk && realtime < s_exposedUntil;
+
+				if (((g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) || autoFakeWalk) && !nade::Busy()) {
 
 					if (Weapon) {
 						if (weaponInfo.IsValid()) {
@@ -531,6 +548,14 @@ namespace Interfaces
 			Interfaces::FakeLag::Get()->EndCycle();
 		}
 
+		// the shot choked last command goes out with this one (not retracking: that choke is the point; not fake ducking:
+		// its packets are timed)
+		if (g_chokedShotCommand && m_movement_data->m_pCmd->command_number == g_chokedShotCommand + 1 && !fakeDucking
+			&& !(g_Vars.misc.retrack_peek && g_Vars.globals.WasShootingInPeek) && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
+			*m_movement_data->m_pSendPacket = true;
+			Interfaces::FakeLag::Get()->EndCycle();
+		}
+
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
 		// fake duck: SHOT's shot makes its next commands duck; its first command is the one the server animates
@@ -541,9 +566,11 @@ namespace Interfaces
 				FakeDuckLog("shot packet: FIRED on command %d, duck %.3f, eye %.1f", Interfaces::m_pClientState->m_nChokedCommands() + 1,
 					local->m_flDuckAmount(), g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z);
 			}
-			if (Interfaces::m_pClientState->m_nChokedCommands() == 0)
+			if (Interfaces::m_pClientState->m_nChokedCommands() == 0) {
+				fakeDuckShotEye = g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z;
 				FakeDuckLog("shot packet: first command duck %.3f (the pose the server animates), eye %.1f", local->m_flDuckAmount(),
-					g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z);
+					fakeDuckShotEye);
+			}
 		}
 
 
@@ -559,7 +586,7 @@ namespace Interfaces
 		// sent the real yaw on every packet while a charge was held
 		const int held = g_DoubleTap.charged + g_DoubleTap.shiftAmount;
 		if (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && held > 0
-			&& Interfaces::m_pClientState->m_nChokedCommands() >= DoubleTap_t::MAX_NEW_COMMANDS - 1 - held)
+			&& Interfaces::m_pClientState->m_nChokedCommands() >= Engine::g_serverCommandLimit - 1 - held)
 			*m_movement_data->m_pSendPacket = true;
 		if (g_DoubleTap.shiftAmount > 0)
 			*m_movement_data->m_pSendPacket = true;
@@ -572,7 +599,7 @@ namespace Interfaces
 		if (m_movement_data->m_bFakeducking && g_DoubleTap.shiftAmount <= 0) {
 			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
 			const float duck = m_movement_data->m_pLocal->m_flDuckAmount();
-			const bool riseDone = fakeDuckPhase == FakeDuckPhase::Rise && duck <= FAKE_DUCK_RISE_SEND;
+			const bool riseDone = fakeDuckPhase == FakeDuckPhase::Rise && duck <= FAKE_DUCK_RISE_SEND && choked + 1 >= FAKE_DUCK_RISE_COMMANDS;
 			const bool shotDone = fakeDuckPhase == FakeDuckPhase::Shot && (m_movement_data->m_pCmd->buttons & IN_DUCK) && duck >= FAKE_DUCK_CROUCHED;
 			*m_movement_data->m_pSendPacket = m_movement_data->m_bFakeDuckAlign || choked >= FAKE_DUCK_CHOKE || riseDone || shotDone;
 			if (*m_movement_data->m_pSendPacket && fakeDuckPhase != FakeDuckPhase::Crouch)
@@ -894,7 +921,7 @@ namespace Interfaces
 
 		// the server runs at most 16 commands per packet (sv_maxusrcmdprocessticks); 14 choked + 1 keeps a spare.
 		// More and it drops the rest and snaps us back.
-		const int chokeLimit = std::min(g_Vars.misc.slow_walk_speed, 14);
+		const int chokeLimit = std::min(g_Vars.misc.slow_walk_speed, Engine::MaxChoke());
 		*m_movement_data->m_pSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= chokeLimit;
 
 		g_Vars.globals.Fakewalking = true;

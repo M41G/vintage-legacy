@@ -1,4 +1,5 @@
 #pragma once
+#include "CommandLimit.hpp"
 #include "../../SDK/sdk.hpp"
 
 struct TickbaseShift_t {
@@ -58,6 +59,8 @@ extern TickbaseSystem g_TickbaseController;
 struct DoubleTap_t {
 	// sv_maxusrcmdprocessticks defaults to 16: room for the real command and one spare
 	static constexpr int MAX_CHARGE = 14;
+	// the charge to build on this server: less on one that runs fewer commands per packet (CommandLimit.hpp)
+	static int ChargeLimit() { return (std::min)(MAX_CHARGE, Engine::MaxChoke()); }
 	static constexpr int MAX_NEW_COMMANDS = 16;
 
 	int charged = 0;      // ticks the server owes us
@@ -99,6 +102,17 @@ struct DoubleTap_t {
 	bool followUp = false; // a fast gun's charged shot went out: its second shot is due inside the trace window
 };
 inline DoubleTap_t g_DoubleTap;
+
+// the last command that fired and was choked (0: none). Fake lag then kept choking to the end of its cycle and the shot
+// reached the server up to 14 ticks late (logs: "server answered 235-267 ms", latency 16 ms): an enemy shooting in that
+// window fired first. Movement sends the next command, before the anti-aim picks its angle for a send
+inline int g_chokedShotCommand = 0;
+
+// the last sent packets: their last command and when they went out (realtime), so the shot report can tell how long a
+// shot waited on our side before the server could see it
+struct SentPacket { int command = 0; float time = 0.f; };
+inline SentPacket g_sentPackets[64];
+inline int g_sentPacketNext = 0;
 
 // one [doubletap] trace line to the console and log.doubletap; only with Misc > Resolver debug log on
 void DoubleTapLog(const char* format, ...);

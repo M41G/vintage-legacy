@@ -1,5 +1,7 @@
 #include "CrashHandler.hpp"
 #include "LogSystem.hpp"
+#include <cstdlib>
+#include <stdlib.h>
 
 class CrashHandler : public ICrashHandler {
 public:
@@ -185,9 +187,19 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 	constexpr ULONG_PTR EXECUTE = 8;
 	const bool wildJump = code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->ExceptionInformation[0] == EXECUTE;
 	// a few entries a run, not one: the first fault logged is not always the one that ends the game
+	// a fault in the game's code still counts when one of ours called it (a bad pointer passed in, or a game function
+	// called from a hook): the game ending mid-round left nothing here (logs: no log.crash entry, no Windows report).
+	// Only the innermost frames: deep in the stack, every game frame sits above some hook of ours
+	const auto tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
+	const auto top = reinterpret_cast<const uintptr_t*>(info->ContextRecord->Esp), end = static_cast<const uintptr_t*>(tib->StackBase);
+	const bool stackReadable = top >= static_cast<const uintptr_t*>(tib->StackLimit) && top < end;
+	bool weCalledIt = false;
+	if (stackReadable)
+		for (auto p = top; p + 1 <= end && p < top + 64 && !weCalledIt; ++p)
+			weCalledIt = *p >= codeStart && *p < codeEnd;
 	static volatile LONG logged = 0;
 	constexpr LONG MOST_ENTRIES = 4;
-	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump) || InterlockedIncrement(&logged) > MOST_ENTRIES)
+	if ((code == EXCEPTION_ACCESS_VIOLATION && !ours && !wildJump && !weCalledIt) || InterlockedIncrement(&logged) > MOST_ENTRIES)
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	char text[1536];
@@ -203,11 +215,9 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 		add("  %s 0x%08X\r\n", wildJump ? "jump to" : info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read from",
 			unsigned(info->ExceptionRecord->ExceptionInformation[1]));
 	add("  our return addresses on the stack, innermost first:");
-	const auto tib = reinterpret_cast<const NT_TIB*>(NtCurrentTeb());
 	int found = 0;
 	// a wild jump can leave esp anywhere: only this thread's own stack is safe to read in here
-	const auto top = reinterpret_cast<const uintptr_t*>(info->ContextRecord->Esp), end = static_cast<const uintptr_t*>(tib->StackBase);
-	if (top >= static_cast<const uintptr_t*>(tib->StackLimit))
+	if (stackReadable)
 		for (auto p = top; p + 1 <= end && found < 40; ++p)
 			if (*p >= codeStart && *p < codeEnd) {
 				add(" +0x%X", unsigned(*p - base));
@@ -229,4 +239,67 @@ long __stdcall FaultLogger(struct _EXCEPTION_POINTERS* info) {
 		}
 	}
 	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// The C runtime ends the process on its own, past every exception handler, for a bad argument to a safe function
+// (strcat_s, strcpy_s past the buffer), an uncaught C++ exception, or a pure virtual call: no log.crash entry and no
+// Windows report. These write one line first, with the last hook and our return addresses, then let it end as before
+namespace {
+	void LogFatal(const char* what) {
+		HMODULE self = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			reinterpret_cast<LPCWSTR>(&LogFatal), &self);
+		const uintptr_t base = uintptr_t(self);
+		const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+		char text[768];
+		int length = snprintf(text, sizeof(text), "fatal: %s, build %08lX, last hook %s\r\n  our return addresses, innermost first:",
+			what, nt->FileHeader.TimeDateStamp, g_Vars.globals.szLastHookCalled.c_str());
+		void* frames[24];
+		const USHORT count = RtlCaptureStackBackTrace(1, 24, frames, nullptr);
+		for (USHORT i = 0; i < count && length < int(sizeof(text)) - 16; ++i)
+			if (uintptr_t(frames[i]) >= base && uintptr_t(frames[i]) < base + nt->OptionalHeader.SizeOfImage)
+				length += snprintf(text + length, sizeof(text) - length, " +0x%X", unsigned(uintptr_t(frames[i]) - base));
+		length += snprintf(text + length, sizeof(text) - length, "\r\n");
+		wchar_t path[MAX_PATH];
+		DWORD size = GetModuleFileNameW(nullptr, path, MAX_PATH);
+		while (size > 0 && path[size - 1] != L'\\')
+			--size;
+		if (size + 10 >= MAX_PATH)
+			return;
+		wcscpy_s(path + size, MAX_PATH - size, L"log.crash");
+		const HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file != INVALID_HANDLE_VALUE) {
+			DWORD written;
+			WriteFile(file, text, DWORD(length), &written, nullptr);
+			CloseHandle(file);
+		}
+	}
+	_invalid_parameter_handler s_previousInvalidParameter = nullptr;
+	void __cdecl OnInvalidParameter(const wchar_t* expression, const wchar_t* function, const wchar_t* file, unsigned line, uintptr_t reserved) {
+		LogFatal("bad argument to a C runtime function (strcat_s, strcpy_s or similar)");
+		if (s_previousInvalidParameter)
+			s_previousInvalidParameter(expression, function, file, line, reserved);
+		else // with none set the runtime ends the process here; returning let it run on with an emptied buffer (audit)
+			__fastfail(FAST_FAIL_INVALID_ARG);
+	}
+	_purecall_handler s_previousPurecall = nullptr;
+	void __cdecl OnPurecall() {
+		LogFatal("pure virtual function call");
+		if (s_previousPurecall)
+			s_previousPurecall();
+	}
+}
+
+void InstallFatalLoggers() {
+	s_previousInvalidParameter = _set_invalid_parameter_handler(OnInvalidParameter);
+	// no std::set_terminate: the runtime keeps it per thread, so set from here it only ever covered the loader thread,
+	// and one set on the game's threads would point into unloaded code after an unload (audit).
+	// shortcut: an uncaught C++ exception on a game thread leaves no log.crash line (Windows' dump has it); add a
+	// terminate logger per hook thread, removed before unload, if one turns up
+	s_previousPurecall = _set_purecall_handler(OnPurecall);
+}
+
+void RemoveFatalLoggers() {
+	_set_invalid_parameter_handler(s_previousInvalidParameter);
+	_set_purecall_handler(s_previousPurecall);
 }

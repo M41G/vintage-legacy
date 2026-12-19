@@ -21,6 +21,7 @@
 #include "../../Utils/Threading/threading.h"
 #include "../../Features/Rage/AnimationSystem.hpp"
 #include "../../Features/Rage/ShotInformation.hpp"
+#include "../../Features/Rage/CommandLimit.hpp"
 #include "../../Features/Rage/Resolver.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
 #include "../../Utils/LogSystem.hpp"
@@ -219,6 +220,11 @@ namespace Hooked
 
 	void __fastcall FrameStageNotify(void* ecx, void* edx, ClientFrameStage_t stage) {
 		g_Vars.globals.szLastHookCalled = XorStr("9");
+		if (!Interfaces::m_pEngine->IsConnected()) { // a new server measures its own tick limit
+			Engine::g_serverCommandLimit = 16;
+			Engine::g_commandProbe.pending = false;
+			Engine::g_commandLimitCandidate = 0;
+		}
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
 			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
@@ -602,6 +608,29 @@ namespace Hooked
 		if (stage == FRAME_NET_UPDATE_END) {
 			Hooked::CL_FireEvents();
 
+			// tick limit: the packet a probe recorded has been run. Its commands should have moved our tickbase by as many;
+			// any shortfall is commands the server didn't run (CommandLimit.hpp). Not connected: back to the default
+			auto& probe = Engine::g_commandProbe;
+			auto* probeLocal = C_CSPlayer::GetLocalPlayer();
+			const int probeAck = Interfaces::m_pClientState->m_nLastCommandAck();
+			// judged only on the snapshot that acknowledges exactly its command: later commands (a double tap charge, a
+			// respawn's tickbase reset) muddy the count, and a stale probe after a level change never comes due (audit)
+			if (probe.pending && (probeAck > probe.command || probeAck < probe.command - 256))
+				probe.pending = false;
+			if (probe.pending && probeLocal && probeAck == probe.command) {
+				probe.pending = false;
+				const int shortfall = probe.tickbase + 1 + (probeAck - probe.command) - probeLocal->m_nTickBase();
+				const int before = Engine::g_serverCommandLimit;
+				Engine::g_serverCommandLimit = Engine::UpdateCommandLimit(before, probe.sent, shortfall, Engine::g_commandLimitCandidate);
+				if (Engine::g_serverCommandLimit != before) {
+					char line[160];
+					snprintf(line, sizeof(line), "[tick limit] this server runs at most %d of our commands per packet: chokes capped at %d (was %d)",
+						Engine::g_serverCommandLimit, Engine::MaxChoke(), (std::clamp)(before - 2, 1, 14));
+					PrintDebugLine(line, Color(160, 200, 255));
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+				}
+			}
+
 			// double tap check: once the server has processed a shift, the tickbase it networks
 			// for the next command must equal the one we pinned; any difference is a bad pin
 			auto local = C_CSPlayer::GetLocalPlayer();
@@ -634,7 +663,7 @@ namespace Hooked
 					else
 						snprintf(line, sizeof(line), "[doubletap] shift: server clock-corrected us %+d ticks from the pin (normal: the shot ran in its past; "
 							"see SECOND SHOT for how soon the next bullet went)", off);
-					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+					PrintDebugLine(line, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 				}
 			}

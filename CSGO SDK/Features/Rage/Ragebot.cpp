@@ -288,7 +288,7 @@ namespace Interfaces
 		bool m_bHeldForEye = false; // IsPointAccurate held the shot for our eye height (landing pull), not for spread
 		// the auto stop in progress, for the log: the command it began, the last command it braked, the command we
 		// first got under accurate speed (0 = not yet), the speed it started from, and whether early stop began it
-		int m_iStopStart = 0, m_iStopLast = 0, m_iStopAccurate = 0;
+		int m_iStopStart = 0, m_iStopLast = 0, m_iStopAccurate = 0, m_iStopCreep = 0;
 		int m_iEarlyLast = 0; // last command the look-ahead saw a target: braking holds for a few after it
 		int m_iEarlyTarget = 0; float m_flEarlyDamage = 0.f; // who set it off and the damage the look-ahead expected
 		Vector m_vecEarlySpot{}, m_vecEarlyReached{}; // the eye spot the look-ahead checked, and where we were once slow
@@ -298,6 +298,7 @@ namespace Interfaces
 		float m_flScanDamage = -1.f;   // what the hitscan said for that point before the wall re-check replaced it
 		float m_flCentreDamage = -1.f; // the same point on the dead-centre ray
 		float m_flStopSpeed = 0.f;
+		float m_flStopBestDamage = 0.f; // the most the scan found while a stop ran, for the "no shot" line
 		bool m_bStopEarly = false;
 
 		// hitchance
@@ -518,7 +519,8 @@ namespace Interfaces
 		// a stop that ends without a shot (they never came out, or we moved on): logged so early stop can be tuned
 		if (m_rage_data->m_iStopStart && cmd->command_number - m_rage_data->m_iStopLast > 4) {
 			const float accurate = 0.34f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
-			if (g_Vars.misc.resolver_debug && m_rage_data->m_flStopSpeed > accurate) {
+			// early stops always: one begun already slow (walking scoped) was silent while still holding us back
+			if (g_Vars.misc.resolver_debug && (m_rage_data->m_bStopEarly || m_rage_data->m_flStopSpeed > accurate)) {
 				char line[256];
 				player_info_t info{};
 				const bool named = m_rage_data->m_bStopEarly && Interfaces::m_pEngine->GetPlayerInfo(m_rage_data->m_iEarlyTarget, &info);
@@ -527,9 +529,10 @@ namespace Interfaces
 					snprintf(cause, sizeof(cause), " (look-ahead expected %.0f on %s; slowed %.0f units from the spot it checked)",
 						m_rage_data->m_flEarlyDamage, info.szName,
 						m_rage_data->m_iStopAccurate ? (m_rage_data->m_vecEarlyReached - m_rage_data->m_vecEarlySpot).Length2D() : -1.f);
-				snprintf(line, sizeof(line), "[autostop] %s stop for %d ticks from %.0f u/s, no shot%s",
-					m_rage_data->m_bStopEarly ? "early" : "normal", m_rage_data->m_iStopLast - m_rage_data->m_iStopStart + 1, m_rage_data->m_flStopSpeed, cause);
-				Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+				snprintf(line, sizeof(line), "[autostop] %s stop for %d ticks (%d creeping) from %.0f u/s, no shot%s; best damage while stopped %.0f",
+					m_rage_data->m_bStopEarly ? "early" : "normal", m_rage_data->m_iStopLast - m_rage_data->m_iStopStart + 1, m_rage_data->m_iStopCreep,
+					m_rage_data->m_flStopSpeed, cause, m_rage_data->m_flStopBestDamage);
+				PrintDebugLine(line, Color(160, 200, 255));
 				ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 			}
 			// braked for a shot that never came: no new early stop for a moment, or brake, let go, speed up, brake again
@@ -1011,6 +1014,16 @@ namespace Interfaces
 		if (!g_Vars.globals.FakeDucking && std::abs(g_Vars.globals.m_flPreviousDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.001f)
 			return false;
 
+		// the animated crouch trails the real one (it eases per packet) and the server pulls the eye toward the head of the
+		// pose it animated: standing up, our duck is already 0 while the body still shows half a crouch, and the bullet left
+		// from below our eye (logs: "anim duck 0.750", eye 64.0, 1.31 deg / 12 units off aim; "anim duck 0.129", 0.97 deg,
+		// chest instead of head). Held until the two agree (not fake ducking: its pose is mid-crouch by design)
+		if (const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState();
+			state && !g_Vars.globals.FakeDucking && std::abs(state->m_fDuckAmount - m_rage_data->m_pLocal->m_flDuckAmount()) > 0.05f) {
+			m_rage_data->m_bHeldForEye = true;
+			return false;
+		}
+
 		// while the eye is pulled toward the head bone (landing animation, crouch) we know THAT the server pulls,
 		// not how far: our copy of our own head bone differs from its (logged standing in a landing: eye 45.9 vs
 		// unpulled 64.1, bullet 0.85 deg off; crouched: 42.4 vs 46, 0.34 deg off at 100% hit chance). Hold fire
@@ -1294,6 +1307,8 @@ namespace Interfaces
 			m_rage_data->m_iStopAccurate = 0;
 			m_rage_data->m_flStopSpeed = speed;
 			m_rage_data->m_bStopEarly = early;
+			m_rage_data->m_flStopBestDamage = 0.f;
+			m_rage_data->m_iStopCreep = 0;
 		}
 		m_rage_data->m_iStopLast = command;
 		const float accurate = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
@@ -1414,7 +1429,12 @@ namespace Interfaces
 					const auto worthIt = [&](const C_AimPoint& p) { return p.damage >= need || p.damage >= health; };
 					// the look-ahead is a prediction: it brakes only for a clear shot, 5% over what is needed. One that just
 					// made it (100 on a lethal-only scout) read just under from the real spot and braked us for nothing
-					const auto clearAhead = [&](const C_AimPoint& p) { return p.damage >= need * 1.05f || p.damage >= health * 1.05f; };
+					// edge points need more: they sit on the hitbox's rim, and from the spot we really stop at one that just
+					// cleared read under the need (logs: look-ahead 107 for a 100 need, no shot, hit while stopped)
+					const auto clearAhead = [&](const C_AimPoint& p) {
+						const float margin = p.center ? 1.05f : 1.15f;
+						return p.damage >= need * margin || p.damage >= health * margin;
+					};
 					// Braking early only pays when the shot it sets up can be taken. If the weapon's hit chance is out of
 					// reach from the look-ahead spot even standing still (too far for this gun, a sniper unscoped with
 					// auto scope off), we would brake in the open for a shot that never comes: keep moving, and the
@@ -1536,8 +1556,14 @@ namespace Interfaces
 		// stopped there), and not after a shot: backing off or auto peek walking us back stay at full speed
 		// (any speed: a hair over accurate let one full-input tick through, and the walk sped up from there)
 		else if (sinceSighting <= EARLY_CREEP_TICKS && earlyStopOn && !g_Vars.globals.WasShootingInPeek
-			&& m_rage_data->m_pLocal->m_vecVelocity().Dot(m_rage_data->m_vecEarlyHeading) > 0.f)
+			&& m_rage_data->m_pLocal->m_vecVelocity().Dot(m_rage_data->m_vecEarlyHeading) > 0.f) {
 			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes & ~(Interfaces::AUTOSTOP_FULL | Interfaces::AUTOSTOP_DUCK));
+			// the creep is part of the early stop (counted in its log); it doesn't open one of its own (audit)
+			if (m_rage_data->m_iStopStart) {
+				NoteStop(true);
+				++m_rage_data->m_iStopCreep;
+			}
+		}
 
 		if (m_rage_data->m_aim_data.empty()) {
 			for (auto& target : m_rage_data->m_targets)
@@ -1649,6 +1675,13 @@ namespace Interfaces
 			m_rage_data->m_vecEyePos.z = m_rage_data->m_pLocal->m_vecOrigin().z + STANDING_EYE_HEIGHT;
 			UseStandingSpread();
 		}
+		// SHOT packet: from the eye the server fires from (its first command's pose), so a shot only goes when that
+		// line is clear. Not yet known on the first command (Movement records it there): no shot on that one
+		if (g_Vars.globals.FakeDucking && fakeDuckPhase == FakeDuckPhase::Shot) {
+			if (Interfaces::m_pClientState->m_nChokedCommands() == 0 || fakeDuckShotEye <= 0.f)
+				return { false, C_AimPoint() };
+			m_rage_data->m_vecEyePos.z = m_rage_data->m_pLocal->m_vecOrigin().z + fakeDuckShotEye;
+		}
 		m_rage_data->m_scanStart = std::chrono::steady_clock::now();
 		m_rage_data->m_iScannedPoints = 0;
 
@@ -1738,8 +1771,17 @@ namespace Interfaces
 						continue; // go to next point
 					}
 
-					// possibly good body point?
-					if ((!bestPoint->center && p.target->hasCenter) || (!p.target->hasCenter && (int)p.damage >= (int)bestPoint->damage))
+					// any body point beats a head point here: the first point scanned starts as the pick, and when that was
+					// the head a body point had to out-damage it to replace it, which one through a wall never does (logs:
+					// head at 95 on a 59 hp player). Among body points the pelvis first (it moves least with a wrong yaw)
+					// ... among points that can shoot: a 4-damage pelvis through a wall replaced a head at 95, and the shot
+					// that could have gone out was held (audit)
+					const bool pelvis = p.hitboxIndex == HITBOX_PELVIS, bestPelvis = bestPoint->hitboxIndex == HITBOX_PELVIS;
+					const bool better = (!bestPoint->center && p.target->hasCenter) || (!p.target->hasCenter && (int)p.damage >= (int)bestPoint->damage);
+					const auto usable = [&](const C_AimPoint& point) { return point.damage >= iHealth || point.damage >= MinDamage(iHealth); };
+					if (!usable(p) && usable(*bestPoint))
+						continue;
+					if (!bestPoint->isBody || !usable(*bestPoint) || (pelvis && !bestPelvis) || (pelvis == bestPelvis && better))
 						bestPoint = &p;
 
 					// basically, if this is lethal, we take it.
@@ -1857,6 +1899,8 @@ namespace Interfaces
 		const int command = m_rage_data->m_pCmd->command_number;
 		const int targetIndex = bestPoint ? bestPoint->target->player->EntIndex() : 0;
 		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp);
+		if (bestPoint && m_rage_data->m_iStopStart)
+			m_rage_data->m_flStopBestDamage = (std::max)(m_rage_data->m_flStopBestDamage, damage);
 		if (!shootable) {
 			m_rage_data->m_iReadyCommand = 0;
 			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = m_rage_data->m_iWaitEye = 0;
@@ -1908,7 +1952,9 @@ namespace Interfaces
 			// first tick a peek makes them shootable, still moving: the line may only just clear the corner we're peeking,
 			// and the server's eye can trail ours by part of a tick (logs: "blocked by a wall", bullet stopped 60 and 152
 			// units out, our trace clear). Hold this one tick unless the shot also works from a tick back
-			if (accurate && !m_rage_data->m_iReadyCommand && m_rage_data->m_pLocal->m_vecVelocity().Length2D() > 5.0f) {
+			// every tick we still move, not only the first shootable one: two shots 3 ticks after they showed hit the
+			// corner 58 and 61 units out, 6-14 degrees off the aim (logs: "blocked by a wall", our trace clear)
+			if (accurate && m_rage_data->m_pLocal->m_vecVelocity().Length2D() > 5.0f) {
 				const Vector eye = m_rage_data->m_vecEyePos;
 				m_rage_data->m_vecEyePos -= m_rage_data->m_pLocal->m_vecVelocity() * Interfaces::m_pGlobalVars->interval_per_tick;
 				// on the record we aim at: the targets were put back to their live pose after the scan
@@ -1939,11 +1985,19 @@ namespace Interfaces
 				if (g_Vars.misc.resolver_debug && bestPoint->damage >= hp && waited == 20 && m_rage_data->m_iWaitGun < waited) {
 					player_info_t info{};
 					Interfaces::m_pEngine->GetPlayerInfo(bestPoint->target->player->EntIndex(), &info);
-					char line[256];
-					snprintf(line, sizeof(line), "[rage] holding a kill on %s (%d hp, %.0f damage) for 20 ticks: gun %d, slowing %d, eye %d, hit chance %d (%.0f%%), wall spread %.0f",
+					// eye holds: which of IsPointAccurate's two checks (pulled eye, or choking with a landing flag) and by how much
+					char eyeNote[128] = "";
+					if (m_rage_data->m_iWaitEye) {
+						const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState();
+						snprintf(eyeNote, sizeof(eyeNote), " | eye %.1f of %.1f unpulled, land flag %d, %d ticks on ground, choked %d",
+							m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z, m_rage_data->m_pLocal->m_vecViewOffset().z,
+							state ? int(state->m_bLand) : -1, g_Vars.globals.m_iGroundTicks, Interfaces::m_pClientState->m_nChokedCommands());
+					}
+					char line[384];
+					snprintf(line, sizeof(line), "[rage] holding a kill on %s (%d hp, %.0f damage) for 20 ticks: gun %d, slowing %d, eye %d, hit chance %d (%.0f%%), wall spread %.0f%s",
 						info.szName, hp, bestPoint->damage, m_rage_data->m_iWaitGun, m_rage_data->m_iWaitSpeed, m_rage_data->m_iWaitEye,
-						m_rage_data->m_iWaitHitchance, bestPoint->hitchance, throughWall ? m_rage_data->m_flSpreadDamage : -1.f);
-					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+						m_rage_data->m_iWaitHitchance, bestPoint->hitchance, throughWall ? m_rage_data->m_flSpreadDamage : -1.f, eyeNote);
+					PrintDebugLine(line, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 				}
 			}
@@ -2037,12 +2091,13 @@ namespace Interfaces
 									ping = static_cast<int>(netchannel->GetLatency(FLOW_OUTGOING) * 1000.0f);
 								*/
 
-								msg << XorStr("Fired shot at ");
-								msg << FixedStrLength(info.szName).data();
-								msg << XorStr("'s ") << TranslateHitbox(bestPoint->hitboxIndex).c_str() << XorStr("(") << int(bestPoint->pointscale * 100.f) << XorStr("%)") << XorStr(" for ");
-								msg << int(bestPoint->damage) << " damage (" << bestPoint->target->player->m_iHealth() << " hp), ";
+								msg << XorStr(LOG_TEXT "Fired at " LOG_NAME);
+								msg << LogName(FixedStrLength(info.szName).data());
+								msg << XorStr(LOG_TEXT "'s " LOG_BAD) << TranslateHitbox(bestPoint->hitboxIndex).c_str() << XorStr(LOG_MUTED " (") << int(bestPoint->pointscale * 100.f) << XorStr("%)") << XorStr(LOG_TEXT " for " LOG_VALUE);
+								msg << int(bestPoint->damage) << XorStr(LOG_TEXT " damage " LOG_MUTED "(" LOG_VALUE) << bestPoint->target->player->m_iHealth() << XorStr(LOG_MUTED " hp)");
 
-								msg << XorStr("flick: ") << int(bestPoint->target->record->m_iResolverMode == 7) << XorStr(" | ");
+								// the details on the second line
+								msg << XorStr("\n") << XorStr("flick: ") << int(bestPoint->target->record->m_iResolverMode == 7) << XorStr(" | ");
 								msg << XorStr("safe: ") << int(bestPoint->safe) << XorStr(" | ");
 								msg << XorStr("bt: ") << backtrackedticks << XorStr(" | ");
 								msg << XorStr("hc: ") << int(bestPoint->hitchance);
@@ -2057,7 +2112,7 @@ namespace Interfaces
 								msg << timing;
 
 
-								ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+								ILoggerEvent::Get()->PushEvent(msg.str());
 
 							}
 
@@ -2083,6 +2138,7 @@ namespace Interfaces
 							shot.eyeHeight = m_rage_data->m_vecEyePos.z - m_rage_data->m_pLocal->m_vecOrigin().z;
 							shot.viewHeight = m_rage_data->m_pLocal->m_vecViewOffset().z;
 							shot.chokedAtShot = Interfaces::m_pClientState->m_nChokedCommands();
+							shot.command = m_rage_data->m_pCmd->command_number;
 							if (const auto* state = m_rage_data->m_pLocal->m_PlayerAnimState()) {
 								shot.landFlag = state->m_bLand;
 								shot.animDuck = state->m_fDuckAmount;
@@ -2669,7 +2725,7 @@ namespace Interfaces
 		// sent on purpose and is left alone. With the choke budget already spent the shot can't be choked: wait the
 		// tick it takes the packet to go, without turning to aim (a sent tick shows its angle)
 		const bool hideShot = g_Vars.rage.hide_shots && g_Vars.rage.auto_fire && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
-		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() >= HIDE_SHOT_CHOKE_LIMIT)
+		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() >= (std::min)(HIDE_SHOT_CHOKE_LIMIT, Engine::MaxChoke()))
 			return false;
 		// ... and never as the first command of a packet: the server animates only that one, so a shot there made our
 		// real head the aim for the whole packet (logs: hidden shots with choked 0). Choke one anti-aim tick first and

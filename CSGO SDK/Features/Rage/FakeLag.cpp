@@ -1,4 +1,5 @@
 #include "FakeLag.hpp"
+#include "CommandLimit.hpp"
 #include "../../SDK/CVariables.hpp"
 
 #include "../../SDK/Classes/Player.hpp"
@@ -51,7 +52,12 @@ namespace Interfaces
 		}
 
 		virtual bool IsPeeking(Encrypted_t<CUserCmd> cmd);
+		virtual bool Exposed();
 		virtual void EndCycle();
+
+	private:
+		// can the nearest threat hit our head or chest where we stand (*now) and 2 ticks ahead (*ahead); false: no threat
+		bool Exposure(bool* now, bool* ahead);
 
 	private:
 		__forceinline bool AlternativeChoke(bool* bSendPacket);
@@ -216,8 +222,9 @@ namespace Interfaces
 		if (**(int**)Engine::Displacement.Data.m_uHostFrameTicks > 1)
 			fakelagData->m_iMaxChoke += **(int**)Engine::Displacement.Data.m_uHostFrameTicks - 1;
 
-		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+)
-		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, 14));
+		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+);
+		// a server with a lower limit (measured, CommandLimit.hpp) gets less
+		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, Engine::MaxChoke()));
 
 		auto fakelag_amount = fakelagData->m_iMaxChoke;
 		fakelag_amount = apply_variance(variance, fakelag_amount);
@@ -356,6 +363,18 @@ namespace Interfaces
 	}
 
 	bool C_FakeLag::IsPeeking(Encrypted_t<CUserCmd> cmd) {
+		// FamilyHook's peek: hidden now and hit there. It looked 14 ticks ahead (~55 units), so the choke it set off
+		// could run out before we were really exposed
+		bool now = false, ahead = false;
+		return Exposure(&now, &ahead) && !now && ahead;
+	}
+
+	bool C_FakeLag::Exposed() {
+		bool now = false, ahead = false;
+		return Exposure(&now, &ahead) && (now || ahead);
+	}
+
+	bool C_FakeLag::Exposure(bool* exposedNow, bool* exposedAhead) {
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
 		if (!local || local->IsDead())
 			return false;
@@ -376,9 +395,8 @@ namespace Interfaces
 		if (!enemy_weapon)
 			return false;
 
-		// FamilyHook's peek check: from the enemy's eye to our head and chest, where we stand now and where we'll be 2
-		// ticks ahead (at least 30 u/s). Exposed now isn't a peek; hidden now and hit there is. It looked 14 ticks
-		// ahead (~55 units), so the choke it set off could run out before we were really exposed
+		// FamilyHook's check: from the enemy's eye to our head and chest, where we stand now and where we'll be 2 ticks
+		// ahead (at least 30 u/s)
 		auto weapon_data = enemy_weapon->GetCSWeaponData();
 		if (!weapon_data.IsValid())
 			return false;
@@ -398,15 +416,17 @@ namespace Interfaces
 		};
 		const Vector eye = local->GetEyePosition();
 		const Vector chest = local->m_vecOrigin() + Vector(0.f, 0.f, (eye.z - local->m_vecOrigin().z) * 0.75f);
-		if (hits(eye) || hits(chest))
-			return false;
+		*exposedNow = hits(eye) || hits(chest);
+		if (*exposedNow)
+			return true;
 
 		const Vector velocity = local->m_vecVelocity();
 		const float speed = velocity.Length2D();
 		if (speed < 1.f)
-			return false;
+			return true;
 		const Vector step = Vector(velocity.x / speed, velocity.y / speed, 0.f) * (std::max(30.f, speed) * Interfaces::m_pGlobalVars->interval_per_tick * 2.f);
-		return hits(eye + step) || hits(chest + step);
+		*exposedAhead = hits(eye + step) || hits(chest + step);
+		return true;
 	}
 
 	bool C_FakeLag::AlternativeChoke(bool* bSendPacket) {
@@ -415,8 +435,9 @@ namespace Interfaces
 		if (**(int**)Engine::Displacement.Data.m_uHostFrameTicks > 1)
 			fakelagData->m_iMaxChoke += **(int**)Engine::Displacement.Data.m_uHostFrameTicks - 1;
 
-		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+)
-		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, 14));
+		// 14 choked + the sent one stays inside the server's 16-command budget (frame ticks used to push it to 17+);
+		// a server with a lower limit (measured, CommandLimit.hpp) gets less
+		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, Engine::MaxChoke()));
 
 		*bSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= fakelagData->m_iMaxChoke;
 		fakelagData->m_iWillChoke = fakelagData->m_iMaxChoke - Interfaces::m_pClientState->m_nChokedCommands();

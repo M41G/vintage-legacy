@@ -39,8 +39,18 @@ namespace Interfaces
 	constexpr int FAKE_DUCK_CHOKE = 14;
 	constexpr int FAKE_DUCK_SHOT_STAND = 7; // SHOT's most standing commands without a shot; 8 ducked after reach a full crouch
 	constexpr float FAKE_DUCK_RISE_SEND = 0.15f;  // RISE is sent at this duck amount: SHOT's first command reaches 0 from it
+	// ...and no sooner than this many commands. The server's anim state eases its duck at 6 a second and updates once a
+	// packet, on the first command, with the packet's length as its time step: SHOT's first command only animates fully
+	// standing when RISE lasted 1/6 s (10.7 ticks). Sent after 7, the server still had us 22% crouched and pulled the
+	// shot's eye down into the cover (logs: eye 47.5 on SHOT's first command, anim duck 0.219). The standing pose shows
+	// no longer for it: only from RISE arriving until SHOT does
+	constexpr int FAKE_DUCK_RISE_COMMANDS = 12;
 	constexpr float FAKE_DUCK_CROUCHED = 0.99f;   // SHOT is sent once back down to this
 	inline bool fakeDuckShotFired = false;        // SHOT's shot went: its next commands duck
+	// SHOT packet's eye height on its first command: the server animates the packet once, on that command, and pulls the
+	// shot's eye toward that pose's head, so this is the height the bullet leaves from (logs: 47.5 there, 63.8 when it
+	// fired, and the bullet stopped in the cover we were ducking behind)
+	inline float fakeDuckShotEye = 0.f;
 	constexpr float STANDING_EYE_HEIGHT = 64.0625f; // the game's standing view offset (VEC_VIEW)
 	enum class FakeDuckPhase { Crouch, Rise, Shot };
 	inline FakeDuckPhase fakeDuckPhase = FakeDuckPhase::Crouch;

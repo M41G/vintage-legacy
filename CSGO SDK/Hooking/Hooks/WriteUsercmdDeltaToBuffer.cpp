@@ -36,7 +36,8 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	const int realCommands = *newCommands;
 	const int requested = g_DoubleTap.shiftAmount;
 	const int backupBefore = *backupCommands;
-	const int shift = std::clamp(g_DoubleTap.shiftAmount, 0, DoubleTap_t::MAX_NEW_COMMANDS - realCommands);
+	// the server's measured limit, not the default 16: on a 12-command server a full shift went over and was cut (audit)
+	const int shift = std::clamp(g_DoubleTap.shiftAmount, 0, Engine::g_serverCommandLimit - realCommands);
 	g_DoubleTap.shiftAmount = 0;
 
 	*backupCommands = 0;

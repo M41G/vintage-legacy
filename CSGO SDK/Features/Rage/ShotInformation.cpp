@@ -371,13 +371,25 @@ namespace Engine
 					C_CSPlayer* const logged = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
 					const float entityLby = logged ? logged->m_flLowerBodyYawTarget() : 0.f;
 
+					// the packet that carried the shot: the first sent at or after its command. Splits "server answered" into
+					// our side (choked) and the network and server
+					char sentNote[48] = "packet not found";
+					{
+						const SentPacket* carrier = nullptr;
+						for (const SentPacket& packet : g_sentPackets)
+							if (shot.command && packet.command >= shot.command && (!carrier || packet.command < carrier->command))
+								carrier = &packet;
+						if (carrier)
+							snprintf(sentNote, sizeof(sentNote), "packet left %.0f ms after the shot", (carrier->time - shot.time) * 1000.f);
+					}
+
 					char line[1600];
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
 						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
-						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height | server answered %.0f ms after the shot",
+						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height | %s, server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
 						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.viewHeight, shot.chokedAtShot, int(shot.landFlag), shot.animDuck, shot.groundTicks, shot.weaponMode, shot.penalty,
@@ -397,16 +409,32 @@ namespace Engine
 						session.empty() ? "none yet" : session.c_str(),
 						shot.scanMs, shot.scanPoints, shot.scanTargets,
 						shot.waitTicks, shot.waitTicks * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
-						shot.waitGun, shot.waitSpeed, shot.waitHitchance, shot.waitEye,
+						shot.waitGun, shot.waitSpeed, shot.waitHitchance, shot.waitEye, sentNote,
 						(Interfaces::m_pGlobalVars->realtime - shot.time) * 1000.f);
 
-					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+					PrintDebugLine(line, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 
 					char extra[480];
 					snprintf(extra, sizeof(extra), "   autostop: %s\n   walls: %s", shot.stopNote, shot.wallNote);
-					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", extra);
+					PrintDebugLine(extra, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", extra);
+
+					// every impact the server sent for this shot, in order: distance from our eye and degrees off the aim
+					// line. The verdict uses only the last; a bullet far off the aim at short range (logs: 21.9 deg, 51
+					// units) can't tell a teammate in the way from another bullet's impact or a different shot angle
+					char impactsLine[480];
+					int used = snprintf(impactsLine, sizeof(impactsLine), "   impacts:");
+					const Vector aimLine = (shot.AimPoint - shot.eye_pos).Normalized();
+					for (const Vector& impact : it->impacts) {
+						if (used >= int(sizeof(impactsLine)) - 24)
+							break;
+						const Vector toImpact = impact - shot.eye_pos;
+						const float off = RAD2DEG(acosf(std::clamp(aimLine.Dot(toImpact.Normalized()), -1.f, 1.f)));
+						used += snprintf(impactsLine + used, sizeof(impactsLine) - used, " %.0fu/%.1fdeg", toImpact.Length(), off);
+					}
+					PrintDebugLine(impactsLine, Color(160, 200, 255));
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", impactsLine);
 				};
 
 				if (!did_hit) {
@@ -428,16 +456,17 @@ namespace Engine
 						player_info_t info;
 						if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && !resolverIssue) {
 
-							msg << XorStr("Missed shot due to ") << reason.data();
+							msg << XorStr(LOG_BAD "Missed " LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT " due to " LOG_WARN) << reason.data();
 
-							ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 25, 255), true);
+							ILoggerEvent::Get()->PushEvent(msg.str());
 
 						}
 						else if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && resolverIssue)
 						{
-							msg << XorStr("Missed shot with ") << ResolverModeName(it->snapshot->ResolverType) << XorStr(" resolver");
+							msg << XorStr(LOG_BAD "Missed " LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT " due to " LOG_WARN "resolver " LOG_MUTED "(")
+								<< ResolverModeName(it->snapshot->ResolverType) << XorStr(")");
 
-							ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 25, 255), true);
+							ILoggerEvent::Get()->PushEvent(msg.str());
 						}
 					};
 
@@ -465,17 +494,17 @@ namespace Engine
 
 					if (predictionMiss && (resolverIssue || lagMiss)) {
 						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to prediction (they weren't where we predicted)"), FloatColor(255, 255, 25, 255), true);
+							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "prediction" LOG_MUTED " (they weren't where we predicted)"));
 						LogShotDebug(XorStr("MISS, prediction: we aimed where we predicted them and the server had them elsewhere (resolver guess kept, not counted)"));
 					}
 					else if (lagMiss) {
 						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to lag (the server used another record)"), FloatColor(255, 255, 25, 255), true);
+							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "lag" LOG_MUTED " (the server used another record)"));
 						LogShotDebug(XorStr("MISS, lag: the bullet crossed the record we aimed at, not the one the server rewound to (resolver guess kept, not counted)"));
 					}
 					else if (resolverIssue && offAim) {
 						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to our eye position"), FloatColor(255, 255, 25, 255), true);
+							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "our eye position"));
 						LogShotDebug(XorStr("MISS, outside the spread cone: our eye or aim was off (resolver guess kept, not counted)"));
 					}
 					else if (resolverIssue && legShot) {
@@ -514,7 +543,7 @@ namespace Engine
 							if (g_Vars.misc.resolver_debug) {
 								char line[160];
 								snprintf(line, sizeof(line), "   ruled out: %d yaw(s) this bullet crossed, %d in total for this player", added, ruled->count);
-								Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 200, 120), "%s\n", line);
+								PrintDebugLine(line, Color(255, 200, 120));
 								ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 							}
 						}
@@ -592,7 +621,7 @@ namespace Engine
 							rel(rec.m_flEyeYaw, rec.m_flLowerBodyYaw), rel(rec.m_flEyeYaw, rec.m_flNetworkedEyeYaw), rel(rec.m_flEyeYaw, rec.m_flMoveYaw),
 							best_damage->damage, expectedHere, group >= 0 && group < 8 ? HITGROUP_NAMES[group] : "gear",
 							learned ? " | remembered: this player starts on this guess" : (confirms ? "" : " | not learned (wrong group)"));
-						Interfaces::m_pCvar->ConsoleColorPrintf(Color(140, 230, 140), "%s\n", line);
+						PrintDebugLine(line, Color(140, 230, 140));
 						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 					}
 				}
@@ -666,9 +695,9 @@ namespace Engine
 					player_info_t info;
 					const bool known = Interfaces::m_pEngine->GetPlayerInfo(it->playerIdx, &info);
 					char line[256];
-					snprintf(line, sizeof(line), "Shot at %s never fired on the server | our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d",
-						known ? info.szName : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged);
-					ILoggerEvent::Get()->PushEvent(line, FloatColor(255, 120, 60, 255), true);
+					snprintf(line, sizeof(line), LOG_WARN "Shot at " LOG_NAME "%s" LOG_WARN " never fired on the server\n" LOG_MUTED "our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d",
+						known ? LogName(info.szName).c_str() : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged);
+					ILoggerEvent::Get()->PushEvent(line);
 				}
 				it = this->m_Shapshots.erase(it);
 			}

@@ -1352,6 +1352,7 @@ public:
 	config_option(bool, slow_walk, false);
 	config_option(int, slow_walk_type, 0);
 	config_option(int, slow_walk_speed, 16);
+	config_option(bool, auto_fake_walk, false); // fake-walk by itself while an enemy can hit us (moving shows the real)
 	config_keybind(slow_walk_bind);
 	config_option(bool, slow_walk_custom, false);
 

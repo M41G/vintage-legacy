@@ -75,6 +75,7 @@ LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception );
 // before the DLL frees itself: a handler left registered would point the game's next exception into unmapped code
 static void RemoveCrashHandlers( ) {
 	RemoveVectoredExceptionHandler( faultLogger );
+	RemoveFatalLoggers( );
 	// the game installs its own crash filter over ours; only put the old one back if ours is still on top
 	const LPTOP_LEVEL_EXCEPTION_FILTER current = SetUnhandledExceptionFilter( previousFilter );
 	if( current != CrashHandlerWrapper )
@@ -164,6 +165,7 @@ BOOL APIENTRY DllMain( HMODULE hModule, DWORD dwReason, LPVOID lpReserved ) {
 
 		previousFilter = SetUnhandledExceptionFilter( CrashHandlerWrapper );
 		faultLogger = AddVectoredExceptionHandler( 1, FaultLogger );
+		InstallFatalLoggers( );
 
 		auto thread = CreateThread( nullptr, NULL, LPTHREAD_START_ROUTINE( Entry ), args, NULL, nullptr );
 		if( thread ) {
