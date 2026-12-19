@@ -1079,6 +1079,7 @@ namespace menu
         }
 
         hud::Indicators(fonts, shownIndicators.data(), static_cast<int>(shownIndicators.size()));
+        hud::EventLog(fonts, hudAccent);
         hud::Arrows(hudAccent, arrowReal, arrowFake, arrowsShown);
 
         if (!isOpen)

@@ -3,6 +3,8 @@
 #include "bindings.hpp"
 
 #include "menu.h"
+#include "hud.h"
+#include "hotkeys.h"
 #include "pixels.hpp"
 
 #include "imgui.h"
@@ -406,8 +408,10 @@ namespace vintage::host
 
 		// panel open: clicks and wheel belong to the menu, keys only while a text field has focus
 		const ImGuiIO& io = ImGui::GetIO();
-		return (IsMouseMessage(message) && io.WantCaptureMouse)
-			|| (IsKeyboardMessage(message) && io.WantTextInput);
+		// keys also while a keybind waits for one: with game input left on at the main menu and while dead, binding Esc
+		// or E there also did the game's action (audit). Raw mouse input (m_rawinput 1) is WM_INPUT, not a mouse message
+		return ((IsMouseMessage(message) || message == WM_INPUT) && io.WantCaptureMouse)
+			|| (IsKeyboardMessage(message) && (io.WantTextInput || menu::hotkeys::IsCapturing()));
 	}
 
 	bool IsReady()
@@ -455,5 +459,10 @@ namespace vintage::host
 	bool IsTyping()
 	{
 		return ready && ImGui::GetIO().WantTextInput;
+	}
+
+	void PushLog(const char* text)
+	{
+		menu::hud::PushLog(text);
 	}
 }

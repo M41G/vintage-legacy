@@ -57,4 +57,6 @@ namespace vintage::host
 	bool Released();
 	bool IsOpen();
 	bool IsTyping();
+	// the on-screen event log (colour runs: see hud::PushLog); any thread
+	void PushLog(const char* text);
 }

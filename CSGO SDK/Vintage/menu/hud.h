@@ -83,6 +83,14 @@ namespace menu
          */
         void Toast(const char* text);
 
+        /**
+         * The on-screen event log (hits, misses, harm). `text` may carry colour bytes, each starting a run:
+         * 1 text, 2 accent (names), 3 red (hit groups, harm), 4 white (numbers), 5 grey, 6 green, 7 orange.
+         * A '\n' starts a second, indented line. Safe to call from any thread; EventLog draws it.
+         */
+        void PushLog(const char* text);
+        void EventLog(const Fonts& fonts, ImU32 accentColor);
+
         /** The VL mark (assets/vintage-mark.svg, 150 x 70 units): V in white, L in the accent, from `origin`. */
         void Mark(ImDrawList* drawList, ImVec2 origin, float scale, ImU32 accent);
 

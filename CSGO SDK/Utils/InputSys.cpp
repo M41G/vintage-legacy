@@ -101,7 +101,7 @@ LRESULT __stdcall Win32InputSys::WndProc( HWND hWnd, UINT msg, WPARAM wParam, LP
 	auto win32input = static_cast< Win32InputSys* >( Get( ).Xor( ) );
 	const bool gameTyping = Interfaces::m_pClient->IsChatRaised( ) || Interfaces::m_pEngine->Con_IsVisible( );
 	if( vintage::host::WndProc( hWnd, msg, wParam, lParam, gameTyping ) )
-		return true;
+		return msg == WM_INPUT ? DefWindowProcW( hWnd, msg, wParam, lParam ) : true; // WM_INPUT needs its cleanup
 
 	if( !gameTyping ) {
 		win32input->ProcessMessage( msg, wParam, lParam );

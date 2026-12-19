@@ -1,19 +1,14 @@
 #include "../Hooked.hpp"
-#include "../../SDK/Classes/Player.hpp"
 
 void __stdcall Hooked::LockCursor() {
 	g_Vars.globals.szLastHookCalled = XorStr("16");
 
 	oLockCursor((void*)Interfaces::m_pSurface.Xor());
 
-	auto pLocal = C_CSPlayer::GetLocalPlayer();
-
-	bool state = true;
-	if (!Interfaces::m_pEngine->IsInGame() || (pLocal && pLocal->IsDead()) || GUI::ctx->typing) {
-		state = !g_Vars.globals.menuOpen;
-	}
-
-	Interfaces::m_pInputSystem->EnableInput(state);
+	// game input stays on: with the menu open at the main menu or while dead it used to be switched off, which also
+	// killed the console key until the menu was closed (the menu opens on inject). The menu's WndProc already keeps
+	// clicks over it and typing in its text fields from the game
+	Interfaces::m_pInputSystem->EnableInput(true);
 
 	if (g_Vars.globals.menuOpen)
 		Interfaces::m_pSurface->UnlockCursor();

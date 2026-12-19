@@ -51,7 +51,7 @@ namespace
 				snap->freestand ? "yes" : "no",
 				rel(toShooter.y, snap->real), rel(toShooter.y, snap->fake), rel(toShooter.y, snap->lby));
 		}
-		Interfaces::m_pCvar->ConsoleColorPrintf(Color(255, 170, 120), "%s\n", line);
+		PrintDebugLine(line, Color(255, 170, 120));
 		ILogSystem::Get()->Log(XorStr(".antiaim"), "%s", line);
 	}
 }
@@ -257,9 +257,10 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					if (g_Vars.esp.event_harm) {
 						std::stringstream msg;
 
-						msg << XorStr("Harmed by ") << attacker_info.szName << XorStr(" for ") << dmg_to_health << XorStr(" in ") << HitgroupToString(hitgroup).data();
+						msg << XorStr(LOG_BAD "Harmed" LOG_TEXT " by ") << XorStr(LOG_NAME) << LogName(attacker_info.szName) << XorStr(LOG_TEXT " for " LOG_VALUE) << dmg_to_health
+							<< XorStr(LOG_TEXT " in the " LOG_BAD) << HitgroupToString(hitgroup).data();
 
-						ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 128, 128), true, XorStr(""));
+						ILoggerEvent::Get()->PushEvent(msg.str());
 					}
 
 					g_Vars.globals.m_bLocalPlayerHarmedThisTick = true;
@@ -273,14 +274,16 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 				if (g_Vars.esp.event_dmg) {
 					std::stringstream msg;
 
-					msg << XorStr("Hit ") << enemy_info.szName << XorStr(" in the ") << HitgroupToString(hitgroup).data() << XorStr(" for ") << dmg_to_health << " damage (" << remaining_health << " health remaining)";
+					msg << XorStr(LOG_TEXT "Hit " LOG_NAME) << LogName(enemy_info.szName) << XorStr(LOG_TEXT " in the " LOG_BAD) << HitgroupToString(hitgroup).data()
+						<< XorStr(LOG_TEXT " for " LOG_VALUE) << dmg_to_health << XorStr(LOG_TEXT " damage " LOG_MUTED "(" LOG_VALUE) << remaining_health
+						<< XorStr(LOG_MUTED " health left)");
 
 					// how long the server took to confirm our last ragebot shot at them
 					const float sinceShot = Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flRageShotTime[enemy_index];
 					if (enemy_index > 0 && enemy_index <= 64 && g_Vars.globals.m_flRageShotTime[enemy_index] > 0.f && sinceShot < 2.f)
-						msg << XorStr(" | confirmed ") << int(sinceShot * 1000.f) << XorStr(" ms after the shot");
+						msg << XorStr(LOG_MUTED " | confirmed ") << int(sinceShot * 1000.f) << XorStr(" ms after the shot");
 
-					ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(75, 255, 75), true, XorStr(""));
+					ILoggerEvent::Get()->PushEvent(msg.str());
 				}
 
 				if (g_Vars.misc.hitsound) {
@@ -397,12 +400,15 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 			return;
 
 		std::stringstream msg;
-		msg << info.szName;
-		msg << XorStr(" bought ") << pEvent->GetString(XorStr("weapon")) << XorStr(" (");
+		msg << XorStr(LOG_NAME) << LogName(info.szName);
+		std::string weapon = pEvent->GetString(XorStr("weapon"));
+		if (weapon.rfind(XorStr("weapon_"), 0) == 0)
+			weapon.erase(0, 7);
+		msg << XorStr(LOG_TEXT " bought " LOG_VALUE) << weapon << XorStr(LOG_MUTED " (");
 		msg << std::string(XorStr("$")).append(std::to_string(player->m_iAccount())).data() << XorStr(" remaining)");
 
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		break;
 	}
@@ -429,7 +435,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 		bool has_defuse = pEvent->GetBool(XorStr("haskit"));
 
 		std::stringstream msg;
-		msg << info.szName;
+		msg << XorStr(LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT);
 
 		if (has_defuse)
 			msg << XorStr(" has started defusing the bomb with a kit");
@@ -438,7 +444,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 
 
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		g_Vars.globals.BobmActivityIndex = index;
 		break;
@@ -464,11 +470,11 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 			return;
 
 		std::stringstream msg;
-		msg << info.szName;
+		msg << XorStr(LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT);
 		msg << " has stopped defusing the bomb";
 
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255));
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		g_Vars.globals.BobmActivityIndex = -1;
 		break;
@@ -494,11 +500,11 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 			return;
 
 		std::stringstream msg;
-		msg << info.szName;
+		msg << XorStr(LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT);
 		msg << " has picked the bomb";
 
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		break;
 	}
@@ -524,10 +530,10 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 
 		std::stringstream msg;
 
-		msg << info.szName;
+		msg << XorStr(LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT);
 		msg << " has started planting the bomb";
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		g_Vars.globals.BobmActivityIndex = index;
 		break;
@@ -553,10 +559,10 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 			return;
 
 		std::stringstream msg;
-		msg << info.szName;
+		msg << XorStr(LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT);
 		msg << " has stopped planting the bomb";
 
-		ILoggerEvent::Get()->PushEvent(msg.str(), FloatColor(255, 255, 255), true);
+		ILoggerEvent::Get()->PushEvent(msg.str());
 
 		g_Vars.globals.BobmActivityIndex = -1;
 		break;

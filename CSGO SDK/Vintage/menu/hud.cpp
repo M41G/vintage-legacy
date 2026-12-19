@@ -9,11 +9,15 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
+#include <deque>
+#include <mutex>
 #include <cstring>
 #include <ctime>
 #include <initializer_list>
 #include <map>
 #include <string>
+#include <vector>
 
 /*
  * The HUD strips. A shared chrome routine, and two callers with different
@@ -429,6 +433,130 @@ namespace menu::hud
     {
         std::snprintf(toastText, sizeof(toastText), "%s", text);
         toastStart = static_cast<float>(ImGui::GetTime());
+    }
+
+    namespace
+    {
+        // timed from the push (steady clock), not the first frame drawn: an event logged while the overlay wasn't drawing
+        // (just after inject) showed up late with its full life still ahead (audit)
+        using LogClock = std::chrono::steady_clock;
+        struct LogEntry { std::string text; LogClock::time_point start; };
+        std::mutex           logLock;   // pushed from the game's threads, drawn on the render thread
+        std::deque<LogEntry> logEntries;
+        constexpr float LOG_LIFE = 8.0f, LOG_IN = 0.25f, LOG_OUT = 0.5f, LOG_CLOSE = 0.15f;
+        constexpr size_t LOG_MAX = 8;
+
+        ImU32 LogColor(char code, ImU32 accent, float alpha)
+        {
+            ImU32 c;
+            switch (code)
+            {
+            case 2:  c = accent; break;                      // names
+            case 3:  c = IM_COL32(255, 108, 108, 255); break; // hit groups, harm, misses
+            case 4:  c = IM_COL32(255, 255, 255, 255); break; // numbers
+            case 5:  c = IM_COL32(135, 140, 152, 255); break; // details
+            case 6:  c = IM_COL32(120, 222, 140, 255); break; // good
+            case 7:  c = IM_COL32(255, 190, 95, 255); break;  // reasons
+            default: c = IM_COL32(215, 219, 226, 255); break; // text
+            }
+            return WithAlpha(c, alpha);
+        }
+    }
+
+    void PushLog(const char* text)
+    {
+        std::lock_guard<std::mutex> lock(logLock);
+        logEntries.push_back({ text, LogClock::now() });
+        while (logEntries.size() > LOG_MAX)
+            logEntries.pop_front();
+    }
+
+    void EventLog(const Fonts& fonts, ImU32 accentColor)
+    {
+        ImFont* font = fonts.indicatorValue;
+        if (!font)
+            return;
+
+        const auto clockNow = LogClock::now();
+        const auto ageOf = [&](const LogEntry& entry) { return std::chrono::duration<float>(clockNow - entry.start).count(); };
+        std::vector<LogEntry> entries;
+        {
+            std::lock_guard<std::mutex> lock(logLock);
+            while (!logEntries.empty() && ageOf(logEntries.front()) >= LOG_LIFE)
+                logEntries.pop_front();
+            entries.assign(logEntries.begin(), logEntries.end());
+        }
+        if (entries.empty())
+            return;
+
+        const ImGuiIO& io = ImGui::GetIO();
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f) * 0.85f; // the watermark's scale
+        const float size = font->FontSize * 0.9f * 0.85f, lineHeight = std::floor(size * 1.35f);
+        const float hookRoom = 14.0f * k;
+        ImDrawList* drawList = ImGui::GetForegroundDrawList();
+
+        float y = std::floor(10.0f * k);
+        for (const LogEntry& entry : entries)
+        {
+            const float age = ageOf(entry);
+            float alpha = 1.0f, slide = 1.0f, collapse = 1.0f;
+            if (age < LOG_IN)
+            {
+                const float t = age / LOG_IN;
+                slide = 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+                alpha = t;
+            }
+            else if (age > LOG_LIFE - LOG_OUT - LOG_CLOSE)
+            {
+                // fade out first, then close the gap: closing while it faded slid the next one over its text (audit)
+                const float t = std::fmin((age - (LOG_LIFE - LOG_OUT - LOG_CLOSE)) / LOG_OUT, 1.0f);
+                alpha = 1.0f - t * t * (3.0f - 2.0f * t);
+                const float c = std::fmax((age - (LOG_LIFE - LOG_CLOSE)) / LOG_CLOSE, 0.0f);
+                collapse = 1.0f - c * c * (3.0f - 2.0f * c);
+            }
+
+            // lines, each a run of colour segments
+            struct Segment { char code; std::string text; };
+            std::vector<std::vector<Segment>> lines(1);
+            char code = 1;
+            for (const char ch : entry.text)
+            {
+                if (ch == '\n') { lines.emplace_back(); continue; }
+                if (ch >= 1 && ch <= 7) { code = ch; continue; }
+                auto& line = lines.back();
+                if (line.empty() || line.back().code != code)
+                    line.push_back({ code, {} });
+                line.back().text += ch;
+            }
+
+            // plain text with a soft drop shadow, no box
+            const float height = lineHeight * lines.size();
+            const float x0 = std::floor(10.0f * k - 24.0f * k * (1.0f - slide));
+
+            for (size_t i = 0; i < lines.size(); ++i)
+            {
+                float x = x0;
+                const float top = y + lineHeight * i, textY = std::floor(top + (lineHeight - size) * 0.5f);
+                if (i)
+                {
+                    // the "continued" hook: down from the line above, then across
+                    const ImU32 hook = LogColor(5, accentColor, alpha);
+                    const float hx = std::floor(x + 3.0f * k) + 0.5f, mid = std::floor(top + lineHeight * 0.5f) + 0.5f;
+                    drawList->AddLine(ImVec2(hx, top - 1.0f * k), ImVec2(hx, mid), hook, 1.2f * k);
+                    drawList->AddLine(ImVec2(hx, mid), ImVec2(hx + 7.0f * k, mid), hook, 1.2f * k);
+                    x += hookRoom;
+                }
+                for (const Segment& segment : lines[i])
+                {
+                    const char* text = segment.text.c_str();
+                    drawList->AddText(font, size, ImVec2(std::floor(x) + 1.0f, textY + 2.0f), IM_COL32(0, 0, 0, static_cast<int>(70 * alpha)), text);
+                    drawList->AddText(font, size, ImVec2(std::floor(x) + 1.0f, textY + 1.0f), IM_COL32(0, 0, 0, static_cast<int>(190 * alpha)), text);
+                    drawList->AddText(font, size, ImVec2(std::floor(x), textY), LogColor(segment.code, accentColor, alpha), text);
+                    x += font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x;
+                }
+            }
+            y += (height + 2.0f * k) * collapse;
+        }
     }
 
     float Watermark(const Fonts& fonts, ImU32 accentColor, const char* brand, int ping, ImTextureID logo, ImVec2 logoSize)

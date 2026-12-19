@@ -55,7 +55,6 @@ namespace Hooked
 		oPaintTraverse(ecx, vguiPanel, forceRepaint, allowForce);
 
 		if (!szPanelName.empty() && !szPanelName.compare(XorStr("MatSystemTopPanel"))) {
-			ILoggerEvent::Get()->Main();
 			IEsp::Get()->DrawAntiAimIndicator();
 
 			IGrenadePrediction::Get()->Paint();
