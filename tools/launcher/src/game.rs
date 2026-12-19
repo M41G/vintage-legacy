@@ -140,7 +140,8 @@ fn find_dll() -> Option<PathBuf> {
 }
 
 // the game as play.ps1 starts it: borderless (exclusive fullscreen crashes this client), -insecure
-pub fn launch(settings: &Settings) -> Result<u32, String> {
+// The child is kept, not just its pid: while its handle is open Windows can't hand the pid to another process
+pub fn launch(settings: &Settings) -> Result<std::process::Child, String> {
     let dir = settings.game.parent().ok_or("Bad game path.")?;
     let child = Command::new(&settings.game)
         .current_dir(dir)
@@ -148,7 +149,7 @@ pub fn launch(settings: &Settings) -> Result<u32, String> {
             "-h", &settings.height.to_string()])
         .spawn()
         .map_err(|e| format!("Couldn't start the game: {e}"))?;
-    Ok(child.id())
+    Ok(child)
 }
 
 // Steam is up and signed in: its process is running and it has set the signed-in account
@@ -245,20 +246,28 @@ pub fn running() -> Option<Running> {
     let mut system = sysinfo::System::new().ok()?;
     system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true,
         sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always).with_exe(sysinfo::UpdateKind::Always));
-    system.processes().values().find(|p| p.name().eq_ignore_ascii_case("csgo.exe")).map(|p| Running {
+    // with several csgo.exe running, the 2018 one is the one that matters
+    let games: Vec<_> = system.processes().values().filter(|p| p.name().eq_ignore_ascii_case("csgo.exe")).collect();
+    games.iter().copied().find(|p| p.exe().is_some_and(is_legacy)).or(games.first().copied()).map(|p| Running {
         pid: p.pid().as_u32(),
         insecure: p.cmd().iter().any(|arg| arg.to_string_lossy().eq_ignore_ascii_case("-insecure")),
         legacy: p.exe().is_some_and(is_legacy),
     })
 }
 
-// the process list is slow to read; refresh it every 2 s for the button label
+// the process list is slow to read: a background thread refreshes it every 2 s for the button label, so the
+// window doesn't stall while it reads every process's command line
 pub fn running_cached(ctx: &eframe::egui::Context) -> Option<Running> {
-    static CACHE: Mutex<Option<(Instant, Option<Running>)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap();
-    if cache.as_ref().is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(2)) {
-        *cache = Some((Instant::now(), running()));
-    }
-    ctx.request_repaint_after(Duration::from_secs(2));
-    cache.as_ref().and_then(|(_, r)| r.clone())
+    static CACHE: Mutex<Option<Running>> = Mutex::new(None);
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let ctx = ctx.clone();
+    STARTED.call_once(move || {
+        std::thread::spawn(move || loop {
+            let found = running();
+            *CACHE.lock().unwrap() = found;
+            ctx.request_repaint();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+    });
+    CACHE.lock().unwrap().clone()
 }

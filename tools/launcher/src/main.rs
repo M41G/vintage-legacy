@@ -153,13 +153,19 @@ fn launch_and_inject(settings: &game::Settings, status: &Arc<Mutex<(String, bool
     }
     game::ensure_steam(|message| Launcher::set_status(status, message, false))?;
     Launcher::set_status(status, "Starting the game...", false);
-    let pid = game::launch(settings)?;
-    // Vintage doesn't wait for the game's DLLs: count from the window, as play.ps1 does
+    let mut child = game::launch(settings)?;
+    let pid = child.id();
     Launcher::set_status(status, "Waiting for the game window...", false);
     game::wait_for_window(pid)?;
-    for left in (1..=5).rev() {
-        Launcher::set_status(status, format!("Window is up, injecting in {left} s..."), false);
+    // serverbrowser.dll loads once the main menu is built, after the client's HUD that Vintage's setup needs
+    Launcher::set_status(status, "Waiting for the game to finish starting...", false);
+    inject::wait_for_module(&mut child, "serverbrowser.dll", std::time::Duration::from_secs(90))?;
+    for left in (1..=2).rev() {
+        Launcher::set_status(status, format!("Game is up, injecting in {left} s..."), false);
         std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    if !matches!(child.try_wait(), Ok(None)) {
+        return Err("The game closed before Vintage could be injected.".to_owned());
     }
     inject::inject(pid, &settings.dll)?;
     Ok(format!("Injected (pid {pid}). Press Insert in game for the menu."))

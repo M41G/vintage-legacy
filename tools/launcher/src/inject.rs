@@ -18,6 +18,26 @@ use windows_sys::Win32::System::Threading::{
 // Whether the game already has Vintage loaded (as Vintage.dll or the launcher's Vintage.dll.live copy). A second
 // copy would hook everything twice and crash the game.
 fn already_loaded(pid: u32) -> bool {
+    has_module(pid, &["vintage.dll", "vintage.dll.live"])
+}
+
+// Waits for a module the game loads late in its start: injecting before the client has built its HUD fails Vintage's
+// setup, and the DLL then stays loaded, refusing every retry
+pub fn wait_for_module(game: &mut std::process::Child, name: &str, timeout: std::time::Duration) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    while !has_module(game.id(), &[name]) {
+        if !matches!(game.try_wait(), Ok(None)) {
+            return Err("The game closed before it finished starting.".to_owned());
+        }
+        if start.elapsed() > timeout {
+            return Err(format!("The game didn't finish starting ({name} never loaded)."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+fn has_module(pid: u32, names: &[&str]) -> bool {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
         if snapshot.is_null() || snapshot as isize == -1 {
@@ -30,7 +50,7 @@ fn already_loaded(pid: u32) -> bool {
         while more && !found {
             let length = entry.szModule.iter().position(|&c| c == 0).unwrap_or(entry.szModule.len());
             let name = String::from_utf16_lossy(&entry.szModule[..length]).to_ascii_lowercase();
-            found = name == "vintage.dll" || name == "vintage.dll.live";
+            found = names.contains(&name.as_str());
             more = Module32NextW(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
@@ -53,7 +73,12 @@ pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
     let dll = if std::fs::copy(&dll, &live).is_ok() { live } else { dll };
     // canonicalize gives a \\?\ path; LoadLibraryW takes it, but a plain one reads better in crash logs
     let text = dll.display().to_string();
-    let path: Vec<u16> = text.trim_start_matches(r"\\?\").encode_utf16().chain(Some(0)).collect();
+    // \\?\UNC\server\share is \\server\share: trimming only \\?\ left a relative UNC\... path
+    let plain = match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.trim_start_matches(r"\\?\").to_owned(),
+    };
+    let path: Vec<u16> = plain.encode_utf16().chain(Some(0)).collect();
     let bytes = path.len() * 2;
 
     unsafe {
