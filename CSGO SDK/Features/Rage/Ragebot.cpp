@@ -701,7 +701,10 @@ namespace Interfaces
 			// (logged: scoped, cone 0.19 deg, bullets 0.8-1.26 deg off, the unscoped cone)
 			!m_rage_data->m_pLocal->m_bResumeZoom() &&
 			m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND &&
-			!m_rage_data->m_bNoNeededScope) {
+			!m_rage_data->m_bNoNeededScope &&
+			// not on a tick the hitscan already fired: clearing the attack then left a logged shot with no bullet (a
+			// "never fired" line, a wrong sticky target, and a phantom the next real shot's weapon_fire could claim)
+			!success.first) {
 			m_rage_data->m_pCmd->buttons |= IN_ATTACK2;
 			m_rage_data->m_pCmd->buttons &= ~IN_ATTACK;
 			//m_rage_data->m_pWeapon->m_zoomLevel( ) = 1;
@@ -1362,7 +1365,7 @@ namespace Interfaces
 				// braking early only pays if the gun can fire once we're slow: a scout or AWP still cycling its bolt would
 				// stop us in the open with nothing to shoot back (logs: early stops then hit, "gun not ready" 79 ticks).
 				// Braking takes about the brake distance at the average of start and end speed
-				const float curtime = TICKS_TO_TIME(local->m_nTickBase());
+				const float curtime = TICKS_TO_TIME(local->m_nTickBase() - g_DoubleTap.charged); // a held charge: the server's clock
 				const float gunReady = (std::max)(m_rage_data->m_pWeapon->m_flNextPrimaryAttack(), local->m_flNextAttack());
 				const float brakeTime = distance / (std::max)((speed + accurate) * 0.5f, 1.f);
 				lookAhead = Interfaces::m_pGlobalVars->realtime >= m_rage_data->m_flEarlyQuietUntil
@@ -1631,6 +1634,12 @@ namespace Interfaces
 		m_rage_data->m_flInaccuracy = (std::max)(m_rage_data->m_flInaccuracy, standing);
 	}
 
+	// A best point that failed its shot-time checks (the wall re-trace or the spread rays) sits out for 16 commands, that
+	// hitbox only: the same point used to win again every tick with nothing fired, while the target's other points (a
+	// clear head) were never tried, and the spread block stopped the whole target
+	static int s_failedHitbox[65] = {};
+	static int s_failedUntil[65] = {};
+
 	std::pair<bool, C_AimPoint> C_Ragebot::RunHitscan() {
 		m_rage_data->m_vecEyePos = g_Vars.globals.m_vecFixedEyePosition;
 		// fake duck, crouched: look for a shot from standing height, the one SHOT fires from (Movement.hpp)
@@ -1661,8 +1670,13 @@ namespace Interfaces
 		C_AimPoint* bestPoint = nullptr;
 		const bool forceSafe = g_Vars.rage.force_safe_point.enabled;
 		const bool preferSafe = g_Vars.rage.prefer_safe.enabled;
+		const int scanCommand = m_rage_data->m_pCmd->command_number;
 		for (auto& p : m_rage_data->m_aim_points) {
 			if (p.damage < 1.f || (forceSafe && !p.safe))
+				continue;
+			const int pointTarget = p.target->player->EntIndex();
+			if (s_failedHitbox[pointTarget] == p.hitboxIndex && scanCommand < s_failedUntil[pointTarget]
+				&& scanCommand > s_failedUntil[pointTarget] - 64) // a reconnect resets the command count
 				continue;
 
 			// if we got no bestPoint yet, we should always take the first point
@@ -1812,6 +1826,11 @@ namespace Interfaces
 				m_rage_data->m_flCentreDamage = toBody(centre);
 				damage = std::min(damage, m_rage_data->m_flCentreDamage);
 				bestPoint->damage = damage;
+				// the wall left too little: this hitbox sits out, so the next tick picks another point
+				if (damage < mindmg && damage < hp) {
+					s_failedHitbox[bestPoint->target->player->EntIndex()] = bestPoint->hitboxIndex;
+					s_failedUntil[bestPoint->target->player->EntIndex()] = m_rage_data->m_pCmd->command_number + 16;
+				}
 			}
 		}
 		// the worst of four rays at 70% of the current cone, from the eye as it is now
@@ -1835,12 +1854,9 @@ namespace Interfaces
 		bool result = false;
 		// a wall shot whose spread rays stayed under min damage even at accurate speed: standing still won't shrink
 		// the cone further, so stop braking for that player for a quarter second instead of freezing on the spot
-		static int spreadBlockedUntil[65] = {};
 		const int command = m_rage_data->m_pCmd->command_number;
 		const int targetIndex = bestPoint ? bestPoint->target->player->EntIndex() : 0;
-		const bool spreadBlocked = bestPoint && throughWall && command < spreadBlockedUntil[targetIndex]
-			&& command > spreadBlockedUntil[targetIndex] - 64; // a reconnect resets the command count
-		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp) && !spreadBlocked;
+		const bool shootable = bestPoint && (damage >= mindmg || damage >= hp);
 		if (!shootable) {
 			m_rage_data->m_iReadyCommand = 0;
 			m_rage_data->m_iWaitGun = m_rage_data->m_iWaitSpeed = m_rage_data->m_iWaitHitchance = m_rage_data->m_iWaitEye = 0;
@@ -1883,7 +1899,7 @@ namespace Interfaces
 					accurate = false;
 					const float stoppedSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 					if (m_rage_data->m_pLocal->m_vecVelocity().Length2D() <= stoppedSpeed)
-						spreadBlockedUntil[targetIndex] = command + 16;
+						s_failedHitbox[targetIndex] = bestPoint->hitboxIndex, s_failedUntil[targetIndex] = command + 16;
 				}
 				else
 					bestPoint->damage = spreadDamage;
@@ -1895,7 +1911,10 @@ namespace Interfaces
 			if (accurate && !m_rage_data->m_iReadyCommand && m_rage_data->m_pLocal->m_vecVelocity().Length2D() > 5.0f) {
 				const Vector eye = m_rage_data->m_vecEyePos;
 				m_rage_data->m_vecEyePos -= m_rage_data->m_pLocal->m_vecVelocity() * Interfaces::m_pGlobalVars->interval_per_tick;
+				// on the record we aim at: the targets were put back to their live pose after the scan
+				bestPoint->record->Apply(bestPoint->target->player);
 				const float trailing = GetDamage(bestPoint->target->player, bestPoint->position, bestPoint->record, bestPoint->hitboxIndex);
+				bestPoint->target->backup.Apply(bestPoint->target->player);
 				m_rage_data->m_vecEyePos = eye;
 				if (trailing < mindmg && trailing < hp)
 					accurate = false;
@@ -2021,7 +2040,7 @@ namespace Interfaces
 								msg << XorStr("Fired shot at ");
 								msg << FixedStrLength(info.szName).data();
 								msg << XorStr("'s ") << TranslateHitbox(bestPoint->hitboxIndex).c_str() << XorStr("(") << int(bestPoint->pointscale * 100.f) << XorStr("%)") << XorStr(" for ");
-								msg << int(bestPoint->damage) << " damage, ";
+								msg << int(bestPoint->damage) << " damage (" << bestPoint->target->player->m_iHealth() << " hp), ";
 
 								msg << XorStr("flick: ") << int(bestPoint->target->record->m_iResolverMode == 7) << XorStr(" | ");
 								msg << XorStr("safe: ") << int(bestPoint->safe) << XorStr(" | ");
@@ -2473,7 +2492,9 @@ namespace Interfaces
 		// (16 ticks) the guess is too loose to shoot
 		if (record.m_bTeleportDistance) {
 			auto* net = Interfaces::m_pEngine->GetNetChannelInfo();
-			const float roundTrip = net ? net->GetLatency(FLOW_OUTGOING) + net->GetLatency(FLOW_INCOMING) : 0.f;
+			// outgoing only: incoming reads ~0 here unless extended backtrack fakes it, and that fake delay doesn't slow our
+			// command to the server (it made us aim up to a whole packet too far ahead)
+			const float roundTrip = net ? net->GetLatency(FLOW_OUTGOING) : 0.f;
 			// plus the commands our own shot waits in before its packet goes: fake duck sends once crouched again, about 8
 			// after the shot; hide shots, one. shortcut: estimates; fake lag sends right after a shot anyway
 			const int ourHold = g_Vars.globals.FakeDucking ? 8 : g_Vars.rage.hide_shots ? 1 : 0;

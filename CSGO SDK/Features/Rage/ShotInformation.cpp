@@ -456,7 +456,19 @@ namespace Engine
 					const float offMissUnits = (last_impact - it->snapshot->eye_pos).Normalized().Cross(toAimMiss).Length();
 					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f && offMissUnits > OFF_AIM_UNITS;
 
-					if (lagMiss) {
+					// we shot a guessed position (a lag breaker's next packet, or extrapolated past the limit) and the server
+					// had them well away from it: the guess was the position's, not the yaw's
+					const auto& aimedRecord = it->snapshot->resolve_record;
+					C_CSPlayer* const liveTarget = C_CSPlayer::GetPlayerByIndex(it->snapshot->playerIdx);
+					const bool predictionMiss = (aimedRecord.m_iPredictedTicks > 0 || aimedRecord.m_bExtrapolated)
+						&& liveTarget && !liveTarget->IsDormant() && (liveTarget->m_vecOrigin() - aimedRecord.m_vecOrigin).Length() > 8.f;
+
+					if (predictionMiss && (resolverIssue || lagMiss)) {
+						if (g_Vars.esp.event_resolver)
+							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to prediction (they weren't where we predicted)"), FloatColor(255, 255, 25, 255), true);
+						LogShotDebug(XorStr("MISS, prediction: we aimed where we predicted them and the server had them elsewhere (resolver guess kept, not counted)"));
+					}
+					else if (lagMiss) {
 						if (g_Vars.esp.event_resolver)
 							ILoggerEvent::Get()->PushEvent(XorStr("Missed shot due to lag (the server used another record)"), FloatColor(255, 255, 25, 255), true);
 						LogShotDebug(XorStr("MISS, lag: the bullet crossed the record we aimed at, not the one the server rewound to (resolver guess kept, not counted)"));
@@ -558,7 +570,9 @@ namespace Engine
 						: mode == EResolverModes::RESOLVE_AIR ? &lag_data->m_iMissedShotsAir
 						: mode == EResolverModes::RESOLVE_WALK ? &lag_data->m_iMissedShotsWalk
 						: mode == EResolverModes::RESOLVE_FAKEWALK ? &lag_data->m_iMissedShotsFakewalk : nullptr;
-					const bool confirms = group == 1 || group == shot.Hitgroup;
+					// only a head hit proves the yaw: a body box sits near their origin and crosses most yaws, so a body hit
+					// overwrote the learned guess and cleared the ruled-out yaws on evidence of nothing
+					const bool confirms = group == 1;
 					const int missesBefore = misses ? *misses : 0;
 					const bool learned = confirms && misses && rec.m_iResolverStep >= 0;
 					if (learned) {
@@ -601,6 +615,7 @@ namespace Engine
 				if (lagData.IsValid())
 					lagData->ResetMisses();
 				Engine::g_ResolverData[i].m_sMoveData.m_flSimulationTime = 0.f;
+				Engine::g_ResolverData[i].m_iMoveStartSide = 0;
 			}
 			g_Vars.globals.m_iFiredShots = 0;
 			this->m_Shapshots.clear();

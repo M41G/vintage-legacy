@@ -272,7 +272,8 @@ namespace Interfaces
 		void MoveExploit();
 		bool AutoStopInternal();
 		bool AdjustVelocity();
-		void Brake(CUserCmd* cmd, float targetSpeed);
+		// startVelocity: the speed the command starts from; null = the player's (fine before prediction has run)
+		void Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity = nullptr);
 		void AutoJump();
 		void AutoStrafe();
 		void SlowWalk(float speed, bool force_accurate = false);
@@ -672,9 +673,9 @@ namespace Interfaces
 		return false;
 	}
 
-	void C_Movement::Brake(CUserCmd* cmd, float targetSpeed) {
+	void C_Movement::Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity) {
 		C_CSPlayer* local = m_movement_data->m_pLocal;
-		const Vector velocity = local->m_vecVelocity();
+		const Vector velocity = startVelocity ? *startVelocity : local->m_vecVelocity();
 		const float speed = velocity.Length2D();
 
 		static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
@@ -717,6 +718,9 @@ namespace Interfaces
 
 		// the gun is fully accurate under 34% of its max speed; aim a little under
 		const float accurateSpeed = 0.33f * (local->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
+		// this runs after prediction: the player's velocity is already this command's END speed under their own keys,
+		// and braking from it as if it were the start over-braked, sped up again and steered against the wrong direction
+		const Vector& startVelocity = g_Vars.globals.m_vecUnpredictedVel;
 
 		if (!local->CanShoot()) {
 			if (!(modes & AUTOSTOP_BETWEEN_SHOTS))
@@ -734,13 +738,15 @@ namespace Interfaces
 			static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
 			const float interval = Interfaces::m_pGlobalVars->interval_per_tick;
 			int brakeTicks = 0;
-			BrakeDistance(local->m_vecVelocity().Length2D(), accurateSpeed, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
+			BrakeDistance(startVelocity.Length2D(), accurateSpeed, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
 				g_Vars.sv_accelerate->GetFloat(), 1.f, interval, local->GetMaxSpeed(), &brakeTicks);
-			const float readyIn = std::max(local->m_flNextAttack(), weapon->m_flNextPrimaryAttack()) - TICKS_TO_TIME(local->m_nTickBase());
+			// a held double tap charge puts the server's clock for us that far behind (as CanShoot)
+			const float readyIn = std::max(local->m_flNextAttack(), weapon->m_flNextPrimaryAttack())
+				- TICKS_TO_TIME(local->m_nTickBase() - g_DoubleTap.charged);
 			if (readyIn > (brakeTicks + 2) * interval)
 				return;
 		}
-		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) || fullStop ? 0.f : accurateSpeed);
+		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) || fullStop ? 0.f : accurateSpeed, &startVelocity);
 
 		if ((modes & AUTOSTOP_DUCK) && !m_movement_data->m_bFakeducking && local->m_vecVelocity().Length2D() <= accurateSpeed)
 			m_movement_data->m_pCmd->buttons |= IN_DUCK;

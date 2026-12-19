@@ -746,20 +746,33 @@ namespace Interfaces
 		snap.duck = local->m_flDuckAmount();
 	}
 
+	// The enemy to turn against: the nearest one with a clear line from their eye to our head, else the nearest. Nearest
+	// alone turned us square to someone behind a wall and sideways to the one who could see us (logs: headshot from
+	// 107 off our real while running)
 	float C_AntiAimbot::TargetYaw(C_CSPlayer* local, float fallback) {
-		float best = FLT_MAX;
-		float yaw = fallback;
+		float best = FLT_MAX, bestSeen = FLT_MAX;
+		float yaw = fallback, seenYaw = fallback;
+		const Vector ourEye = local->GetEyePosition();
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
 			auto player = C_CSPlayer::GetPlayerByIndex(i);
 			if (!player || player->IsDead() || player->IsDormant() || player->IsTeammate(local))
 				continue;
 			const Vector delta = player->m_vecOrigin() - local->m_vecOrigin();
-			if (delta.Length() < best) {
-				best = delta.Length();
-				yaw = RAD2DEG(std::atan2(delta.y, delta.x));
+			const float distance = delta.Length();
+			const float toThem = RAD2DEG(std::atan2(delta.y, delta.x));
+			if (distance < best)
+				best = distance, yaw = toThem;
+			if (distance < bestSeen) {
+				CTraceFilterWorldOnly filter;
+				CGameTrace trace;
+				Ray_t ray;
+				ray.Init(player->GetEyePosition(), ourEye);
+				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &trace);
+				if (trace.fraction > 0.97f)
+					bestSeen = distance, seenYaw = toThem;
 			}
 		}
-		return yaw;
+		return bestSeen < FLT_MAX ? seenYaw : yaw;
 	}
 
 	void C_AntiAimbot::OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) {

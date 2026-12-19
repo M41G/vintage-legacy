@@ -95,6 +95,13 @@ namespace Engine
 	int CountChokedTicks(const C_AnimationLayer& prev, const C_AnimationLayer& cur, int nSimulationTicks, float flInterval) {
 		constexpr int MAX_CHOKED_TICKS = 64;
 
+		// the simulation time is exact: it moves by this packet's commands. The layer only moves when the server
+		// animates, once per packet on its first command, so its advance measures the PREVIOUS packet: against fake
+		// lag alternating 14 and 1 it counted a 14-tick packet as 1, the player looked fakeless and we shot the fake.
+		// The layer is only the fallback for a simulation time that didn't move forward (tickbase shift, resend)
+		if (nSimulationTicks >= 1)
+			return std::min(nSimulationTicks, MAX_CHOKED_TICKS);
+
 		if (prev.m_flPlaybackRate <= 0.0f || cur.m_flPlaybackRate <= 0.0f || prev.m_nSequence != cur.m_nSequence)
 			return std::clamp(nSimulationTicks, 1, MAX_CHOKED_TICKS);
 
@@ -121,11 +128,6 @@ namespace Engine
 		if (flCycle - flTargetCycle > flStep * 0.5f)
 			--nTicks;
 
-		// the layer loops: across a long gap it can have wrapped more than once, and the count above sees only the last
-		// part (logs: choke 1 with 50 units moved). Add whole loops until it is nearest the simulation time's count
-		const float loopTicks = 1.f / (cur.m_flPlaybackRate * flInterval);
-		if (loopTicks >= 2.f && nSimulationTicks > nTicks)
-			nTicks += int(std::round(std::round((nSimulationTicks - nTicks) / loopTicks) * loopTicks));
 
 		return std::clamp(nTicks, 1, MAX_CHOKED_TICKS);
 	}
@@ -357,6 +359,7 @@ namespace Engine
 			pThis->m_bIsDormant = true;
 			Engine::g_ResolverData[player->EntIndex()].m_bWentDormant = true;
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_vecSavedOrigin = pThis->m_vecOrigin;
 			return;
 		}
@@ -381,6 +384,7 @@ namespace Engine
 			pThis->m_AnimationRecord.clear();
 
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_bWentDormant = true;
 		}
 
@@ -403,6 +407,7 @@ namespace Engine
 
 			// new life: last round's moving LBY means nothing now
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
 		}
 
@@ -556,8 +561,9 @@ namespace Engine
 		// and not a player who merely stopped on the last ticks of a choke: their movement layer played last update
 		const bool movedBetweenUpdates = record->m_iChokeTicks > 1 && vecOriginDelta.Length2D() > 1.f
 			&& previous_record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f;
-		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f
-			&& (record->m_vecVelocity.Length2D() > 0.1f || movedBetweenUpdates);
+		// moved between two updates that both had the movement layer stopped: the velocity is the origin delta now, so
+		// "velocity > 0.1" flagged everyone who stopped during a choke, dropping their last-move LBY
+		record->m_bFakeWalking = bRecordOnGround && record->m_serverAnimOverlays[6].m_flPlaybackRate == 0.0f && movedBetweenUpdates;
 
 		// the velocity fix below zeroes a fake-walker's speed (the server shows them standing), so their
 		// direction comes from how far the origin actually moved between updates

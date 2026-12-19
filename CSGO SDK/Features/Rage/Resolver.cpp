@@ -54,7 +54,9 @@ namespace Engine {
 		// they fired on the newest command they sent: the angles we got are the shot's aim, with no anti-aim
 		// on that tick, so the networked yaw is the real one. A shot on an earlier, choked command doesn't
 		// count: the angles we receive then belong to the anti-aim tick after it
-		if (record->m_bIsShoting && TIME_TO_TICKS(record->m_flShotTime) == TIME_TO_TICKS(record->m_flSimulationTime)) {
+		// And only unchoked: the server animates a packet on its first command, so on a choked packet the hitboxes carry
+		// that command's anti-aim yaw even when the last one was the shot
+		if (record->m_bIsShoting && record->m_iChokeTicks <= 1 && TIME_TO_TICKS(record->m_flShotTime) == TIME_TO_TICKS(record->m_flSimulationTime)) {
 			record->m_iResolverMode = EResolverModes::RESOLVE_SHOT;
 			record->m_resolver_mode = XorStr("shot");
 			record->m_resolver_mode2 = XorStr("SHOT");
@@ -327,19 +329,23 @@ namespace Engine {
 			&& (data.m_sMoveData.m_vecOrigin - record->m_vecOrigin).Length() <= 128.f
 			&& !record->m_bFakeFlicking && !record->m_bFakeWalking;
 
+		// the LBY they stopped with, unless the server updated it since (0.22 s after the stop, or a 1.1 s update) and they
+		// aren't a breaker: then that newer LBY is their real, and the run's one stale
+		const bool lbyUpdatedSinceStop = data.m_flLbyChangeTime > data.m_sMoveData.m_flSimulationTime;
+		const float lastMoveYaw = lbyUpdatedSinceStop ? record->m_flLowerBodyYawTarget : data.m_sMoveData.m_flLowerBodyYawTarget;
 		if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 1");
 			record->m_resolver_mode2 = XorStr("LAST MOVE 1");
-			record->m_angEyeAngles.y = data.m_sMoveData.m_flLowerBodyYawTarget;
+			record->m_angEyeAngles.y = lastMoveYaw;
 		}
 		else if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta > 1.1f && !ShouldUseFreestand(player, record)) // if in open.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 2");
 			record->m_resolver_mode2 = XorStr("LAST MOVE 2");
-			record->m_angEyeAngles.y = data.m_sMoveData.m_flLowerBodyYawTarget;
+			record->m_angEyeAngles.y = lastMoveYaw;
 		}
 		else
 		{
@@ -419,9 +425,10 @@ namespace Engine {
 				return;
 		const int side = MoveStartSide(cycles, movement.m_flCycle - movement.m_flPlaybackRate,
 			RAD2DEG(std::atan2(velocity.y, velocity.x)), prev->m_flLowerBodyYawTarget);
-		if (!side)
+		// only a breaker's feet say which side their real stands on; for anyone else it would put LBY +-120 first
+		g_ResolverData[player->EntIndex()].m_iMoveStartSide = g_ResolverData[player->EntIndex()].m_bBreaksLby ? side : 0;
+		if (!side || !g_ResolverData[player->EntIndex()].m_bBreaksLby)
 			return;
-		g_ResolverData[player->EntIndex()].m_iMoveStartSide = side;
 		if (g_Vars.misc.resolver_debug) {
 			player_info_t info{};
 			Interfaces::m_pEngine->GetPlayerInfo(player->EntIndex(), &info);
@@ -468,7 +475,7 @@ namespace Engine {
 
 		// runs before ResolveYaw, so the eye yaw is still the one they sent
 		constexpr float FAKE_ON_LBY_TOLERANCE = 20.f;
-		data.m_bFakeOnLby = record->m_iChokeTicks > 1 && !record->m_bFakeWalking
+		data.m_bFakeOnLby = data.m_bFakeOnLby || record->m_iChokeTicks > 1 && !record->m_bFakeWalking
 			&& std::abs(Math::AngleNormalize(record->m_angEyeAngles.y - record->m_flLowerBodyYawTarget)) < FAKE_ON_LBY_TOLERANCE;
 		if (data.m_bFakeOnLby)
 			data.m_bBreaksLby = true;
@@ -483,7 +490,12 @@ namespace Engine {
 		const bool adjusting = adjust.m_flWeight > 0.f && player->GetSequenceActivity(adjust.m_nSequence) == ACT_BALANCE_ADJUST;
 		const bool started = adjusting && (before.m_flWeight <= 0.f || adjust.m_nSequence != before.m_nSequence || adjust.m_flCycle < before.m_flCycle);
 		if (started) {
-			++data.m_iBalanceAdjusts;
+			// toward "breaker" only when the LBY lands 35+ off the yaw they sent: a player with no fake turning twice
+			// played two genuine updates and was marked a breaker, losing their plain LBY guess
+			if (std::abs(Math::AngleNormalize(record->m_flLowerBodyYawTarget - record->m_angEyeAngles.y)) > 35.f)
+				++data.m_iBalanceAdjusts;
+			else
+				data.m_iBalanceAdjusts = 0;
 			// a balance adjust starting is an LBY update, even one to the same value: a breaker re-flicking to the
 			// same LBY was read as holding it after 1.5 s
 			data.m_flLbyChangeTime = record->m_flSimulationTime;

@@ -1223,6 +1223,9 @@ namespace menu
 			MakeToggle("directionalStrafe", "Directional strafe", misc.autostrafer_wasd),
 			MakeToggle("moveExploit", "Move exploit", misc.move_exploit),
 			MakeToggle("autoPeek", "Auto peek", misc.autopeek),
+			Info(MakeToggle("retrackPeek", "Retrack peek", misc.retrack_peek),
+				"After an auto peek shot, keeps choking while you walk back, so the packet that finally goes out already has "
+				"you back at the peek spot: enemies never see you standing in the open after you shoot."),
 			MakeToggle("autoPeekVisualise", "Auto peek visualise", misc.autopeek_visualise),
 			Inline(BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color)),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),

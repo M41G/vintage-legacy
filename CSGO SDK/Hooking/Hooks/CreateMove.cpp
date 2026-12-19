@@ -49,12 +49,13 @@ struct RetroFireHistory {
 	bool gunReady = false;
 	float cone = 0.f; // spread + inaccuracy
 	int tickbase = 0;
+	QAngle punch;     // aim punch: the shot's angles carry this tick's recoil correction
 };
 static RetroFireHistory s_retroFire[MULTIPLAYER_BACKUP];
 
 // Moves this command's shot into the oldest choked command that matches it, never the packet's first (the server
 // animates that one with its angles: the aim would show). Returns how many ticks earlier the shot now goes, 0 if none
-static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone) {
+static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone, const QAngle& punch) {
 	const int choked = Interfaces::m_pClientState->m_nChokedCommands();
 	const int lerpTicks = TIME_TO_TICKS(g_Vars.globals.m_lerp);
 	for (int back = choked - 1; back >= 1; --back) {
@@ -62,7 +63,9 @@ static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone) {
 		const RetroFireHistory& then = s_retroFire[number % MULTIPLAYER_BACKUP];
 		// the same spot (we stood still), the gun ready, no wider a cone, and the enemy record already on the server
 		if (then.command != number || !then.gunReady || (then.eye - eye).LengthSquared() > 0.01f
-			|| then.cone > cone * 1.05f || cmd->tick_count - lerpTicks > then.tickbase - 1)
+			|| then.cone > cone * 1.05f || cmd->tick_count - lerpTicks > then.tickbase - 1
+			// the same recoil: the older command fires with its own punch, and the angles carry this one's correction
+			|| std::fabs(then.punch.pitch - punch.pitch) > 0.05f || std::fabs(then.punch.yaw - punch.yaw) > 0.05f)
 			continue;
 		CUserCmd* old = Interfaces::m_pInput->GetUserCmd(number);
 		old->buttons |= IN_ATTACK;
@@ -788,14 +791,17 @@ namespace Hooked
 			// own commands). The history is written for every command, from its state before any shot
 			const Vector retroEye = pLocal->GetEyePosition();
 			const float retroCone = weapon->GetSpread() + weapon->GetInaccuracy();
+			// shortcut: "Remove spread" corrects for this command's random seed, so a moved shot carries the wrong
+			// correction; it's a per-weapon option the ragebot holds, check it here if retro-fire and it are used together
+			const QAngle retroPunch = pLocal->m_aimPunchAngle();
 			if (g_Vars.rage.retro_fire && g_Vars.globals.m_bAimbotShot && bInAttack && freshPress && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE
 				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && !g_Vars.globals.FakeDucking && g_DoubleTap.charged == 0
 				&& g_DoubleTap.shiftAmount == 0 && pLocal->m_vecVelocity().Length2D() < 0.1f) {
-				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone); earlier > 0 && g_Vars.misc.resolver_debug)
+				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch); earlier > 0 && g_Vars.misc.resolver_debug)
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "[retro-fire] shot moved %d ticks earlier (cmd %d -> %d)\n",
 						earlier, cmd->command_number, cmd->command_number - earlier);
 			}
-			s_retroFire[cmd->command_number % MULTIPLAYER_BACKUP] = { cmd->command_number, retroEye, bCanShoot, retroCone, pLocal->m_nTickBase() };
+			s_retroFire[cmd->command_number % MULTIPLAYER_BACKUP] = { cmd->command_number, retroEye, bCanShoot, retroCone, pLocal->m_nTickBase(), retroPunch };
 
 			// hide shots: every shot is choked, the aimbot's and a manual click, even fake-walking or with the revolver,
 			// which the rule above lets through; the next command is sent (Movement) with the anti-aim's angle, the one
@@ -804,6 +810,14 @@ namespace Hooked
 			// true on a manual shot's own command)
 			hidingShot = g_Vars.rage.hide_shots && (g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress));
 			if (hidingShot || holdClickHere)
+				*bSendPacket = false;
+
+			// retrack peek (FamilyHook): after an auto peek shot, keep choking while auto peek walks us back, so the packet
+			// that finally goes out already has us at the peek spot. 14 choked + the send stays inside the server's 16.
+			// Not with double tap or fake duck: both time their own packets
+			if (g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
+				&& g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero() && g_DoubleTap.charged == 0
+				&& g_DoubleTap.shiftAmount == 0 && !g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() < 14)
 				*bSendPacket = false;
 
 			// fake duck's packet ends at its 15th command whatever: a shot choked there made a 16-command packet

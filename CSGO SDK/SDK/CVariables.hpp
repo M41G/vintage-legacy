@@ -1413,6 +1413,7 @@ public:
 	config_option(bool, anti_untrusted, true);
 
 	config_option(bool, autopeek, false);
+	config_option(bool, retrack_peek, false); // after an auto peek shot, choke until back at the peek spot
 	config_option(bool, autopeek_visualise, false);
 	config_keybind(autopeek_bind);
 	config_option(FloatColor, autopeek_color, FloatColor(1.0f, 1.0f, 1.0f, 0.5f));

@@ -221,9 +221,13 @@ namespace Engine
 		// did player update? Only when the animation system took a server update (alive-loop layer moved):
 		// the engine's sim time also changes on a wire-0 split, with no new origin behind it
 		float simTime = anim_record->m_flSimulationTime;
-		if (pThis->m_flLastUpdateTime >= simTime) {
+		if (pThis->m_flLastUpdateTime == simTime)
 			return;
-		}
+		// their simulation time went back (a double tap pulled their tickbase): the records from the old timeline are
+		// out of the server's reach, since its newest-first walk stops at the lower one. Drop them, and take this one,
+		// instead of adding nothing until the new time climbed past the old peak (up to 14 ticks of stale aim)
+		while (!pThis->m_History.empty() && pThis->m_History.front().m_flSimulationTime >= simTime)
+			pThis->m_History.pop_front();
 
 		pThis->m_flLastUpdateTime = simTime;
 
