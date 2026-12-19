@@ -19,6 +19,7 @@ NOT_LISTED = re.compile(r"(Site|README|Docs|AGENTS)\b|.*\bbranding\b")
 # old text to new; a point left empty is dropped. A new commit that names one stops the run at OTHER_CHEATS below.
 REWORDED = [  # applied in order: a line inside a longer one goes first
     (" (FamilyHook, with Jake's permission)", ""),
+    (" (FamilyHook's packet alignment)", ""),
     (": FamilyHook peek and fire ideas, audit fixes", ": peek detection, retro-fire, early stop, audit fixes"),
     ("Fake duck, after Fatality 2018's:", "Fake duck:"),
     (", as Fatality 2018 does;", ";"),
