@@ -111,11 +111,10 @@
                   <div class="card-title">Global</div>
                   <div class="card">
                     <div class="select" data-list="PITCH_OPTIONS"><span>Pitch</span><b>Down</b></div>
-                    <div class="select" data-list="YAW_OPTIONS"><span>Yaw</span><b>180z</b></div>
-                    <div class="slider" data-min="-180" data-max="180" data-dec="0" data-unit="°"><span>Yaw addition</span><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
-                    <div class="select" data-list="FAKE_YAW_OPTIONS"><span>Fake yaw</span><b>Default</b></div>
-                    <div class="select" data-list="BODY_YAW_OPTIONS"><span>Body yaw</span><b>Break logic</b></div>
-                    <div class="slider" data-min="-179" data-max="179" data-dec="0" data-unit="°"><span>Delta</span><div class="track"><div style="width:100%"></div></div><em>179°</em></div>
+                    <div class="slider" data-min="-180" data-max="180" data-dec="0" data-unit="°"><span>Yaw offset</span><i class="info" title="Turns your real from facing away from the enemy (0). Freestanding, when it finds cover, picks the angle itself.">i</i><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
+                    <div class="slider" data-min="0" data-max="180" data-dec="0" data-unit="°"><span>Jitter</span><i class="info" title="Your real wobbles randomly within this many degrees, kept inside cover. 0 holds it still.">i</i><div class="track"><div style="width:0%"></div></div><em>0°</em></div>
+                    <div class="select" data-list="FAKE_YAW_OPTIONS"><span>Fake</span><b>Opposite</b></div>
+                    <div class="slider" data-min="0" data-max="170" data-dec="0" data-unit="°"><span>LBY breaker</span><i class="info" title="Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle. 0 turns it off.">i</i><div class="track"><div style="width:71%"></div></div><em>120°</em></div>
                   </div>
                   <div class="card-title">Fake lag</div>
                   <div class="card">
@@ -133,16 +132,13 @@
                     <label class="toggle on"><span>Freestanding</span><i class="info" title="Turns your real head to the side enemies can't shoot: behind walls when there is cover, away from them in the open.">i</i></label>
                     <label class="toggle on"><span>Last-move decoy</span><i class="info" title="When you stop moving, most resolvers shoot your last moving LBY first. This turns your head away as you stop, so that first shot misses.">i</i></label>
                     <label class="toggle on"><span>Never sideways</span><i class="info" title="Your real head never turns sideways to the nearest enemy, the easiest head to hit.">i</i></label>
+                    <label class="toggle on"><span>Misdirection</span><i class="info" title="Standing, resolvers try a fixed list of angles first: facing away from them, the side with the most cover, your LBY and the usual deltas off it. This picks the angle, still in cover and never sideways, furthest from all of them.">i</i></label>
                     <label class="toggle on"><span>Random breaker delta</span><i class="info" title="Every LBY flick lands at a new delta, never on the 90, 120 or 180 resolvers try first.">i</i></label>
                   </div>
                   <div class="card-title">Distortion</div>
                   <div class="card">
-                    <label class="toggle on"><span>Distortion</span></label>
-                    <label class="toggle"><span>Manual override</span></label>
-                    <label class="toggle"><span>Spin</span></label>
-                    <div class="slider" data-min="1" data-max="10" data-dec="1" data-unit=""><span>Speed</span><div class="track"><div style="width:15%"></div></div><em>2.4</em></div>
-                    <div class="slider" data-min="0" data-max="360" data-dec="0" data-unit="°"><span>Range</span><div class="track"><div style="width:9%"></div></div><em>33°</em></div>
-                    <div class="select" data-list="DISTORT_OFF_OPTIONS" data-multi data-v="[0,2]"><span>Disable when</span><b>Fakewalking, Airb…</b></div>
+                    <div class="select" data-list="DISTORT_MODE_OPTIONS"><span>Distortion</span><i class="info" title="Standing, moves your real around so resolvers can't pin it down, only to angles where your head stays behind cover, isn't sideways and keeps clear of your LBY. Sway: back and forth. Hop: a new angle every packet. Dodge: hops, away from where an enemy last shot.">i</i><b>Hop</b></div>
+                    <div class="slider" data-min="0" data-max="90" data-dec="0" data-unit="°"><span>Range</span><div class="track"><div style="width:37%"></div></div><em>33°</em></div>
                   </div>
                   <div class="card-title">Manual</div>
                   <div class="card">
