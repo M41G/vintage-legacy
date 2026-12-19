@@ -626,8 +626,14 @@ namespace Interfaces
 			if (move)
 				m_nextLbyUpdate = now + 0.22f;
 			else if (now >= m_nextLbyUpdate) {
-				flickTick = true;
-				m_nextLbyUpdate = now + 1.1f;
+				// the server moves a standing LBY only with our yaw 35+ from the feet. A flick is placed that far by
+				// design; with Body yaw Off the real must be, or the server's timer stays due while ours re-armed
+				const auto* animState = LocalPlayer->m_PlayerAnimState();
+				const bool farFromFeet = !animState || AngleDistance(flYaw, animState->m_flAbsRotation) > 35.f;
+				if (settings->yaw != 0 || farFromFeet) {
+					flickTick = true;
+					m_nextLbyUpdate = now + 1.1f;
+				}
 			}
 		}
 		g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
@@ -691,6 +697,13 @@ namespace Interfaces
 		// the sent tick carries the fake: what enemies see, drawn by the ghost chams
 		if (*bSendPacket && *bFinalPacket)
 			g_Vars.globals.m_FakeAngles = cmd->viewangles;
+
+		// our predicted LBY, per command like the server's timer: a flick on a choked command used to be missed until
+		// the next packet start (UpdateInformation), so our feet, bones and the [aa] logs used a stale LBY for 1.1 s
+		if (onGround && (flickTick || move)) {
+			g_Vars.globals.m_flBody = Math::AngleNormalize(cmd->viewangles.y);
+			g_Vars.globals.m_flBodyPred = m_nextLbyUpdate;
+		}
 
 		Record(LocalPlayer, cmd, *bSendPacket && *bFinalPacket && !fakeLagOff, fakeLagOff);
 	}

@@ -111,17 +111,18 @@ inline float HeadSide(float yaw, float shooterYaw) {
 // head is sideways to them, the easiest head to hit (logs: picked -10, headshot square to them)
 inline float PickHeadSide(const float* shots, int count, float pick) {
 	static constexpr float CANDIDATES[] = { -5.f, -3.f, -1.f, 1.f, 3.f, 5.f };
-	float best = -1.f, tied[6];
-	int ties = 0;
-	for (const float candidate : CANDIDATES) {
-		float nearest = count > 0 ? 1e9f : 0.f;
+	// two passes: the best first, then every side within half a unit of it (one pass dropped earlier near-ties)
+	float nearest[6], best = -1.f, tied[6];
+	for (int c = 0; c < 6; ++c) {
+		nearest[c] = count > 0 ? 1e9f : 0.f;
 		for (int i = 0; i < count; ++i)
-			nearest = std::min(nearest, std::fabs(candidate - shots[i]));
-		if (nearest > best + 0.5f)
-			best = nearest, ties = 0;
-		if (std::fabs(nearest - best) <= 0.5f)
-			tied[ties++] = candidate;
+			nearest[c] = std::min(nearest[c], std::fabs(CANDIDATES[c] - shots[i]));
+		best = std::max(best, nearest[c]);
 	}
+	int ties = 0;
+	for (int c = 0; c < 6; ++c)
+		if (best - nearest[c] <= 0.5f)
+			tied[ties++] = CANDIDATES[c];
 	return tied[std::min(int(pick * ties), ties - 1)];
 }
 

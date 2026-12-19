@@ -1068,7 +1068,8 @@ namespace Interfaces
 		// before the charge rebuilt). Ask less of it, less still when it kills; never below 40% (or the setting, if lower)
 		const int command = m_rage_data->m_pCmd->command_number;
 		// (only that one shot: the window also follows teleports, air jumps and hand-backs, and outlasts a spray's 2nd bullet)
-		if (g_DoubleTap.followUp && command > g_DoubleTap.traceShotCommand && command <= g_DoubleTap.traceUntilCommand) {
+		const bool followUp = g_DoubleTap.followUp && command > g_DoubleTap.traceShotCommand && command <= g_DoubleTap.traceUntilCommand;
+		if (followUp) {
 			const bool lethal = point->damage >= point->target->player->m_iHealth();
 			hitchance = (std::max)(hitchance * (lethal ? 0.7f : 0.85f), (std::min)(hitchance, 40.0f));
 		}
@@ -1076,6 +1077,12 @@ namespace Interfaces
 		// fake duck: its shot has one short window a cycle, mid-crouch; 30% less asked of it so the window isn't missed
 		if (g_Vars.globals.FakeDucking)
 			hitchance *= 0.7f;
+
+		// a shot that kills now: ask 25% less of it, never below 40% (or the setting, if lower). Holding out for full hit
+		// chance on a 17 hp enemy lost the duel to them
+		const int targetHealth = point->target->player->m_iHealth();
+		if (!followUp && targetHealth > 0 && point->damage >= targetHealth) // the follow-up has its own lethal rule
+			hitchance = (std::max)(hitchance * 0.75f, (std::min)(hitchance, 40.0f));
 
 		// we can hitchance them & check if accry boost is valid.
 		if (hitchance > 0.0f && ShouldHitchance()) {
@@ -1352,7 +1359,14 @@ namespace Interfaces
 				ray.Init(from, from + direction * distance, collidable->OBBMins(), collidable->OBBMaxs() - step);
 				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
 				aheadEye = m_rage_data->m_vecEyePos + (trace.endpos - from);
-				lookAhead = Interfaces::m_pGlobalVars->realtime >= m_rage_data->m_flEarlyQuietUntil;
+				// braking early only pays if the gun can fire once we're slow: a scout or AWP still cycling its bolt would
+				// stop us in the open with nothing to shoot back (logs: early stops then hit, "gun not ready" 79 ticks).
+				// Braking takes about the brake distance at the average of start and end speed
+				const float curtime = TICKS_TO_TIME(local->m_nTickBase());
+				const float gunReady = (std::max)(m_rage_data->m_pWeapon->m_flNextPrimaryAttack(), local->m_flNextAttack());
+				const float brakeTime = distance / (std::max)((speed + accurate) * 0.5f, 1.f);
+				lookAhead = Interfaces::m_pGlobalVars->realtime >= m_rage_data->m_flEarlyQuietUntil
+					&& gunReady - curtime <= brakeTime + interval;
 
 				// a sniper that auto scope will have scoped by then counts as scoped
 				auto& info = m_rage_data->m_pWeaponInfo; // its -> is not const
@@ -1415,10 +1429,24 @@ namespace Interfaces
 					if (std::none_of(tempPoints.begin(), tempPoints.end(), worthIt)) {
 						const Vector eye = m_rage_data->m_vecEyePos;
 						m_rage_data->m_vecEyePos = aheadEye;
-						for (const auto& p : tempPoints) {
+						// every point from the stop spot, not only the centres (FamilyHook re-runs its whole scan there): a
+						// peek that first shows an edge of the head or a shoulder braked only once a centre was clear, a few
+						// ticks late. Centres first; the rest within a time budget, since each probe is a wall trace
+						constexpr double PROBE_BUDGET_MS = 2.0;
+						const auto probeStart = std::chrono::steady_clock::now();
+						std::vector<const C_AimPoint*> order;
+						order.reserve(tempPoints.size());
+						for (const auto& p : tempPoints)
+							if (p.center)
+								order.push_back(&p);
+						for (const auto& p : tempPoints)
 							if (!p.center)
-								continue;
-							C_AimPoint probe = p;
+								order.push_back(&p);
+						for (const C_AimPoint* candidate : order) {
+							if (!candidate->center
+								&& std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probeStart).count() > PROBE_BUDGET_MS)
+								break;
+							C_AimPoint probe = *candidate;
 							ScanPoint(&probe);
 							if (probe.damage > 1.f)
 								probe.damage = WallCheckedDamage(&probe, aheadEye);
@@ -1673,10 +1701,13 @@ namespace Interfaces
 					continue; // go to next point
 				}
 
-				// a lethal shot that hits whichever way the resolver guessed beats a bigger one that might not
+				// a lethal shot that hits whichever way the resolver guessed beats a bigger one that might not; then the
+				// pelvis: it sits on the origin, so a wrong yaw guess moves it least (the chest swings with the body)
 				const bool safer = p.safe && !bestPoint->safe;
 				const bool sameSafety = p.safe == bestPoint->safe;
-				if (!bestPoint->isLethal || safer || (sameSafety && p.damage > bestPoint->damage))
+				const bool pelvis = p.hitboxIndex == HITBOX_PELVIS, bestPelvis = bestPoint->hitboxIndex == HITBOX_PELVIS;
+				const bool better = pelvis != bestPelvis ? pelvis : p.damage > bestPoint->damage;
+				if (!bestPoint->isLethal || safer || (sameSafety && better))
 					bestPoint = &p;
 
 				continue;
@@ -1845,7 +1876,10 @@ namespace Interfaces
 			if (accurate && throughWall) {
 				const float spreadDamage = toBody(worstRay());
 				m_rage_data->m_flSpreadDamage = spreadDamage;
-				if (spreadDamage < mindmg && spreadDamage < hp) {
+				// a kill through the wall on the centre ray still goes when the worst ray does 60% of their health: most
+				// of the cone kills, and waiting gives them the shot
+				const bool likelyKill = bestPoint->damage >= hp && spreadDamage >= hp * 0.6f;
+				if (spreadDamage < mindmg && spreadDamage < hp && !likelyKill) {
 					accurate = false;
 					const float stoppedSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? m_rage_data->m_pWeaponInfo->m_flMaxSpeed2 : m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 					if (m_rage_data->m_pLocal->m_vecVelocity().Length2D() <= stoppedSpeed)
@@ -1879,6 +1913,20 @@ namespace Interfaces
 					++m_rage_data->m_iWaitEye;
 				else
 					++m_rage_data->m_iWaitHitchance;
+
+				// a kill held for a third of a second: say why, once
+				const int waited = m_rage_data->m_iWaitGun + m_rage_data->m_iWaitSpeed + m_rage_data->m_iWaitEye + m_rage_data->m_iWaitHitchance;
+				// not when only the gun held it (a bolt or reload cycling is expected, not a missed kill)
+				if (g_Vars.misc.resolver_debug && bestPoint->damage >= hp && waited == 20 && m_rage_data->m_iWaitGun < waited) {
+					player_info_t info{};
+					Interfaces::m_pEngine->GetPlayerInfo(bestPoint->target->player->EntIndex(), &info);
+					char line[256];
+					snprintf(line, sizeof(line), "[rage] holding a kill on %s (%d hp, %.0f damage) for 20 ticks: gun %d, slowing %d, eye %d, hit chance %d (%.0f%%), wall spread %.0f",
+						info.szName, hp, bestPoint->damage, m_rage_data->m_iWaitGun, m_rage_data->m_iWaitSpeed, m_rage_data->m_iWaitEye,
+						m_rage_data->m_iWaitHitchance, bestPoint->hitchance, throughWall ? m_rage_data->m_flSpreadDamage : -1.f);
+					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "%s\n", line);
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+				}
 			}
 			g_Vars.globals.m_iRageTarget = bestPoint->target->player->EntIndex();
 			g_Vars.globals.m_flRageTargetHitchance = bestPoint->hitchance;
@@ -2577,7 +2625,7 @@ namespace Interfaces
 
 	bool C_Ragebot::AimAtPoint(C_AimPoint* bestPoint) {
 		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
-		if (!pLocal && !pLocal->IsDead())
+		if (!pLocal || pLocal->IsDead())
 			return false;
 
 		C_WeaponCSBaseGun* pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();

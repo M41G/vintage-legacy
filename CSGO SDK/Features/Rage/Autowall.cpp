@@ -254,7 +254,7 @@ void Autowall::ClipTraceToPlayers(const Vector& vecAbsStart, const Vector& vecAb
 		const float flRange = DistanceToRay(vecPosition, vecAbsStart, vecAbsEnd);
 
 		if (flRange <= flMinRange || flRange >= flMaxRange)
-			return;
+			continue; // this player is off the ray; later ones may not be
 
 		CGameTrace playerTrace;
 		Interfaces::m_pEngineTrace->ClipRayToEntity(Ray, iMask, pPlayer, &playerTrace);

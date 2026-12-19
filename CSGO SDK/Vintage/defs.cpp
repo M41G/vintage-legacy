@@ -458,7 +458,9 @@ namespace menu
 			// shortcut: a profile is the raw bytes of Look, so adding a field drops every saved map (size check); fine while the list is stable
 			void Save()
 			{
-				FILE* file = std::fopen(FILE_NAME, "w");
+				// temporary file moved over the old one: a crash mid-save keeps every saved map
+				const std::string temp = std::string(FILE_NAME) + ".tmp";
+				FILE* file = std::fopen(temp.c_str(), "w");
 				if (!file)
 					return;
 				for (const auto& [name, look] : saved) {
@@ -468,7 +470,9 @@ namespace menu
 						std::fprintf(file, "%02x", bytes[i]);
 					std::fprintf(file, "\n");
 				}
-				std::fclose(file);
+				const bool written = !std::ferror(file);
+				if (std::fclose(file) == 0 && written)
+					MoveFileExA(temp.c_str(), FILE_NAME, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 			}
 
 			void Load()
@@ -554,7 +558,7 @@ namespace menu
 				} else
 					global = now;
 
-				if (saveAt > 0.0 && ImGui::GetTime() >= saveAt) {
+				if (saveAt > 0.0 && (ImGui::GetTime() >= saveAt || flushing)) {
 					saveAt = 0.0;
 					Save();
 				}
@@ -672,6 +676,10 @@ namespace menu
 				"Shoots where the enemy is now whenever that still does your minimum damage. Only when it doesn't (they've "
 				"pulled back behind cover) does it shoot where they were up to 100 ms ago, at whichever moment takes the "
 				"most damage, so a peek is still caught."),
+			Info(MakeToggle("retroFire", "Retro-fire", g_Vars.rage.retro_fire),
+				"While you stand still choking fake lag, a shot moves back into the oldest choked tick where it was already "
+				"possible, so your gun's cooldown starts that many ticks sooner: faster follow-up shots, mostly for the scout "
+				"and AWP."),
 		};
 		static Control rageExploits[] = {
 			MakeToggle("doubleTap", "Double tap", g_Vars.rage.exploit), // the id stays: saved configs carry it
@@ -1159,7 +1167,6 @@ namespace menu
 				"Keeps your gun on screen while a sniper is scoped, instead of the game hiding it."),
 			MakeToggle("removeSleeves", "Remove sleeves", esp.remove_sleeves),
 			MakeToggle("disablePostProcessing", "Disable post processing", esp.remove_post_proccesing),
-			MakeToggle("skipOcclusion", "Skip occlusion", esp.skip_occulusion),
 		};
 		static Control worldEffects[] = {
 			MakePanel("worldTracersPanel", "Bullet tracers", worldTracers),
@@ -1226,9 +1233,6 @@ namespace menu
 			MakeToggle("infiniteStamina", "Infinite stamina", misc.fastduck),
 		};
 		static Control miscGeneral[] = {
-			MakeToggle("moneyRevealer", "Money revealer", misc.money_revealer),
-			MakeToggle("unlockInventory", "Unlock inventory", misc.unlock_inventory),
-			MakeToggle("autoAccept", "Auto accept", misc.auto_accept),
 			MakeToggle("clanTag", "Clan tag", misc.clantag_changer),
 			MakeToggle("watermark", "Watermark", settings.screenWatermark),
 			BindFlags("indicators", "Indicators", { &esp.indicator_exploits, &esp.indicator_dmg, &esp.indicator_baim,

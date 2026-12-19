@@ -81,6 +81,7 @@ namespace Interfaces
 				continue;
 
 			Engine::C_LagRecord* previousRecord = nullptr;
+			bool targeted = false;
 			Engine::C_LagRecord backup;
 			backup.Setup(Target);
 			for (auto& record : lag_data->m_History) {
@@ -101,12 +102,16 @@ namespace Interfaces
 					record.Apply(Target);
 					if (TargetEntity(Target, sendPacket)) {
 						knifeBotData->m_pCmd->tick_count = TIME_TO_TICKS(record.m_flSimulationTime) + TIME_TO_TICKS(g_Vars.globals.m_lerp);
+						targeted = true;
 						break;
 					}
 				}
 			}
 
 			backup.Apply(Target);
+			// one target a command: going on aimed this command at a second enemy and logged two shots for one attack
+			if (targeted)
+				return;
 		}
 	}
 
@@ -207,7 +212,14 @@ namespace Interfaces
 		float sin_yaw, cos_yaw;
 		DirectX::XMScalarSinCos(&sin_yaw, &cos_yaw, DEG2RAD(angles.yaw));
 
-		Vector delta = vecOrigin - vecEyePos;
-		return (((cos_yaw * cos_pitch * delta.x) + (sin_yaw * cos_pitch * delta.y)) >= 0.475f) + 1;
+		// as the server judges a backstab: the flat line from our origin to theirs, normalised, against their facing
+		const Vector ours = knifeBotData->m_pLocalPlayer->m_vecOrigin();
+		Vector2D line(vecOrigin.x - ours.x, vecOrigin.y - ours.y);
+		const float length = std::sqrt(line.x * line.x + line.y * line.y);
+		if (length > 0.f) {
+			line.x /= length;
+			line.y /= length;
+		}
+		return (((cos_yaw * cos_pitch * line.x) + (sin_yaw * cos_pitch * line.y)) > 0.475f) + 1;
 	}
 }

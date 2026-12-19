@@ -691,6 +691,7 @@ public:
 	config_option(bool, body_aim_missed, false);
 	// shoot a record up to 100 ms back when it takes at least the damage of the newest (Ragebot::GetBestLagRecord)
 	config_option(bool, prefer_backtrack, false);
+	config_option(bool, retro_fire, false); // move a shot into the oldest choked command that could already take it
 
 	// choke the aimbot's shot so the server networks the next command's anti-aim angle, not the aim (Ragebot, CreateMove)
 	config_option(bool, hide_shots, false);

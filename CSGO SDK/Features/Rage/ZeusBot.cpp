@@ -78,6 +78,7 @@ namespace Interfaces {
 				continue;
 
 			Engine::C_LagRecord* previousRecord = nullptr;
+			bool targeted = false;
 			Engine::C_LagRecord backup;
 			backup.Setup(Target);
 			for (auto& record : lag_data->m_History) {
@@ -98,12 +99,16 @@ namespace Interfaces {
 					record.Apply(Target);
 					if (TargetEntity(Target, sendPacket, &record)) {
 						zeusBotData->m_pCmd->tick_count = TIME_TO_TICKS(record.m_flSimulationTime) + TIME_TO_TICKS(g_Vars.globals.m_lerp);
+						targeted = true;
 						break;
 					}
 				}
 			}
 
 			backup.Apply(Target);
+			// one target a command: going on aimed this command at a second enemy and logged two shots for one attack
+			if (targeted)
+				return;
 		}
 	}
 

@@ -133,12 +133,12 @@ namespace Interfaces
 		if (g_Vars.fakelag.iLagLimit <= 0)
 			return;
 
-		if (g_Vars.fakelag.trigger_land && !(Engine::Prediction::Instance().GetFlags() & FL_ONGROUND) && LocalPlayer->m_fFlags() & FL_ONGROUND) {
-			fakelagData->m_bLanding = true;
-		}
-		else {
+		// latched from the landing tick until the landing choke sends: worked out fresh each tick it lasted one tick,
+		// and normal choking took over before the alternative choke applied
+		if (!g_Vars.fakelag.trigger_land)
 			fakelagData->m_bLanding = false;
-		}
+		else if (!(Engine::Prediction::Instance().GetFlags() & FL_ONGROUND) && LocalPlayer->m_fFlags() & FL_ONGROUND)
+			fakelagData->m_bLanding = true;
 
 		if (fakelagData->m_bLanding) {
 			if (AlternativeChoke(bSendPacket))
@@ -376,55 +376,37 @@ namespace Interfaces
 		if (!enemy_weapon)
 			return false;
 
+		// FamilyHook's peek check: from the enemy's eye to our head and chest, where we stand now and where we'll be 2
+		// ticks ahead (at least 30 u/s). Exposed now isn't a peek; hidden now and hit there is. It looked 14 ticks
+		// ahead (~55 units), so the choke it set off could run out before we were really exposed
 		auto weapon_data = enemy_weapon->GetCSWeaponData();
-		auto enemy_eye_pos = player->GetEyePosition();
-
-		auto eye_pos = local->GetEyePosition();
-		auto peek_add = local->m_vecVelocity() * TICKS_TO_TIME(14);
-		auto second_scan = eye_pos;
-		if (local->m_Collision()->m_vecMaxs.x > peek_add.Length2D()) {
-			auto peek_direction = local->m_vecVelocity().Normalized();
-			second_scan += peek_direction * local->m_Collision()->m_vecMaxs.x;
-		}
-		else {
-			second_scan += peek_add;
-		}
-
-		Autowall::C_FireBulletData data;
-
-		data.m_bPenetration = true;
-		data.m_vecStart = eye_pos;
-
-		data.m_Player = local;
-		data.m_TargetPlayer = player;
-		data.m_WeaponData = pWeapon->GetCSWeaponData().Xor();
-		data.m_Weapon = pWeapon;
-
-		data.m_vecDirection = (enemy_eye_pos - eye_pos).Normalized();
-		data.m_flPenetrationDistance = data.m_vecDirection.Normalize();
-		float damage = Autowall::FireBullets(&data);
-
-		data = Autowall::C_FireBulletData{ };
-		data.m_bPenetration = true;
-		data.m_vecStart = second_scan;
-
-		data.m_Player = local;
-		data.m_TargetPlayer = player;
-		data.m_WeaponData = pWeapon->GetCSWeaponData().Xor();
-		data.m_Weapon = pWeapon;
-
-		data.m_vecDirection = (enemy_eye_pos - second_scan).Normalized();
-		data.m_flPenetrationDistance = data.m_vecDirection.Normalize();
-
-		float damage2 = Autowall::FireBullets(&data);
-
-		if (damage >= 1.0f)
+		if (!weapon_data.IsValid())
+			return false;
+		const Vector enemy_eye_pos = player->GetEyePosition();
+		const float need = float(std::min(local->m_iHealth(), 5));
+		const auto hits = [&](const Vector& at) {
+			Autowall::C_FireBulletData data;
+			data.m_bPenetration = true;
+			data.m_vecStart = enemy_eye_pos;
+			data.m_Player = player;
+			data.m_TargetPlayer = local;
+			data.m_WeaponData = weapon_data.Xor();
+			data.m_Weapon = enemy_weapon;
+			data.m_vecDirection = at - enemy_eye_pos;
+			data.m_flPenetrationDistance = data.m_vecDirection.Normalize();
+			return Autowall::FireBullets(&data) >= need;
+		};
+		const Vector eye = local->GetEyePosition();
+		const Vector chest = local->m_vecOrigin() + Vector(0.f, 0.f, (eye.z - local->m_vecOrigin().z) * 0.75f);
+		if (hits(eye) || hits(chest))
 			return false;
 
-		if (damage2 >= 1.0f)
-			return true;
-
-		return false;
+		const Vector velocity = local->m_vecVelocity();
+		const float speed = velocity.Length2D();
+		if (speed < 1.f)
+			return false;
+		const Vector step = Vector(velocity.x / speed, velocity.y / speed, 0.f) * (std::max(30.f, speed) * Interfaces::m_pGlobalVars->interval_per_tick * 2.f);
+		return hits(eye + step) || hits(chest + step);
 	}
 
 	bool C_FakeLag::AlternativeChoke(bool* bSendPacket) {
@@ -523,6 +505,16 @@ namespace Interfaces
 		bool move = local->m_vecVelocity().Length2D() > 0.1f;
 		bool air = !(local->m_fFlags() & FL_ONGROUND);
 
+		// a peek overrides whatever other trigger's cycle is running (FamilyHook): send now, then the whole choke
+		// hides the peek, starting fresh instead of from the middle of another cycle
+		if (g_Vars.fakelag.trigger_on_peek && !g_Vars.globals.PeekChoking && IsPeeking(cmd)) {
+			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = true;
+			if (Interfaces::m_pClientState->m_nChokedCommands() > 0) {
+				*bSendPacket = true;
+				return true;
+			}
+		}
+
 		if (!fakelagData->m_bAlternative) {
 			bool landing = false;
 			if (g_Vars.fakelag.trigger_duck && local->m_flDuckAmount() > 0.0f && g_Vars.globals.m_flPreviousDuckAmount > local->m_flDuckAmount()) {
@@ -539,9 +531,6 @@ namespace Interfaces
 			}
 			else if (g_Vars.fakelag.break_lag_compensation && BreakLagComp((int)g_Vars.fakelag.alternative_choke)) {
 				fakelagData->m_bAlternative = true;
-			}
-			else if (g_Vars.fakelag.trigger_on_peek && Interfaces::FakeLag::Get()->IsPeeking(cmd)) {
-				fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = true;
 			}
 
 			else if (g_Vars.fakelag.trigger_shooting && cmd->buttons & IN_ATTACK) {

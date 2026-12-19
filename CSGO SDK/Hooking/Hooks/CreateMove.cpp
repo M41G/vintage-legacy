@@ -40,6 +40,43 @@ static bool s_heldClick = false;
 static bool s_userAttackBefore = false;
 static int  s_lastButtons = 0;
 
+// Retro-fire (FamilyHook's "increase fire-rate"): what each command looked like when it was built, so a shot can move
+// back into an older choked command that could already have taken it. The server runs a packet's commands in order, so
+// the shot then happens that many ticks earlier on its clock and the gun's cooldown starts that much sooner
+struct RetroFireHistory {
+	int command = 0;
+	Vector eye;
+	bool gunReady = false;
+	float cone = 0.f; // spread + inaccuracy
+	int tickbase = 0;
+};
+static RetroFireHistory s_retroFire[MULTIPLAYER_BACKUP];
+
+// Moves this command's shot into the oldest choked command that matches it, never the packet's first (the server
+// animates that one with its angles: the aim would show). Returns how many ticks earlier the shot now goes, 0 if none
+static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone) {
+	const int choked = Interfaces::m_pClientState->m_nChokedCommands();
+	const int lerpTicks = TIME_TO_TICKS(g_Vars.globals.m_lerp);
+	for (int back = choked - 1; back >= 1; --back) {
+		const int number = cmd->command_number - back;
+		const RetroFireHistory& then = s_retroFire[number % MULTIPLAYER_BACKUP];
+		// the same spot (we stood still), the gun ready, no wider a cone, and the enemy record already on the server
+		if (then.command != number || !then.gunReady || (then.eye - eye).LengthSquared() > 0.01f
+			|| then.cone > cone * 1.05f || cmd->tick_count - lerpTicks > then.tickbase - 1)
+			continue;
+		CUserCmd* old = Interfaces::m_pInput->GetUserCmd(number);
+		old->buttons |= IN_ATTACK;
+		old->viewangles = cmd->viewangles;
+		old->tick_count = cmd->tick_count;
+		auto& verified = Interfaces::m_pInput->m_pVerifiedCommands[number % MULTIPLAYER_BACKUP];
+		verified.m_cmd = *old;
+		verified.m_crc = old->GetChecksum();
+		cmd->buttons &= ~IN_ATTACK;
+		return back;
+	}
+	return 0;
+}
+
 void PreserveKillfeed() {
 	auto local = C_CSPlayer::GetLocalPlayer();
 
@@ -250,6 +287,10 @@ namespace Hooked
 		if (!g_Vars.globals.m_bGround && state->m_bOnGround) {
 			g_Vars.globals.m_flBody = g_Vars.globals.RegularAngles.y;
 			g_Vars.globals.m_flBodyPred = g_Vars.globals.m_flAnimTime;
+		}
+
+		// with anti-aim on, AntiAim sets the body per command from its own timer, flicks on choked commands included
+		else if (g_Vars.antiaim.enabled) {
 		}
 
 		// walking, delay lby update by .22.
@@ -570,6 +611,11 @@ namespace Hooked
 		g_Vars.globals.m_pCmd = cmd.Xor();
 
 		auto weaponInfo = weapon->GetCSWeaponData();
+		if (!weaponInfo.IsValid()) { // as with no weapon: everything below reads it, and prediction skips such a command
+			Engine::Prediction::Instance().Invalidate();
+			g_Vars.globals.m_bInCreateMove = false;
+			return bRet;
+		}
 
 		g_Vars.globals.bCanWeaponFire = pLocal->CanShoot();
 
@@ -737,6 +783,19 @@ namespace Hooked
 				if (!g_Vars.globals.Fakewalking)
 					*bSendPacket = false;
 			}
+
+			// retro-fire: an aimbot shot while choking, standing still, outside double tap and fake duck (both time their
+			// own commands). The history is written for every command, from its state before any shot
+			const Vector retroEye = pLocal->GetEyePosition();
+			const float retroCone = weapon->GetSpread() + weapon->GetInaccuracy();
+			if (g_Vars.rage.retro_fire && g_Vars.globals.m_bAimbotShot && bInAttack && freshPress && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE
+				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && !g_Vars.globals.FakeDucking && g_DoubleTap.charged == 0
+				&& g_DoubleTap.shiftAmount == 0 && pLocal->m_vecVelocity().Length2D() < 0.1f) {
+				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone); earlier > 0 && g_Vars.misc.resolver_debug)
+					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "[retro-fire] shot moved %d ticks earlier (cmd %d -> %d)\n",
+						earlier, cmd->command_number, cmd->command_number - earlier);
+			}
+			s_retroFire[cmd->command_number % MULTIPLAYER_BACKUP] = { cmd->command_number, retroEye, bCanShoot, retroCone, pLocal->m_nTickBase() };
 
 			// hide shots: every shot is choked, the aimbot's and a manual click, even fake-walking or with the revolver,
 			// which the rule above lets through; the next command is sent (Movement) with the anti-aim's angle, the one

@@ -69,7 +69,7 @@ namespace Hooked
 					if (tick_rate >> 1 > 1) {
 						auto cmd_nr = command_number - 1;
 						auto shoot_nr = 0;
-						for (int i = 1; i < tick_rate >> 1; ++i) {
+						for (int i = 1; i < tick_rate >> 1 && cmd_nr > 0; ++i) { // the first commands of a connection have no history
 							shoot_nr = cmd_nr;
 							if (!bInAttackRecords[cmd_nr % 150] || !bCanShootRecords[cmd_nr % 150])
 								break;
