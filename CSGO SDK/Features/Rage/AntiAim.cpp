@@ -1,4 +1,5 @@
 #include "AntiAimMath.hpp"
+#include "../Visuals/EventLogger.hpp"
 #include "AntiAim.hpp"
 #include "../../SDK/CVariables.hpp"
 #include "../Miscellaneous/Movement.hpp"
@@ -9,6 +10,7 @@
 #include "../../SDK/Classes/weapon.hpp"
 #include "LagCompensation.hpp"
 #include "TickbaseShift.hpp"
+#include "FakeLag.hpp"
 #include <algorithm>
 #include <cstring>
 #include "Autowall.h"
@@ -17,6 +19,7 @@
 #include "../../Renderer/Render.hpp"
 #include "../Visuals/ESP.hpp"
 #include <random>
+#include <cstdarg>
 #include "../Visuals/NadeHelper.hpp"
 #include "../../Utils/LogSystem.hpp"
 
@@ -82,6 +85,15 @@ namespace Interfaces
 		AntiAimSnapshot m_snapshots[SNAPSHOTS];
 		float m_lastReal = 0.f, m_lastFake = 0.f, m_lastFlick = -1.f, m_stillSince = -1.f;
 		float m_nextLbyUpdate = 0.f; // our copy of the server's LBY update timer
+		float m_feetYaw = 0.f, m_feetTime = 0.f; // our copy of the server's standing feet, and when it last updated them
+		float m_serverLbySeen = 0.f, m_serverLbyChangedAt = -1.f, m_bodyChangedAt = -1.f; // for the re-sync from the server's LBY
+		bool  m_flickPending = false; float m_flickOffset = 0.f, m_flickStart = -1.f; // a flick sent, not yet shown by the server
+		int   m_flickPackets = 0; // packets that started with it (the flick and its one repeat)
+		int   m_flickCommand = 0; // its command, to find when the packet carrying it left (g_sentPackets)
+		struct FirstCommand { int command = 0; float time = 0.f; };
+		FirstCommand m_firstCommands[64]; int m_firstCommandNext = 0; // each packet's first command and its tickbase time
+		int m_ackBefore = 0; // the last command the server had run, as of the snapshot before this one
+		float m_roundTripAverage = 0.f; bool m_pingSpike = false; // the ping guard on the flick
 		bool  m_antiBrute = false; float m_antiBruteShooterYaw = 0.f, m_antiBruteSide = 0.f; // this tick's pick, for the fake
 
 		bool m_bNegate = false;
@@ -346,7 +358,7 @@ namespace Interfaces
 				// anti-aim, pitch down into the ground under us. Held attack in that window keeps the view's angles
 				// (only a gun that can fire again inside the shift: a scout or AWP held after its teleport stays anti-aimed)
 				if (cmd->command_number > g_DoubleTap.traceShotCommand && cmd->command_number <= g_DoubleTap.traceUntilCommand
-					&& Weapon->m_flNextPrimaryAttack() <= TICKS_TO_TIME(LocalPlayer->m_nTickBase() + DoubleTap_t::MAX_CHARGE))
+					&& Weapon->m_flNextPrimaryAttack() <= TICKS_TO_TIME(LocalPlayer->m_nTickBase() + DoubleTap_t::ChargeLimit()))
 					return false;
 			}
 		}
@@ -381,6 +393,24 @@ namespace Interfaces
 
 
 	static constexpr float AIR_REAL_OFFSET = 45.f;        // real off straight back, toward one side, in the air
+	// one [lby] debug line, angles already relative to the real
+	static void LogLby(const char* format, ...) {
+		if (!g_Vars.misc.resolver_debug)
+			return;
+		char line[256];
+		va_list args;
+		va_start(args, format);
+		const int written = vsnprintf(line, sizeof(line), format, args);
+		va_end(args);
+		// the round trip right now: the flick's timing depends on it
+		const auto* channel = Interfaces::m_pEngine->GetNetChannelInfo();
+		if (channel && written > 0 && written < static_cast<int>(sizeof(line)))
+			snprintf(line + written, sizeof(line) - written, " | ping %.0f ms",
+				(channel->GetLatency(FLOW_OUTGOING) + channel->GetLatency(FLOW_INCOMING)) * 1000.f);
+		PrintDebugLine(line, Color(150, 200, 255));
+		ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+	}
+
 	static constexpr float PREFLICK_PAST = 170.f;         // pre-flick: the tick before turns this far past the flick
 
 	void C_AntiAimbot::Main(bool* bSendPacket, bool* bFinalPacket, Encrypted_t<CUserCmd> cmd, bool ragebot) {
@@ -388,6 +418,14 @@ namespace Interfaces
 
 		if (!LocalPlayer || LocalPlayer->IsDead())
 			return;
+
+		// the LBY re-sync's records, kept on every command before the returns below (a shot's command, a ladder): a
+		// shot that started a packet the server updated the LBY on was missing, and its timer came out a packet late.
+		// The ack moves on only while the LBY is unchanged, so the window it opens holds the packet that changed it
+		if (Interfaces::m_pClientState->m_nChokedCommands() == 0)
+			m_firstCommands[m_firstCommandNext++ % 64] = { cmd->command_number, Interfaces::m_pGlobalVars->curtime };
+		if (YawDistance(g_Vars.globals.m_flServerLby, m_serverLbySeen) <= 0.5f)
+			m_ackBefore = Interfaces::m_pClientState->m_nLastCommandAck();
 
 		auto animState = LocalPlayer->m_PlayerAnimState();
 		if (!animState)
@@ -564,6 +602,20 @@ namespace Interfaces
 		// after a double tap shot still carries the fake while fake lag is choking
 		// ... and only with nothing choked right now: a trigger flushing a cycle mid-way, or fake-walk choking on its
 		// own with fake lag off, clears the decision while the packet going out still ends a run of choked reals
+		// packet alignment (FamilyHook 0x100621ce): the server reads only a packet's first command, so the command before
+		// a due flick (and, with Pre-flick, before the pre-flick) is sent and the next one starts a packet. With fake lag
+		// choking across the update the pre-flick fell on choked commands the server never animated, and the flick waited
+		// for the cycle to end. Overdue: every command is sent until a first command flicks
+		{
+			const int toDue = static_cast<int>(std::ceil((m_nextLbyUpdate - now) / Interfaces::m_pGlobalVars->interval_per_tick - 0.001f));
+			const bool repeatDue = m_flickPending && m_flickPackets < 2;
+			if (onGround && !move && settings->yaw != 0 && (!m_flickPending || repeatDue) && !g_Vars.globals.FakeDucking && g_DoubleTap.shiftAmount == 0
+				&& Interfaces::m_pClientState->m_nChokedCommands() >= 1 && (repeatDue || toDue <= 1 || (settings->yaw == 4 && toDue == 3))) {
+				*bSendPacket = true;
+				Interfaces::FakeLag::Get()->EndCycle();
+			}
+		}
+
 		const bool fakeLagOff = !g_Vars.globals.m_bFakeLagChoking && Interfaces::m_pClientState->m_nChokedCommands() == 0;
 		if (!*bSendPacket || !*bFinalPacket || fakeLagOff) {
 			cmd->viewangles.y = flYaw;
@@ -611,36 +663,159 @@ namespace Interfaces
 		// Random breaker delta: a new one each flick, clear of the usual deltas resolvers brute-force (RandomBreakDelta)
 		const bool randomDelta = g_Vars.antiaim.random_break_delta;
 		const float flickDelta = randomDelta ? m_flickDelta : std::fabs(static_cast<float>(settings->break_delta));
-		// our own copy of the server's LBY timer, run on every command: the server runs choked ones too, so the
-		// flick must land on the exact tick the update comes due, not the next packet start. Logs: with fakelag
-		// choking across it the server updated the LBY to the real (11 from it, 0.09 s overdue, no flick in 28 s).
-		// Moving keeps it 0.22 s ahead; standing, it fires when due and re-arms 1.1 s later; in air it waits.
+		// our copy of the server's LBY timer. The server updates our anim state ONCE per packet, on its first command
+		// (verified in the 1.36.2.9 server.dll: CCSGOPlayerAnimState::Update 0x104330C0 skips the rest of a frame's
+		// commands by framecount; SetupVelocity 0x104377D0 writes the LBY). So only a packet's first command can move
+		// the LBY: moving, it re-arms 0.22 s there; standing and due, the LBY becomes that command's yaw if it is 35+
+		// from the feet (which sit on the last LBY), and re-arms 1.1 s. A flick on a choked command did nothing, our
+		// timer re-armed anyway, and the next packet's first command, carrying the real, set the LBY onto the real
+		// (logs: "LBY +175 from real (server's -36)"). While the server's timer is due every first command flicks
+		const bool firstCommand = Interfaces::m_pClientState->m_nChokedCommands() == 0;
+		const float feetDt = std::clamp(now - m_feetTime, 0.f, 0.25f); // the gap this packet's update will step the feet by
 		bool flickTick = false;
 		// a timer far in the future means server time restarted (map change, reconnect): start over
 		if (m_nextLbyUpdate - now > 1.5f)
 			m_nextLbyUpdate = now;
+		if (m_flickStart > now || m_bodyChangedAt > now || m_feetTime > now) { // the rest too, or the re-sync waits for them
+			m_flickStart = m_bodyChangedAt = m_feetTime = -1.f;
+			m_flickPending = false;
+		}
+
+		// re-sync from the LBY the server sent (FamilyHook's "lby reset"), timed exactly: the server's LBY changes on the
+		// first command of a packet it ran, and our commands carry the tickbase time it ran them at. When a change shows,
+		// the packet is the first one it ran since the last snapshot without it (between the two acknowledged commands),
+		// so the 1.1 s timer restarts from its own clock. Guessed from a round trip it ran early or late by a few ticks:
+		// a flick a tick early did nothing, and the next packet's first command, carrying the real, set the LBY onto it
+		// (logs: "server moved it to -35 from the real", the real then guarded 35 off it)
+		{
+			const float serverLby = g_Vars.globals.m_flServerLby;
+			const auto* channel = Interfaces::m_pEngine->GetNetChannelInfo();
+			const float roundTrip = channel ? channel->GetLatency(FLOW_OUTGOING) + channel->GetLatency(FLOW_INCOMING) : 0.f;
+			const float settle = roundTrip + 4.f * Interfaces::m_pGlobalVars->interval_per_tick;
+			const int ack = Interfaces::m_pClientState->m_nLastCommandAck();
+
+			// ping guard: in a lag spike packets come late or not at all, the server can come due while the late ones carry
+			// the real, and we only hear a round trip later (logs: 461 then 664 ms, "server set -35, not our flick", a
+			// headshot). While the ping is half again its usual (and 50 ms over), a flick is repeated on every packet's
+			// first command until the server shows it: the head sits at the flick for those packets, the LBY stays off
+			// the real. The usual ping is a slow average (~1.5 s) the spikes are kept out of
+			if (m_roundTripAverage <= 0.f || m_roundTripAverage - roundTrip > 1.f)
+				m_roundTripAverage = roundTrip;
+			const bool spike = roundTrip > m_roundTripAverage * 1.5f && roundTrip - m_roundTripAverage > 0.05f;
+			if (spike != m_pingSpike) {
+				m_pingSpike = spike;
+				if (spike)
+					LogLby("[lby] ping spike (usually %.0f ms): repeating each flick until the server shows it", m_roundTripAverage * 1000.f);
+				else
+					LogLby("[lby] ping back to normal, one flick each update again");
+			}
+			// in a spike too, five times slower: kept out, a first reading far under the server's usual ping (just
+			// connected) left the guard on for the whole session (audit)
+			m_roundTripAverage += (roundTrip - m_roundTripAverage) * (spike ? 0.002f : 0.01f);
+			if (YawDistance(serverLby, m_serverLbySeen) > 0.5f) {
+				m_serverLbySeen = serverLby;
+				m_serverLbyChangedAt = now;
+				if (onGround && !move) { // moving it changes every packet, and our prediction does the same
+					// the first packet it ran since; with more than one in the window (snapshots bunched, packets lost) the
+					// earliest one at or after the time it was due, which our timer is within a tick or two of
+					int earliest = INT_MAX, earliestDue = INT_MAX;
+					float updateTime = -1.f, dueTime = -1.f;
+					const float dueFrom = m_nextLbyUpdate - 2.f * Interfaces::m_pGlobalVars->interval_per_tick;
+					for (const FirstCommand& first : m_firstCommands) {
+						if (first.command <= m_ackBefore || first.command > ack)
+							continue;
+						if (first.command < earliest)
+							earliest = first.command, updateTime = first.time;
+						if (first.time >= dueFrom && first.command < earliestDue)
+							earliestDue = first.command, dueTime = first.time;
+					}
+					if (dueTime >= 0.f)
+						updateTime = dueTime;
+					// ours if it's where we flicked, also when fake walk's moving ticks stopped the wait for it (logs: "server set
+					// -161, not our flick (ours -161)")
+					const bool ours = YawDistance(serverLby, g_Vars.globals.m_flBody) < 25.f && (m_flickPending || now - m_flickStart < settle + 0.5f);
+					const float serverRel = std::remainder(serverLby - flYaw, 360.f);
+					if (ours)
+						LogLby("[lby] flick landed at %+.0f from the real%s", serverRel, updateTime >= 0.f ? "" : " (time guessed)");
+					else
+						LogLby("[lby] server set the LBY to %+.0f from the real, not our flick (ours %+.0f)%s", serverRel,
+							std::remainder(g_Vars.globals.m_flBody - flYaw, 360.f), updateTime >= 0.f ? "" : " (time guessed)");
+					m_nextLbyUpdate = updateTime >= 0.f ? updateTime + 1.1f : now - roundTrip + 1.1f - 2.f * Interfaces::m_pGlobalVars->interval_per_tick;
+					g_Vars.globals.m_flBody = serverLby;
+					m_bodyChangedAt = now;
+					m_flickPending = false;
+				}
+			}
+
+			if (m_flickPending && (move || !onGround))
+				m_flickPending = false;
+			// a flick the server never showed: it wasn't due yet, or the flick fell short of its feet. Its timer may be due
+			// now, so the next first command flicks again. Counted from when its packet left, not from the flick: fake lag
+			// held that packet up to 14 ticks, and a flick given up on before then landed after all while we had already
+			// flicked the other way (logs: "+51 never showed after 188 ms", then "server set +51, not our flick")
+			else if (m_flickPending && [&] {
+				if (now - m_flickStart > 1.5f) // its packet never recorded (a reconnect restarted the commands)
+					return true;
+				for (const SentPacket& packet : g_sentPackets)
+					// (and not one from before a reconnect, numbered far ahead of today's commands)
+					if (packet.command >= m_flickCommand && packet.command - m_flickCommand < 64
+						&& Interfaces::m_pGlobalVars->realtime - packet.time > settle)
+						return true;
+				return false;
+			}()) {
+				LogLby("[lby] flick to %+.0f from the real never showed after %.0f ms, flicking again", m_flickOffset, (now - m_flickStart) * 1000.f);
+				m_flickPending = false;
+				g_Vars.globals.m_flBody = serverLby;
+				m_feetYaw = serverLby;
+				m_nextLbyUpdate = (std::min)(m_nextLbyUpdate, now);
+				m_bodyChangedAt = now;
+			}
+			// out of step with no flick of ours in flight (a map change, Body yaw Off's guess): take the server's. A flick that
+			// stopped waiting because we moved (fake walk flips it every few ticks) is still on its way: given a fake lag
+			// cycle to show first, or this copied the old LBY back over it (logs: "re-sync: ours was -72, the server's +81",
+			// then "server set -72, not our flick")
+			else if (!m_flickPending && onGround && !move && now - m_bodyChangedAt > settle && now - m_flickStart > settle + 0.25f
+				&& YawDistance(serverLby, g_Vars.globals.m_flBody) > 5.f) {
+				LogLby("[lby] re-sync: ours was %+.0f from the real, the server's %+.0f", std::remainder(g_Vars.globals.m_flBody - flYaw, 360.f),
+					std::remainder(serverLby - flYaw, 360.f));
+				g_Vars.globals.m_flBody = serverLby;
+				m_feetYaw = serverLby;
+				m_nextLbyUpdate = (std::min)(m_nextLbyUpdate, now);
+				m_bodyChangedAt = now;
+			}
+		}
 		// the same for every other absolute time we keep, or they stall the feature until time catches up
 		if (m_freestandNextTick - Interfaces::m_pGlobalVars->tickcount > 64)
 			m_freestandNextTick = 0;
-		if (onGround) {
+		if (onGround && firstCommand) {
 			if (move)
 				m_nextLbyUpdate = now + 0.22f;
-			else if (now >= m_nextLbyUpdate) {
-				// the server moves a standing LBY only with our yaw 35+ from the feet. A flick is placed that far by
-				// design; with Body yaw Off the real must be, or the server's timer stays due while ours re-armed
-				const auto* animState = LocalPlayer->m_PlayerAnimState();
-				const bool farFromFeet = !animState || AngleDistance(flYaw, animState->m_flAbsRotation) > 35.f;
-				if (settings->yaw != 0 || farFromFeet) {
-					flickTick = true;
+			// once, not on every packet until the server shows it: the server builds our hitboxes from each packet's first
+			// command, so each repeat put the head at the flick for a whole packet. The exact timer makes one enough
+			// once, plus one repeat on the very next packet (the forced send above starts it a command later): our timer
+			// can be a tick early, and with fake lag the next first command came up to 14 ticks later carrying the real
+			// while the server was still due (audit). In a ping spike, on every packet until the server shows it
+			else if (now >= m_nextLbyUpdate && (!m_flickPending || m_pingSpike || m_flickPackets < 2)) {
+				if (settings->yaw != 0)
+					flickTick = true; // the timer re-arms when the server shows it (re-sync above)
+				else if (FlickMovesLby(m_feetYaw, flYaw, g_Vars.globals.m_flBody, feetDt)) {
+					// Body yaw Off: the real itself lands on the LBY
 					m_nextLbyUpdate = now + 1.1f;
+					g_Vars.globals.m_flBody = Math::AngleNormalize(flYaw);
 				}
 			}
 		}
 		g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
-		const bool preFlickTick = preFlickMode && onGround && !move && !flickTick
+		// on a first command only: the forced send above makes one, and on any other the server never sees it
+		const bool preFlickTick = preFlickMode && onGround && !move && !flickTick && firstCommand
 			&& now >= m_nextLbyUpdate - Interfaces::m_pGlobalVars->interval_per_tick * 2.f;
+		// the flick goes to the side where a head at the LBY would be in the open: a resolver trusting the LBY shoots a
+		// head that isn't there. Freestand scores it already (its fake, the most exposed yaw); without it, alternating
+		const float exposedSide = g_Vars.antiaim.freestand && m_freestandValid
+			? (std::remainder(m_freestandFake - flYaw, 360.f) >= 0.f ? 1.f : -1.f) : 0.f;
+		const float flickSide = exposedSide != 0.f ? exposedSide : static_cast<float>(m_flickSide);
 		if (preFlickTick)
-			cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * (flickDelta + PREFLICK_PAST));
+			cmd->viewangles.y = Math::AngleNormalize(flYaw + flickSide * (flickDelta + PREFLICK_PAST));
 
 		static bool bNegative = false;
 		static int negative = false;
@@ -649,34 +824,52 @@ namespace Interfaces
 		if (flickTick && settings->yaw != 0) {
 			// lby. Every mode measures its flick from the real: the flick tick can be sent (carrying the fake) or
 			// choked (carrying the real), and adding to whichever it held put the flick 20 from the real at times
-			m_lastFlick = Interfaces::m_pGlobalVars->curtime;
-			cmd->viewangles.y = flYaw;
-			const float signedDelta = randomDelta ? (settings->break_delta < 0 ? -flickDelta : flickDelta) : static_cast<float>(settings->break_delta);
-			if (randomDelta) // the next flick's, ready for its pre-flick ticks
-				m_flickDelta = RandomBreakDelta(std::uniform_real_distribution<float>(0.f, 1.f)(generator));
-			switch (settings->yaw) {
-			case 4:  // pre-flick: real +-delta, alternating
-				cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickSide * flickDelta);
-				m_flickSide = -m_flickSide;
-				break;
+			// a flick not yet shown by the server is repeated as it was: a new delta or side each packet would hand the
+			// server whichever one it happened to be due on
+			const bool repeatFlick = m_flickPending;
+			if (repeatFlick)
+				cmd->viewangles.y = Math::AngleNormalize(flYaw + m_flickOffset);
+			else {
+				m_lastFlick = Interfaces::m_pGlobalVars->curtime;
+				cmd->viewangles.y = flYaw;
+				const float signedDelta = randomDelta ? (settings->break_delta < 0 ? -flickDelta : flickDelta) : static_cast<float>(settings->break_delta);
+				if (randomDelta) // the next flick's, ready for its pre-flick ticks
+					m_flickDelta = RandomBreakDelta(std::uniform_real_distribution<float>(0.f, 1.f)(generator));
+				switch (settings->yaw) {
+				case 4:  // pre-flick: real +-delta, alternating
+					cmd->viewangles.y = Math::AngleNormalize(flYaw + flickSide * flickDelta);
+					m_flickSide = -m_flickSide;
+					break;
 
-			case 1: // twist
-				cmd->viewangles.y += negative ? signedDelta : -signedDelta;
-				negative = !negative;
-				break;
+				case 1: // twist
+					cmd->viewangles.y += exposedSide != 0.f ? exposedSide * std::fabs(signedDelta) : negative ? signedDelta : -signedDelta;
+					negative = !negative;
+					break;
 
-			case 2: // static		
-				cmd->viewangles.y += signedDelta;
-				break;
+				case 2: // static		
+					cmd->viewangles.y += signedDelta;
+					break;
 
-			case 3: // break logic: real +160 and +40, alternating (what it did when the fake sat opposite the real)
-				cmd->viewangles.y += negative ? 40.f : 160.f;
-				negative = !negative;
-				break;
+				case 3: // break logic: real +160 and +40, alternating (what it did when the fake sat opposite the real)
+					cmd->viewangles.y += negative ? 40.f : 160.f;
+					negative = !negative;
+					break;
 
-			default:
-				break;
+				default:
+					break;
+				}
 			}
+			// moved, if it must, to the nearest yaw that clears the feet: a flick 35+ from the last LBY could land inside
+			// 35 of feet that hadn't caught up with it, and the server moved nothing (FamilyHook 0x1006163c)
+			cmd->viewangles.y = ClearFlick(cmd->viewangles.y, m_feetYaw, g_Vars.globals.m_flBody, feetDt);
+			if (!repeatFlick) {
+				m_flickPending = true;
+				m_flickStart = now;
+				m_flickCommand = cmd->command_number;
+				m_flickPackets = 0;
+			}
+			++m_flickPackets;
+			m_flickOffset = std::remainder(cmd->viewangles.y - flYaw, 360.f);
 		}
 		// distortion sways the real; the sent tick carries the fake untouched (with fake lag off it carries the real)
 		// never on the flick or pre-flick ticks: swaying those moves the LBY away from where we placed it.
@@ -698,11 +891,36 @@ namespace Interfaces
 		if (*bSendPacket && *bFinalPacket)
 			g_Vars.globals.m_FakeAngles = cmd->viewangles;
 
-		// our predicted LBY, per command like the server's timer: a flick on a choked command used to be missed until
-		// the next packet start (UpdateInformation), so our feet, bones and the [aa] logs used a stale LBY for 1.1 s
-		if (onGround && (flickTick || move)) {
-			g_Vars.globals.m_flBody = Math::AngleNormalize(cmd->viewangles.y);
+		// our predicted LBY, written only where the server writes it: a packet's first command (moving: its yaw; a
+		// flick 35+ from the feet, on the last LBY: the flick, and the timer re-arms 1.1 s; a flick nearer than that
+		// changes nothing and the timer stays due, so the next packet's first command flicks again)
+		// and the server's feet with it: moving they follow the eyes; standing they are pulled within 58 of this command's
+		// yaw, then turn toward the LBY at 100 deg/s, and the 35 is measured from there (AntiAimMath.hpp, StandingFeet)
+		if (onGround && firstCommand) {
+			const float yaw = Math::AngleNormalize(cmd->viewangles.y);
+			if (move) {
+				g_Vars.globals.m_flBody = yaw;
+				m_feetYaw = yaw;
+				m_bodyChangedAt = now;
+			}
+			else {
+				const float feetAfter = StandingFeet(m_feetYaw, yaw, g_Vars.globals.m_flBody, feetDt);
+				const bool clears = YawDistance(yaw, feetAfter) > LBY_UPDATE_DELTA;
+				if (flickTick && now == m_flickStart)
+					LogLby("[lby] flick to %+.0f from the real, feet %+.0f, %s, LBY was %+.0f", std::remainder(yaw - flYaw, 360.f),
+						std::remainder(feetAfter - flYaw, 360.f), clears ? "clears 35" : "SHORT of 35", std::remainder(g_Vars.globals.m_flBody - flYaw, 360.f));
+				if (flickTick && !clears)
+					m_flickPending = false; // nothing to wait for: the next first command flicks again (audit)
+				if (flickTick && clears) {
+					g_Vars.globals.m_flBody = yaw; // the timer re-arms when the server shows it (re-sync above)
+					if (now == m_flickStart) // a repeat doesn't restart the round trip the re-sync waits for
+						m_bodyChangedAt = now;
+				}
+				m_feetYaw = feetAfter;
+			}
+			m_feetTime = now;
 			g_Vars.globals.m_flBodyPred = m_nextLbyUpdate;
+			g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
 		}
 
 		Record(LocalPlayer, cmd, *bSendPacket && *bFinalPacket && !fakeLagOff, fakeLagOff);
@@ -938,7 +1156,7 @@ namespace Interfaces
 					std::fabs(side), side >= 0.f ? "right" : "left", AIMED[kind], realSide, fakeSide, lbySide, reaction);
 			else
 				snprintf(line, sizeof(line), "[aa] missed by %s | passed %.0f units from your head | anti-aim was not running then", name, passedBy);
-			Interfaces::m_pCvar->ConsoleColorPrintf(Color(150, 200, 255), "%s\n", line);
+			PrintDebugLine(line, Color(150, 200, 255));
 			ILogSystem::Get()->Log(XorStr(".antiaim"), "%s", line);
 		}
 	}

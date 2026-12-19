@@ -161,3 +161,47 @@ inline float RandomBreakDelta(float pick) {
 	}
 	return RANGES[0][0];
 }
+
+// ---- LBY breaker: the server's standing feet (1.36.2.9 server.dll, CCSGOPlayerAnimState::SetupVelocity 0x104377D0) ----
+// Once per packet, on its first command (eye = that command's yaw, dt = time since the last update): the feet are pulled
+// to within maxYaw of the eye, then turn toward the LBY at 100 deg/s. A due LBY update moves the LBY onto the eye only
+// when the eye is then more than 35 from the feet
+
+constexpr float FEET_TURN_RATE = 100.f;
+constexpr float LBY_UPDATE_DELTA = 35.f;
+// shortcut: the standing max body yaw is taken as 58 (no duck, no speed); read the anim state's if crouched flicks fall short
+constexpr float STANDING_MAX_YAW = 58.f;
+
+inline float StandingFeet(float feet, float eye, float lby, float dt, float maxYaw = STANDING_MAX_YAW) {
+	const float eyeToFeet = std::remainder(feet - eye, 360.f);
+	if (eyeToFeet > maxYaw)
+		feet = eye + maxYaw;
+	else if (eyeToFeet < -maxYaw)
+		feet = eye - maxYaw;
+	const float toLby = std::remainder(lby - feet, 360.f), step = FEET_TURN_RATE * std::max(dt, 0.f);
+	feet += std::clamp(toLby, -step, step);
+	return std::remainder(feet, 360.f);
+}
+
+// would a first command with yaw `eye` move a due LBY
+inline bool FlickMovesLby(float feet, float eye, float lby, float dt) {
+	return YawDistance(eye, StandingFeet(feet, eye, lby, dt)) > LBY_UPDATE_DELTA;
+}
+
+// the flick yaw nearest `wanted` that still moves the LBY (FamilyHook's flick search, solved instead of swept): past
+// the 35 by a margin and by what the feet can turn toward it this update (Vintage compared with the last LBY, and a
+// flick just over 35 from it could land inside 35 of the feet and move nothing)
+inline float ClearFlick(float wanted, float feet, float lby, float dt) {
+	if (FlickMovesLby(feet, wanted, lby, dt))
+		return std::remainder(wanted, 360.f);
+	const float need = std::min(LBY_UPDATE_DELTA + 2.f + FEET_TURN_RATE * std::max(dt, 0.f), STANDING_MAX_YAW - 1.f);
+	const float side = std::remainder(wanted - feet, 360.f) >= 0.f ? 1.f : -1.f;
+	// nearest first; then past the 58 (the feet are pulled to 58 from the eye and turn back from there), then the
+	// other side. Capped at 57 alone it fell short on a long packet with the LBY on the flick's side (audit)
+	for (const float offset : { side * need, side * (STANDING_MAX_YAW + 2.f), -side * need, -side * (STANDING_MAX_YAW + 2.f) }) {
+		const float flick = std::remainder(feet + offset, 360.f);
+		if (FlickMovesLby(feet, flick, lby, dt))
+			return flick;
+	}
+	return std::remainder(feet + side * (STANDING_MAX_YAW + 2.f), 360.f);
+}
