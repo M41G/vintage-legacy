@@ -587,7 +587,7 @@ auto initialize_kits() -> void {
 			}
 
 			if (items[size_t(info.first)].glove || items[size_t(info.first)].knife) {
-				for (int i = 0; i < icons_head->last_element; ++i) {
+				for (int i = 0; i <= icons_head->last_element; ++i) { // inclusive, like every other walk of these maps
 					const auto& icon = icons_head->memory[i].value;
 
 					auto end = icon.icon_path.buffer + icon.icon_path.length - 7;

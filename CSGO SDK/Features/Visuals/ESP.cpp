@@ -1827,9 +1827,10 @@ void CEsp::DrawSkeleton(C_CSPlayer* player) {
 
 	// render skeleton
 	Vector2D bone1, bone2;
+	const int cachedBones = player->m_CachedBoneData().Count(); // a model change can be drawn before the cache resizes
 	for (size_t n{ }; n < hdr->numbones; ++n) {
 		auto* bone = hdr->pBone(n);
-		if (!bone || !(bone->flags & 256) || bone->parent == -1) {
+		if (!bone || !(bone->flags & 256) || bone->parent == -1 || int(n) >= cachedBones || bone->parent >= cachedBones) {
 			continue;
 		}
 

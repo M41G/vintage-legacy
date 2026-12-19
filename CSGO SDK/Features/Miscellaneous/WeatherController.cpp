@@ -25,19 +25,12 @@ namespace Engine
 		}
 
 
-		for (int i = 0; i <= Interfaces::m_pEntList->GetHighestEntityIndex(); i++) {
-			C_BaseEntity* pEntity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(i);
-			if (!pEntity)
-				continue;
-
+		// only ours: it is created at MAX_EDICTS - 1 (UpdateWeather). Releasing every CPrecipitation removed the map's own rain
+		C_BaseEntity* pEntity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(MAX_EDICTS - 1);
+		if (pEntity) {
 			const ClientClass* pClientClass = pEntity->GetClientClass();
-			if (!pClientClass)
-				continue;
-
-			if (pClientClass->m_ClassID == ClassId_t::CPrecipitation) {
-				if (pEntity->GetClientNetworkable())
-					pEntity->GetClientNetworkable()->Release();
-			}
+			if (pClientClass && pClientClass->m_ClassID == ClassId_t::CPrecipitation && pEntity->GetClientNetworkable())
+				pEntity->GetClientNetworkable()->Release();
 		}
 	}
 

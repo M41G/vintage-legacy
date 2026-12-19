@@ -12,6 +12,7 @@
 
 #include <wincodec.h>
 #include <cstring>
+#include <atomic>
 #include <mutex>
 #include <vector>
 #pragma comment(lib, "windowscodecs.lib")
@@ -22,7 +23,7 @@ namespace vintage::host
 {
 	namespace
 	{
-		bool ready = false;
+		std::atomic<bool> ready = false; // read on the window thread too
 		bool released = false;
 		// ImGui isn't thread-safe: window messages queue input on the window thread while the frame, on the game's
 		// render thread when it draws queued, takes them off the same queue. Held only around those two moments.
@@ -191,7 +192,8 @@ namespace vintage::host
 	{
 		ReleaseBlur(); // D3DPOOL_DEFAULT: must go before Reset, rebuilt on the next open frame
 		menu::SetBackdrop(nullptr);
-		if (ready)
+		// also in the frame between Shutdown's two calls, when ready is already false but the backend still holds them
+		if (ImGui::GetCurrentContext() && !released)
 			ImGui_ImplDX9_InvalidateDeviceObjects();
 	}
 
@@ -387,12 +389,19 @@ namespace vintage::host
 		if (gameTyping && !IsOpen() && keyDown)
 			return false;
 
-		{
-			std::lock_guard<std::recursive_mutex> lock(imguiInput);
-			ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
-		}
+		std::lock_guard<std::recursive_mutex> lock(imguiInput); // held to the end: Shutdown destroys the context under it
+		if (!ready || !ImGui::GetCurrentContext())
+			return false;
+		ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
 
 		if (!IsOpen())
+			return false;
+
+		// releases always reach the game: its press may have gone through before the menu took focus (Ctrl+F to
+		// search, or LMB held while opening the menu), and swallowing the release left the game holding the key
+		const bool release = message == WM_KEYUP || message == WM_SYSKEYUP || message == WM_LBUTTONUP
+			|| message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
+		if (release)
 			return false;
 
 		// panel open: clicks and wheel belong to the menu, keys only while a text field has focus
@@ -426,6 +435,7 @@ namespace vintage::host
 		for (IDirect3DTexture9* picture : pictures)
 			picture->Release();
 		pictures.clear();
+		std::lock_guard<std::recursive_mutex> lock(imguiInput); // the window thread may be inside the context
 		ImGui_ImplDX9_Shutdown();
 		ImGui_ImplWin32_Shutdown();
 		ImGui::DestroyContext();

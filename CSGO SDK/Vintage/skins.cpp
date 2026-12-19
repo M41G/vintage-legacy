@@ -171,9 +171,11 @@ namespace menu::skins
 			}
 		}
 
+		// written to a temporary file and moved over the old one, so a crash mid-save keeps the old file whole
 		void Save()
 		{
-			std::FILE* file = std::fopen(FILE_NAME, "w");
+			const std::string temp = std::string(FILE_NAME) + ".tmp";
+			std::FILE* file = std::fopen(temp.c_str(), "w");
 			if (!file)
 				return;
 			const auto& global = g_Vars.m_global_skin_changer;
@@ -192,7 +194,9 @@ namespace menu::skins
 					std::fprintf(file, "chams %d %d %.3f %.3f %.3f %.3f %d %.3f %.3f %.3f %.3f %.0f\n", int(all[i]->m_definition_index),
 						all[i]->m_chams_material, m.r, m.g, m.b, m.a, all[i]->m_chams_overlay, o.r, o.g, o.b, o.a, all[i]->m_overlay_strength);
 				}
-			std::fclose(file);
+			const bool written = !std::ferror(file);
+			if (std::fclose(file) == 0 && written)
+				MoveFileExA(temp.c_str(), FILE_NAME, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 		}
 
 		void Load()
@@ -208,7 +212,7 @@ namespace menu::skins
 					active = a != 0;
 				else if (std::sscanf(line, "knife %d", &id) == 1)
 					knife = IndexOf(knives, id);
-				else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6)
+				else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6) {
 					if (auto* data = DataFor(id)) {
 						data->m_enabled = on != 0;
 						data->m_filter_paint_kits = true;
@@ -218,6 +222,7 @@ namespace menu::skins
 						data->m_seed = float(seedValue);
 						data->m_stat_trak = float(statTrakValue);
 					}
+				}
 				else if (std::sscanf(line, "chams %d %d %f %f %f %f %d %f %f %f %f %f", &id, &model, &mc[0], &mc[1], &mc[2], &mc[3],
 				                     &overlay, &oc[0], &oc[1], &oc[2], &oc[3], &strength) >= 11)
 					if (auto* data = DataFor(id)) {
@@ -1039,13 +1044,13 @@ namespace menu::skins
 			lastLook = look;
 		}
 		last = now;
-		if (lookPending && !pending && ImGui::GetTime() - lookChangedAt > 0.4) {
+		if (lookPending && !pending && (ImGui::GetTime() - lookChangedAt > 0.4 || menu::flushing)) {
 			Save();
 			lookPending = false;
 		}
 
 		// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
-		if (pending && ImGui::GetTime() - changedAt > 0.4) {
+		if (pending && (ImGui::GetTime() - changedAt > 0.4 || menu::flushing)) {
 			StoreGlobal();
 			StoreItem(now.item);
 			StoreChams(now.item);

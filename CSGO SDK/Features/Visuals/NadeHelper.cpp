@@ -311,7 +311,9 @@ namespace nade {
 			else if (action == Action::Delete) {
 				Print("deleted " + l.name);
 				lineups.erase(lineups.begin() + selected);
-				selected = syncedIndex = -1;
+				// indexes into the list are stale now: an auto throw or a recorded flight would carry on with another lineup
+				selected = syncedIndex = target = flight.index = -1;
+				stage = Stage::Idle; // or Assist reads lineups[-1] this tick
 			}
 			else if (action == Action::MoveHere) {
 				QAngle view;

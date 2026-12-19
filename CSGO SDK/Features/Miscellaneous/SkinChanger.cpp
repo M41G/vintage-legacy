@@ -167,11 +167,19 @@ void CSkinChanger::PostDataUpdateStart(C_CSPlayer* local) {
 
 			auto idx = is_knife(definition_index) ? global.m_knife_idx : definition_index;
 			const auto active_conf = GetDataFromIndex(idx);
-			if (active_conf) {
-				if ((!active_conf->m_enabled || !global.m_active) && active_conf->m_executed)
-					global.m_update_skins = true;
-
+			// only with the changer on and the weapon's "Custom skin" ticked (a knife also when another knife model is
+			// picked). It used to apply every saved skin, ticked or not, and forced paint kit 0 on the rest, which
+			// stripped skins a server plugin gives. Unticking one takes a full update to give the game's values back
+			const bool apply = active_conf && global.m_active
+				&& (active_conf->m_enabled || (is_knife(definition_index) && global.m_knife_idx != 0));
+			if (apply) {
 				ApplyConfigOnAttributableItem(weapon, active_conf, player_info.xuid_low);
+				active_conf->m_executed = true;
+			}
+			else if (active_conf && active_conf->m_executed) {
+				active_conf->m_executed = false;
+				global.m_update_skins = true;
+				EraseOverrideIfExistsByIndex(definition_index);
 			}
 			else {
 				EraseOverrideIfExistsByIndex(definition_index);
@@ -419,6 +427,11 @@ void CSkinChanger::DoSequenceRemapping(CRecvProxyData* data, C_BaseViewModel* en
 
 	const auto view_model_weapon = entity->m_hWeapon().Get();
 	if (!view_model_weapon)
+		return;
+
+	// only a knife we swapped in: the remap assumes the default knife's sequences, and shifted a real one a server gives
+	const auto& global = g_Vars.m_global_skin_changer;
+	if (!global.m_active || !global.m_knife_idx)
 		return;
 
 	auto idx = view_model_weapon->m_Item().m_iItemDefinitionIndex();

@@ -155,6 +155,13 @@ namespace menu
         {
             /** The ColorValue this state belongs to, compared by address only. */
             const void* owner = nullptr;
+            /**
+             * The popup that owns it. Two swatches can show the same colour (the ESP preview and its card): matched by
+             * value alone, the closed one cleared the open one's state every frame and the hue snapped to red near grey.
+             */
+            ImGuiID ownerId = 0;
+            /** The tab and stop the hex field was typed for, so a click on another chip doesn't redirect the text. */
+            int   editTab = 0, editStop = 0;
             /** Which stop is under edit: 0 primary, 1 secondary, 2 tertiary. */
             int   stop = 0;
             /** Which colour is under edit: 0 the row's own, then the Colors among its extras. */
@@ -546,6 +553,7 @@ namespace menu
          * so the click can seed PickerState from the colour just shown.
          */
         ImGui::PushID(label);
+        const ImGuiID popupId = ImGui::GetID("##picker");
         ImGui::SetCursorScreenPos(swatchMin);
         ImGui::InvisibleButton("##swatch", ImVec2(swatchMax.x - swatchMin.x,
                                                   swatchMax.y - swatchMin.y));
@@ -581,6 +589,7 @@ namespace menu
         if (openRequested)
         {
             pickerState.owner = value;
+            pickerState.ownerId = popupId;
             pickerState.stop = 0;
             pickerState.tab = 0;
             pickerState.extrasHeight = 0.0f;
@@ -615,7 +624,7 @@ namespace menu
                 tabNames[tabCount++] = extras[i].label;
             }
         const int   extraRowCount = extrasCount - (tabCount - 1);
-        const bool  open = pickerState.owner == value;
+        const bool  open = pickerState.ownerId == popupId;
         ColorValue& edited = *tabColors[open && pickerState.tab < tabCount ? pickerState.tab : 0];
 
         /*
@@ -681,9 +690,10 @@ namespace menu
              * open popup across frames), so re-seed if some other ColorSwatch
              * has taken the state in the meantime.
              */
-            if (pickerState.owner != value)
+            if (pickerState.ownerId != popupId)
             {
                 pickerState.owner = value;
+                pickerState.ownerId = popupId;
                 pickerState.stop = 0;
                 pickerState.tab = 0;
                 AdoptStop(edited);
@@ -902,17 +912,28 @@ namespace menu
             const ImVec2 fieldMax(contentLeft + innerWidth - (iconSize + Scaled(5.0f)) * 2.0f, rowTop + row);
             field(fieldMin, fieldMax);
             ImGui::InputText("##value", pickerState.text, sizeof(pickerState.text));
+            if (ImGui::IsItemActivated())
+            {
+                pickerState.editTab = pickerState.tab;
+                pickerState.editStop = pickerState.stop;
+            }
             /* While the field has focus the text is the user's: don't overwrite it with the live colour. */
             pickerState.editing = ImGui::IsItemActive();
             if (ImGui::IsItemDeactivatedAfterEdit())
             {
+                /*
+                 * Into the tab and stop it was typed for: clicking another chip commits the text on that same click,
+                 * after the chip had already moved the selection (red typed for stop 1 landed in stop 2).
+                 */
                 float parsed[4];
+                ColorValue& target = *tabColors[pickerState.editTab < tabCount ? pickerState.editTab : 0];
                 if (ParseColor(pickerState.text, parsed))
                 {
-                    float* stopRgba = StopOf(edited, pickerState.stop);
+                    float* stopRgba = StopOf(target, pickerState.editStop);
                     for (int i = 0; i < 4; ++i)
                         stopRgba[i] = parsed[i];
-                    AdoptStop(edited);
+                    if (&target == &edited && pickerState.editStop == pickerState.stop)
+                        AdoptStop(edited);
                     changed = true;
                 }
             }
@@ -1049,7 +1070,7 @@ namespace menu
 
             ImGui::EndPopup();
         }
-        else if (pickerState.owner == value)
+        else if (pickerState.ownerId == popupId)
         {
             /*
              * Closed. Flush anything the gesture above did not already file:
@@ -1059,6 +1080,7 @@ namespace menu
                 RememberColor(Pack(StopOf(edited, pickerState.stop)));
             pickerState.dirty = false;
             pickerState.owner = nullptr;
+            pickerState.ownerId = 0;
             pickerState.editing = false;
         }
         ImGui::PopStyleVar();

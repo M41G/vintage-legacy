@@ -88,6 +88,8 @@ namespace menu
         logoSize = ImVec2(static_cast<float>(width), static_cast<float>(height));
     }
     bool        unloadRequested = false;
+    bool        flushing = false;
+    int         unloadFrames = 0; // Unload waits this many frames so the skin and per-map saves see `flushing`
 
     bool UnloadRequested()
     {
@@ -537,7 +539,11 @@ namespace menu
             for (char* word = strtok_s(normalisedQuery, " ", &context); word;
                  word = strtok_s(nullptr, " ", &context))
             {
-                strcat_s(expandedQuery, ExpandAlias(word));
+                // past the buffer strcat_s ends the process (15+ "dt"s did): search on the words that fit
+                const char* expanded = ExpandAlias(word);
+                if (std::strlen(expandedQuery) + std::strlen(expanded) + 2 > sizeof(expandedQuery))
+                    break;
+                strcat_s(expandedQuery, expanded);
                 strcat_s(expandedQuery, " ");
             }
 
@@ -958,6 +964,14 @@ namespace menu
          * with nothing on screen saying so. Neither flag is touched here on
          * failure, so the countdown below still retries.
          */
+        // Unload: save what is still pending (the config's 3 s autosave, skins, per-map look) before the hooks go
+        if (unloadFrames > 0 && --unloadFrames == 0)
+        {
+            if (configDirty)
+                SaveActiveConfig();
+            unloadRequested = true;
+        }
+
         if (hideFlushPending && !isOpen)
         {
             hideFlushPending = false;
@@ -3957,7 +3971,8 @@ namespace menu
         if (ImGui::IsItemClicked())
         {
             OnChanged("unload");
-            unloadRequested = true;
+            flushing = true;
+            unloadFrames = 2;
         }
     }
 }

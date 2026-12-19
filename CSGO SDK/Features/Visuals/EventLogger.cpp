@@ -34,15 +34,16 @@ void CLogger::Main() {
 	float	left;
 
 	// update lifetimes.
-	for (size_t i{ }; i < m_notify_text.size(); ++i) {
+	for (size_t i{ }; i < m_notify_text.size();) {
 		auto notify = m_notify_text[i];
 
 		notify->m_time -= Interfaces::m_pGlobalVars->frametime;
 
 		if (notify->m_time <= 0.f) {
-			m_notify_text.erase(m_notify_text.begin() + i);
+			m_notify_text.erase(m_notify_text.begin() + i); // the next entry moves into i: don't step past it
 			continue;
 		}
+		++i;
 	}
 
 	// we have nothing to draw.

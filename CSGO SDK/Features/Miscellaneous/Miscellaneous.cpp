@@ -67,19 +67,19 @@ namespace Interfaces
 	void C_Miscellaneous::Main() {
 		ModulateWorld();
 		SkyboxChanger();
+		ViewModelChanger(); // in menus too, so an unload there still puts the player's FOV back
 
 		if (!g_Vars.globals.HackIsReady)
 			return;
 
 		ClantagChanger();
-		ViewModelChanger();
 	}
 
 	void C_Miscellaneous::ModulateWorld() {
+		// out of game: forget what was applied so the next map gets every colour written again, white included (a
+		// white cache skipped it, and stock materials kept from the last map stayed tinted)
 		if (!g_Vars.globals.HackIsReady) {
-			walls = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
-			props = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
-			skybox = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
+			walls = props = skybox = FloatColor(-1.0f, -1.0f, -1.0f, -1.0f);
 			return;
 		}
 
@@ -281,7 +281,12 @@ namespace Interfaces
 	}
 
 	void C_Miscellaneous::ViewModelChanger() {
-		g_Vars.viewmodel_fov->SetValue(g_Vars.misc.viewmodel_fov);
+		static float original = -1.f; // the player's own viewmodel_fov, put back on unload
+		if (original < 0.f)
+			original = g_Vars.viewmodel_fov->GetFloat();
+		const float want = g_Vars.globals.hackUnload ? original : float(g_Vars.misc.viewmodel_fov);
+		if (g_Vars.viewmodel_fov->GetFloat() != want)
+			g_Vars.viewmodel_fov->SetValue(want);
 	}
 
 	void C_Miscellaneous::SkyboxChanger() {
@@ -295,10 +300,11 @@ namespace Interfaces
 		static auto fnLoadNamedSkys = (void(__fastcall*)(const char*))Engine::Displacement.Function.m_uLoadNamedSkys;
 		static ConVar* default_skyname = Interfaces::m_pCvar->FindVar(XorStr("sv_skyname"));
 		if (default_skyname) {
-			if (iOldSky != g_Vars.esp.sky_changer) {
-				const char* sky_name = g_Vars.esp.sky_changer != 0 ? skynames[g_Vars.esp.sky_changer] : default_skyname->GetString();
+			const int sky = g_Vars.globals.hackUnload ? 0 : g_Vars.esp.sky_changer; // unloading: the map's own sky
+			if (iOldSky != sky) {
+				const char* sky_name = sky != 0 ? skynames[sky] : default_skyname->GetString();
 				fnLoadNamedSkys(sky_name);
-				iOldSky = g_Vars.esp.sky_changer;
+				iOldSky = sky;
 			}
 		}
 	}

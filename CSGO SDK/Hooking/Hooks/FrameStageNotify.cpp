@@ -3,6 +3,7 @@
 #include "../Hooked.hpp"
 #include "../../Features/Game/Prediction.hpp"
 #include "../../SDK/Displacement.hpp"
+#include "../../SDK/Classes/PropManager.hpp"
 #include "../../SDK/sdk.hpp"
 #include "../../SDK/Classes/Player.hpp"
 #include "../../Features/Visuals/EventLogger.hpp"
@@ -239,18 +240,69 @@ namespace Hooked
 			g_Vars.globals.bCreatedRain = false;
 		}
 
-		if (g_Vars.esp.remove_post_proccesing) {
-			static auto PostProcessParameters = *reinterpret_cast<PostProcessParameters_t**>((uintptr_t)Memory::Scan(("client.dll"), ("0F 11 05 ? ? ? ? 0F 10 87")) + 3);
-			static float backupblur = PostProcessParameters->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH];
-
-			mat_postprocess_enable->SetValue(XorStr("0"));
-
-			float blur = g_Vars.esp.remove_post_proccesing ? 0.f : backupblur;
-			if (PostProcessParameters->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH] != blur)
-				PostProcessParameters->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH] = blur;
+		// post-processing removal: the player's own mat_postprocess_enable and vignette blur are saved when it turns on
+		// and put back when it turns off or we unload (it used to force 1 every frame, and never restored the blur)
+		{
+			static bool removed = false;
+			static int savedEnable = 1;
+			static float savedBlur = 0.f;
+			static auto* params = [] {
+				const auto found = (uintptr_t)Memory::Scan(XorStr("client.dll"), XorStr("0F 11 05 ? ? ? ? 0F 10 87"));
+				return found ? *reinterpret_cast<PostProcessParameters_t**>(found + 3) : nullptr;
+			}();
+			const bool want = g_Vars.esp.remove_post_proccesing && !g_Vars.globals.hackUnload;
+			if (want) {
+				if (!removed) {
+					savedEnable = mat_postprocess_enable->GetInt();
+					if (params)
+						savedBlur = params->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH];
+					removed = true;
+				}
+				if (mat_postprocess_enable->GetInt() != 0)
+					mat_postprocess_enable->SetValue(0);
+				if (params)
+					params->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH] = 0.f;
+			}
+			else if (removed) {
+				mat_postprocess_enable->SetValue(savedEnable);
+				if (params)
+					params->m_flParameters[PPPN_VIGNETTE_BLUR_STRENGTH] = savedBlur;
+				removed = false;
+			}
 		}
-		else
-			mat_postprocess_enable->SetValue(XorStr("1"));
+
+		// scope blur and lens dirt: switched here, every frame in menus too, so an unload anywhere puts them back
+		{
+			static int shown = -1; // -1 unknown, 0 hidden, 1 drawn
+			const int want = g_Vars.esp.remove_scope_blur && !g_Vars.globals.hackUnload ? 0 : 1;
+			if (want != shown) {
+				for (const char* name : { "dev/scope_bluroverlay", "models/weapons/shared/scope/scope_lens_dirt",
+				                          "dev/blurfilterx_nohdr", "dev/blurfiltery_nohdr" })
+					if (auto* material = Interfaces::m_pMatSystem->FindMaterial(name, XorStr(TEXTURE_GROUP_OTHER)))
+						material->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, want == 0);
+				shown = want;
+			}
+		}
+
+		// rain alpha: its change callbacks are muted while we set it (in game, below); both go back on unload
+		{
+			static int savedCallbacks = -1;
+			static float savedAlpha = 1.f;
+			if (savedCallbacks < 0) {
+				savedCallbacks = g_Vars.r_rainalpha->fnChangeCallback.m_Size;
+				savedAlpha = g_Vars.r_rainalpha->GetFloat();
+			}
+			if (g_Vars.globals.hackUnload && g_Vars.r_rainalpha->fnChangeCallback.m_Size != savedCallbacks) {
+				g_Vars.r_rainalpha->SetValueFloat(savedAlpha);
+				g_Vars.r_rainalpha->fnChangeCallback.m_Size = savedCallbacks;
+			}
+		}
+
+		// unloading: fog and sun shadow overrides come off wherever we are (below only runs in game)
+		if (g_Vars.globals.hackUnload) {
+			ApplyFog(true);
+			ApplyShadows(true);
+		}
 
 		// cache random values cuz valve random system cause performance issues
 		if (!g_Vars.globals.RandomInit) {
@@ -272,11 +324,11 @@ namespace Hooked
 			ApplyFog(g_Vars.globals.hackUnload);
 			ApplyShadows(g_Vars.globals.hackUnload);
 
-			if (g_Vars.r_rainalpha->fnChangeCallback.m_Size != 0)
-				g_Vars.r_rainalpha->fnChangeCallback.m_Size = 0;
-
-			if (g_Vars.r_rainalpha->GetFloat() != g_Vars.esp.weather_alpha * 0.01f) {
-				g_Vars.r_rainalpha->SetValueFloat(g_Vars.esp.weather_alpha * 0.01f);
+			if (!g_Vars.globals.hackUnload) {
+				if (g_Vars.r_rainalpha->fnChangeCallback.m_Size != 0)
+					g_Vars.r_rainalpha->fnChangeCallback.m_Size = 0;
+				if (g_Vars.r_rainalpha->GetFloat() != g_Vars.esp.weather_alpha * 0.01f)
+					g_Vars.r_rainalpha->SetValueFloat(g_Vars.esp.weather_alpha * 0.01f);
 			}
 
 			for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
@@ -300,7 +352,11 @@ namespace Hooked
 					continue;
 
 				player->SetAbsOrigin(player->m_vecOrigin());
-				*(bool*)(uintptr_t(player) + 0x93D) = g_Vars.misc.ingame_radar;
+				// only ever set: writing false with Radar off hid every enemy the server had marked spotted. The offset
+				// comes from the game's own table (it was a hard-coded 0x93D)
+				static const int spotted = Engine::PropManager::Instance()->GetOffset(XorStr("DT_BaseEntity"), XorStr("m_bSpotted"));
+				if (g_Vars.misc.ingame_radar && spotted > 0)
+					*(bool*)(uintptr_t(player) + spotted) = true;
 			}
 		}
 

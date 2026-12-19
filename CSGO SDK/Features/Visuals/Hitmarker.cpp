@@ -109,7 +109,9 @@ void Hitmarkers::RenderWorldHitmarkers() {
 			}
 		}
 
-		if (Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime - info.m_flTime > 2.5f) {
+		// a lower curtime than its own means a new map: the old map's markers go too
+		const float age = Interfaces::m_pPrediction->GetUnpredictedGlobals()->curtime - info.m_flTime;
+		if (age > 2.5f || age < 0.f) {
 			//printf( "cleared hit at %i (expired)\n", i );
 			Hitmarkers::m_vecWorldHitmarkers.erase(Hitmarkers::m_vecWorldHitmarkers.begin() + i);
 		}
@@ -117,7 +119,7 @@ void Hitmarkers::RenderWorldHitmarkers() {
 }
 
 void Hitmarkers::RenderScreenHitmarkers() {
-	static Vector2D vCenter = Render::GetScreenSize() * 0.5f;
+	const Vector2D vCenter = Render::GetScreenSize() * 0.5f; // every frame: a resolution change moves it
 	static Vector2D vDrawCenter = vCenter;
 	if (m_flMarkerAlpha == 255.f) {
 		if (!m_bFirstMarker) {

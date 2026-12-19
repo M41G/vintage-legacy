@@ -73,6 +73,8 @@ namespace Hooked
 
 		if (player && player->IsPlayer() && !player->IsTeammate(local))
 			*(int*)pOut = (g_Vars.globals.m_bUpdatingAnimations ? 1 : 0);
+		else // teammates and every other animating entity get the server's value, or they can stop animating
+			Interfaces::m_bClientSideAnimationSwap->GetOriginalFunction()(pData, pStruct, pOut);
 	}
 
 	void RecvProxy_PlaybackRate(CRecvProxyData* pData, void* pStruct, void* pOut) {

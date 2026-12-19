@@ -15,6 +15,8 @@ private:
 		RECT rect;
 		pos *= scale;
 		SetRect(&rect, pos.x, pos.y, pos.x, pos.y);
+		if (!p_font) // released for a device Reset that failed: nothing to draw with until the next one works
+			return;
 		p_font->DrawTextA(NULL, text.data(), -1, &rect, ((flags & font_centered) ? DT_CENTER : DT_LEFT) | DT_NOCLIP, D3DCOLOR_RGBA(c.r(), c.g(), c.b(), c.a()));
 	}
 	std::string name;
@@ -36,7 +38,7 @@ public:
 	}
 
 	IDirect3DDevice9* device;
-	LPD3DXFONT p_font;
+	LPD3DXFONT p_font = nullptr;
 	float scale = 1.f;   // menu zoom the font is built for
 	void setup(IDirect3DDevice9* p_device) {
 		this->device = p_device;
@@ -47,7 +49,10 @@ public:
 	}
 
 	void invalidate() {
+		if (!p_font)
+			return;
 		p_font->Release();
+		p_font = nullptr; // a failed Reset skips restore(): the next Reset must not release it again
 	}
 
 	void draw_text(std::string text, Vector2D pos, Color c, int flags) {
@@ -65,7 +70,9 @@ public:
 	}
 
 	Vector2D measure_size(const std::string& text) {
-		RECT rect;
+		RECT rect{};
+		if (!p_font)
+			return Vector2D(0.f, 0.f);
 		p_font->DrawTextA(0, text.c_str(), text.size(), &rect, DT_CALCRECT, 0);
 		return Vector2D((rect.right - rect.left) / scale, (rect.bottom - rect.top) / scale);
 	}

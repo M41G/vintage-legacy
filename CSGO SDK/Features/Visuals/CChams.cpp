@@ -601,6 +601,12 @@ namespace Interfaces
 			}
 
 			bool ragdoll = entity->GetClientClass()->m_ClassID == ClassId_t::CCSRagdoll;
+			// bodies draw as the game draws them: every branch below skipped them, so no body was ever shown
+			if (ragdoll) {
+				InvalidateMaterial();
+				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				return;
+			}
 
 			auto vis = is_teammate ? g_Vars.esp.team_chams_color_vis : g_Vars.esp.enemy_chams_color_vis;
 			auto xqz = is_teammate ? g_Vars.esp.team_chams_color_xqz : g_Vars.esp.enemy_chams_color_xqz;

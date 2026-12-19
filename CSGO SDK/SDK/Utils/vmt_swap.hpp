@@ -25,6 +25,11 @@ namespace SDK::Memory
 		void Destroy( );
 		void Replace( );
 		void Restore( );
+		// Restore and forget the instance, keeping the copied table and the originals for calls already inside a hook
+		void Detach( ) {
+			Restore( );
+			m_ppInstance = nullptr;
+		}
 		void Hook( const void* hooked, const std::uint32_t index );
 
 		template<typename T>

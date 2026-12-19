@@ -5,6 +5,7 @@
 #include "style.h"
 #include "../imgui/imgui_internal.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -607,10 +608,10 @@ namespace menu::hud
             ImVec2 grab;
             float  shown = 0.0f, height = 0.0f, width = 0.0f; // eased: the card fades, grows and narrows toward its rows
             int    lastCount = 0;                             // the rows it had, kept up while it fades out: copies, as
-            char   lastNames[16][64]{};                       // a spectator's name lives only as long as the frame
-            char   lastStates[16][16]{};
-            const char* nameOf[16]{};
-            const char* stateOf[16]{};
+            char   lastNames[MAX_ROWS][64]{};                 // a spectator's name lives only as long as the frame
+            char   lastStates[MAX_ROWS][16]{};                // (all of MAX_ROWS: 16 dropped engaged binds 17 to 32)
+            const char* nameOf[MAX_ROWS]{};
+            const char* stateOf[MAX_ROWS]{};
         };
 
         // Text that reads on any background: a dark outline all round instead of a drop shadow
@@ -654,14 +655,14 @@ namespace menu::hud
             }
             if (count > 0 || movable)
             {
-                place.lastCount = count < 16 ? count : 16;
+                place.lastCount = count < MAX_ROWS ? count : MAX_ROWS;
                 for (int i = 0; i < place.lastCount; ++i)
                 {
                     std::snprintf(place.lastNames[i], sizeof place.lastNames[i], "%s", names[i] ? names[i] : "");
                     std::snprintf(place.lastStates[i], sizeof place.lastStates[i], "%s", states && states[i] ? states[i] : "");
                 }
             }
-            for (int i = 0; i < 16; ++i)
+            for (int i = 0; i < MAX_ROWS; ++i)
                 place.nameOf[i] = place.lastNames[i], place.stateOf[i] = place.lastStates[i];
             names = place.nameOf;
             states = place.stateOf;
@@ -696,6 +697,12 @@ namespace menu::hud
             const ImGuiIO& io = ImGui::GetIO();
             ImVec2 topLeft = place.placed.x >= 0.0f ? place.placed
                 : ImVec2(std::floor(defaultTopLeft.x < 0.0f ? io.DisplaySize.x - Scaled(MARGIN) - width : defaultTopLeft.x), std::floor(defaultTopLeft.y));
+            // a saved spot from a bigger resolution: kept on screen so its header can still be grabbed
+            if (place.placed.x >= 0.0f && io.DisplaySize.x > 0.0f)
+            {
+                topLeft.x = std::clamp(topLeft.x, 0.0f, (std::max)(0.0f, io.DisplaySize.x - width));
+                topLeft.y = std::clamp(topLeft.y, 0.0f, (std::max)(0.0f, io.DisplaySize.y - barHeight));
+            }
 
             // drag by the header while the menu is open; saved on release
             const float headerBottom = topLeft.y + barHeight + rowHeight;

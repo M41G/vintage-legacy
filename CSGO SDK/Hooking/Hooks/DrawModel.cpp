@@ -99,40 +99,6 @@ void __fastcall Hooked::DrawModelExecute(void* ECX, void* EDX, IMatRenderContext
 	if (!local || !Interfaces::m_pEngine->IsInGame())
 		return oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pCustomBoneToWorld);
 
-	static bool run_once = false;
-	static bool run_once2 = false;
-
-	if (g_Vars.esp.remove_scope_blur) {
-		if (!run_once) {
-			auto blur_overlay = Interfaces::m_pMatSystem->FindMaterial(("dev/scope_bluroverlay"), XorStr(TEXTURE_GROUP_OTHER));
-			auto lens_dirt = Interfaces::m_pMatSystem->FindMaterial(("models/weapons/shared/scope/scope_lens_dirt"), XorStr(TEXTURE_GROUP_OTHER));
-			auto xblur_mat = Interfaces::m_pMatSystem->FindMaterial(("dev/blurfilterx_nohdr"), XorStr(TEXTURE_GROUP_OTHER));
-			auto yblur_mat = Interfaces::m_pMatSystem->FindMaterial(("dev/blurfiltery_nohdr"), XorStr(TEXTURE_GROUP_OTHER));
-
-			xblur_mat->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, true);
-			yblur_mat->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, true);
-			blur_overlay->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, true);
-			lens_dirt->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, true);
-			run_once = true;
-			run_once2 = false;
-		}
-	}
-	else {
-		if (!run_once2) {
-			auto blur_overlay = Interfaces::m_pMatSystem->FindMaterial(("dev/scope_bluroverlay"), XorStr(TEXTURE_GROUP_OTHER));
-			auto lens_dirt = Interfaces::m_pMatSystem->FindMaterial(("models/weapons/shared/scope/scope_lens_dirt"), XorStr(TEXTURE_GROUP_OTHER));
-			auto xblur_mat = Interfaces::m_pMatSystem->FindMaterial(("dev/blurfilterx_nohdr"), XorStr(TEXTURE_GROUP_OTHER));
-			auto yblur_mat = Interfaces::m_pMatSystem->FindMaterial(("dev/blurfiltery_nohdr"), XorStr(TEXTURE_GROUP_OTHER));
-
-			xblur_mat->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, false);
-			yblur_mat->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, false);
-			blur_overlay->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, false);
-			lens_dirt->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, false);
-			run_once = false;
-			run_once2 = true;
-		}
-	}
-
 	// fuck a nigga named shadow
 	if (strstr(RenderInfo.pModel->szName, XorStr("shadow")) != nullptr)
 		return;

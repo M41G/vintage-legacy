@@ -75,6 +75,8 @@ namespace menu
 
     /** True once the footer's unload button has been clicked; the host unloads itself on it. */
     bool UnloadRequested();
+    // set by Unload: pending skin and per-map saves write on their next frame instead of after their delay
+    extern bool flushing;
 
     /**
      * The player name shown in the watermark and the footer profile. Copied,

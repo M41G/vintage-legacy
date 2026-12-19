@@ -89,7 +89,7 @@ void CBulletBeamTracer::DrawBeam() {
 		const auto& tr = bulletImpactInfo[i];
 		const bool passedThrough = tr.m_nIndex == LocalPlayer->EntIndex() && i + 1 < bulletImpactInfo.size()
 			&& tr.m_nTickbase == bulletImpactInfo[i + 1].m_nTickbase;
-		if (passedThrough || time - tr.m_flExpTime > 1.0f)
+		if (passedThrough || time - tr.m_flExpTime > 1.0f || time < tr.m_flExpTime - 5.0f) // last: an older map's clock
 			bulletImpactInfo.erase(bulletImpactInfo.begin() + i);
 		else
 			++i;

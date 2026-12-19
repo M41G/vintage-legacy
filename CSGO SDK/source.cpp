@@ -98,48 +98,6 @@ void __fastcall hkFireEvents( void* ecx, void* edx ) {
 	oFireEvents( ecx );
 }
 
-using net_showfragments_t = bool( __thiscall* )( void* );
-net_showfragments_t o_net_show_fragments;
-bool __fastcall net_show_fragments( void* cvar, void* edx ) {
-	g_Vars.globals.szLastHookCalled = XorStr( "43" );
-
-	C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer( );
-
-	if( !pLocal || pLocal->IsDead( ) )
-		return o_net_show_fragments( cvar );
-
-	if( !Interfaces::m_pEngine->IsInGame( )  )
-		return o_net_show_fragments( cvar );
-
-	auto netchannel = Encrypted_t<INetChannel>( Interfaces::m_pEngine->GetNetChannelInfo( ) );
-	if( !netchannel.IsValid( ) )
-		return o_net_show_fragments( cvar );
-
-	static auto read_sub_channel_data_ret = reinterpret_cast< uintptr_t* >( Memory::Scan( "engine.dll", "85 C0 74 12 53 FF 75 0C 68 ? ? ? ? FF 15 ? ? ? ? 83 C4 0C" ) );
-	static auto check_receiving_list_ret = reinterpret_cast< uintptr_t* >( Memory::Scan( "engine.dll", "8B 1D ? ? ? ? 85 C0 74 16 FF B6" ) );
-
-	static uint32_t last_fragment = 0;
-
-	if( _ReturnAddress( ) == reinterpret_cast< void* >( check_receiving_list_ret ) && last_fragment > 0 ) {
-		const auto data = &reinterpret_cast< uint32_t* >( netchannel.Xor( ) )[ 0x56 ];
-		const auto bytes_fragments = reinterpret_cast< uint32_t* >( data )[ 0x43 ];
-
-		if( bytes_fragments == last_fragment ) {
-			auto& buffer = reinterpret_cast< uint32_t* >( data )[ 0x42 ];
-			buffer = 0;
-		}
-	}
-
-	if( _ReturnAddress( ) == read_sub_channel_data_ret ) {
-		const auto data = &reinterpret_cast< uint32_t* >( netchannel.Xor( ) )[ 0x56 ];
-		const auto bytes_fragments = reinterpret_cast< uint32_t* >( data )[ 0x43 ];
-
-		last_fragment = bytes_fragments;
-	}
-
-	return o_net_show_fragments( cvar );
-}
-
 struct MaterialSystemConfig_t {
 	int m_Width;
 	int m_Height;
@@ -422,7 +380,7 @@ void __fastcall hkCalcViewBob( C_BasePlayer* player, void* edx, Vector& eyeOrigi
 
 typedef bool( __thiscall* fnIsHltv )( IVEngineClient* );
 fnIsHltv oIsHltv;
-bool hkIsHltv( IVEngineClient* EngineClient, uint32_t ) {
+bool __fastcall hkIsHltv( IVEngineClient* EngineClient, void* edx ) {
 	static const auto return_to_setup_velocity = Memory::Scan( XorStr( "client.dll" ), XorStr( "84 C0 75 38 8B 0D ? ? ? ? 8B 01 8B 80" ) );
 	if( _ReturnAddress( ) == ( void* )return_to_setup_velocity && g_Vars.globals.m_bUpdatingAnimations && Interfaces::m_pEngine->IsInGame( ) )
 		return true;
@@ -701,16 +659,25 @@ namespace Interfaces
 			return false;
 		}
 
-		m_pViewRender = **( IViewRender*** )( Memory::Scan( XorStr( "client.dll" ), XorStr( "FF 50 4C 8B 06 8D 4D F4" ) ) - 6 );
+		// a signature miss returns 0: fail setup cleanly instead of reading address 0
+		const auto viewRenderRef = Memory::Scan( XorStr( "client.dll" ), XorStr( "FF 50 4C 8B 06 8D 4D F4" ) );
+		if( !viewRenderRef )
+			return false;
+		m_pViewRender = **( IViewRender*** )( viewRenderRef - 6 );
 		if( !m_pViewRender.IsValid( ) ) {
 			return false;
 		}
 
+		if( !Engine::Displacement.Data.m_D3DDevice )
+			return false;
 		auto D3DDevice9 = **( IDirect3DDevice9*** )Engine::Displacement.Data.m_D3DDevice;
 		if( !D3DDevice9 )
 			return false;
 
-		m_pHud = *( CHud** )( Memory::Scan( XorStr( "client.dll" ), XorStr( "B9 ? ? ? ? E8 ? ? ? ? 8B 5D 08" ) ) + 1 );
+		const auto hudRef = Memory::Scan( XorStr( "client.dll" ), XorStr( "B9 ? ? ? ? E8 ? ? ? ? 8B 5D 08" ) );
+		if( !hudRef )
+			return false;
+		m_pHud = *( CHud** )( hudRef + 1 );
 		if( !m_pHud.IsValid( ) )
 			return false;
 
@@ -879,19 +846,18 @@ namespace Interfaces
 		// slot 23 in the 1.36.2.9 client.dll (24 is EncodeUserCmdToBuffer)
 		oWriteUsercmdDeltaToBuffer = Hooked::HooksManager.HookVirtual<decltype( oWriteUsercmdDeltaToBuffer )>( m_pClient.Xor( ), &WriteUsercmdDeltaToBuffer, 23 );
 
-		o_net_show_fragments = Hooked::HooksManager.HookVirtual<decltype( o_net_show_fragments )>( Interfaces::m_pCvar->FindVar("net_showfragments"), &net_show_fragments, 13 );
-
 		auto meme = ( void* )( uintptr_t( m_pClientState.Xor( ) ) + 0x8 );
 		oPacketStart = Hooked::HooksManager.HookVirtual<decltype( oPacketStart )>( meme, &Hooked::PacketStart, 5 );
 		oPacketEnd = Hooked::HooksManager.HookVirtual<decltype( oPacketEnd )>( meme, &Hooked::PacketEnd, 6 );
 		oProcessTempEntities = Hooked::HooksManager.HookVirtual<decltype( oProcessTempEntities )>( meme, &Hooked::ProcessTempEntities, 36 );
 
 		auto rel32_resolve = [ ] ( uintptr_t ptr ) {
+			if( !ptr ) // signature missed: the hook below then fails to install instead of crashing setup
+				return ( uintptr_t* )nullptr;
 			auto offset = *( uintptr_t* )( ptr + 0x1 );
 			return ( uintptr_t* )( ptr + 5 + offset );
 		};
 
-		auto soundservice = *( uintptr_t** )( Engine::Displacement.Data.m_SoundService + 1 );
 		auto interpolate = Engine::Displacement.Data.m_InterpolateServerEntities;
 		auto reset_contents_cache = Engine::Displacement.Data.m_ResetContentsCache;
 		auto process_interpolated_list = Engine::Displacement.Data.m_ProcessInterpolatedList;
@@ -934,16 +900,32 @@ namespace Interfaces
 	}
 
 	void Destroy( ) {
+		// unhook first, free later: calls already inside a hook keep using its trampoline or its vtable copy, so
+		// both stay alive until the wait below has let them return (freeing them first crashed an unload mid-frame)
 		Hooked::HooksManager.Restore( );
 
 		CCSPlayerClass->m_pCreateFn = oCreateCCSPlayer;
-		Hooked::player_hooks.clear( );
+		// Detach: restored and the entity forgotten, so a player released during the wait isn't written to after it is
+		// freed; the copied vtables and originals stay alive for calls already inside a hook until the map is cleared
+		for( auto& [index, hook] : Hooked::player_hooks ) {
+			hook.clientHook.Detach( );
+			hook.renderableHook.Detach( );
+			hook.networkableHook.Detach( );
+		}
+		// proxies: unhooked now, freed after the wait (a proxy already running still reads its original)
+		for( auto* proxy : { &m_pDidSmokeEffectSwap, &m_pFlAbsYawSwap, &m_pLbySwap, &m_pPlaybackRateSwap, &m_bClientSideAnimationSwap } )
+			if( *proxy )
+				( *proxy )->Unhook( );
 
 		GameEvent::Get( )->Shutdown( );
 		GlowOutline::Get( )->Shutdown( );
 		ISkinChanger::Get( )->Destroy( );
 		InputSys::Get( )->Destroy( );
 
+		Sleep( 500 );
+		Hooked::player_hooks.clear( );
+		for( auto* proxy : { &m_pDidSmokeEffectSwap, &m_pFlAbsYawSwap, &m_pLbySwap, &m_pPlaybackRateSwap, &m_bClientSideAnimationSwap } )
+			proxy->reset( );
 		MH_Uninitialize( );
 
 		Interfaces::m_pInputSystem->EnableInput( true );

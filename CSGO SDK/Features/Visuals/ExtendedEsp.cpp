@@ -94,7 +94,7 @@ void CExtendedSound::Start() {
 		m_cSoundPlayers[sound.m_nSoundSource].Override(sound);
 	}
 
-	for (int iter = 1; iter < 64; ++iter) {
+	for (int iter = 1; iter <= 64; ++iter) {
 		C_CSPlayer* player = C_CSPlayer::GetPlayerByIndex(iter);
 		if (!player || !player->IsPlayer() || player->IsDead())
 			continue;

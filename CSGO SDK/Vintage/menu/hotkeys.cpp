@@ -745,6 +745,16 @@ namespace menu::hotkeys
                     hotkey.hasPreviousValue = false;
                 }
             }
+
+            /*
+             * Moved off the bound value some other way (unticked by hand, a config load): no longer engaged, or the
+             * keybind list kept showing it on while the feature was off.
+             */
+            if (hotkey.mode != HotkeyMode::Hold && hotkey.engaged && std::fabs(ReadValue(*hotkey.control) - hotkey.activeValue) > 0.001f)
+            {
+                hotkey.engaged = false;
+                hotkey.hasPreviousValue = false;
+            }
         }
     }
 
