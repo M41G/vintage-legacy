@@ -1663,6 +1663,9 @@ namespace menu
                          ++controlIndex)
                     {
                         const Control& control = tab.groups[groupIndex].controls[controlIndex];
+                        // a hidden row isn't drawn, so a match on it opened its tab and highlighted nothing
+                        if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenZero && *control.hideWhenZero == 0))
+                            continue;
                         const int score = SearchScore(searchText, control,
                                                       tab.groups[groupIndex].title, tab.name);
                         if (score == 0)

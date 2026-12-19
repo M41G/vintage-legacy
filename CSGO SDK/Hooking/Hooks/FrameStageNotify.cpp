@@ -224,6 +224,8 @@ namespace Hooked
 			Engine::g_serverCommandLimit = 16;
 			Engine::g_commandProbe.pending = false;
 			Engine::g_commandLimitCandidate = 0;
+			Engine::g_commandLimitCeiling = 17;
+			Engine::g_commandLimitAgreements = 0;
 		}
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
@@ -621,8 +623,9 @@ namespace Hooked
 				probe.pending = false;
 				const int shortfall = probe.tickbase + 1 + (probeAck - probe.command) - probeLocal->m_nTickBase();
 				const int before = Engine::g_serverCommandLimit;
-				Engine::g_serverCommandLimit = Engine::UpdateCommandLimit(before, probe.sent, shortfall, Engine::g_commandLimitCandidate);
-				if (Engine::g_serverCommandLimit != before) {
+				Engine::g_serverCommandLimit = Engine::UpdateCommandLimit(before, probe.sent, shortfall, Engine::g_commandLimitCandidate,
+					&Engine::g_commandLimitCeiling, &Engine::g_commandLimitAgreements);
+				if (Engine::g_serverCommandLimit != before && g_Vars.misc.resolver_debug && g_Vars.misc.debug_exploits) {
 					char line[160];
 					snprintf(line, sizeof(line), "[tick limit] this server runs at most %d of our commands per packet: chokes capped at %d (was %d)",
 						Engine::g_serverCommandLimit, Engine::MaxChoke(), (std::clamp)(before - 2, 1, 14));

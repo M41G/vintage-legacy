@@ -92,6 +92,7 @@ namespace Engine
 
 		void Start();
 		void ProcessEvents();
+		void ExpireSnapshots();
 
 		void EventCallback(IGameEvent* gameEvent, uint32_t hash);
 		void CreateSnapshot(C_CSPlayer* player, const Vector& shootPosition, const Vector& aimPoint, Engine::C_LagRecord* record, int resolverSide, int hitgroup, int hitbox, int nDamage, bool doubleTap = false);

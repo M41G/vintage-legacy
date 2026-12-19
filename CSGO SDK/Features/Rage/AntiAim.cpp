@@ -94,6 +94,7 @@ namespace Interfaces
 		int m_ackBefore = 0; // the last command the server had run, as of the snapshot before this one
 		float m_packetReal = FLT_MAX; // the real on this packet's first command (after distortion), for the fake's line check
 		float m_lastMoveYaw = 0.f, m_lastMoveTime = -1.f; // our LBY when we last moved (resolvers try it +-35 after we stop)
+		float m_misdirectYaw = 1e9f; // misdirection's last pick, held against near-ties
 		float m_roundTripAverage = 0.f; bool m_pingSpike = false; // the ping guard on the flick
 		bool  m_antiBrute = false; float m_antiBruteShooterYaw = 0.f, m_antiBruteSide = 0.f; // this tick's pick, for the fake
 
@@ -518,7 +519,11 @@ namespace Interfaces
 
 		// the flick the LBY guard keeps the real clear of: break logic's 40 doesn't come from the Delta slider, which
 		// defaults to 0 and switched the guard off (logs: headshot with LBY 1 from the real)
-		const float guardDelta = settings->yaw == 3 ? 40.f : g_Vars.antiaim.random_break_delta ? m_flickDelta : static_cast<float>(settings->break_delta);
+		// no breaker (LBY breaker 0): no guard either. Random breaker delta used to switch it on anyway, and a real kept 35
+		// from the LBY while standing still made the server set the LBY onto it every 1.1 s (audit)
+		const float guardDelta = settings->yaw == 0 ? 0.f : g_Vars.antiaim.random_break_delta ? m_flickDelta : static_cast<float>(settings->break_delta);
+		// the LBY is only kept clear of the real while a breaker moves it: otherwise clearing it is what moves it onto the real
+		const bool keepLbyClear = std::fabs(guardDelta) >= 35.f;
 
 		const bool onGround = LocalPlayer->m_fFlags() & FL_ONGROUND;
 		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
@@ -616,12 +621,23 @@ namespace Interfaces
 				guesses[count++] = m_lastMoveYaw - 35.f;
 			}
 			guesses[count++] = enemyYaw;
+			// clear of the LBY the server sent and of the one we just flicked to (the server's is a round trip behind)
 			const auto allowed = [&](float yaw) {
-				return SafeYaw(yaw) && AngleDistance(yaw, lby) >= 36.f
+				return SafeYaw(yaw) && (!keepLbyClear || (AngleDistance(yaw, lby) >= 36.f && AngleDistance(yaw, g_Vars.globals.m_flBody) >= 36.f))
 					&& (!g_Vars.antiaim.never_sideways || NotSideways(yaw, enemyYaw) == yaw);
 			};
-			flYaw = MisdirectionYaw(flYaw, guesses, count, 90.f, allowed);
+			flYaw = MisdirectionYaw(flYaw, guesses, count, 90.f, allowed, m_misdirectYaw);
+			m_misdirectYaw = flYaw;
+			// the jitter on top of the pick (from the base it was dropped with the rest of it), kept within what's allowed
+			if (settings->base_yaw == 3 && settings->jitter_amount != 0) {
+				const float half = std::fabs(settings->jitter_amount) * 0.5f;
+				const float jittered = Math::AngleNormalize(flYaw + std::uniform_real_distribution<float>(-half, half)(generator));
+				if (allowed(jittered))
+					flYaw = jittered;
+			}
 		}
+		else
+			m_misdirectYaw = 1e9f;
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
 		// the fake rides sent ticks and the real choked ones; when fake lag chokes nothing (off, or on but its
@@ -672,8 +688,10 @@ namespace Interfaces
 			}
 			// the freestand fake is picked against freestand's real; hide-in-miss or jitter can move the real onto it
 			// (logs: fake 6 from the real, headshot). A fake inside 90 of the real fakes nothing: put it opposite
-			if (settings->fake_yaw != 0 && AngleDistance(cmd->viewangles.y, flYaw) < 90.f)
-				cmd->viewangles.y = Math::AngleNormalize(flYaw + 180.f);
+			// (against the packet's real, the same one the line check below uses)
+			const float packetReal = m_packetReal != FLT_MAX ? m_packetReal : flYaw;
+			if (settings->fake_yaw != 0 && AngleDistance(cmd->viewangles.y, packetReal) < 90.f)
+				cmd->viewangles.y = Math::AngleNormalize(packetReal + 180.f);
 			// against an enemy who has shot at us the fake puts the head on the other side: a 180 fake of a real facing
 			// them or away puts the head in the same middle spot, so a shot at the fake hit the real (logs: 2 units apart)
 			// Fully out on that side (10 units): mirrored at the same distance it was real+180, and with the real near
@@ -686,7 +704,7 @@ namespace Interfaces
 			// and never on the enemy's line to the real head: with the real facing away, a fake 180 from it faced them, both
 			// heads sat on one line from their eye, and a shot at the fake went on into the real (AntiAimMath.hpp)
 			if (settings->fake_yaw != 0 && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1)
-				cmd->viewangles.y = FakeOffLine(cmd->viewangles.y, m_packetReal != FLT_MAX ? m_packetReal : flYaw, enemyYaw);
+				cmd->viewangles.y = FakeOffLine(cmd->viewangles.y, packetReal, enemyYaw);
 		}
 
 		// pre-flick: the server only moves a standing LBY when our yaw is 35+ from the feet. Turning past the flick
@@ -705,6 +723,7 @@ namespace Interfaces
 		const bool firstCommand = Interfaces::m_pClientState->m_nChokedCommands() == 0;
 		const float feetDt = std::clamp(now - m_feetTime, 0.f, 0.25f); // the gap this packet's update will step the feet by
 		bool flickTick = false;
+		bool bodyOffDue = false; // Body yaw Off and due: the real itself may land on the LBY (judged on the final yaw below)
 		// a timer far in the future means server time restarted (map change, reconnect): start over
 		if (m_nextLbyUpdate - now > 1.5f)
 			m_nextLbyUpdate = now;
@@ -834,11 +853,8 @@ namespace Interfaces
 			else if (now >= m_nextLbyUpdate && (!m_flickPending || m_pingSpike || m_flickPackets < 2)) {
 				if (settings->yaw != 0)
 					flickTick = true; // the timer re-arms when the server shows it (re-sync above)
-				else if (FlickMovesLby(m_feetYaw, flYaw, g_Vars.globals.m_flBody, feetDt)) {
-					// Body yaw Off: the real itself lands on the LBY
-					m_nextLbyUpdate = now + 1.1f;
-					g_Vars.globals.m_flBody = Math::AngleNormalize(flYaw);
-				}
+				else // Body yaw Off: the real itself lands on the LBY, the yaw it ends with (distortion moves it after this)
+					bodyOffDue = true;
 			}
 		}
 		g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
@@ -918,18 +934,19 @@ namespace Interfaces
 					? std::fmod(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * 0.5f, 1.f)
 					: std::uniform_real_distribution<float>(0.f, 1.f)(generator);
 				const auto allowed = [&](float yaw) {
-					if (!SafeYaw(yaw) || AngleDistance(yaw, g_Vars.globals.m_flServerLby) < 35.f)
+					if (!SafeYaw(yaw))
+						return false;
+					if (keepLbyClear && (AngleDistance(yaw, g_Vars.globals.m_flServerLby) < 35.f || AngleDistance(yaw, g_Vars.globals.m_flBody) < 35.f))
 						return false;
 					if (haveEnemy && NotSideways(yaw, enemyYaw) != yaw)
 						return false;
-					// Dodge: the head stays on the side the anti-brute picked against whoever shot last
-					return distortMode != DISTORT_DODGE || !m_antiBrute || HeadSide(yaw, m_antiBruteShooterYaw) * m_antiBruteSide >= 0.f;
+					// the head stays on the side the anti-brute picked against whoever shot last, in every mode (Sway and
+					// Hop used to carry it back to where they aimed); Dodge only adds hopping when nobody has shot yet
+					return !m_antiBrute || HeadSide(yaw, m_antiBruteShooterYaw) * m_antiBruteSide >= 0.f;
 				};
 				cmd->viewangles.y = DistortYaw(distortMode == DISTORT_DODGE ? DISTORT_HOP : distortMode, cmd->viewangles.y,
 					g_Vars.antiaim.distort_range, phase, allowed);
 			}
-			if (firstCommand)
-				m_packetReal = cmd->viewangles.y;
 		}
 
 		// what ideal tick's teleport extras carry: RegularAngles holds the shot command's aim angles by then
@@ -946,6 +963,10 @@ namespace Interfaces
 		// changes nothing and the timer stays due, so the next packet's first command flicks again)
 		// and the server's feet with it: moving they follow the eyes; standing they are pulled within 58 of this command's
 		// yaw, then turn toward the LBY at 100 deg/s, and the 35 is measured from there (AntiAimMath.hpp, StandingFeet)
+		// the server's head this packet, for the fake's checks on the packet's sent command (flick packets too, and
+		// whatever distortion did)
+		if (firstCommand)
+			m_packetReal = Math::AngleNormalize(cmd->viewangles.y);
 		if (onGround && firstCommand) {
 			const float yaw = Math::AngleNormalize(cmd->viewangles.y);
 			if (move) {
@@ -963,6 +984,11 @@ namespace Interfaces
 						std::remainder(feetAfter - flYaw, 360.f), clears ? "clears 35" : "SHORT of 35", std::remainder(g_Vars.globals.m_flBody - flYaw, 360.f));
 				if (flickTick && !clears)
 					m_flickPending = false; // nothing to wait for: the next first command flicks again (audit)
+				if (bodyOffDue && clears) {
+					g_Vars.globals.m_flBody = yaw;
+					m_nextLbyUpdate = now + 1.1f;
+					m_bodyChangedAt = now;
+				}
 				if (flickTick && clears) {
 					g_Vars.globals.m_flBody = yaw; // the timer re-arms when the server shows it (re-sync above)
 					if (now == m_flickStart) // a repeat doesn't restart the round trip the re-sync waits for
@@ -1291,6 +1317,9 @@ namespace Interfaces
 		CVariables::ANTIAIM_STATE* chosen = state->override_stand ? state : &g_Vars.antiaim_stand;
 		// the menu's card is sliders: they fill in the modes the rest of the anti-aim reads. Jitter above 0: the jitter
 		// yaw (random); LBY breaker above 0: pre-flick, the server-timed breaker
+		// (held to the card's ranges first: old configs saved jitter up to 360, which swung the real anywhere)
+		chosen->jitter_amount = std::clamp(std::abs(chosen->jitter_amount), 0, 180);
+		chosen->break_delta = std::clamp(chosen->break_delta, -170, 170);
 		chosen->base_yaw = chosen->jitter_amount != 0 ? 3 : 1;
 		chosen->jitter_mode = 0;
 		chosen->yaw = chosen->break_delta != 0 ? 4 : 0;

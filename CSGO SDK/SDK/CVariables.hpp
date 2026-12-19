@@ -406,6 +406,7 @@ public:
 		bool IsRoundFreeze = false;
 		bool m_bInverted = false;
 		bool Fakewalking = false;
+		float RageStopUntil = 0.f; // realtime: the aimbot is braking for a shot (NoteStop); fake-walk when seen stands aside
 		bool FakeDucking = false; // fake duck cycling this command (Movement::PrePrediction)
 		bool PeekChoking = false; // fake lag's on-peek trigger is choking this cycle (FakeLag::AlternativeCondition)
 		bool bCanWeaponFire = false;
@@ -801,8 +802,8 @@ public:
 #pragma region Antiaim group
 	group_begin(ANTIAIM_STATE);
 	config_option(bool, override_stand, false); // this condition uses its own settings, not standing's
-	config_option(int, yaw_addition, 8);
-	config_option(int, jitter_amount, 15);
+	config_option(int, yaw_addition, 0);
+	config_option(int, jitter_amount, 0); // non-zero turns jitter on (the card's Jitter slider)
 	config_option(int, break_delta, 0);
 	config_option(int, pitch, 0);
 	config_option(int, yaw, 0);
@@ -853,7 +854,7 @@ public:
 	config_keybind(autodirection_override);
 
 	config_option(float, distort_speed, 5.0f);
-	config_option(float, distort_range, 180.0f);
+	config_option(float, distort_range, 45.0f);
 	config_option(int, distort_mode, 0); // Off, Sway, Hop, Dodge (AntiAimMath.hpp: DistortYaw)
 	config_option(bool, distort_manual_aa, false);
 	config_option(bool, distort_twist, false);

@@ -317,8 +317,10 @@ namespace Interfaces
 		// prediction, so our predicted eye height is the server's. IN_BULLRUSH keeps the duck speed up (no duck-spam
 		// penalty), or the duck can't swing all the way in 8 ticks
 		static bool wasFakeDucking = false;
-		// not on a server that runs fewer commands per packet than fake duck's cycle needs (its packets would be cut)
-		const bool fakeDuck = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled && Engine::MaxChoke() >= FAKE_DUCK_CHOKE
+		// not switched off by the measured command limit: it is an estimate, and a false low reading (a bot server read as
+		// 12) silently turned fake duck off for the session. shortcut: on a server that really runs under 15 commands a
+		// packet, fake duck's packets get cut; give it a cycle from MaxChoke() if one turns up
+		const bool fakeDuck = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled
 			&& (pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK;
 		m_movement_data->m_bFakeducking = g_Vars.globals.FakeDucking = fakeDuck;
 		m_movement_data->m_bFakeDuckAlign = fakeDuck && !wasFakeDucking;
@@ -449,6 +451,8 @@ namespace Interfaces
 					&& weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE
 					&& g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
 					&& !m_movement_data->m_bFakeducking && !g_Vars.globals.WasShootingInPeek
+					// not while the aimbot brakes for a shot (NoteStop): autostop stands aside for fake walk
+					&& (realtime >= g_Vars.globals.RageStopUntil || g_Vars.globals.RageStopUntil - realtime > 1.f)
 					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off
 					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f);
 				if (canAutoWalk && Interfaces::FakeLag::Get()->Exposed())

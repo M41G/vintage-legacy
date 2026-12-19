@@ -135,10 +135,52 @@ namespace Engine
 
 		auto latency = netchannel->GetAvgLatency(FLOW_OUTGOING) * 1000.f;
 
-		const auto pLocal = C_CSPlayer::GetLocalPlayer();
+		ExpireSnapshots();
+	}
+
+	// shots the server never answered, cleared after a round trip and a packet: from every frame (Start), not only when
+	// a game event came in. With the only target dead nothing came until it respawned, and the stale shot meanwhile
+	// caught the next real shot's weapon_fire, which then showed as "never fired" (user: it showed on the respawn)
+	void C_ShotInformation::ExpireSnapshots() {
+		// A shot the server ran answers with weapon_fire about a round trip later (plus what was choked). One that
+		// hasn't by then never fired; left in the queue for the full 2.5 s it also kept the list long
+		auto shotChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+		// a choked shot waits in the packet before it even leaves: up to 15 ticks while fake ducking (logs: "never fired",
+		// then the hit 420 ms after the shot)
+		const float unfiredLimit = std::min(2.5f, (shotChannel ? shotChannel->GetLatency(FLOW_OUTGOING) + shotChannel->GetLatency(FLOW_INCOMING) : 0.f)
+			+ 0.35f + TICKS_TO_TIME(16));
 		auto it = this->m_Shapshots.begin();
 		while (it != this->m_Shapshots.end()) {
-			it++;
+			// unhandled snapshots
+			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= (it->fired ? 2.5f : unfiredLimit)) {
+				// logged as fired, but the server never sent weapon_fire: it didn't run the attack (its tickbase or
+				// gun timing disagreed with our prediction, or it dropped the command)
+				if (!it->fired) {
+					player_info_t info;
+					const bool known = Interfaces::m_pEngine->GetPlayerInfo(it->playerIdx, &info);
+					// the packet that carried it and how many commands that was: a server drops the commands past its limit
+					int carrier = INT_MAX, before = INT_MIN;
+					for (const SentPacket& packet : g_sentPackets) {
+						if (packet.command >= it->command && packet.command < carrier)
+							carrier = packet.command;
+					}
+					for (const SentPacket& packet : g_sentPackets)
+						if (packet.command < carrier && packet.command > before)
+							before = packet.command;
+					char packetNote[96] = "its packet not found";
+					if (it->command && carrier != INT_MAX && before != INT_MIN)
+						snprintf(packetNote, sizeof(packetNote), "its packet carried %d commands (server limit %d), the shot %d from its end",
+							carrier - before, Engine::g_serverCommandLimit, carrier - it->command);
+					char line[384];
+					snprintf(line, sizeof(line), LOG_WARN "Shot at " LOG_NAME "%s" LOG_WARN " never fired on the server\n" LOG_MUTED "our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d, %s",
+						known ? LogName(info.szName).c_str() : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged, packetNote);
+					ILoggerEvent::Get()->PushEvent(line);
+				}
+				it = this->m_Shapshots.erase(it);
+			}
+			else {
+				it++;
+			}
 		}
 	}
 
@@ -686,33 +728,7 @@ namespace Engine
 			return;
 		}
 
-		// A shot the server ran answers with weapon_fire about a round trip later (plus what was choked). One that
-		// hasn't by then never fired; left in the queue for the full 2.5 s it also kept the list long
-		auto shotChannel = Interfaces::m_pEngine->GetNetChannelInfo();
-		// a choked shot waits in the packet before it even leaves: up to 15 ticks while fake ducking (logs: "never fired",
-		// then the hit 420 ms after the shot)
-		const float unfiredLimit = std::min(2.5f, (shotChannel ? shotChannel->GetLatency(FLOW_OUTGOING) + shotChannel->GetLatency(FLOW_INCOMING) : 0.f)
-			+ 0.35f + TICKS_TO_TIME(16));
-		auto it = this->m_Shapshots.begin();
-		while (it != this->m_Shapshots.end()) {
-			// unhandled snapshots
-			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= (it->fired ? 2.5f : unfiredLimit)) {
-				// logged as fired, but the server never sent weapon_fire: it didn't run the attack (its tickbase or
-				// gun timing disagreed with our prediction, or it dropped the command)
-				if (!it->fired) {
-					player_info_t info;
-					const bool known = Interfaces::m_pEngine->GetPlayerInfo(it->playerIdx, &info);
-					char line[256];
-					snprintf(line, sizeof(line), LOG_WARN "Shot at " LOG_NAME "%s" LOG_WARN " never fired on the server\n" LOG_MUTED "our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d",
-						known ? LogName(info.szName).c_str() : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged);
-					ILoggerEvent::Get()->PushEvent(line);
-				}
-				it = this->m_Shapshots.erase(it);
-			}
-			else {
-				it++;
-			}
-		}
+		ExpireSnapshots();
 
 		auto snapshot = this->m_Shapshots.end();
 

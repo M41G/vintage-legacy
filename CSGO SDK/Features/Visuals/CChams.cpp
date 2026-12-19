@@ -624,7 +624,8 @@ namespace Interfaces
 				// turned by the head's yaw (the anim state's eye yaw), not the feet's (abs yaw): the head sits up to 58 off
 				// the feet while the LBY breaker runs, and the ghost's head landed that far from the fake, on the real's side
 				const auto* ghostState = entity->m_PlayerAnimState();
-				const float shownEyeYaw = ghostState ? ghostState->m_flEyeYaw : entity->GetAbsAngles().y;
+				// (LBY mode turns by the feet as before: the LBY is where the feet settle, not the head)
+				const float shownEyeYaw = ghostState && !ghostIsLby ? ghostState->m_flEyeYaw : entity->GetAbsAngles().y;
 				const float ghostYaw = Math::AngleNormalize(ghostTarget - shownEyeYaw);
 				const bool ghostHasData = ghostIsLby || g_Vars.antiaim.enabled;
 				CStudioHdr* studioHdr = entity->m_pStudioHdr();

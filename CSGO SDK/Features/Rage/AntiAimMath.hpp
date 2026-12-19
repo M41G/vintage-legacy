@@ -228,6 +228,7 @@ template <class Allowed>
 inline float DistortYaw(int mode, float base, float range, float phase, Allowed allowed) {
 	if (mode == DISTORT_OFF || range <= 0.f)
 		return std::remainder(base, 360.f);
+	range = std::min(range, 90.f); // old configs saved up to 360: the full circle faced the enemy (audit)
 	const float offset = mode == DISTORT_SWAY ? range * std::sin(phase * 6.28318531f) : range * (2.f * phase - 1.f);
 	for (const float scale : { 1.f, 0.75f, 0.5f, 0.25f }) {
 		const float yaw = std::remainder(base + offset * scale, 360.f);
@@ -243,8 +244,10 @@ inline float DistortYaw(int mode, float base, float range, float phase, Allowed 
 // covered side are exactly where a plain 180 and freestanding put the real. Among the allowed yaws (cover, not
 // sideways, clear of the LBY) within `searchRange` of `base`, the one whose nearest guess is furthest; a head is about
 // 30 degrees wide at its distance from the origin, so 30 clear of every guess is a miss. Nearer `base` wins near-ties
+// `previous`: last packet's pick, held unless another is clearly better (10 degrees clearer): two edges scoring the same
+// (never-sideways leaves +-45 off backwards) otherwise traded places with every jitter step and mouse twitch (audit)
 template <class Allowed>
-inline float MisdirectionYaw(float base, const float* guesses, int count, float searchRange, Allowed allowed) {
+inline float MisdirectionYaw(float base, const float* guesses, int count, float searchRange, Allowed allowed, float previous = 1e9f) {
 	float best = std::remainder(base, 360.f), bestScore = -1.f;
 	for (float offset = -searchRange; offset <= searchRange + 0.01f; offset += 5.f) {
 		const float yaw = std::remainder(base + offset, 360.f);
@@ -253,7 +256,9 @@ inline float MisdirectionYaw(float base, const float* guesses, int count, float 
 		float nearest = 180.f;
 		for (int i = 0; i < count; ++i)
 			nearest = std::min(nearest, YawDistance(yaw, guesses[i]));
-		const float score = std::min(nearest, 45.f) - std::fabs(offset) * 0.02f; // past 45 clear, closer to base is better
+		float score = std::min(nearest, 45.f) - std::fabs(offset) * 0.02f; // past 45 clear, closer to base is better
+		if (previous < 1e8f && YawDistance(yaw, previous) <= 5.f)
+			score += 10.f;
 		if (score > bestScore)
 			bestScore = score, best = yaw;
 	}

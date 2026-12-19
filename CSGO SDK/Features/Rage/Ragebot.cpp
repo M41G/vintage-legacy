@@ -1300,6 +1300,9 @@ namespace Interfaces
 	constexpr int EARLY_CREEP_TICKS = 24;
 
 	void C_Ragebot::NoteStop(bool early) {
+		// fake-walk when seen pauses while we brake: autostop stands aside for fake walk, and its cycle kept our speed
+		// rising and falling, so the shot waited (logs: "holding a kill ... slowing 20", "normal stop for 1 ticks")
+		g_Vars.globals.RageStopUntil = Interfaces::m_pGlobalVars->realtime + 0.25f;
 		const int command = m_rage_data->m_pCmd->command_number;
 		const float speed = g_Vars.globals.m_vecUnpredictedVel.Length2D();
 		if (!m_rage_data->m_iStopStart) {

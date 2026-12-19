@@ -303,9 +303,10 @@ namespace menu
 				Info(MakeSlider(id("JitterAmount"), "Jitter", state.jitter_amount, 0, 180, DEGREES),
 					"Your real wobbles randomly within this many degrees, kept inside cover. 0 holds it still."),
 				MakeDropdown(id("FakeYaw"), "Fake", state.fake_yaw, FAKE_YAW_OPTIONS),
-				Info(MakeSlider(id("Delta"), "LBY breaker", state.break_delta, 0, 170, DEGREES),
-					"Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle. 0 turns it off. "
-					"With Random breaker delta on, any value turns it on and each flick picks its own distance."),
+				Info(MakeSlider(id("Delta"), "LBY breaker", state.break_delta, -170, 170, DEGREES),
+					"Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle; minus flicks to the "
+					"other side. 0 turns it off. With Random breaker delta on, any value turns it on and each flick picks its own "
+					"distance."),
 			} }, 6 };
 			if (standing) {
 				std::copy(cards.main.begin() + 1, cards.main.begin() + 6, cards.main.begin());
