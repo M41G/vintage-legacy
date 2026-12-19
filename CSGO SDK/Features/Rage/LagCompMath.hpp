@@ -60,6 +60,21 @@ namespace Engine {
 		return ticks <= 0 ? 0 : int(ticks / std::max(cycleTicks, 1));
 	}
 
+	// The same, or -1 when our shot reaches the server within `margin` of one of their packets: which comes first is a
+	// coin flip there (their choke varies a tick or two, our ping jitters), and a shot on the wrong side of it aimed a
+	// whole packet off (logs: "aimed at their newest packet; the server had them 81 units from there"). elapsed runs
+	// from the server running their newest packet (its simulation time) to our shot running there
+	inline int PacketsBeforeShotSafe(float elapsed, int cycleTicks, float interval, float margin) {
+		const float cycle = std::max(cycleTicks, 1) * interval;
+		if (elapsed < 0.f)
+			return 0;
+		const int packets = int(elapsed / cycle);
+		const float sinceLast = elapsed - packets * cycle, untilNext = cycle - sinceLast;
+		if (untilNext < margin || (packets > 0 && sinceLast < margin))
+			return -1;
+		return packets;
+	}
+
 	// An air strafer's velocity turns a little every tick. Its turn per tick, from the direction they were going at two
 	// records `ticks` apart; capped, as one odd record shouldn't send the prediction round in circles
 	constexpr float MAX_STRAFE_TURN = 15.f;

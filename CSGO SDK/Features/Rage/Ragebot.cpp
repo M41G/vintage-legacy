@@ -2554,11 +2554,18 @@ namespace Interfaces
 			// plus the commands our own shot waits in before its packet goes: fake duck sends once crouched again, about 8
 			// after the shot; hide shots, one. shortcut: estimates; fake lag sends right after a shot anyway
 			const int ourHold = g_Vars.globals.FakeDucking ? 8 : g_Vars.rage.hide_shots ? 1 : 0;
-			const float elapsed = Interfaces::m_pEngine->GetLastTimeStamp() - record.m_flRealTime + roundTrip
-				+ TICKS_TO_TIME(ourHold);
+			// from the server running their newest packet (its simulation time, on the server's clock) to our shot running
+			// there: the newest snapshot's server time plus our command's trip. Counted from when the snapshot reached us,
+			// it left out how long their packet had sat on the server before that snapshot
+			const float elapsed = Interfaces::m_pEngine->GetLastTimeStamp() + roundTrip + TICKS_TO_TIME(ourHold) - record.m_flSimulationTime;
 			const int cycle = (std::max)(record.m_iLaggedTicks, 1);
 			const float dt = Interfaces::m_pGlobalVars->interval_per_tick;
-			const int ticks = Engine::PacketsBeforeShot(elapsed, cycle, dt) * cycle;
+			// within two ticks of their next packet it's a coin flip which the server runs first: wait the tick out instead
+			// of betting (logs: "aimed at their newest packet; the server had them 81 units from there")
+			const int packets = Engine::PacketsBeforeShotSafe(elapsed, cycle, dt, 2.f * dt);
+			if (packets < 0)
+				return nullptr;
+			const int ticks = packets * cycle;
 			if (ticks == 0)
 				return &record;
 			// a shot fired right after their next packet arrives lands before the one after it: then their newest record
