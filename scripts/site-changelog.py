@@ -48,6 +48,8 @@ REWORDED = [  # applied in order: a line inside a longer one goes first
 # Subjects that said how the work came about ("audit fixes") or carried a verb where the area goes are given a
 # title that says what changed. A new subject with "audit" in it stops the run: add it here.
 RETITLED = {
+    "Resolver, hitscan, autostop: audit fixes, retrack peek, never-sideways target":
+        "Resolver, hitscan, autostop: choke count, shot records, head-only learning, retrack peek, never-sideways target",
     "Visuals, menu, unload: audit fixes":
         "Skins, unload restore, menu input, colour picker, ragdolls and crash guards",
     "Ragebot, anti-aim, fake lag: FamilyHook peek and fire ideas, audit fixes":
