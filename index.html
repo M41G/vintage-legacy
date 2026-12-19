@@ -156,6 +156,7 @@
                   <div class="card">
                     <label class="toggle bound"><span>Fake-walk</span></label>
                     <div class="slider" data-min="4" data-max="14" data-dec="0" data-unit=""><span>Fake-walk speed</span><div class="track"><div style="width:40%"></div></div><em>8</em></div>
+                    <label class="toggle on"><span>Fake-walk when seen</span><i class="info" title="Fake-walks by itself while an enemy can hit you, and lets you run again once you're out of sight. Moving, the 2018 game puts your LBY right on your head; fake-walking you count as standing and the LBY breaker covers you."></i></label>
                   </div>
                   </div>
                 </div>
@@ -187,6 +188,7 @@
               <li>Hit chance over all 256 of the game's spread seeds</li>
               <li>Autowall that matches the server's own wall maths</li>
               <li>Early auto stop: slow before the enemy shows, then walk out already accurate</li>
+              <li>Shots go out the next tick, never held back by fake lag</li>
               <li>Safe points where the real, LBY and fake models overlap</li>
             </ul>
             <div class="fx-chips"><span>256 spread seeds</span><span>early stop</span><span>safe points</span><span>multipoint</span></div>
@@ -204,7 +206,7 @@
           <article class="fx-panel" id="fx-anim" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.5v6M8 10.5h8M12 13.5l-3.5 7M12 13.5l3.5 7"/></svg></span><div><h3>Animation and lag compensation</h3><p class="fx-pitch">Your view of every player matches the server's.</p></div></div>
             <ul class="ticks">
-              <li>Every choked tick simulated, as the server runs it</li>
+              <li>Animated once per packet, on its first command, as the server does</li>
               <li>Speed taken from the server's own animation layers</li>
               <li>Your shoot position exactly as the server sees it</li>
               <li>Backtrack that follows the server's record rules</li>
@@ -219,8 +221,10 @@
               <li>Hide shots: aimbot shots and your own clicks go out between anti-aim ticks</li>
               <li>Fake duck: always shown fully crouched, rising only for the shot</li>
               <li>Freestanding, never sideways, and a per-enemy anti-brute that dodges their shots</li>
+              <li>An LBY breaker timed to the server's own clock: every flick lands where the server reads it</li>
+              <li>Fake-walk when seen: standing to the server whenever an enemy can hit you</li>
             </ul>
-            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>anti-brute</span><span>random LBY delta</span><span>choke on peek</span></div>
+            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>anti-brute</span><span>server-timed LBY</span><span>fake-walk when seen</span><span>choke on peek</span></div>
           </article>
           <article class="fx-panel" id="fx-visuals" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><h3>Visuals</h3><p class="fx-pitch">A clean read on every player and the map.</p></div></div>
@@ -229,9 +233,10 @@
               <li>A full-menu skin editor: 3D weapon, wear bar, grades and per-weapon chams</li>
               <li>Chams, glow, grey dormant players and dropped-item ESP</li>
               <li>Glass indicator pills and a watermark with ping and fps</li>
+              <li>Colour-coded hit, miss and harm logs, on screen and in the console</li>
               <li>Fog, night mode and world tint saved per map</li>
             </ul>
-            <div class="fx-chips"><span>ESP editor</span><span>3D previews</span><span>chams</span><span>skins</span><span>indicator pills</span><span>per-map looks</span></div>
+            <div class="fx-chips"><span>ESP editor</span><span>3D previews</span><span>chams</span><span>skins</span><span>indicator pills</span><span>hit logs</span><span>per-map looks</span></div>
           </article>
           <article class="fx-panel" id="fx-nades" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c3 4 6 6.5 6 10.5A6 6 0 0 1 6 13.5c0-2.5 1.5-4 3-5.5 0 2 1 3.5 3 3.5-1-3 0-5.5 0-8.5z"/></svg></span><div><h3>Grenades and nade helper</h3><p class="fx-pitch">See every grenade land before it does.</p></div></div>
