@@ -5,7 +5,7 @@
 inline const char* const DEFAULT_CONFIG_PARTS[] = {
 R"VCFG(# VINTAGE config
 # name      default
-# saved     shipped with Vintage 1.1.2
+# saved     shipped with Vintage 1.1.3
 # build     0.1.0
 # contents  510 settings, 6 keybinds, 7 scripts
 
