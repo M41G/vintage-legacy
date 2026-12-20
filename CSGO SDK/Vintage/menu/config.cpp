@@ -2172,15 +2172,22 @@ namespace menu::config
         WCHAR path[MAX_PATH];
         if (!ConfigPath(path, name) || Exists(name))
             return false;
+        // into <name>.cfg.tmp first, then moved over, as saves do: a crash mid-write must not leave half a config
+        // (memcpy, not swprintf's %s: see SaveFile. ConfigPath leaves room for the four characters)
+        WCHAR tempPath[MAX_PATH];
+        const std::size_t pathChars = std::wcslen(path);
+        std::memcpy(tempPath, path, pathChars * sizeof(WCHAR));
+        std::memcpy(tempPath + pathChars, L".tmp", 5 * sizeof(WCHAR));
         std::FILE* file = nullptr;
-        if (_wfopen_s(&file, path, L"wb") != 0 || !file)
+        if (_wfopen_s(&file, tempPath, L"wb") != 0 || !file)
             return false;
         bool written = true;
         for (size_t i = 0; i < count; ++i)
             written &= std::fputs(pieces[i], file) >= 0;
         written &= std::fclose(file) == 0;
+        written = written && MoveFileExW(tempPath, path, 0); // 0: never over a default.cfg that appeared meanwhile
         if (!written)
-            _wremove(path); // half a config would load as a broken one
+            _wremove(tempPath);
         return written;
     }
 

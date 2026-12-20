@@ -926,7 +926,9 @@ namespace Interfaces
 		if ((g_Vars.globals.m_vecFixedEyePosition - pPoint->position).Length() > m_rage_data->m_pWeaponInfo->m_flWeaponRange + 256)
 			return false;
 
-		Vector forward = pPoint->position - vecStart;
+		// the aim comes from our eye (the angle we send); the bullet leaves from vecStart, wherever the server has the eye.
+		// Aimed from vecStart too, the landing band's rays were re-aimed through the point and tested nothing
+		Vector forward = pPoint->position - m_rage_data->m_vecEyePos;
 		forward.Normalize();
 
 		Vector right, up;
@@ -1004,7 +1006,7 @@ namespace Interfaces
 
 			CGameTrace trace;
 			Ray_t ray;
-			ray.Init(vecStart, end); // from the start asked for: the landing band moves the eye itself, not only the aim
+			ray.Init(vecStart, end);
 
 			auto bHit = ClipRayToHitbox(ray, pHitbox, pMatrix[pHitbox->bone], trace) >= 0;
 			if (bHit) {
