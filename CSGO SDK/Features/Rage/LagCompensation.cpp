@@ -1,4 +1,5 @@
 #include "LagCompensation.hpp"
+#include "Resolver.hpp"
 #include "LagCompMath.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/player.hpp"
@@ -205,6 +206,8 @@ namespace Engine
 		if (info.userId != pThis->m_iUserID) {
 			pThis->Clear();
 			pThis->m_iUserID = info.userId;
+			// a different player in this slot: the last one's resolver memory (LBY breaker flags, balance adjusts) is not theirs
+			Engine::g_ResolverData[player->m_entIndex] = {};
 		}
 
 		auto anim_data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);

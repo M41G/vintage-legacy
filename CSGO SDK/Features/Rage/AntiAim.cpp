@@ -94,7 +94,7 @@ namespace Interfaces
 		int m_ackBefore = 0; // the last command the server had run, as of the snapshot before this one
 		float m_packetReal = FLT_MAX; // the real on this packet's first command (after distortion), for the fake's line check
 		float m_lastMoveYaw = 0.f, m_lastMoveTime = -1.f; // our LBY when we last moved (resolvers try it +-35 after we stop)
-		float m_misdirectYaw = 1e9f; // misdirection's last pick, held against near-ties
+		float m_misdirectYaw = 1e9f, m_misdirectAt = -1.f; // misdirection's last pick (held against near-ties) and when (realtime)
 		float m_roundTripAverage = 0.f; bool m_pingSpike = false; // the ping guard on the flick
 		bool  m_antiBrute = false; float m_antiBruteShooterYaw = 0.f, m_antiBruteSide = 0.f; // this tick's pick, for the fake
 
@@ -424,8 +424,12 @@ namespace Interfaces
 		// the LBY re-sync's records, kept on every command before the returns below (a shot's command, a ladder): a
 		// shot that started a packet the server updated the LBY on was missing, and its timer came out a packet late.
 		// The ack moves on only while the LBY is unchanged, so the window it opens holds the packet that changed it
-		if (Interfaces::m_pClientState->m_nChokedCommands() == 0)
+		if (Interfaces::m_pClientState->m_nChokedCommands() == 0) {
 			m_firstCommands[m_firstCommandNext++ % 64] = { cmd->command_number, Interfaces::m_pGlobalVars->curtime };
+			// the packet's real as it stands, for the fake checks on its sent command; overwritten below once the anti-aim
+			// sets it. A packet the anti-aim stands aside for (shooting, E, a ladder) left the last packet's here (audit)
+			m_packetReal = Math::AngleNormalize(cmd->viewangles.y);
+		}
 		if (YawDistance(g_Vars.globals.m_flServerLby, m_serverLbySeen) <= 0.5f)
 			m_ackBefore = Interfaces::m_pClientState->m_nLastCommandAck();
 
@@ -561,7 +565,8 @@ namespace Interfaces
 				YawsForSide(memory->pickedSide + sway, shooterYaw, toward, away);
 				// whichever has freestanding's cover and, standing, sits 35+ from our LBY; the nearer to now first
 				const auto usable = [&](float yaw) {
-					return SafeYaw(yaw) && (move || AngleDistance(yaw, g_Vars.globals.m_flServerLby) >= 35.f);
+					// (35 from the LBY only while a breaker moves it: without one, keeping clear is what puts it on the real)
+					return SafeYaw(yaw) && (move || !keepLbyClear || AngleDistance(yaw, g_Vars.globals.m_flServerLby) >= 35.f);
 				};
 				const bool towardFirst = AngleDistance(toward, flYaw) <= AngleDistance(away, flYaw);
 				const float first = towardFirst ? toward : away, second = towardFirst ? away : toward;
@@ -626,13 +631,25 @@ namespace Interfaces
 				return SafeYaw(yaw) && (!keepLbyClear || (AngleDistance(yaw, lby) >= 36.f && AngleDistance(yaw, g_Vars.globals.m_flBody) >= 36.f))
 					&& (!g_Vars.antiaim.never_sideways || NotSideways(yaw, enemyYaw) == yaw);
 			};
-			flYaw = MisdirectionYaw(flYaw, guesses, count, 90.f, allowed, m_misdirectYaw);
+			// the previous pick only from a moment ago: after a death, a round restart or anything that skipped this
+			// (AA off, shooting), an old yaw kept earning the hold (audit)
+			const float realtimeNow = Interfaces::m_pGlobalVars->realtime;
+			const bool recent = realtimeNow >= m_misdirectAt && realtimeNow - m_misdirectAt < 0.25f;
+			flYaw = MisdirectionYaw(flYaw, guesses, count, 90.f, allowed, recent ? m_misdirectYaw : 1e9f);
 			m_misdirectYaw = flYaw;
+			m_misdirectAt = realtimeNow;
 			// the jitter on top of the pick (from the base it was dropped with the rest of it), kept within what's allowed
+			// and no nearer a guess than a head's width (or the pick's own distance): a big jitter landed on one (audit)
 			if (settings->base_yaw == 3 && settings->jitter_amount != 0) {
+				const auto nearestGuess = [&](float yaw) {
+					float nearest = 180.f;
+					for (int i = 0; i < count; ++i)
+						nearest = std::min(nearest, YawDistance(yaw, guesses[i]));
+					return nearest;
+				};
 				const float half = std::fabs(settings->jitter_amount) * 0.5f;
 				const float jittered = Math::AngleNormalize(flYaw + std::uniform_real_distribution<float>(-half, half)(generator));
-				if (allowed(jittered))
+				if (allowed(jittered) && nearestGuess(jittered) >= std::min(30.f, nearestGuess(flYaw)))
 					flYaw = jittered;
 			}
 		}
@@ -653,7 +670,7 @@ namespace Interfaces
 		{
 			const int toDue = static_cast<int>(std::ceil((m_nextLbyUpdate - now) / Interfaces::m_pGlobalVars->interval_per_tick - 0.001f));
 			const bool repeatDue = m_flickPending && m_flickPackets < 2;
-			if (onGround && !move && settings->yaw != 0 && (!m_flickPending || repeatDue) && !g_Vars.globals.FakeDucking && g_DoubleTap.shiftAmount == 0
+			if (onGround && !move && settings->yaw != 0 && (!m_flickPending || repeatDue) && g_DoubleTap.shiftAmount == 0
 				&& Interfaces::m_pClientState->m_nChokedCommands() >= 1 && (repeatDue || toDue <= 1 || (settings->yaw == 4 && toDue == 3))) {
 				*bSendPacket = true;
 				Interfaces::FakeLag::Get()->EndCycle();
@@ -865,7 +882,9 @@ namespace Interfaces
 		// head that isn't there. Freestand scores it already (its fake, the most exposed yaw); without it, alternating
 		const float exposedSide = g_Vars.antiaim.freestand && m_freestandValid
 			? (std::remainder(m_freestandFake - flYaw, 360.f) >= 0.f ? 1.f : -1.f) : 0.f;
-		const float flickSide = exposedSide != 0.f ? exposedSide : static_cast<float>(m_flickSide);
+		// no exposed side to go by: a minus LBY breaker keeps every flick on that side, a plus one alternates (the sign was
+		// ignored, and the menu's "minus flicks to the other side" wasn't true: audit)
+		const float flickSide = exposedSide != 0.f ? exposedSide : settings->break_delta < 0 ? -1.f : static_cast<float>(m_flickSide);
 		if (preFlickTick)
 			cmd->viewangles.y = Math::AngleNormalize(flYaw + flickSide * (flickDelta + PREFLICK_PAST));
 
@@ -1356,6 +1375,10 @@ namespace Interfaces
 			if (m_wasOnGround)
 				m_airSide = -m_airSide;
 			m_wasOnGround = false;
+			// a manual direction holds in the air too: this returned before the manual switch below, so a held left or
+			// right turned back to the air yaw on every jump
+			if (bUsingManualAA)
+				return flViewAnlge + (g_Vars.globals.manual_aa == 0 ? 90.f : g_Vars.globals.manual_aa == 2 ? -90.f : 180.f);
 			return flRetValue + m_airSide * AIR_REAL_OFFSET;
 		}
 		m_wasOnGround = true;

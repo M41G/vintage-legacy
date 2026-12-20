@@ -1,4 +1,5 @@
 #include "StrafeMath.hpp"
+#include "EyePullMath.hpp"
 #include "BulletBeamTracer.hpp"
 #include "../../source.hpp"
 #include "../../SDK/Classes/Player.hpp"
@@ -216,8 +217,6 @@ namespace Interfaces
 		bool  m_bMinimalSpeed = false;
 		bool  m_bFastStop = false;
 		bool  m_bStoppedTick = false;
-		bool  m_bFakeducking = false;
-		bool  m_bFakeDuckAlign = false; // fake duck's first command: sent, so the cycle starts at choked 0
 		bool  m_bStopOk = false;
 
 		float m_flLowerBodyUpdateTime = 0.0f;
@@ -232,7 +231,7 @@ namespace Interfaces
 		virtual void PrePrediction(Encrypted_t<CUserCmd> cmd, C_CSPlayer* pLocal, bool* pSendPacket, bool* bFinalPacket, uintptr_t* cl_move);
 		virtual void InPrediction();
 		virtual void PostPrediction();
-		virtual void InstantStop(CUserCmd* cmd = nullptr);
+		virtual void InstantStop(CUserCmd* cmd = nullptr, const QAngle* frame = nullptr);
 		virtual void ThirdPerson();
 
 		virtual float GetLBYUpdateTime() {
@@ -260,7 +259,7 @@ namespace Interfaces
 		}
 
 		virtual void AutoStop(int ticks = 1);
-		virtual void RageStop(int modes, bool fullStop = false);
+		virtual void RageStop(int modes);
 		virtual bool GetStopState();
 		virtual bool CreateMoveRecursion();
 
@@ -270,11 +269,10 @@ namespace Interfaces
 	private:
 		Encrypted_t<MovementData> m_movement_data;
 
-		void MoveExploit();
 		bool AutoStopInternal();
 		bool AdjustVelocity();
 		// startVelocity: the speed the command starts from; null = the player's (fine before prediction has run)
-		void Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity = nullptr);
+		void Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity = nullptr, const QAngle* frame = nullptr);
 		void AutoJump();
 		void AutoStrafe();
 		void SlowWalk(float speed, bool force_accurate = false);
@@ -298,7 +296,6 @@ namespace Interfaces
 
 		// static int autostop_ticks = 0;
 
-		m_movement_data->m_bFakeducking = g_Vars.globals.FakeDucking = false;
 		if (!pLocal || pLocal->IsDead())
 			return;
 
@@ -312,38 +309,6 @@ namespace Interfaces
 
 		if (g_Vars.misc.fastduck)
 			m_movement_data->m_pCmd->buttons |= IN_BULLRUSH;
-
-		// fake duck (cycle at FAKE_DUCK_CHOKE): the duck button by where this command sits in the packet. Set before
-		// prediction, so our predicted eye height is the server's. IN_BULLRUSH keeps the duck speed up (no duck-spam
-		// penalty), or the duck can't swing all the way in 8 ticks
-		static bool wasFakeDucking = false;
-		// not switched off by the measured command limit: it is an estimate, and a false low reading (a bot server read as
-		// 12) silently turned fake duck off for the session. shortcut: on a server that really runs under 15 commands a
-		// packet, fake duck's packets get cut; give it a cycle from MaxChoke() if one turns up
-		const bool fakeDuck = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled
-			&& (pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK;
-		m_movement_data->m_bFakeducking = g_Vars.globals.FakeDucking = fakeDuck;
-		m_movement_data->m_bFakeDuckAlign = fakeDuck && !wasFakeDucking;
-		if (fakeDuck) {
-			m_movement_data->m_pCmd->buttons |= IN_BULLRUSH;
-			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
-			// a packet's first command picks its phase (FakeDuckPhase)
-			if (m_movement_data->m_bFakeDuckAlign)
-				fakeDuckPhase = FakeDuckPhase::Crouch, fakeDuckRiseWanted = false;
-			else if (choked == 0) {
-				fakeDuckPhase = fakeDuckPhase == FakeDuckPhase::Rise ? FakeDuckPhase::Shot
-					: fakeDuckPhase == FakeDuckPhase::Crouch && fakeDuckRiseWanted ? FakeDuckPhase::Rise : FakeDuckPhase::Crouch;
-				fakeDuckRiseWanted = false;
-				fakeDuckShotFired = false;
-			}
-			const bool ducked = !m_movement_data->m_bFakeDuckAlign && (fakeDuckPhase == FakeDuckPhase::Crouch
-				|| (fakeDuckPhase == FakeDuckPhase::Shot && (fakeDuckShotFired || choked >= FAKE_DUCK_SHOT_STAND)));
-			if (ducked)
-				m_movement_data->m_pCmd->buttons |= IN_DUCK;
-			else
-				m_movement_data->m_pCmd->buttons &= ~IN_DUCK;
-		}
-		wasFakeDucking = fakeDuck;
 
 		if (g_Vars.misc.duckjump) {
 			if (m_movement_data->m_pCmd->buttons & IN_JUMP) {
@@ -361,6 +326,8 @@ namespace Interfaces
 
 		g_Vars.globals.Fakewalking = false;
 
+		// autostop reads this: on the landing command auto jump has already taken IN_JUMP away (it starts in the air)
+		g_Vars.globals.m_bJumpHeld = g_Vars.misc.autojump && (m_movement_data->m_pCmd->buttons & IN_JUMP);
 		if (g_Vars.misc.autojump)
 			AutoJump();
 
@@ -450,7 +417,7 @@ namespace Interfaces
 					&& m_movement_data->m_pLocal->m_MoveType() == MOVETYPE_WALK && weaponInfo.IsValid()
 					&& weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE
 					&& g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
-					&& !m_movement_data->m_bFakeducking && !g_Vars.globals.WasShootingInPeek
+					&& !g_Vars.globals.WasShootingInPeek
 					// not while the aimbot brakes for a shot (NoteStop): autostop stands aside for fake walk
 					&& (realtime >= g_Vars.globals.RageStopUntil || g_Vars.globals.RageStopUntil - realtime > 1.f)
 					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off
@@ -524,19 +491,52 @@ namespace Interfaces
 
 		g_BoneSetup.BuildBones(m_movement_data->m_pLocal, BONE_USED_BY_ANYTHING, BoneSetupFlags::None);
 
-		// (fake duck too: the server pulls the shot's eye toward the head of the pose it animated on the packet's first
-		// command, mid-crouch all cycle. Aiming from the unpulled 64 sent shots into our own cover: logs, "blocked by a
-		// wall", bullet 5 deg / 64 units off aim, stopped 120 units out)
 		g_Vars.globals.m_vecFixedEyePosition = m_movement_data->m_pLocal->GetEyePosition();
 		IBulletBeamTracer::Get()->NoteLocalEye(g_Vars.globals.m_vecFixedEyePosition);
 
+		// The packet-pose model (measured in the shot report, not used to aim yet). The server animates us once a packet,
+		// on its first command, after that command's shot: so a shot on a packet's first command is fired from the pose
+		// of the PREVIOUS packet's first command, and a later one from this packet's. The eye above is pulled toward
+		// this tick's head, which while choking is not the pose the server holds (logs: landing shots 3.5 and 12.8 units
+		// off aim). Kept: the head height (+1.7, as the game adds) and whether the pull applies, at each first command
+		{
+			struct PacketPose { float head = 0.f; bool pulls = false; };
+			static PacketPose s_pose[2]; // [0] the previous packet's first command, [1] this packet's
+			const float originZ = m_movement_data->m_pLocal->m_vecOrigin().z;
+			static const auto lookupBone = reinterpret_cast<int(__thiscall*)(void*, const char*)>(
+				Memory::Scan(XorStr("client.dll"), XorStr("55 8B EC 53 56 8B F1 57 83 BE ?? ?? ?? ?? ?? 75 14")));
+			const int head = lookupBone ? lookupBone(m_movement_data->m_pLocal, XorStr("head_0")) : -1;
+			const float headNow = head != -1 ? m_movement_data->m_pLocal->GetBonePos(head).z + 1.7f - originZ : 0.f;
+			// a new life: the last life's poses (or none, right after injecting) say nothing about this one
+			static float s_spawnTime = -1.f;
+			if (m_movement_data->m_pLocal->m_flSpawnTime() != s_spawnTime) {
+				s_spawnTime = m_movement_data->m_pLocal->m_flSpawnTime();
+				s_pose[0] = s_pose[1] = { headNow, false };
+			}
+			if (Interfaces::m_pClientState->m_nChokedCommands() == 0) {
+				s_pose[0] = s_pose[1];
+				s_pose[1].pulls = head != -1 && (animState->m_bLand || animState->m_fDuckAmount != 0.f);
+				s_pose[1].head = headNow;
+			}
+			const PacketPose& pose = s_pose[Interfaces::m_pClientState->m_nChokedCommands() == 0 ? 0 : 1];
+			g_Vars.globals.m_flHeadHeightNow = headNow;
+			g_Vars.globals.m_flHeadHeightPacket = pose.head;
+			const float unpulled = m_movement_data->m_pLocal->C_BasePlayer::GetEyePosition().z - originZ;
+			g_Vars.globals.m_flPacketPoseEyeHeight = pose.pulls ? PulledEyeHeight(unpulled, pose.head) : unpulled;
+
+			// landing: aim from where the server's eye was measured, not from this pose's pull (LandingEyeHeight).
+			// Standing only: that is all it was fitted on, and crouched the +4.4 cancelled the pull (aimed from 46, fired ~42)
+			if (head != -1 && animState->m_bLand && (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
+				&& m_movement_data->m_pLocal->m_flDuckAmount() == 0.f) {
+				g_Vars.globals.m_vecFixedEyePosition.z = originZ + LandingEyeHeight(unpulled, headNow, pose.head, g_Vars.globals.m_iGroundTicks);
+				g_Vars.globals.m_iLandingEyeCommand = m_movement_data->m_pCmd->command_number;
+				IBulletBeamTracer::Get()->NoteLocalEye(g_Vars.globals.m_vecFixedEyePosition);
+			}
+		}
+
 		*(float*)(uintptr_t(m_movement_data->m_pLocal) + Engine::Displacement.DT_BaseAnimating.m_flPoseParameter + 48) = PitchPosBackup;
 
-		bool bDontFakelag = g_Vars.misc.move_exploit_key.enabled && g_Vars.misc.move_exploit && g_Vars.globals.bMoveExploiting;
-
-		MoveExploit();
-
-		if (g_Vars.fakelag.enabled && !bDontFakelag)
+		if (g_Vars.fakelag.enabled)
 			Interfaces::FakeLag::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pCmd);
 		else
 			g_Vars.globals.m_bFakeLagChoking = g_Vars.globals.Fakewalking; // fake-walk chokes without fake lag
@@ -544,23 +544,21 @@ namespace Interfaces
 		// With tick shift or hide shots on, fake lag chokes one tick at most, as other cheats do it (Fatality's shift:
 		// "shift tick-base and disable fakelag"): a long choke shows to everyone as lag (a player who saw ours called it
 		// out) and spends the ticks the shift needs. One tick is what the anti-aim needs to keep its real and fake apart,
-		// and what hide shots needs to choke the shot. Fake duck and fake-walk choke on their own and keep their chokes
+		// and what hide shots needs to choke the shot. Fake-walk chokes on its own and keeps its choke
 		const bool shifting = (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_Vars.rage.hide_shots;
-		const bool fakeDucking = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled;
 		// ... except fake lag's on-peek choke with no charge held: the enemy's first look at us is then a stale position (as
 		// Fatality chokes on peek). With a charge held the choke would eat the shift's room, so the cap stays
 		const bool peekChoke = g_Vars.fakelag.enabled && g_Vars.globals.PeekChoking && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
-		if (shifting && !fakeDucking && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
+		if (shifting && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
 			// fake lag never sees this send as its own cycle ending: a peek choke flagged under the cap would start,
 			// stale, the moment the charge was spent, and its latch kept new peeks from being seen until then
 			Interfaces::FakeLag::Get()->EndCycle();
 		}
 
-		// the shot choked last command goes out with this one (not retracking: that choke is the point; not fake ducking:
-		// its packets are timed)
-		// (fake duck actually running, not its key: held in the air it isn't, and a manual shot waited out the choke)
-		if (g_chokedShotCommand && m_movement_data->m_pCmd->command_number == g_chokedShotCommand + 1 && !m_movement_data->m_bFakeducking
+		// the shot choked last command goes out with this one (not retracking: that choke is the point)
+		// not fake-walking: its packet has to end standing still, and it times that to its own send (SlowWalk)
+		if (g_chokedShotCommand && m_movement_data->m_pCmd->command_number == g_chokedShotCommand + 1 && !g_Vars.globals.Fakewalking
 			&& !(g_Vars.misc.retrack_peek && g_Vars.globals.WasShootingInPeek) && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
 			Interfaces::FakeLag::Get()->EndCycle();
@@ -568,24 +566,9 @@ namespace Interfaces
 
 		g_Vars.globals.bInRagebot = Interfaces::Ragebot::Get()->Run(m_movement_data->m_pCmd, m_movement_data->m_pLocal, m_movement_data->m_pSendPacket);
 
-		// fake duck: SHOT's shot makes its next commands duck; its first command is the one the server animates
-		if (m_movement_data->m_bFakeducking && fakeDuckPhase == FakeDuckPhase::Shot) {
-			C_CSPlayer* local = m_movement_data->m_pLocal;
-			if (g_Vars.globals.m_bAimbotShot && !fakeDuckShotFired) {
-				fakeDuckShotFired = true;
-				FakeDuckLog("shot packet: FIRED on command %d, duck %.3f, eye %.1f", Interfaces::m_pClientState->m_nChokedCommands() + 1,
-					local->m_flDuckAmount(), g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z);
-			}
-			if (Interfaces::m_pClientState->m_nChokedCommands() == 0) {
-				fakeDuckShotEye = g_Vars.globals.m_vecFixedEyePosition.z - local->m_vecOrigin().z;
-				FakeDuckLog("shot packet: first command duck %.3f (the pose the server animates), eye %.1f", local->m_flDuckAmount(),
-					fakeDuckShotEye);
-			}
-		}
-
 
 		// don't lag when shooting, this way events are instant
-		if (!bDontFakelag)
+		if (!g_Vars.globals.Fakewalking)
 			if (g_Vars.globals.m_bOldShot) {
 				*m_movement_data->m_pSendPacket = true;
 			}
@@ -600,22 +583,6 @@ namespace Interfaces
 			*m_movement_data->m_pSendPacket = true;
 		if (g_DoubleTap.shiftAmount > 0)
 			*m_movement_data->m_pSendPacket = true;
-
-		// fake duck owns the choke: every send rule above (fake lag, the packet after a shot) would break its cycle
-		// (not over a charge being handed back: that packet is sent whatever this says, and choking it here had the
-		// anti-aim write the real into it, shown for the whole next cycle)
-		// RISE goes as soon as we are nearly up and SHOT as soon as we are crouched again: the shorter these two packets,
-		// the shorter the near-standing pose shows (it shows from RISE arriving until SHOT does)
-		if (m_movement_data->m_bFakeducking && g_DoubleTap.shiftAmount <= 0) {
-			const int choked = Interfaces::m_pClientState->m_nChokedCommands();
-			const float duck = m_movement_data->m_pLocal->m_flDuckAmount();
-			const bool riseDone = fakeDuckPhase == FakeDuckPhase::Rise && duck <= FAKE_DUCK_RISE_SEND && choked + 1 >= FAKE_DUCK_RISE_COMMANDS;
-			const bool shotDone = fakeDuckPhase == FakeDuckPhase::Shot && (m_movement_data->m_pCmd->buttons & IN_DUCK) && duck >= FAKE_DUCK_CROUCHED;
-			*m_movement_data->m_pSendPacket = m_movement_data->m_bFakeDuckAlign || choked >= FAKE_DUCK_CHOKE || riseDone || shotDone;
-			if (*m_movement_data->m_pSendPacket && fakeDuckPhase != FakeDuckPhase::Crouch)
-				FakeDuckLog("%s packet sent after %d commands, duck %.3f%s", fakeDuckPhase == FakeDuckPhase::Rise ? "rise" : "shot", choked + 1,
-					duck, fakeDuckPhase == FakeDuckPhase::Shot ? (fakeDuckShotFired ? " (fired)" : " (no shot)") : "");
-		}
 
 		Interfaces::AntiAimbot::Get()->Main(m_movement_data->m_pSendPacket, m_movement_data->m_pFinalPacket, m_movement_data->m_pCmd, g_Vars.globals.bInRagebot);
 
@@ -710,7 +677,7 @@ namespace Interfaces
 		return false;
 	}
 
-	void C_Movement::Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity) {
+	void C_Movement::Brake(CUserCmd* cmd, float targetSpeed, const Vector* startVelocity, const QAngle* frame) {
 		C_CSPlayer* local = m_movement_data->m_pLocal;
 		const Vector velocity = startVelocity ? *startVelocity : local->m_vecVelocity();
 		const float speed = velocity.Length2D();
@@ -737,12 +704,15 @@ namespace Interfaces
 
 		QAngle againstVelocity = m_movement_data->m_angMovementAngle;
 		againstVelocity.yaw = std::remainderf(ToDegrees(std::atan2(velocity.y, velocity.x)) + 180.f, 360.f);
-		RotateMovement(cmd, againstVelocity, cmd->viewangles);
+		RotateMovement(cmd, againstVelocity, frame ? *frame : cmd->viewangles);
 	}
 
-	// fullStop: brake to a standstill whatever the modes say (the ragebot asks while hit chance is what holds the shot)
-	void C_Movement::RageStop(int modes, bool fullStop) {
+	void C_Movement::RageStop(int modes) {
 		C_CSPlayer* local = m_movement_data->m_pLocal;
+		// fake walking we stand aside; fake-walk when seen is told to pause (next tick the brake runs) when the gun can
+		// fire now, not through a bolt or a reload
+		if (g_Vars.globals.Fakewalking && (local->m_fFlags() & FL_ONGROUND) && local->CanShoot())
+			g_Vars.globals.RageStopUntil = Interfaces::m_pGlobalVars->realtime + 0.25f;
 		if (g_Vars.globals.Fakewalking || !(local->m_fFlags() & FL_ONGROUND))
 			return;
 
@@ -783,14 +753,19 @@ namespace Interfaces
 			if (readyIn > (brakeTicks + 2) * interval)
 				return;
 		}
-		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) || fullStop ? 0.f : accurateSpeed, &startVelocity);
+		Brake(m_movement_data->m_pCmd.Xor(), (modes & AUTOSTOP_FULL) ? 0.f : accurateSpeed, &startVelocity);
+		// fake-walk when seen pauses while we brake (autostop stands aside for fake walk, and its cycle kept our speed
+		// rising and falling: logs "holding a kill ... slowing 20"). Only when a brake really ran: marked on every
+		// shootable tick it also held fake walk off through an AWP's whole bolt, out in the open (audit)
+		g_Vars.globals.RageStopUntil = Interfaces::m_pGlobalVars->realtime + 0.25f;
 
-		if ((modes & AUTOSTOP_DUCK) && !m_movement_data->m_bFakeducking && local->m_vecVelocity().Length2D() <= accurateSpeed)
+		// the speed we braked from, not the one our own keys predicted: holding W that stays over accurate even once slow
+		if ((modes & AUTOSTOP_DUCK) && startVelocity.Length2D() <= accurateSpeed * 1.1f)
 			m_movement_data->m_pCmd->buttons |= IN_DUCK;
 	}
 
-	void C_Movement::InstantStop(CUserCmd* cmd) {
-		Brake(cmd ? cmd : m_movement_data->m_pCmd.Xor(), 0.f);
+	void C_Movement::InstantStop(CUserCmd* cmd, const QAngle* frame) {
+		Brake(cmd ? cmd : m_movement_data->m_pCmd.Xor(), 0.f, nullptr, frame);
 	}
 
 	bool C_Movement::AutoStopInternal() {
@@ -938,13 +913,25 @@ namespace Interfaces
 
 		m_movement_data->m_pCmd->buttons &= ~IN_SPEED;
 
-		// brake for the second half of the cycle: with only 25% (3 of 14 ticks) we were still at ~60 u/s on the
-		// sent tick, and fake walk needs to stand still there
-		int nTicksToStop = chokeLimit / 2;
+		// The packet has to end standing still: the server animates us on the next packet's first command and must read
+		// "standing" there (speed 0: feet not animated, LBY on its 1.1 s standing rule). So: the first command stands,
+		// and each later one pushes only while Brake can still stop us in the commands left (FakeWalkMayPush). It used
+		// to brake for the whole second half and stood still for the last few ticks; braking as late as the rule allows
+		// is about half again as fast (self-test: 41 to 64 u/s at 14 choked with a 250 u/s gun)
+		static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+		static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+		static int surfaceFrictionOffset = SDK::Memory::FindInDataMap(LocalPlayer->GetPredDescMap(), XorStr("m_surfaceFriction"));
+		const int chokedNow = Interfaces::m_pClientState->m_nChokedCommands();
+		const bool mayPush = chokedNow > 0 && !*m_movement_data->m_pSendPacket
+			&& FakeWalkMayPush(LocalPlayer->m_vecVelocity().Length2D(), chokeLimit - chokedNow, sv_friction->GetFloat(), sv_stopspeed->GetFloat(),
+				g_Vars.sv_accelerate->GetFloat(), *(float*)(uintptr_t(LocalPlayer) + surfaceFrictionOffset),
+				Interfaces::m_pGlobalVars->interval_per_tick, LocalPlayer->GetMaxSpeed());
 
 		// stop when necessary
-		if (Interfaces::m_pClientState->m_nChokedCommands() > (chokeLimit - nTicksToStop) || !Interfaces::m_pClientState->m_nChokedCommands() || *m_movement_data->m_pSendPacket) {
-			InstantStop();
+		if (!mayPush) {
+			// in the movement angle's frame: PrePrediction rotates from it to the view afterwards, and a brake already
+			// written for the view got turned twice (auto peek's walk-back: pushed along our velocity, not against it)
+			InstantStop(nullptr, &m_movement_data->m_angMovementAngle);
 		}
 
 		// fix event delay
@@ -1075,49 +1062,5 @@ namespace Interfaces
 
 		m_movement_data->m_iRecursionTicks--;
 		return true;
-	}
-
-	void C_Movement::MoveExploit() {
-		static bool bDisallow = false;
-		static bool bSaveOrigin = true;
-
-		if (!g_Vars.misc.move_exploit) {
-			g_Vars.globals.vecExploitOrigin.Init();
-			bDisallow = false;
-			bSaveOrigin = true;
-			g_Vars.globals.bMoveExploiting = false;
-			return;
-		}
-
-		if (!g_Vars.misc.move_exploit_key.enabled) {
-			g_Vars.globals.vecExploitOrigin.Init();
-			bDisallow = false;
-			bSaveOrigin = true;
-			g_Vars.globals.bMoveExploiting = false;
-			return;
-		}
-
-		if (m_movement_data->m_pLocal->m_vecVelocity().Length2D() < m_movement_data->m_pLocal->GetMaxSpeed() - 20.f) {
-			g_Vars.globals.vecExploitOrigin.Init();
-			g_Vars.globals.bMoveExploiting = false;
-			bSaveOrigin = true;
-			return;
-		}
-
-		if (Interfaces::m_pClientState->m_nChokedCommands() < 100) {
-			if (!bDisallow) {
-				*m_movement_data->m_pSendPacket = false;
-				g_Vars.globals.bMoveExploiting = true;
-			}
-
-			if (bSaveOrigin) {
-				g_Vars.globals.vecExploitOrigin = m_movement_data->m_pLocal->GetEyePosition() + (m_movement_data->m_pLocal->m_vecVelocity() * 100 * Interfaces::m_pGlobalVars->interval_per_tick);
-				bSaveOrigin = false;
-			}
-		}
-		else {
-			bSaveOrigin = true;
-			g_Vars.globals.bMoveExploiting = false;
-		}
 	}
 }

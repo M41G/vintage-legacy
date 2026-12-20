@@ -23,6 +23,7 @@ namespace Engine {
 	inline int g_commandLimitCandidate = 0; // a shortfall seen once, waiting for a second packet to agree
 	inline int g_commandLimitCeiling = 17;  // an estimate that came up short, never stepped back up to (17: none)
 	inline int g_commandLimitAgreements = 0; // short packets so far agreeing with the candidate
+	inline int g_commandLimitLastUp = 0;     // the estimate a step up last went to (0: the last change wasn't one)
 
 	// Folds one measured packet into the estimate. `sent` commands went out, `shortfall` is how many ticks the server's
 	// tickbase came up short of running them all. The server also clock-corrects our tickbase by a tick or two, so only
@@ -32,15 +33,24 @@ namespace Engine {
 	// for good, a full packet losing a command every time it sat at 14 (audit)
 	// `agreements` (optional): with it, three short packets must agree, not two. A bot server (16) read as 12 from two
 	// clock corrections, and fake lag was capped at 10 with fake duck off for the rest of the session
-	inline int UpdateCommandLimit(int current, int sent, int shortfall, int& candidate, int* ceiling = nullptr, int* agreements = nullptr) {
+	// `lastUp` (with `ceiling`): the ceiling is set only by a step up that came straight back short. Set on any short
+	// packet at the cap (the server's clock correction too), each one lowered the estimate and its ceiling together,
+	// and it could only go down until disconnect (audit)
+	inline int UpdateCommandLimit(int current, int sent, int shortfall, int& candidate, int* ceiling = nullptr, int* agreements = nullptr,
+		int* lastUp = nullptr) {
 		constexpr int MIN_PROBE = 10;       // smaller packets can't show a limit worth knowing
 		constexpr int NOISE = 2;            // the server's clock correction
 		if (sent < MIN_PROBE)
 			return current;
 		if (shortfall <= NOISE) {
-			candidate = 0;
-			if (agreements)
-				*agreements = 0;
+			// a packet smaller than the candidate limit says nothing against it: fake lag alternating sizes kept clearing
+			// a real low limit before three short packets could agree (audit)
+			// one of exactly the candidate's size fits a limit of the candidate: only a bigger one disproves it
+			if (!candidate || sent > candidate) {
+				candidate = 0;
+				if (agreements)
+					*agreements = 0;
+			}
 			// chokes are capped under the estimate, so a packet can never prove more than it: one that ran in full at
 			// the cap steps it up a command, and a wrong step is caught by the next two short packets (audit: a false
 			// low reading stuck until disconnect). Only a packet with no shortfall at all: one or two short counted as
@@ -49,14 +59,23 @@ namespace Engine {
 			// measured lower) that is the server's clock correction
 			if (shortfall > 0) {
 				if (current < 16 && sent >= current - 1) {
-					if (ceiling)
+					if (ceiling && lastUp && *lastUp == current)
 						*ceiling = current;
+					if (lastUp)
+						*lastUp = 0;
 					return std::max(current - 1, 4);
 				}
 				return current;
 			}
 			const int top = ceiling ? std::min(16, *ceiling - 1) : 16;
-			return std::max(current, std::min(sent >= current - 1 ? std::max(sent, current + 1) : sent, top));
+			const int raised = std::max(current, std::min(sent >= current - 1 ? std::max(sent, current + 1) : sent, top));
+			if (lastUp && raised > current)
+				*lastUp = raised;
+			// a full packet at the level it stepped up to: that level holds, so a short packet later is clock
+			// correction, not "came straight back short" (that ratcheted the ceiling down on every correction)
+			else if (lastUp && *lastUp == current && sent >= current - 1)
+				*lastUp = 0;
+			return raised;
 		}
 		const int ran = std::clamp(sent - shortfall, 4, 16);
 		if (candidate && std::abs(candidate - ran) <= 1) {

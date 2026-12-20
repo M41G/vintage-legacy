@@ -358,13 +358,15 @@ namespace Engine {
 				record->m_iResolverMode = EResolverModes::RESOLVE_BRUTEFORCE;
 				record->m_resolver_mode = XorStr("bruteforce");
 				record->m_resolver_mode2 = XorStr("BRUTE");
-				const int step = pLagData->m_iLearnedStep[RESOLVE_BRUTEFORCE] + pLagData->m_iMissedShotsBrute;
+				// the learned guess is a slot id (ResolverMath PickYaw): the rotation starts at it, misses move on from there
+				const int step = pLagData->m_iMissedShotsBrute;
 				float coverYaw;
 				// the cover trace is ~2000 point checks: only where freestand would read cover anyway
 				const bool hasCover = ShouldUseFreestand(player, record) && CoverYaw(player, coverYaw);
 				record->m_angEyeAngles.y = StandBruteYaw(step, angAway.y, record->m_flLowerBodyYawTarget,
 					data.m_bCollectedValidMoveData, data.m_sMoveData.m_flLowerBodyYawTarget, data.m_bBreaksLby, data.m_bFakeOnLby, data.m_bLbyHeld,
-					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw, data.m_iMoveStartSide);
+					&pLagData->m_RuledOut[RESOLVE_BRUTEFORCE], &record->m_iResolverStep, hasCover, coverYaw, data.m_iMoveStartSide,
+					pLagData->m_iLearnedStep[RESOLVE_BRUTEFORCE]);
 			}
 		}
 	}
@@ -699,9 +701,10 @@ namespace Engine {
 		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
 
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int step = lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_FAKEWALK] + lagData->m_iMissedShotsFakewalk : 0;
+		const int step = lagData.IsValid() ? lagData->m_iMissedShotsFakewalk : 0;
 		record->m_angEyeAngles.y = FakewalkYaw(step, record->m_flMoveYaw, record->m_flNetworkedEyeYaw, towardUs.y,
-			lagData.IsValid() ? &lagData->m_RuledOut[RESOLVE_FAKEWALK] : nullptr, &record->m_iResolverStep);
+			lagData.IsValid() ? &lagData->m_RuledOut[RESOLVE_FAKEWALK] : nullptr, &record->m_iResolverStep,
+			lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_FAKEWALK] : -1);
 	}
 
 	void CResolver::ResolveAir(C_CSPlayer* player, C_AnimationRecord* record)
@@ -726,11 +729,12 @@ namespace Engine {
 
 		// guesses from their movement and from us (ResolverMath.hpp: AirYaw)
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int step = lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] + lagData->m_iMissedShotsAir : 0;
+		const int step = lagData.IsValid() ? lagData->m_iMissedShotsAir : 0;
 		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
 		Vector towardUs;
 		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
-		record->m_angEyeAngles.y = AirYaw(step, moveYaw, towardUs.y, record->m_flLowerBodyYawTarget, &record->m_iResolverStep);
+		record->m_angEyeAngles.y = AirYaw(step, moveYaw, towardUs.y, record->m_flLowerBodyYawTarget, &record->m_iResolverStep,
+			lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] : -1);
 	}
 
 	void CResolver::ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow)

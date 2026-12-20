@@ -574,7 +574,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 	}
 	case hash_32_fnv1a_const("round_start"):
 	{
-		g_Vars.globals.Fakewalking = g_Vars.misc.fakeduck_bind.enabled = false;
+		g_Vars.globals.Fakewalking = false;
 		Interfaces::AntiAimbot::Get()->OnRoundStart();
 
 		for (int i = 0; i < Interfaces::g_pDeathNotices->m_vecDeathNotices.Count(); i++) {

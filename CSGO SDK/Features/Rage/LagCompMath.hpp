@@ -106,4 +106,26 @@ namespace Engine {
 		z += vz * dt;
 		vz -= gravity * 0.5f * dt;
 	}
+
+	// Breaking lag compensation: the server stops rewinding a player whose packet moved them more than 64 units (3D,
+	// 1.36.2.9 server.dll) from the last one. How many commands a packet of ours must carry for that, from where we are
+	// now (`x..`, moving at `v..`, falling under gravity in the air) and where the server last had us (`sent..`); 0 when
+	// `maxCommands` don't get there. A jump's rise and fall count: on the ground at 250 u/s, 15 commands make 58 units
+	// and never break, while a jump's first 15 make about 75
+	inline int BreakLagCompCommands(float x, float y, float z, float vx, float vy, float vz, float sentX, float sentY, float sentZ,
+		bool inAir, float gravity, float dt, int maxCommands, float margin = 1.05f) {
+		const float need = 64.f * 64.f * margin * margin;
+		for (int commands = 1; commands <= maxCommands; ++commands) {
+			x += vx * dt;
+			y += vy * dt;
+			if (inAir)
+				FallTick(z, vz, gravity, dt);
+			else
+				z += vz * dt;
+			const float dx = x - sentX, dy = y - sentY, dz = z - sentZ;
+			if (dx * dx + dy * dy + dz * dz > need)
+				return commands;
+		}
+		return 0;
+	}
 }

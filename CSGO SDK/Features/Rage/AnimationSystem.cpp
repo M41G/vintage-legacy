@@ -359,6 +359,7 @@ namespace Engine
 			pThis->m_bIsDormant = true;
 			Engine::g_ResolverData[player->EntIndex()].m_bWentDormant = true;
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false; // stale last move fed the breaker check
 			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_vecSavedOrigin = pThis->m_vecOrigin;
 			return;
@@ -384,6 +385,7 @@ namespace Engine
 			pThis->m_AnimationRecord.clear();
 
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false; // stale last move fed the breaker check
 			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_bWentDormant = true;
 		}
@@ -407,6 +409,7 @@ namespace Engine
 
 			// new life: last round's moving LBY means nothing now
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
+			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false; // stale last move fed the breaker check
 			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
 			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
 		}

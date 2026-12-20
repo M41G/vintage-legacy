@@ -30,6 +30,9 @@ namespace Engine
 		// our side of the shot, for telling real spread from aim that never applied
 		float hitchance = 0.f;
 		float cone = 0.f;          // inaccuracy + spread, radians
+		float inaccuracy = 0.f, spread = 0.f; // the cone's two parts, for the seed check
+		int seed = -1;             // our command's random seed & 255: the spread roll, if the server uses it
+		bool retroMoved = false;   // retro-fire moved the shot to an older command (another seed and cone)
 		float speed = 0.f;
 		float accurateSpeed = 0.f;
 		bool scoped = false;
@@ -38,6 +41,10 @@ namespace Engine
 		float serverEvalTime = -1.f; // the moment the server will rewind this player to (LagCompMath ServerEvalTime)
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
+		float packetPoseEyeHeight = 0.f; // the second model's eye for the same shot (see Movement.cpp), logged to compare
+		float headNow = 0.f, headPacket = 0.f; // head bone + 1.7 above our origin: this tick's pose, and the packet's first command's
+		float landCycle = 0.f, landWeight = 0.f; // our land animation layer (5) when aimed
+		int landAirTicks = 0; float landFallSpeed = 0.f; // the last landing: ticks in the air before it, fall speed at touchdown
 		float viewHeight = 0.f;    // the unpulled eye (view offset): eyeHeight below it means the head-bone pull was applied
 		int command = 0;           // the shot's command, to find the packet that carried it (g_sentPackets)
 		int chokedAtShot = 0;      // commands choked when aimed: our anim state (and so the pull) is that many ticks old

@@ -165,7 +165,7 @@ namespace Engine
 							carrier = packet.command;
 					}
 					for (const SentPacket& packet : g_sentPackets)
-						if (packet.command < carrier && packet.command > before)
+						if (packet.command != 0 && packet.command < carrier && packet.command > before) // (0: a slot never written)
 							before = packet.command;
 					char packetNote[96] = "its packet not found";
 					if (it->command && carrier != INT_MAX && before != INT_MIN)
@@ -477,6 +477,83 @@ namespace Engine
 					}
 					PrintDebugLine(impactsLine, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", impactsLine);
+
+					// Where the server really fired from: the bullet's own line, followed back to where we stood. Two impacts
+					// far enough apart give that line exactly (spread and all); one impact is followed back along the angle
+					// we sent, so spread adds up to the +- shown. Beside it, what each model predicted: the eye we aimed from
+					// (pulled toward this tick's head) and the packet-pose model (Movement.cpp). The data to pick a formula by
+					if (!it->impacts.empty()) {
+						const Vector& first = it->impacts.front();
+						const Vector& last = it->impacts.back();
+						const Vector span = last - first;
+						float measuredZ = 0.f, uncertainty = 0.f;
+						const char* method = "";
+						if (it->impacts.size() >= 2 && span.Length2D() > 64.f) {
+							const float along = ((shot.eye_pos.x - first.x) * span.x + (shot.eye_pos.y - first.y) * span.y) / (span.Length2D() * span.Length2D());
+							measuredZ = first.z + span.z * along;
+							uncertainty = 0.5f;
+							method = "two impacts";
+						}
+						else if (aimLine.Length2D() > 0.05f) {
+							const float flat = Vector(last.x - shot.eye_pos.x, last.y - shot.eye_pos.y, 0.f).Length();
+							measuredZ = last.z - aimLine.z / aimLine.Length2D() * flat;
+							uncertainty = flat * shot.cone;
+							method = "one impact and the sent angle";
+						}
+						if (method[0]) {
+							const float originZ = shot.eye_pos.z - shot.eyeHeight;
+							char eyeLine[768]; // the line runs to ~450 characters
+							snprintf(eyeLine, sizeof(eyeLine),
+								"   eye: server fired from %.1f +-%.1f (%s) | aimed from %.1f (off by %+.1f) | packet-pose model %.1f (off by %+.1f) | unpulled %.1f"
+								" | on ground %d ticks, choked %d, landing flag %d, land layer cycle %.2f weight %.2f, head now %.1f, head at packet start %.1f"
+								" | last jump %d ticks in the air, landed at %.0f u/s",
+								measuredZ - originZ, uncertainty, method, shot.eyeHeight, shot.eyeHeight - (measuredZ - originZ),
+								shot.packetPoseEyeHeight, shot.packetPoseEyeHeight - (measuredZ - originZ), shot.viewHeight,
+								shot.groundTicks, shot.chokedAtShot, int(shot.landFlag), shot.landCycle, shot.landWeight, shot.headNow, shot.headPacket,
+								shot.landAirTicks, shot.landFallSpeed);
+							PrintDebugLine(eyeLine, Color(160, 200, 255));
+							ILogSystem::Get()->Log(XorStr(".resolver"), "%s", eyeLine);
+						}
+
+						// Does the server roll spread from our command's seed? server.dll does only with sv_usercmd_custom_random_seed 0;
+						// at its default 1 it hashes its own clock and RNG per command. Two impacts give the bullet's true line, the
+						// sent angle is the aim line: their gap against the roll our seed predicts settles it on this server
+						// (shot.seed is -1 for guns and settings the check can't judge: Ragebot, where the snapshot is filled)
+						const Vector bulletLine = span.Normalized();
+						if (it->impacts.size() >= 2 && span.Length() > 64.f && shot.seed >= 0 && !shot.retroMoved
+							&& std::fabs(bulletLine.Dot(aimLine)) > 0.9f) { // impacts not on our bullet's line (another bullet's): skip
+							// per server: they can differ in sv_usercmd_custom_random_seed
+							static int seedChecked = 0, seedMatched = 0;
+							static std::string seedServer;
+							const auto* channel = Interfaces::m_pEngine->GetNetChannelInfo();
+							const std::string server = channel ? channel->GetAddress() : "";
+							if (server != seedServer)
+								seedServer = server, seedChecked = seedMatched = 0;
+							Vector aimCopy = aimLine;
+							QAngle aimAngles = aimCopy.ToEulerAngles();
+							Vector right, up;
+							const Vector forward = aimAngles.ToVectors(&right, &up);
+							const Vector& bullet = bulletLine;
+							const float mx = bullet.Dot(right) / bullet.Dot(forward), my = bullet.Dot(up) / bullet.Dot(forward);
+							const auto& roll = g_Vars.globals.SpreadRandom[shot.seed];
+							const float px = std::cos(roll.flRandPi1) * roll.flRand1 * shot.inaccuracy + std::cos(roll.flRandPi2) * roll.flRand2 * shot.spread;
+							const float py = std::sin(roll.flRandPi1) * roll.flRand1 * shot.inaccuracy + std::sin(roll.flRandPi2) * roll.flRand2 * shot.spread;
+							const float gapDeg = RAD2DEG(std::hypot(mx - px, my - py));
+							const float mirrorDeg = RAD2DEG(std::min({ std::hypot(mx + px, my - py), std::hypot(mx - px, my + py), std::hypot(mx + px, my + py) }));
+							const float tolerance = std::max(0.01f, RAD2DEG(shot.cone) * 0.15f);
+							const bool matched = gapDeg <= tolerance;
+							seedChecked++;
+							seedMatched += matched;
+							char seedLine[320];
+							snprintf(seedLine, sizeof(seedLine),
+								"   seed: our seed %d predicted %.3f deg, the bullet went %.3f deg, %.3f apart (mirrored %.3f) of a %.2f deg cone: %s | %d of %d matched on this server",
+								shot.seed, RAD2DEG(std::hypot(px, py)), RAD2DEG(std::hypot(mx, my)), gapDeg, mirrorDeg, RAD2DEG(shot.cone),
+								matched ? "MATCH (this server rolls from our seed)" : mirrorDeg <= tolerance ? "match only mirrored (sign mix-up on our side)"
+								: "no match (the server's own seed)", seedMatched, seedChecked);
+							PrintDebugLine(seedLine, Color(160, 200, 255));
+							ILogSystem::Get()->Log(XorStr(".resolver"), "%s", seedLine);
+						}
+					}
 				};
 
 				if (!did_hit) {
@@ -694,6 +771,7 @@ namespace Engine
 				if (lagData.IsValid())
 					lagData->ResetMisses();
 				Engine::g_ResolverData[i].m_sMoveData.m_flSimulationTime = 0.f;
+				Engine::g_ResolverData[i].m_bCollectedValidMoveData = false;
 				Engine::g_ResolverData[i].m_iMoveStartSide = 0;
 			}
 			g_Vars.globals.m_iFiredShots = 0;
@@ -774,15 +852,24 @@ namespace Engine
 			// ran more than 16 commands ago without firing is skipped: its answer would have come (the timeout clears it)
 			// shortcut: one event per shot; a shotgun sending one per pellet would claim later shots, check if shotguns mis-log
 			const int acked = Interfaces::m_pClientState->m_nLastCommandAck();
+			bool matched = false;
 			for (auto candidate = this->m_Shapshots.begin(); candidate != this->m_Shapshots.end(); ++candidate) {
-				if (candidate->fired || acked - candidate->outSequence > 16)
+				// up to three packets' worth past it: the shot can sit 15 commands from the end of a choked packet, and the
+				// server's answer can ack the packet after that too. 16 rejected heavily choked shots that did fire, so their
+				// hits logged and then "never fired" (logs: "carried 15 commands, the shot 13 from its end")
+				if (candidate->fired || acked - candidate->outSequence > 3 * 16)
 					continue;
 				snapshot = candidate;
 				snapshot->fired = true;
 				auto& fire = this->m_Weaponfire.emplace_back();
 				fire.snapshotId = snapshot->id;
+				matched = true;
 				break;
 			}
+			// a shot with no snapshot (a burst's extra bullets, a manual shot): still an entry, id 0 (no snapshot has it),
+			// so its impacts and damage land here and are dropped, not credited to the previous shot
+			if (!matched && !this->m_Weaponfire.empty())
+				this->m_Weaponfire.emplace_back().snapshotId = 0;
 			break;
 		}
 		case hash_32_fnv1a_const("player_death"):

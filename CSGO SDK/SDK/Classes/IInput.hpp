@@ -36,7 +36,8 @@ public:
 	Vector              m_angPreviousViewAnglesTilt;
 	float               m_flLastForwardMove;
 	int                 m_nClearInputState;
-	char                pad_0xE4[ 0x8 ];
+	// the command buffers sit right after (client.dll 1.36.2.9: commands at 0xEC, verified at 0xF0, from the code that
+	// indexes them). An 8-byte pad here put both 8 bytes too far: retro-fire wrote its shot into the wrong memory (crash)
 	CUserCmd* m_pCommands;
 	CVerifiedUserCmd* m_pVerifiedCommands;
 
@@ -53,3 +54,5 @@ public:
 	}
 	CUserCmd* GetUserCmd(int sequence_number);
 };
+static_assert(offsetof(IInput, m_pCommands) == 0xEC && offsetof(IInput, m_pVerifiedCommands) == 0xF0,
+	"CInput's command buffers moved: check them against client.dll 1.36.2.9");

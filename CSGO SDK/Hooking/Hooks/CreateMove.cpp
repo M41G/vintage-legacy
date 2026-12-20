@@ -1,4 +1,5 @@
 #include "../Hooked.hpp"
+#include "../../Utils/LogSystem.hpp"
 #include "../../SDK/Displacement.hpp"
 #include "../../SDK/Classes/Player.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -55,26 +56,44 @@ static RetroFireHistory s_retroFire[MULTIPLAYER_BACKUP];
 
 // Moves this command's shot into the oldest choked command that matches it, never the packet's first (the server
 // animates that one with its angles: the aim would show). Returns how many ticks earlier the shot now goes, 0 if none
-static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone, const QAngle& punch) {
+// This command KEEPS its attack: the client predicts the shot from it (the older command was predicted without one, so
+// with the attack taken off our gun looked ready again and the aimbot fired shots that never happened). On the server
+// the older command fires and this one finds the gun still cycling, so `back` stays under the gun's cycle time.
+static int RetroFire(CUserCmd* cmd, const Vector& eye, float cone, const QAngle& punch, float cycleTime) {
 	const int choked = Interfaces::m_pClientState->m_nChokedCommands();
 	const int lerpTicks = TIME_TO_TICKS(g_Vars.globals.m_lerp);
+	auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+	if (!netChannel)
+		return 0;
+	// the server's lag compensation, judged at the tick the shot really fires: |correct - (curtime - target)| <= 0.2
+	// (with a margin), as LagCompensation does for the tick we aimed on. Moved back, curtime is earlier
+	static ConVar* sv_maxunlag = Interfaces::m_pCvar->FindVar(XorStr("sv_maxunlag"));
+	const float maxUnlag = sv_maxunlag ? sv_maxunlag->GetFloat() : 0.2f;
+	// its latency towards us is the round trip, outgoing plus incoming (as IsRecordInBounds)
+	const float correct = std::clamp(netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING)
+		+ g_Vars.globals.m_lerp, 0.f, maxUnlag);
+	const float target = TICKS_TO_TIME(cmd->tick_count) - g_Vars.globals.m_lerp;
 	for (int back = choked - 1; back >= 1; --back) {
+		if (TICKS_TO_TIME(back) >= cycleTime - Interfaces::m_pGlobalVars->interval_per_tick)
+			continue; // this command's kept attack would fire a second shot on the server
 		const int number = cmd->command_number - back;
 		const RetroFireHistory& then = s_retroFire[number % MULTIPLAYER_BACKUP];
 		// the same spot (we stood still), the gun ready, no wider a cone, and the enemy record already on the server
 		if (then.command != number || !then.gunReady || (then.eye - eye).LengthSquared() > 0.01f
 			|| then.cone > cone * 1.05f || cmd->tick_count - lerpTicks > then.tickbase - 1
 			// the same recoil: the older command fires with its own punch, and the angles carry this one's correction
-			|| std::fabs(then.punch.pitch - punch.pitch) > 0.05f || std::fabs(then.punch.yaw - punch.yaw) > 0.05f)
+			|| std::fabs(then.punch.pitch - punch.pitch) > 0.05f || std::fabs(then.punch.yaw - punch.yaw) > 0.05f
+			|| std::fabs(correct - (TICKS_TO_TIME(then.tickbase) - target)) > 0.19f)
 			continue;
 		CUserCmd* old = Interfaces::m_pInput->GetUserCmd(number);
+		const QAngle movementFrame = old->viewangles; // its move keys were made against its own angles
 		old->buttons |= IN_ATTACK;
 		old->viewangles = cmd->viewangles;
 		old->tick_count = cmd->tick_count;
+		RotateMovement(old, movementFrame, old->viewangles);
 		auto& verified = Interfaces::m_pInput->m_pVerifiedCommands[number % MULTIPLAYER_BACKUP];
 		verified.m_cmd = *old;
 		verified.m_crc = old->GetChecksum();
-		cmd->buttons &= ~IN_ATTACK;
 		return back;
 	}
 	return 0;
@@ -359,10 +378,7 @@ namespace Hooked
 			&& id != WEAPON_DEAGLE && id != WEAPON_REVOLVER;
 		g_DoubleTap.weaponOk = gun;
 		g_DoubleTap.teleport = gun && !fastGun;
-		// fake duck chokes 14 a packet: no room for a charge, and a charge's sends would break its cycle. By its key, not
-		// the flag Movement sets: a charging command returns before Movement runs, so the flag never showed mid-charge
-		const bool fakeDucking = g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled;
-		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && !fakeDucking && gun;
+		return g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled && !fakeWalking && gun;
 	}
 
 	// spend the whole charge on the next move message; ideal: the extras run toward the auto peek start
@@ -409,6 +425,19 @@ namespace Hooked
 
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
 
+		// the knife drop let through to learn whether this server allows it: a second later, has it left our hands?
+		if (g_Vars.globals.KnifeDropProbe && Interfaces::m_pGlobalVars->tickcount - g_Vars.globals.KnifeDropProbeTick > 64) {
+			auto knife = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(g_Vars.globals.KnifeDropProbe);
+			if (pLocal && !pLocal->IsDead() && (!knife || knife->m_hOwnerEntity().Get() != pLocal))
+				g_Vars.globals.KnifeDroppable = true;
+			g_Vars.globals.KnifeDropProbe = 0;
+		}
+
+		// a weapon drop left half done (died, map change, a path below that returns early): let it go after a second
+		if (g_Vars.globals.BombDropState != 0 && (!pLocal || pLocal->IsDead()
+			|| Interfaces::m_pGlobalVars->tickcount - g_Vars.globals.BombDropStartTick > 64))
+			g_Vars.globals.BombDropState = 0;
+
 		// the server resets our tickbase on spawn, and surviving players respawn each round without dying
 		static float doubleTapSpawn = 0.f;
 		if (pLocal && pLocal->m_flSpawnTime() != doubleTapSpawn) {
@@ -422,6 +451,7 @@ namespace Hooked
 			g_Vars.globals.WasShootingInPeek = false;
 			AutoPeekPos.Set();
 			s_heldClick = s_userAttackBefore = false; // a click from the last life fires nothing in the next
+			g_Vars.globals.m_iAirTicks = 0; // dying mid-air is no landing in the next life
 			s_lastButtons = 0;
 
 			// the server resets our tickbase on spawn
@@ -448,7 +478,6 @@ namespace Hooked
 			// good on the server, and handing it back ran 14 ticks of friction at once (~33 units at full speed)
 			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled)
 				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled)
-				|| (g_Vars.misc.fakeduck && g_Vars.misc.fakeduck_bind.enabled)
 				|| weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER;
 			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
@@ -678,39 +707,14 @@ namespace Hooked
 			movement->PostPrediction();
 
 			g_Vars.globals.m_vecVelocity = pLocal->m_vecVelocity();
-			/*
-			if( !g_Vars.misc.slide_walk ) {
-				if( pLocal->m_MoveType( ) != MOVETYPE_LADDER && pLocal->m_MoveType( ) != MOVETYPE_NOCLIP && pLocal->m_MoveType( ) != MOVETYPE_FLY )
-					cmd->buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVERIGHT | IN_MOVELEFT );
-			}
-			else {
-				if( pLocal->m_MoveType( ) != MOVETYPE_LADDER && pLocal->m_fFlags( ) & FL_ONGROUND ) {
-					if( cmd->forwardmove > 0 ) {
-						cmd->buttons |= IN_BACK;
-						cmd->buttons &= ~IN_FORWARD;
-					}
-
-					if( cmd->forwardmove < 0 ) {
-						cmd->buttons |= IN_FORWARD;
-						cmd->buttons &= ~IN_BACK;
-					}
-
-					if( cmd->sidemove < 0 ) {
-						cmd->buttons |= IN_MOVERIGHT;
-						cmd->buttons &= ~IN_MOVELEFT;
-					}
-
-					if( cmd->sidemove > 0 ) {
-						cmd->buttons |= IN_MOVELEFT;
-						cmd->buttons &= ~IN_MOVERIGHT;
-					}
-				}
-			}*/
 
 			int nShotCmd = -1;
 
+			// the stab's own cooldown: CanShoot reads only the slash's, so a right-click while the slash was ready but the stab
+			// wasn't counted as a shot (and spent a double tap charge on nothing)
 			const bool knifeStab = weaponInfo->m_iWeaponType == WEAPONTYPE_KNIFE && weapon->m_iItemDefinitionIndex() != WEAPON_ZEUS
-				&& (cmd->buttons & IN_ATTACK2);
+				&& (cmd->buttons & IN_ATTACK2)
+				&& TICKS_TO_TIME(pLocal->m_nTickBase() - g_DoubleTap.charged) >= weapon->m_flNextSecondaryAttack();
 			if ((cmd->buttons & IN_ATTACK || knifeStab)
 				&& weapon->m_iItemDefinitionIndex() != WEAPON_C4
 				&& weaponInfo->m_iWeaponType >= WEAPONTYPE_KNIFE
@@ -765,6 +769,17 @@ namespace Hooked
 
 			g_Vars.globals.m_flPreviousDuckAmount = pLocal->m_flDuckAmount();
 			g_Vars.globals.m_iGroundTicks = (pLocal->m_fFlags() & FL_ONGROUND) ? g_Vars.globals.m_iGroundTicks + 1 : 0;
+			if (pLocal->m_MoveType() != MOVETYPE_WALK)
+				g_Vars.globals.m_iAirTicks = 0; // a ladder or noclip is no jump
+			else if (!(pLocal->m_fFlags() & FL_ONGROUND)) {
+				++g_Vars.globals.m_iAirTicks;
+				g_Vars.globals.m_flFallSpeed = -pLocal->m_vecVelocity().z; // the last air tick's, the speed we land at
+			}
+			else if (g_Vars.globals.m_iAirTicks) {
+				g_Vars.globals.m_iLandAirTicks = g_Vars.globals.m_iAirTicks;
+				g_Vars.globals.m_flLandFallSpeed = g_Vars.globals.m_flFallSpeed;
+				g_Vars.globals.m_iAirTicks = 0;
+			}
 
 			Engine::C_ShotInformation::Get()->CorrectSnapshots(*bSendPacket);
 
@@ -783,21 +798,23 @@ namespace Hooked
 			const bool freshPress = weaponInfo->m_bFullAuto || !(s_lastButtons & IN_ATTACK);
 			s_lastButtons = cmd->buttons;
 			if (bCanShoot && bInAttack && freshPress && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE && weaponInfo->m_iWeaponType != WEAPONTYPE_C4) {
-				if (!g_Vars.globals.Fakewalking)
+				if (!g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke())
 					*bSendPacket = false;
 			}
 
-			// retro-fire: an aimbot shot while choking, standing still, outside double tap and fake duck (both time their
-			// own commands). The history is written for every command, from its state before any shot
+			// retro-fire: an aimbot shot while choking, standing still, outside double tap (it times its own
+			// commands). The history is written for every command, from its state before any shot
 			const Vector retroEye = pLocal->GetEyePosition();
 			const float retroCone = weapon->GetSpread() + weapon->GetInaccuracy();
-			// shortcut: "Remove spread" corrects for this command's random seed, so a moved shot carries the wrong
-			// correction; it's a per-weapon option the ragebot holds, check it here if retro-fire and it are used together
+			// not with Remove spread: its correction is for this command's random seed, and the moved shot has the older one
 			const QAngle retroPunch = pLocal->m_aimPunchAngle();
-			if (g_Vars.rage.retro_fire && g_Vars.globals.m_bAimbotShot && bInAttack && freshPress && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE
-				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && !g_Vars.globals.FakeDucking && g_DoubleTap.charged == 0
+			if (g_Vars.rage.retro_fire && !g_Vars.rage.remove_spread && g_Vars.globals.m_bAimbotShot && bInAttack && freshPress && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE
+				&& weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN && g_DoubleTap.charged == 0
 				&& g_DoubleTap.shiftAmount == 0 && pLocal->m_vecVelocity().Length2D() < 0.1f) {
-				if (const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch); earlier > 0 && g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot)
+				const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch, weaponInfo->m_flCycleTime);
+				if (auto& shots = Engine::C_ShotInformation::Get()->m_Shapshots; earlier > 0 && !shots.empty() && shots.back().command == cmd->command_number)
+					shots.back().retroMoved = true;
+				if (earlier > 0 && g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot)
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "[retro-fire] shot moved %d ticks earlier (cmd %d -> %d)\n",
 						earlier, cmd->command_number, cmd->command_number - earlier);
 			}
@@ -814,20 +831,16 @@ namespace Hooked
 
 			// retrack peek (FamilyHook): after an auto peek shot, keep choking while auto peek walks us back, so the packet
 			// that finally goes out already has us at the peek spot. 14 choked + the send stays inside the server's 16.
-			// Not with double tap or fake duck: both time their own packets
+			// Not with double tap: it times its own packets
 			const bool retracking = g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
 				&& g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero() && g_DoubleTap.charged == 0
-				&& g_DoubleTap.shiftAmount == 0 && !g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
+				&& g_DoubleTap.shiftAmount == 0 && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
 			if (retracking)
 				*bSendPacket = false;
 
 			// a shot left choked: Movement sends the next command (g_chokedShotCommand)
 			// (hide shots' test: bCanShoot is read after prediction fired the gun, so it missed every manual shot)
 			g_chokedShotCommand = (g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress)) && !*bSendPacket ? cmd->command_number : 0;
-
-			// fake duck's packet ends at its 15th command whatever: a shot choked there made a 16-command packet
-			if (g_Vars.globals.FakeDucking && Interfaces::m_pClientState->m_nChokedCommands() >= Interfaces::FAKE_DUCK_CHOKE)
-				*bSendPacket = true;
 
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)
@@ -848,9 +861,60 @@ namespace Hooked
 		}
 		prediction.End();
 
-		if (!g_Vars.misc.slide_walk)
-			if (pLocal->m_MoveType() != MOVETYPE_LADDER && pLocal->m_MoveType() != MOVETYPE_NOCLIP && pLocal->m_MoveType() != MOVETYPE_FLY)
-				cmd->buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVERIGHT | IN_MOVELEFT);
+		// dropping a weapon (SendNetMsg held the "drop" back): our real view angles, sent, so the server throws it
+		// where we look; after two such ticks the "drop" goes again, and one more tick follows it out
+		// Waits, without counting the tick:
+		// - standing, an LBY update close or just done: the server animates these packets, and with our real yaw on them
+		//   it sets the LBY to the real. Until the update has happened and its timer runs again (it stays at or below 0
+		//   until the server shows the flick: waiting only while above 0 dropped right on the flick's tick)
+		// - a shot this command (the aimbot, a double tap, a click that fires): real angles would send the bullet at the
+		//   crosshair. A shot, not attack held: a spray, an empty clip or the revolver's cocking held it every tick, and the
+		//   drop timed out and was lost
+		// - hide shots holding a click back: that command must stay choked, and the shot after it hidden
+		const float untilLbyUpdate = g_Vars.globals.m_flNextLbyUpdate - TICKS_TO_TIME(pLocal->m_nTickBase());
+		const bool standing = (pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_vecVelocity().Length2D() < 0.1f;
+		// (half a second past it is a timer nobody runs, LBY breaker off: no wait, or the drop timed out and was lost)
+		const bool lbyUpdateDue = g_Vars.globals.BombDropState == 1 && standing && untilLbyUpdate < 0.12f && untilLbyUpdate > -0.5f;
+		const bool shooting = g_Vars.globals.WasShooting || g_Vars.globals.m_bAimbotShot || g_DoubleTap.shiftAmount > 0
+			|| holdClickHere;
+		if (g_Vars.globals.BombDropState != 0 && !lbyUpdateDue && !shooting) {
+			QAngle real;
+			Interfaces::m_pEngine->GetViewAngles(real);
+			const QAngle movementFrame = cmd->viewangles;
+			cmd->viewangles = real;
+			RotateMovement(cmd, movementFrame, cmd->viewangles);
+			*bSendPacket = true;
+			int& state = g_Vars.globals.BombDropState;
+			const int ticks = ++g_Vars.globals.BombDropTicks;
+			if (state == 1 && ticks >= 2) {
+				// still the same weapon in hand: switched away in between, the "drop" would throw the new one
+				if (weapon->EntIndex() == g_Vars.globals.BombDropWeapon) {
+					state = 2;
+					g_Vars.globals.BombDropTicks = 0;
+					ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] real angles sent (yaw %.0f pitch %.0f), sending the drop", real.y, real.x);
+					Interfaces::m_pEngine->ServerCmd(XorStr("drop"), true); // straight to the server, as the key's own does
+				}
+				else
+					state = 0;
+			}
+			else if ((state == 2 && ticks > 64) || (state == 3 && ticks >= 1))
+				state = 0; // went out (or never came back: don't hold our angles)
+		}
+
+		// The direction keys the server sees. Movement itself runs on forwardmove/sidemove; the keys only feed the server's
+		// leg animation (server.dll 1.36.2.9, strafe check at 0x10435190: at 73% of walk top speed or more, a held key that
+		// points against the velocity sets m_bStrafing, which swaps the run cycle for the strafe-change pose).
+		// Off: no keys, so that never triggers. Slide walk: the keys opposite to where we move, so it always does and the
+		// legs slide. The toggle used to leave the real keys in instead (its inverting code was commented out): no slide
+		if (pLocal->m_MoveType() != MOVETYPE_LADDER && pLocal->m_MoveType() != MOVETYPE_NOCLIP && pLocal->m_MoveType() != MOVETYPE_FLY) {
+			cmd->buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVERIGHT | IN_MOVELEFT);
+			if (g_Vars.misc.slide_walk && (pLocal->m_fFlags() & FL_ONGROUND)) {
+				if (cmd->forwardmove != 0.f)
+					cmd->buttons |= cmd->forwardmove > 0.f ? IN_BACK : IN_FORWARD;
+				if (cmd->sidemove != 0.f)
+					cmd->buttons |= cmd->sidemove > 0.f ? IN_MOVELEFT : IN_MOVERIGHT;
+			}
+		}
 
 		if (g_Vars.antiaim.enabled && g_Vars.antiaim.manual && g_Vars.antiaim.mouse_override.enabled) {
 			pLocal->pl().v_angle = globals->PreviousViewangles;

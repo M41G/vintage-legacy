@@ -257,7 +257,9 @@ inline float MisdirectionYaw(float base, const float* guesses, int count, float 
 		for (int i = 0; i < count; ++i)
 			nearest = std::min(nearest, YawDistance(yaw, guesses[i]));
 		float score = std::min(nearest, 45.f) - std::fabs(offset) * 0.02f; // past 45 clear, closer to base is better
-		if (previous < 1e8f && YawDistance(yaw, previous) <= 5.f)
+		// held only while still a head's width clear of every guess: a flick moving the LBY guesses next to it otherwise
+		// kept a pick they now cover (audit)
+		if (previous < 1e8f && YawDistance(yaw, previous) <= 5.f && nearest >= 30.f)
 			score += 10.f;
 		if (score > bestScore)
 			bestScore = score, best = yaw;

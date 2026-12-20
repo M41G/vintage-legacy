@@ -575,8 +575,9 @@ float Autowall::FireBullets(Encrypted_t<C_FireBulletData> data) {
 	g_Vars.globals.m_InHBP = true;
 
 	while (data->m_flCurrentDamage > 5.f) {
-		// calculate max bullet range
-		data->m_flMaxLength -= data->m_flTraceLength;
+		// calculate max bullet range: what's left of the weapon's range after the distance travelled so far
+		// (m_flTraceLength is the running total; subtracting it from the shrinking length took each wall's share twice)
+		data->m_flMaxLength = data->m_WeaponData->m_flWeaponRange - data->m_flTraceLength;
 
 		// create end point of bullet
 		Vector vecEnd = data->m_vecStart + data->m_vecDirection * data->m_flMaxLength;

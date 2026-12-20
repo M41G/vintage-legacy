@@ -1,5 +1,6 @@
 #include "FakeLag.hpp"
 #include "CommandLimit.hpp"
+#include "LagCompMath.hpp"
 #include "../../SDK/CVariables.hpp"
 
 #include "../../SDK/Classes/Player.hpp"
@@ -32,6 +33,9 @@ namespace Interfaces
 
 		bool m_bAlternative = false;
 		bool m_bLanding = false;
+		bool m_bBreaking = false;  // this cycle breaks lag compensation (Break LC)
+		int  m_iBreakChoke = -1;   // its choke, picked at the cycle's start (-1: not yet)
+		int  m_iRolledChoke = -1;  // this cycle's choke after variance and choke type, rolled once (-1: not yet)
 	};
 
 	static FakelagData _fakelag_data;
@@ -63,7 +67,6 @@ namespace Interfaces
 	private:
 		__forceinline bool AlternativeChoke(bool* bSendPacket);
 		bool VelocityChange(Encrypted_t<CUserCmd> cmd);
-		bool BreakLagComp(int trigger_limit);
 		bool AlternativeCondition(Encrypted_t<CUserCmd> cmd, bool* bSendPacket);
 		bool MainCondition(Encrypted_t<CUserCmd> cmd, bool* bSendPacket);
 
@@ -80,8 +83,14 @@ namespace Interfaces
 		fakelagData->m_iMaxChoke = 0;
 
 		C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
+		// dead or frozen: the cycle state goes too, or the next round opened with a stale peek choke
+		const auto resetCycle = [&]() {
+			EndCycle();
+			fakelagData->m_iRolledChoke = -1;
+		};
 		if (!LocalPlayer || LocalPlayer->IsDead()) {
 			g_Vars.globals.m_bFakeLagChoking = false;
+			resetCycle();
 			return;
 		}
 
@@ -97,8 +106,10 @@ namespace Interfaces
 			return;
 
 		auto g_GameRules = *(uintptr_t**)(Engine::Displacement.Data.m_GameRules);
-		if (Engine::GameRulesBool(0x20))
+		if (Engine::GameRulesBool(0x20)) {
+			resetCycle();
 			return;
+		}
 
 		if (g_Vars.globals.Fakewalking)
 			return;
@@ -127,7 +138,8 @@ namespace Interfaces
 			if (cmd->buttons & IN_ATTACK)
 			{
 				//if( !g_TickbaseController.bInRapidFire ) {
-				if (LocalPlayer->CanShoot()) {
+				// not past the limit: a shot choked at 14 made a 17-command packet on a spray
+				if (LocalPlayer->CanShoot() && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke()) {
 					if (!g_Vars.globals.Fakewalking) {
 						*bSendPacket = false;
 						return;
@@ -228,16 +240,28 @@ namespace Interfaces
 		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, Engine::MaxChoke()));
 
 		auto fakelag_amount = fakelagData->m_iMaxChoke;
-		fakelag_amount = apply_variance(variance, fakelag_amount);
-		fakelag_amount = apply_choketype(fakelag_amount);
+		// not on a break-lag-comp cycle: its length is already random, and variance or the choke type could cut it below
+		// the commands it needs to break. Rolled once a cycle: this runs every command, and a fresh roll each tick sent the
+		// packet on the first low one (chokes bunched at 7-9 of 14 with 50% variance)
+		if (!fakelagData->m_bBreaking) {
+			if (fakelagData->m_iRolledChoke < 0 || Interfaces::m_pClientState->m_nChokedCommands() == 0) {
+				fakelag_amount = apply_variance(variance, fakelag_amount);
+				fakelag_amount = apply_choketype(fakelag_amount);
+				fakelagData->m_iRolledChoke = fakelag_amount;
+			}
+			fakelag_amount = std::min(fakelagData->m_iRolledChoke, fakelagData->m_iMaxChoke);
+		}
 		*bSendPacket = Interfaces::m_pClientState->m_nChokedCommands() >= fakelag_amount; // > choked one extra
 
 		if (Interfaces::m_pClientState->m_nChokedCommands() >= 14)
 			*bSendPacket = true;
 
 		// a trigger's alternate amount lasts one choke cycle; it used to stick until a timing guard cleared it
-		if (*bSendPacket)
+		if (*bSendPacket) {
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
+			fakelagData->m_bBreaking = false;
+			fakelagData->m_iRolledChoke = -1;
+		}
 
 		fakelagData->m_iWillChoke = fakelag_amount - Interfaces::m_pClientState->m_nChokedCommands();
 
@@ -245,6 +269,7 @@ namespace Interfaces
 		if (Interfaces::m_pClientState->m_nChokedCommands() > 0 && diff_too_large) {
 			*bSendPacket = true;
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
+			fakelagData->m_bBreaking = false;
 			fakelagData->m_iWillChoke = 0;
 			return;
 		}
@@ -361,6 +386,10 @@ namespace Interfaces
 
 	void C_FakeLag::EndCycle() {
 		fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
+		fakelagData->m_bBreaking = false;
+		// the landing choke too: its latch outlived a send from outside (the ragebot's landing hold) and ran the
+		// landing choke a half second late, with the other triggers skipped until then
+		fakelagData->m_bLanding = false;
 	}
 
 	bool C_FakeLag::IsPeeking(Encrypted_t<CUserCmd> cmd) {
@@ -371,6 +400,12 @@ namespace Interfaces
 	}
 
 	bool C_FakeLag::Exposed() {
+		// not by a dormant player: the threat picker falls back to one at its last known spot (right for choking before a
+		// peek), and fake-walk when seen slowed us for an enemy we can't see from where it may no longer be
+		const int threat = FindPeekTarget(true);
+		auto* player = threat ? C_CSPlayer::GetPlayerByIndex(threat) : nullptr;
+		if (!player || player->IsDormant())
+			return false;
 		bool now = false, ahead = false;
 		return Exposure(&now, &ahead) && (now || ahead);
 	}
@@ -460,6 +495,7 @@ namespace Interfaces
 
 		if (*bSendPacket) {
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
+			fakelagData->m_bBreaking = false;
 			return true;
 		}
 
@@ -493,39 +529,11 @@ namespace Interfaces
 		return false;
 	}
 
-	bool C_FakeLag::BreakLagComp(int trigger_limit) {
-		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
-		if (!local || local->IsDead())
-			return false;
-
-		//if( !g_Vars.fakelag.break_lag_compensation )
-		//	return false;
-
-		auto speed = local->m_vecVelocity().LengthSquared();
-		if (speed < 5.0f)
-			return false;
-
-		auto choke = trigger_limit - Interfaces::m_pClientState->m_nChokedCommands();
-		if (choke < 1)
-			return false;
-
-		auto simulated_origin = local->m_vecOrigin();
-		auto move_per_tick = local->m_vecVelocity() * Interfaces::m_pGlobalVars->interval_per_tick;
-		for (int i = 0; i < choke; ++i) {
-			simulated_origin += move_per_tick;
-
-			auto distance = g_Vars.globals.m_vecNetworkedOrigin.DistanceSquared(simulated_origin);
-			if (distance > 4096.0f)
-				return true;
-		}
-
-		return false;
-	}
-
 	bool C_FakeLag::AlternativeCondition(Encrypted_t<CUserCmd> cmd, bool* bSendPacket) {
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
 		if (!local || local->IsDead() || (int)g_Vars.fakelag.alternative_choke <= 0) {
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = false;
+			fakelagData->m_bBreaking = false;
 			return false;
 		}
 
@@ -546,6 +554,8 @@ namespace Interfaces
 		// hides the peek, starting fresh instead of from the middle of another cycle
 		if (g_Vars.fakelag.trigger_on_peek && !g_Vars.globals.PeekChoking && IsPeeking(cmd)) {
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = true;
+			fakelagData->m_bBreaking = false; // a peek over a Break LC cycle kept the break's random length
+			fakelagData->m_iBreakChoke = -1;
 			if (Interfaces::m_pClientState->m_nChokedCommands() > 0) {
 				*bSendPacket = true;
 				return true;
@@ -566,8 +576,13 @@ namespace Interfaces
 			else if (g_Vars.fakelag.lby_update && !move && !air && LbyUpdate) {
 				fakelagData->m_bAlternative = true;
 			}
-			else if (g_Vars.fakelag.break_lag_compensation && BreakLagComp((int)g_Vars.fakelag.alternative_choke)) {
+			// Break LC: fast enough that a packet can get 64 units out (in the air, or bhopping on the ground). Used to ask
+			// only "within 14 ticks, in a straight line", ignoring gravity, and when not, fell back to the varied main choke,
+			// whose short packets left backtrackable records in the middle of a jump
+			else if (g_Vars.fakelag.break_lag_compensation && local->m_vecVelocity().Length2D() > (air ? 100.f : 260.f)) {
 				fakelagData->m_bAlternative = true;
+				fakelagData->m_bBreaking = true;
+				fakelagData->m_iBreakChoke = -1;
 			}
 
 			else if (g_Vars.fakelag.trigger_shooting && cmd->buttons & IN_ATTACK) {
@@ -582,6 +597,23 @@ namespace Interfaces
 
 		if (fakelagData->m_bAlternative) {
 			fakelagData->m_iMaxChoke = (int)g_Vars.fakelag.alternative_choke;
+			// a breaking cycle: at least the commands that get 64 units out (gravity counted in a jump), then a random length up
+			// to the most, so every packet breaks but its length can't be read off the last one (a lag-breaker shot times
+			// our packets from the previous cycle). Out of reach: the most there is
+			if (fakelagData->m_bBreaking) {
+				const int most = (std::min)((int)g_Vars.fakelag.alternative_choke, Engine::MaxChoke());
+				if (fakelagData->m_iBreakChoke < 0 && Interfaces::m_pClientState->m_nChokedCommands() == 0) {
+					static ConVar* gravityVar = Interfaces::m_pCvar->FindVar(XorStr("sv_gravity"));
+					const Vector& origin = local->m_vecOrigin();
+					const Vector& velocity = local->m_vecVelocity();
+					const Vector& sent = g_Vars.globals.m_vecNetworkedOrigin;
+					const int commands = Engine::BreakLagCompCommands(origin.x, origin.y, origin.z, velocity.x, velocity.y, velocity.z,
+						sent.x, sent.y, sent.z, air, gravityVar ? gravityVar->GetFloat() : 800.f, Interfaces::m_pGlobalVars->interval_per_tick, most + 1);
+					fakelagData->m_iBreakChoke = commands > 0 ? RandomInt((std::max)(commands - 1, 1), most) : most;
+				}
+				if (fakelagData->m_iBreakChoke >= 0)
+					fakelagData->m_iMaxChoke = fakelagData->m_iBreakChoke;
+			}
 		}
 
 		return fakelagData->m_bAlternative;

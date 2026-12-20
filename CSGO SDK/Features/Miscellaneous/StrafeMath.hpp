@@ -139,6 +139,20 @@ inline float BrakeDistance(float speed, float targetSpeed, float friction, float
 	return distance;
 }
 
+// Fake walk: may this command still push? The packet must END standing still (the server animates us on the next
+// packet's first command, and reads "standing" there), so a command pushes only if, after one more tick of
+// acceleration, Brake can still bring us to a stop in the commands left after it. Braking as late as that allows
+// is the fastest cycle the rule permits; it used to brake for the whole second half and stood still for the last ticks.
+// `speed` is along the push, `commandsAfter` how many commands of this packet come after this one.
+inline bool FakeWalkMayPush(float speed, int commandsAfter, float friction, float stopSpeed, float accelerate,
+	float surfaceFriction, float interval, float maxSpeed) {
+	float vx = speed, vy = 0.f;
+	StepGroundVelocity(vx, vy, maxSpeed, 0.f, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed);
+	int ticks = 0;
+	BrakeDistance(std::fmax(vx, 0.f), 0.f, friction, stopSpeed, accelerate, surfaceFriction, interval, maxSpeed, &ticks);
+	return ticks <= commandsAfter;
+}
+
 // The velocity to have after this tick on the way to a spot (dx, dy) away: the braking curve
 // speed^2 = 2 * brake * distance, capped at max speed, and close in a fraction (`gain`) of what would land on
 // it next tick; less than all of it keeps a reading a few ticks old from swinging us across the spot.

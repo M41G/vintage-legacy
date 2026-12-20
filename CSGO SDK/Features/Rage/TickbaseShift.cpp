@@ -38,13 +38,6 @@ void HideShotsLog(const char* format, ...) {
 	ExploitLog("hide shots", format, args);
 	va_end(args);
 }
-
-void FakeDuckLog(const char* format, ...) {
-	va_list args;
-	va_start(args, format);
-	ExploitLog("fake duck", format, args);
-	va_end(args);
-}
 TickbaseSystem g_TickbaseController;
 
 TickbaseShift_t::TickbaseShift_t(int _cmdnum, int _tickbase) :
