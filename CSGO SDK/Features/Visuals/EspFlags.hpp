@@ -6,7 +6,7 @@
 
 namespace espflags
 {
-	enum Flag { ZOOM, FLASHED, MONEY, KEVLAR, BOMB, DEFUSING, DISTANCE, PIN, RESOLVER, LETHAL, HITCHANCE, FAKE, COUNT };
+	enum Flag { ZOOM, FLASHED, MONEY, KEVLAR, BOMB, DEFUSING, DISTANCE, PIN, RESOLVER, LETHAL, HITCHANCE, COUNT };
 
 	// The text a flag shows. A nickname takes the place of the flag's own word; a flag that shows a value keeps it:
 	// money "$4750" -> "<nick>4750", distance "24 FT" -> "24 <nick>", hit chance "85%" -> "85<nick>", the resolver
@@ -27,7 +27,6 @@ namespace espflags
 		case RESOLVER:  return named ? nick + " " + value : value;
 		case LETHAL:    return named ? nick : "LETHAL";
 		case HITCHANCE: return value + (named ? nick : "%");
-		case FAKE:      return named ? nick : "FAKE";
 		default:        return value;
 		}
 	}

@@ -100,10 +100,18 @@ namespace nade {
 				all.push_back(ToJson(l));
 			// write a temp file and swap it in, so a crash mid-write can't leave a half file that loads empty
 			const std::wstring file = MapFile(mapName), temp = file + L".tmp";
+			std::string text;
+			try {
+				text = all.dump(1, '\t');
+			}
+			catch (...) {
+				return; // a name that isn't valid UTF-8: dump throws, and uncaught here it took the game down
+			}
 			{
 				std::ofstream out(temp);
-				out << all.dump(1, '\t');
-				if (!out)
+				out << text;
+				out.close(); // a full disk only shows when the data is flushed: checked after, not before
+				if (out.fail())
 					return;
 			}
 			MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -253,11 +261,41 @@ namespace nade {
 			}
 		}
 
+		std::string copiedName; // what CopyName last put in the text box
+		// the name into the editor, cut back to a whole UTF-8 character: snprintf could stop inside one
+		void CopyName(const std::string& name) {
+			snprintf(editor.name, sizeof(editor.name), "%s", name.c_str());
+			size_t length = strlen(editor.name);
+			if (length + 1 >= sizeof(editor.name)) {
+				size_t start = length;
+				while (start > 0 && (static_cast<unsigned char>(editor.name[start - 1]) & 0xC0) == 0x80)
+					--start;
+				if (start > 0) {
+					const unsigned char lead = static_cast<unsigned char>(editor.name[start - 1]);
+					const size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+					if (length - (start - 1) < need)
+						editor.name[start - 1] = '\0';
+				}
+			}
+			copiedName = editor.name; // as cut to the box's size, so the stale-name test can match it
+		}
+		int namePending = -1; // a lineup whose name waits for the menu to close (its text box writes the same buffer)
+
 		void SyncEditor() {
+			if (namePending >= 0 && !g_Vars.globals.menuOpen) {
+				if (namePending == selected && selected < int(lineups.size()))
+					CopyName(lineups[selected].name);
+				namePending = -1;
+			}
 			if (selected != syncedIndex) {
 				if (selected >= 0) {
 					const Lineup& l = lineups[selected];
-					snprintf(editor.name, sizeof(editor.name), "%s", l.name.c_str());
+					// not while the menu is open: this runs on the game thread, and the menu's text box edits the same
+					// buffer from the render thread
+					if (g_Vars.globals.menuOpen)
+						namePending = selected;
+					else
+						CopyName(l.name);
 					editor.pitch = l.pitch;
 					editor.yaw = l.yaw;
 					editor.click = l.strength > 0.75f ? 0 : l.strength > 0.25f ? 1 : 2;
@@ -305,7 +343,10 @@ namespace nade {
 			if (action == Action::None || selected < 0 || selected >= int(lineups.size()))
 				return;
 			Lineup& l = lineups[selected];
-			if (action == Action::Rename && editor.name[0]) {
+			// the box still shows the lineup selected before (its name waits for the menu to close) and wasn't retyped:
+			// renaming would copy that one's name onto this one
+			const bool staleName = namePending >= 0 && copiedName == editor.name;
+			if (action == Action::Rename && editor.name[0] && !staleName) {
 				l.name = editor.name;
 			}
 			else if (action == Action::Delete) {

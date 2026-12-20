@@ -78,12 +78,15 @@ namespace Interfaces
 	void C_Miscellaneous::ModulateWorld() {
 		// out of game: forget what was applied so the next map gets every colour written again, white included (a
 		// white cache skipped it, and stock materials kept from the last map stayed tinted)
-		if (!g_Vars.globals.HackIsReady) {
+		// ... except an unload before we're ready (team select, or the main menu after a game): the last map's tint is
+		// still on the stock materials, and this is the only place that takes it off
+		const bool unloadInGame = g_Vars.globals.hackUnload;
+		if (!g_Vars.globals.HackIsReady && !unloadInGame) {
 			walls = props = skybox = FloatColor(-1.0f, -1.0f, -1.0f, -1.0f);
 			return;
 		}
 
-		if (!C_CSPlayer::GetLocalPlayer())
+		if (!C_CSPlayer::GetLocalPlayer() && !unloadInGame)
 			return;
 
 		static auto w = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -91,10 +94,13 @@ namespace Interfaces
 		static auto s = FloatColor(1.0f, 1.0f, 1.0f, 1.0f);;
 
 		if (g_Vars.esp.night_mode) {
-			float power = g_Vars.esp.world_adjustement_value / 100.f;
-			float power_props = g_Vars.esp.prop_adjustement_value / 100.f;
+			// Night itself darkens: at 100% brightness the world sat at full light and night mode only tinted it by
+			// the colour (a light blue cast and no night). The colours stay a tint on top; white keeps the map's own
+			constexpr float NIGHT_LEVEL = 0.45f;
+			float power = NIGHT_LEVEL * g_Vars.esp.world_adjustement_value / 100.f;
+			float power_props = NIGHT_LEVEL * g_Vars.esp.prop_adjustement_value / 100.f;
 
-			// tint by the picked colours, dimmed by the brightness sliders (white = the old grey night mode)
+			// tint by the picked colours, dimmed by the brightness sliders
 			const FloatColor& worldTint = g_Vars.esp.world_color;
 			const FloatColor& propTint = g_Vars.esp.prop_color;
 			w = FloatColor(worldTint.r * power, worldTint.g * power, worldTint.b * power, 1.f);
@@ -159,7 +165,22 @@ namespace Interfaces
 							stockFiles.insert(record.first);
 				}
 			}
+			// no map loaded (an unload from the main menu): only stock materials, whose files are still there. The
+			// last map's own ones are left in memory with their files gone, and touching them printed "error loading
+			// vmt file" thousands of times
+			const bool noMap = !level || !*level;
 			const auto ownMaterial = [&](const char* name) {
+				if (noMap) {
+					if (_strnicmp(name, "maps/", 5) == 0)
+						return false;
+					// (pak01 unreadable: only loose files below; touching every material brought the "error loading vmt
+					// file" spam back for the last map's own ones)
+					std::string file = std::string("materials/") + name + ".vmt";
+					for (char& c : file)
+						c = c == '\\' ? '/' : char(std::tolower(static_cast<unsigned char>(c)));
+					return stockFiles.count(file) > 0
+						|| GetFileAttributesA((gameFolder + "\\" + file).c_str()) != INVALID_FILE_ATTRIBUTES;
+				}
 				if (!folders.empty() && _strnicmp(name, "maps/", 5) == 0) {
 					const char* end = strchr(name + 5, '/');
 					for (const auto& folder : folders)

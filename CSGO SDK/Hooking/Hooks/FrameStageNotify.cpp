@@ -10,6 +10,13 @@
 #include "../../Features/Visuals/GrenadePrediction.hpp"
 #include "../../Features/Visuals/ESP.hpp"
 #include "../../Renderer/Render.hpp"
+#include "../../Vintage/host.hpp"
+
+// unloading: a render start (weather, fog, shadows, rain alpha) has run since; the render end (tint, sky,
+// viewmodel FOV in Miscellaneous::Main) then completes the restore
+static bool s_unloadRenderStartRan = false;
+
+void RefreshPlacedPlayers(bool wanted); // ListLeavesInBox.cpp
 #include "../../Features/Visuals/ExtendedEsp.hpp"
 #include "../../Features/Miscellaneous/SkinChanger.hpp"
 #include "../../Features/Miscellaneous/Movement.hpp"
@@ -219,6 +226,9 @@ namespace Hooked
 	};
 
 	void __fastcall FrameStageNotify(void* ecx, void* edx, ClientFrameStage_t stage) {
+		// read once: Present sets it on the render thread, and two reads in one call could disagree (weather left up
+		// while the unload was signalled as done)
+		const bool unloading = g_Vars.globals.hackUnload;
 		g_Vars.globals.szLastHookCalled = XorStr("9");
 		if (!Interfaces::m_pEngine->IsConnected()) { // a new server measures its own tick limit
 			Engine::g_serverCommandLimit = 16;
@@ -226,6 +236,8 @@ namespace Hooked
 			Engine::g_commandLimitCandidate = 0;
 			Engine::g_commandLimitCeiling = 17;
 			Engine::g_commandLimitAgreements = 0;
+			Engine::g_commandLimitLastUp = 0;
+			Engine::C_ShotInformation::Get()->m_Shapshots.clear(); // the last server's shots never answer on this one
 		}
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
@@ -246,6 +258,8 @@ namespace Hooked
 
 			Engine::WeatherController::Get()->ResetWeather();
 			g_Vars.globals.bCreatedRain = false;
+			g_Vars.globals.KnifeDroppable = false; // a new server or map: learned again
+			g_Vars.globals.KnifeDropProbe = 0;
 		}
 
 		// post-processing removal: the player's own mat_postprocess_enable and vignette blur are saved when it turns on
@@ -258,7 +272,7 @@ namespace Hooked
 				const auto found = (uintptr_t)Memory::Scan(XorStr("client.dll"), XorStr("0F 11 05 ? ? ? ? 0F 10 87"));
 				return found ? *reinterpret_cast<PostProcessParameters_t**>(found + 3) : nullptr;
 			}();
-			const bool want = g_Vars.esp.remove_post_proccesing && !g_Vars.globals.hackUnload;
+			const bool want = g_Vars.esp.remove_post_proccesing && !unloading;
 			if (want) {
 				if (!removed) {
 					savedEnable = mat_postprocess_enable->GetInt();
@@ -282,7 +296,7 @@ namespace Hooked
 		// scope blur and lens dirt: switched here, every frame in menus too, so an unload anywhere puts them back
 		{
 			static int shown = -1; // -1 unknown, 0 hidden, 1 drawn
-			const int want = g_Vars.esp.remove_scope_blur && !g_Vars.globals.hackUnload ? 0 : 1;
+			const int want = g_Vars.esp.remove_scope_blur && !unloading ? 0 : 1;
 			if (want != shown) {
 				for (const char* name : { "dev/scope_bluroverlay", "models/weapons/shared/scope/scope_lens_dirt",
 				                          "dev/blurfilterx_nohdr", "dev/blurfiltery_nohdr" })
@@ -300,14 +314,14 @@ namespace Hooked
 				savedCallbacks = g_Vars.r_rainalpha->fnChangeCallback.m_Size;
 				savedAlpha = g_Vars.r_rainalpha->GetFloat();
 			}
-			if (g_Vars.globals.hackUnload && g_Vars.r_rainalpha->fnChangeCallback.m_Size != savedCallbacks) {
+			if (unloading && g_Vars.r_rainalpha->fnChangeCallback.m_Size != savedCallbacks) {
 				g_Vars.r_rainalpha->SetValueFloat(savedAlpha);
 				g_Vars.r_rainalpha->fnChangeCallback.m_Size = savedCallbacks;
 			}
 		}
 
 		// unloading: fog and sun shadow overrides come off wherever we are (below only runs in game)
-		if (g_Vars.globals.hackUnload) {
+		if (unloading) {
 			ApplyFog(true);
 			ApplyShadows(true);
 		}
@@ -329,10 +343,10 @@ namespace Hooked
 		}
 
 		if (stage == FRAME_RENDER_START && Interfaces::m_pEngine->IsConnected() && local) {
-			ApplyFog(g_Vars.globals.hackUnload);
-			ApplyShadows(g_Vars.globals.hackUnload);
+			ApplyFog(unloading);
+			ApplyShadows(unloading);
 
-			if (!g_Vars.globals.hackUnload) {
+			if (!unloading) {
 				if (g_Vars.r_rainalpha->fnChangeCallback.m_Size != 0)
 					g_Vars.r_rainalpha->fnChangeCallback.m_Size = 0;
 				if (g_Vars.r_rainalpha->GetFloat() != g_Vars.esp.weather_alpha * 0.01f)
@@ -369,10 +383,14 @@ namespace Hooked
 		}
 
 		if (stage == FRAME_RENDER_START) {
+			// behind-wall chams: players placed in the tree from where we no longer are get placed again
+			RefreshPlacedPlayers(g_Vars.esp.skip_occulusion || (g_Vars.esp.chams_enemy && g_Vars.esp.enemy_chams_xqz)
+				|| (g_Vars.esp.chams_teammate && g_Vars.esp.team_chams_xqz));
+
 			if (g_Vars.globals.HackIsReady) {
 				static bool bShouldCall = false;
 				static int lastWeather = 0;
-				const int weather = g_Vars.globals.hackUnload ? 0 : g_Vars.esp.weather;
+				const int weather = unloading ? 0 : g_Vars.esp.weather;
 				// a type change rebuilds the entity: tear the old one down first
 				if (bShouldCall && (!weather || weather != lastWeather)) {
 					Engine::WeatherController::Get()->ResetWeather();
@@ -389,6 +407,9 @@ namespace Hooked
 					Engine::WeatherController::Get()->UpdateWeather();
 				}
 			}
+			// unloading: this frame's weather reset, and the fog, shadow and rain-alpha restores above, have run
+			if (unloading)
+				s_unloadRenderStartRan = true;
 
 			if (g_Vars.esp.remove_smoke) {
 				static auto smoke_count = *reinterpret_cast<uintptr_t*>(Engine::Displacement.DT_SmokeGrenadeProjectile.m_nSmokeCount);
@@ -462,7 +483,9 @@ namespace Hooked
 					local->m_flFlashDuration() = 0.0f;
 
 
-				if (g_Vars.misc.third_person && g_Vars.misc.third_person_bind.enabled) {
+				// only while the camera is really in third person: "Off while holding a grenade" puts it in first
+				// person with the setting still on, and our own view then took the anti-aim angles (looking at the floor)
+				if (g_Vars.misc.third_person && g_Vars.misc.third_person_bind.enabled && Interfaces::m_pInput->CAM_IsThirdPerson()) {
 					Interfaces::m_pPrediction->SetLocalViewAngles(g_Vars.globals.RegularAngles);
 				}
 			}
@@ -557,6 +580,9 @@ namespace Hooked
 				g_Vars.globals.m_iServerType = -1; // no connected
 
 			Interfaces::Miscellaneous::Get()->Main();
+			// the last restores (world tint, sky, viewmodel FOV) ran just now: the DLL thread may take the hooks out
+			if (unloading && s_unloadRenderStartRan)
+				vintage::host::gameRestored = true;
 
 			if (g_Vars.esp.beam_enabled && g_Vars.globals.HackIsReady && g_Vars.globals.RenderIsReady && g_Vars.esp.beam_type == 1)
 				IBulletBeamTracer::Get()->Main();
@@ -624,7 +650,7 @@ namespace Hooked
 				const int shortfall = probe.tickbase + 1 + (probeAck - probe.command) - probeLocal->m_nTickBase();
 				const int before = Engine::g_serverCommandLimit;
 				Engine::g_serverCommandLimit = Engine::UpdateCommandLimit(before, probe.sent, shortfall, Engine::g_commandLimitCandidate,
-					&Engine::g_commandLimitCeiling, &Engine::g_commandLimitAgreements);
+					&Engine::g_commandLimitCeiling, &Engine::g_commandLimitAgreements, &Engine::g_commandLimitLastUp);
 				if (Engine::g_serverCommandLimit != before && g_Vars.misc.resolver_debug && g_Vars.misc.debug_exploits) {
 					char line[160];
 					snprintf(line, sizeof(line), "[tick limit] this server runs at most %d of our commands per packet: chokes capped at %d (was %d)",

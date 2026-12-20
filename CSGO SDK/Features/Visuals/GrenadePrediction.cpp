@@ -301,21 +301,39 @@ static void Arc(const Vector2D& at, float radius, float share, Color color, floa
 		for (int line = 0; line < lines; ++line)
 			Render::Engine::Line(at + p0 * (radius + line), at + p1 * (radius + line), color);
 	}
+	// rounded ends on a part ring
+	if (share > 0.f && share < 1.f) {
+		const float middle = radius + (lines - 1) * 0.5f, cap = lines * 0.5f + 0.2f;
+		for (const float a : { -DirectX::XM_PIDIV2, -DirectX::XM_PIDIV2 + DirectX::XM_2PI * share })
+			Render::Engine::SmoothCircle(at.x + std::cos(a) * middle, at.y + std::sin(a) * middle, cap, color);
+	}
 }
 
 // where a nade lands: its icon (full size, drop shadow) in a ring that drains as the fuse runs down, then its name,
-// the seconds until it goes off, and an optional line under that
-static void LandingMark(const Vector2D& at, int type, Color iconColor, float share, float seconds, const std::string& below, Color belowColor) {
+// the seconds until it goes off, and an optional line under that. `danger` (0..1, the share of our health it takes)
+// fills the dark disc with a red glow from the centre out: wider and brighter the more it would hurt
+static void LandingMark(const Vector2D& at, int type, Color iconColor, float share, float seconds, const std::string& below, Color belowColor,
+	float danger = 0.f) {
 	const float k = Render::Engine::UiScale();
 	const std::string icon = GetWeaponIcon(type);
 	const auto size = Render::Engine::cs.size(icon);
 	const float radius = std::max(size.m_width, size.m_height) * 0.5f + 7.f * k;
 	// a dark disc behind it (feathered edge) so it reads on bright walls and sky
 	Render::Engine::SmoothCircle(at.x, at.y, radius - 0.5f, Color(14, 14, 18, iconColor.a() * 200 / 255));
+	if (danger > 0.f) {
+		// stacked discs, largest first, each a little more red: the centre gets them all, the edge one
+		constexpr int STEPS = 10;
+		danger = std::clamp(danger, 0.f, 1.f);
+		const float fill = (radius - 0.5f) * (0.45f + 0.55f * danger);
+		const int stepAlpha = int((40.f + 120.f * danger) / STEPS * iconColor.a() / 255.f);
+		for (int i = 0; i < STEPS; ++i)
+			Render::Engine::SmoothCircle(at.x, at.y, fill * (1.f - float(i) / STEPS), Color(230, 30, 40, stepAlpha));
+	}
 	const float thickness = 3.f * k; // was a single line: the time left was hard to read at a glance
 	Arc(at, radius, 1.f, Color(255, 255, 255, iconColor.a() / 4), thickness);
 	Arc(at, radius, share, Color(iconColor.r(), iconColor.g(), iconColor.b(), iconColor.a()), thickness);
-	Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, iconColor, icon, Render::Engine::ALIGN_CENTER);
+	// the icon always white: the ring carries the state colour
+	Render::Engine::cs.string(at.x, at.y - size.m_height * 0.5f, Color(255, 255, 255, iconColor.a()), icon, Render::Engine::ALIGN_CENTER);
 
 	const char* name = type == WEAPON_HEGRENADE ? "NADE" : (type == WEAPON_MOLOTOV || type == WEAPON_FIREBOMB) ? "MOLLY"
 		: type == WEAPON_SMOKE ? "SMOKE" : type == WEAPON_FLASHBANG ? "FLASH" : "DECOY";
@@ -768,6 +786,10 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 	static std::map<int, EasedPath> easedPaths;
 	for (auto it = easedPaths.begin(); it != easedPaths.end();)
 		it = warnings.count(it->first) ? std::next(it) : easedPaths.erase(it);
+	// and the off-screen pointers' eased angle: entity -> (angle, realtime last drawn)
+	static std::map<int, std::pair<float, float>> easedPointers;
+	for (auto it = easedPointers.begin(); it != easedPointers.end();)
+		it = warnings.count(it->first) ? std::next(it) : easedPointers.erase(it);
 
 	for (const auto& [index, warning] : warnings) {
 		if (warning.own ? !g_Vars.esp.NadePred : !g_Vars.esp.nade_warning)
@@ -808,11 +830,32 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 		const float k = Render::Engine::UiScale(); // sizes are for 1080 lines, like the fonts drawn in them
 		float pointerYaw = 0.f;
 		if (!onScreen) {
-			pointerYaw = DEG2RAD(Math::AngleNormalize(Math::CalcAngle(eye, landing).y - view.y));
+			// the landing's direction across the screen: how far right of us and how far up it is, seen from our view.
+			// (Yaw alone pointed up for a molotov at our feet while we looked at the sky; Math::CalcAngle measures from its
+			// second point to its first, which once put the pointer 180 degrees off.) Straight behind: the bottom
+			Vector forward, right, up;
+			Math::AngleVectors(view, forward, right, up);
+			const Vector toLanding = landing - eye;
+			float across = toLanding.Dot(right), down = -toLanding.Dot(up);
+			if (std::fabs(across) + std::fabs(down) < 1.f)
+				down = 1.f;
+			// the angle the ring uses: at = centre - (sin, cos) * ring
+			const float target = RAD2DEG(std::atan2(-across, -down));
+			// eased toward the newest prediction along the shortest way round: each tick's prediction moves a little,
+			// and the pointer jittered with it. A fresh nade starts where it points
+			const float now = Interfaces::m_pGlobalVars->realtime;
+			auto [it, fresh] = easedPointers.try_emplace(index, target, now);
+			if (!fresh && now - it->second.second > 0.5f)
+				it->second.first = target; // not drawn for a while (it was on screen): start over
+			const float frameTime = std::clamp(now - it->second.second, 0.f, 0.1f);
+			it->second.first = Math::AngleNormalize(it->second.first
+				+ Math::AngleNormalize(target - it->second.first) * (1.f - std::exp(-frameTime * 10.f)));
+			it->second.second = now;
+			pointerYaw = DEG2RAD(it->second.first);
 			const float ring = screenSize.y * 0.28f; // wide: clear of the crosshair, about 300 px at 1080p
 			at = Vector2D(screenSize.x * 0.5f - std::sin(pointerYaw) * ring, screenSize.y * 0.5f - std::cos(pointerYaw) * ring);
 		}
-		const float pulse = onScreen ? 1.f : 0.65f + 0.35f * std::sin(Interfaces::m_pGlobalVars->realtime * 8.f);
+		const float pulse = 1.f; // the off-screen pointer used to pulse; read as blinking
 		// the icon in white, the theme colour when it can reach us, red when it would kill us
 		const Color iconColor = lethal ? Color(255, 60, 60, int(240 * pulse))
 			: warning.threat ? Color(red, green, blue, int(240 * pulse)) : Color(255, 255, 255, int(235 * pulse));
@@ -826,7 +869,10 @@ void CGrenadePrediction::PaintWarnings(C_CSPlayer* pLocal) {
 		std::string below;
 		if (warning.type == WEAPON_HEGRENADE && warning.threat)
 			below = lethal ? "-" + std::to_string(warning.damage) + " LETHAL" : "-" + std::to_string(warning.damage);
-		LandingMark(at, warning.type, iconColor, warning.timeLeft / fuse, warning.timeLeft, below, Color(255, 70, 70, int(230 * pulse))); // damage reads red
+		// the red fill: an HE's damage as a share of our health, a molotov that reaches us at half
+		const float danger = !warning.threat ? 0.f : warning.type == WEAPON_HEGRENADE
+			? float(warning.damage) / std::max(pLocal->m_iHealth(), 1) : 0.5f;
+		LandingMark(at, warning.type, iconColor, warning.timeLeft / fuse, warning.timeLeft, below, Color(255, 70, 70, int(230 * pulse)), danger); // damage reads red
 	}
 }
 

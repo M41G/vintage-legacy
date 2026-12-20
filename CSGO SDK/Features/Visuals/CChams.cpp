@@ -74,11 +74,20 @@ namespace Interfaces
 		virtual bool CreateMaterials() {
 			if (m_bInit)
 				return true;
+			// while setup keeps failing (a lookup coming back as the error material) this ran on every model draw: three
+			// file writes and six lookups each time, hundreds a frame. Once a second at most; the files written once
+			static float s_nextTry = 0.f;
+			static bool s_filesWritten = false;
+			const float now = Interfaces::m_pGlobalVars->realtime;
+			if (now < s_nextTry && now > s_nextTry - 2.f)
+				return false;
+			s_nextTry = now + 1.f;
 
 			m_matRegular = Interfaces::m_pMatSystem->FindMaterial(("debug/debugambientcube"), nullptr);
 			m_matFlat = Interfaces::m_pMatSystem->FindMaterial(("debug/debugdrawflat"), nullptr);
 			m_matGlow = Interfaces::m_pMatSystem->FindMaterial(("dev/glow_armsrace"), nullptr);
 
+			if (!s_filesWritten)
 			std::ofstream("csgo\\materials\\pdr_shine.vmt") << R"#("VertexLitGeneric"
 			{
 					"$basetexture" "vgui/white_additive"
@@ -103,6 +112,7 @@ namespace Interfaces
 
 			m_matShiny = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_shine"), TEXTURE_GROUP_MODEL);
 
+			if (!s_filesWritten)
 			std::ofstream("csgo\\materials\\pdr_metallic.vmt") << R"#("VertexLitGeneric"
 			{
 					"$basetexture"   "vgui/white"
@@ -119,6 +129,7 @@ namespace Interfaces
 			)#";
 			m_matMetallic = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_metallic"), TEXTURE_GROUP_MODEL);
 
+			if (!s_filesWritten)
 			std::ofstream("csgo\\materials\\pdr_crystal.vmt") << R"#("VertexLitGeneric"
 			{
 					"$basetexture" "vgui/white_additive"
@@ -128,6 +139,7 @@ namespace Interfaces
 			}
 			)#";
 			m_matCrystal = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_crystal"), TEXTURE_GROUP_MODEL);
+			s_filesWritten = true;
 
 			if (!m_matRegular || m_matRegular == nullptr || m_matRegular->IsErrorMaterial())
 				return false;

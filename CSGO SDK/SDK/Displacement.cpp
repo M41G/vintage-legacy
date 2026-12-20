@@ -241,7 +241,10 @@ namespace Engine
 		Displacement.Data.m_uServerAnimState = Memory::Scan( image_server, XorStr( "8B 8F ?? ?? ?? ?? 85 C9 74 06 56" ) ) + 2;
 		Displacement.Data.m_uTicksAllowed = Memory::Scan( image_server, XorStr( "FF 86 ?? ?? ?? ?? 8B CE 89 86 ?? ?? ?? ??" ) ) + 2;
 		Displacement.Data.m_uHudElement = Memory::Scan( image_client, XorStr( "B9 ?? ?? ?? ?? E8 ?? ?? ?? ?? 8B 5D 08" ) ) + 1;
-		//Displacement.Data.m_uListLeavesInBoxReturn = Memory::Scan( image_client, XorStr( "56 52 FF 50 18" ) ) + 0x5;
+		// CClientLeafSystem::InsertIntoTree's ListLeavesInBox call (client.dll 1.36.2.9: pattern at 0x1022efde, return
+		// address 0x1022eff4). The old pattern ("56 52 FF 50 18") isn't in this build, so the fix was never applied
+		if (const auto insertIntoTree = Memory::Scan( image_client, XorStr( "68 00 04 00 00 8D 8C 24 ? ? ? ? 51 8B 10 8B C8 56 57 FF 52 18" ) ))
+			Displacement.Data.m_uListLeavesInBoxReturn = insertIntoTree + 22;
 		Displacement.Data.s_bAllowExtrapolation = Memory::Scan( image_client, XorStr( "A2 ? ? ? ? 8B 45 E8" ) ) + 1;
 		Displacement.Data.m_FireBulletsReturn = Memory::Scan( image_client, XorStr( "3B 3D ?? ?? ?? ?? 75 4C" ) );
 		Displacement.Data.m_D3DDevice = Memory::Scan( image_shaderapidx9, XorStr( "A1 ?? ?? ?? ?? 50 8B 08 FF 51 0C" ) ) + 1;

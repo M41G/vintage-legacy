@@ -430,7 +430,6 @@ void CEsp::Indicators() {
 		"HIDE SHOTS", tickShiftShot ? "double tap" : "" });
 
 	list.push_back({ "baim", g_Vars.rage.prefer_body.enabled && g_Vars.esp.indicator_baim, white, "BODY AIM", "" });
-	list.push_back({ "fd", g_Vars.globals.FakeDucking && !pLocal->IsDead() && g_Vars.esp.indicator_exploits, white, "FAKE DUCK", "" });
 
 
 
@@ -1122,19 +1121,6 @@ void CEsp::Main() {
 			g_Vars.misc.autopeek_color.ToRegularColor(), g_Vars.misc.autopeek_color.ToRegularColor().OverrideAlpha(g_Vars.misc.autopeek_color.ToRegularColor().a() * 0.4f, true));
 	}
 
-	if (!g_Vars.globals.vecExploitOrigin.IsZero() && g_Vars.globals.bMoveExploiting) {
-		g_Vars.globals.vecExploitOrigin.z = m_LocalPlayer->GetAbsOrigin().z;
-		Render::Engine::WorldCircle(g_Vars.globals.vecExploitOrigin, 5.f, Color(0, 255, 0, 100), Color(0, 255, 0, 50));
-
-		Vector2D origin;
-		Vector2D origin2;
-		if (WorldToScreen(m_LocalPlayer->GetAbsOrigin(), origin)) {
-			if (WorldToScreen(g_Vars.globals.vecExploitOrigin, origin2)) {
-				Render::Engine::Line(origin, origin2, Color(255, 255, 255, 255));
-			}
-		}
-	}
-
 	DrawZeusDistance();
 
 	Vector2D points[8];
@@ -1298,7 +1284,7 @@ void CEsp::Main() {
 		if (g_Vars.esp.draw_c4_bar && entity->m_hOwnerEntity() == -1 && entity->GetClientClass()->m_ClassID == CC4) {
 			Vector2D out;
 			if (WorldToScreen(entity->GetAbsOrigin(), out))
-				Render::Engine::segoe.string(out.x, out.y - 6.f * k, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(222), XorStr("C4"), Render::Engine::ALIGN_CENTER);
+				Render::Engine::segoe.string(out.x, out.y - 6.f * k, g_Vars.esp.c4_color.ToRegularColor().OverrideAlpha(222), XorStr("BOMB"), Render::Engine::ALIGN_CENTER);
 			continue;
 		}
 
@@ -1640,11 +1626,6 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		}
 	}
 
-	const int alpha = (int)(180 * m_flAlpha[player->EntIndex()]);
-
-	// choking packets: what they show us is not their real angle
-	if (g_Vars.esp.draw_fake && lag_data.IsValid() && !lag_data->m_History.empty() && lag_data->m_History.front().m_iChokeTicks > 1)
-		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_fake), flagText(espflags::FAKE));
 
 	// the ragebot's current target: its hit chance, and whether the shot it would take kills
 	const bool isRageTarget = g_Vars.globals.m_iRageTarget == player->EntIndex()
@@ -1660,7 +1641,32 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		if (!anim_data->m_AnimationRecord.empty()) {
 			auto current = &anim_data->m_AnimationRecord.front();
 			if (current) {
-				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_resolver), flagText(espflags::RESOLVER, current->m_resolver_mode2));
+				// how sure the resolver is about this one, red (a guess, missed) to green (seen: shot, LBY update, moving),
+				// pulsing more the less sure it is. This colour replaces the flag's colour setting
+				float sure = 0.6f;
+				switch (current->m_iResolverMode) {
+				case Engine::RESOLVE_SHOT: case Engine::RESOLVE_LBY_UPDATE: case Engine::RESOLVE_WALK: sure = 1.0f; break;
+				case Engine::RESOLVE_NONE: sure = 0.85f; break;
+				case Engine::RESOLVE_AIR: case Engine::RESOLVE_LAST_LBY: sure = 0.7f; break;
+				default: sure = 0.4f; break; // stand, freestand, fake walk, brute force: guesses
+				}
+				// the current mode's own misses: another mode's (an old air miss) say nothing about this guess
+				int misses = lag_data->m_iMissedShots;
+				switch (current->m_iResolverMode) {
+				case Engine::RESOLVE_WALK: misses = lag_data->m_iMissedShotsWalk; break;
+				case Engine::RESOLVE_STAND: misses = lag_data->m_iMissedShotsLBY; break;
+				case Engine::RESOLVE_FREESTAND: misses = lag_data->m_iMissedShotsFreestand; break;
+				case Engine::RESOLVE_LAST_LBY: misses = lag_data->m_iMissedShotsLastmove; break;
+				case Engine::RESOLVE_BRUTEFORCE: misses = lag_data->m_iMissedShotsBrute; break;
+				case Engine::RESOLVE_AIR: misses = lag_data->m_iMissedShotsAir; break;
+				case Engine::RESOLVE_FAKEWALK: misses = lag_data->m_iMissedShotsFakewalk; break;
+				default: break;
+				}
+				sure = std::clamp(sure - 0.2f * misses, 0.0f, 1.0f);
+				const float pulse = 1.0f - (1.0f - sure) * 0.4f * (0.5f + 0.5f * std::sin(Interfaces::m_pGlobalVars->realtime * 6.0f));
+				const float red = sure < 0.5f ? 1.0f : 1.0f - (sure - 0.5f) * 1.2f, green = sure < 0.5f ? 0.25f + sure * 1.5f : 1.0f;
+				FloatColor read(red * pulse, green * pulse, 0.25f * pulse, 1.0f);
+				g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(read), flagText(espflags::RESOLVER, current->m_resolver_mode2));
 			}
 		}
 	}
@@ -1670,7 +1676,10 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 	int line = 0;
 	auto& font = PixelSized(flagFont, at.grow, &line);
 	int i = 0;
-	for (auto text : g_Vars.globals.m_vecTextInfo[player->EntIndex()]) {
+	// shortest first, so the column reads as a tidy step down; equal lengths keep their Flags order
+	auto& flags = g_Vars.globals.m_vecTextInfo[player->EntIndex()];
+	std::stable_sort(flags.begin(), flags.end(), [](const auto& a, const auto& b) { return a.second.size() < b.second.size(); });
+	for (auto text : flags) {
 		font.string(bbox.x + bbox.w + Px(3) + at.dx, bbox.y + i + at.dy, text.first.ToRegularColor(), text.second.c_str());
 		i += line;
 	}
