@@ -66,9 +66,24 @@ void Render::DirectX::set_render_states() {
 		D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
 }
 
+static HANDLE menuIconFont = nullptr; // removed on unload: it stacked up with every inject
+
 void LoadFontFromResource(char* arr, const size_t size) {
 	DWORD n_fonts;
-	AddFontMemResourceEx(arr, size, nullptr, &n_fonts);
+	menuIconFont = AddFontMemResourceEx(arr, size, nullptr, &n_fonts);
+}
+
+// unload: the fonts and textures go, on the render thread. D3D9 refuses a Reset while any default-pool object is alive,
+// so leaving them meant a black screen or crash on the next alt-tab or resolution change
+void Render::DirectX::release() {
+	if (!initialized)
+		return;
+	initialized = false;
+	invalidate();
+	if (menuIconFont) {
+		RemoveFontMemResourceEx(menuIconFont);
+		menuIconFont = nullptr;
+	}
 }
 
 void Render::DirectX::init(IDirect3DDevice9* dev) {

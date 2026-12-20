@@ -11,6 +11,7 @@
 #include "imgui_internal.h"
 
 #include <windows.h>
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -527,7 +528,7 @@ namespace menu
             static const char* const ALIASES[][2] = {
                 // "tick shift" (its old name) still finds double tap
                 { "dt", "double tap" }, { "doubletap", "double tap" }, { "tick", "double" }, { "shift", "tap" },
-                { "hs", "hide shots" }, { "fd", "fake duck" }, { "aa", "anti aim" },
+                { "hs", "hide shots" }, { "aa", "anti aim" },
                 { "bhop", "auto jump" }, { "dmg", "damage" }, { "hc", "hit chance" }, { "fl", "fake lag" },
                 { "slowwalk", "fake walk" },
             };
@@ -1664,7 +1665,8 @@ namespace menu
                     {
                         const Control& control = tab.groups[groupIndex].controls[controlIndex];
                         // a hidden row isn't drawn, so a match on it opened its tab and highlighted nothing
-                        if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenZero && *control.hideWhenZero == 0))
+                        if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenOff && !*control.hideWhenOff)
+                    || (control.hideWhenZero && *control.hideWhenZero == 0))
                             continue;
                         const int score = SearchScore(searchText, control,
                                                       tab.groups[groupIndex].title, tab.name);
@@ -2343,7 +2345,9 @@ namespace menu
                 else
                 {
                     ImGui::SetCursorScreenPos(ImVec2(chipRight - deleteWidth, drawerMidY - chipHeight * 0.5f));
-                    if (DangerButton(configDeleteArmed ? "SURE?" : "DELETE", ImVec2(deleteWidth, chipHeight)))
+                    // "default" is the one config that always exists: no delete button on it
+                    if (_stricmp(entry.name, "default") != 0
+                        && DangerButton(configDeleteArmed ? "SURE?" : "DELETE", ImVec2(deleteWidth, chipHeight)))
                         record(Act::Delete, entry.name);
                     ImGui::SetCursorScreenPos(ImVec2(chipRight - deleteWidth - Scaled(4.0f) - saveWidth,
                                                      drawerMidY - chipHeight * 0.5f));
@@ -2467,6 +2471,8 @@ namespace menu
                 else
                     std::snprintf(configStatus, sizeof(configStatus), "save failed");
             }
+            else if (act == Act::Delete && wasArmed && _stricmp(actName, "default") == 0)
+                std::snprintf(configStatus, sizeof(configStatus), "\"default\" can't be deleted");
             else if (act == Act::Delete && wasArmed)
             {
                 /*
@@ -3308,7 +3314,8 @@ namespace menu
                 const Control& control = group.controls[controlIndex];
                 if (&control == picker || control.inlined)
                     continue; // an inlined colour was drawn on the toggle's row above
-                if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenZero && *control.hideWhenZero == 0))
+                if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenOff && !*control.hideWhenOff)
+                    || (control.hideWhenZero && *control.hideWhenZero == 0))
                     continue; // does nothing with the setting it depends on as it is
 
                 /*
@@ -3987,5 +3994,21 @@ namespace menu
             flushing = true;
             unloadFrames = 2;
         }
+    }
+
+    ImTextureID hudBackdrop = nullptr;
+    void SetHudBackdrop(ImTextureID texture) { hudBackdrop = texture; }
+    ImTextureID HudBackdrop() { return Panel::Get().GetSettings().styleBlur ? hudBackdrop : nullptr; }
+    bool WantsBackdrop(bool menuOpen)
+    {
+        if (!Panel::Get().GetSettings().styleBlur)
+            return false;
+        std::lock_guard<std::mutex> lock(handoff);
+        // switched-off rows are published too (they fade out): only a shown one needs the copy, and for half a second
+        // after the last one goes, while it fades (it lost its blur on the first frame of the fade)
+        static ULONGLONG lastShown = 0;
+        if (std::any_of(indicators.begin(), indicators.end(), [](const IndicatorRow& row) { return row.enabled; }))
+            lastShown = GetTickCount64();
+        return menuOpen || (lastShown && GetTickCount64() - lastShown < 500);
     }
 }

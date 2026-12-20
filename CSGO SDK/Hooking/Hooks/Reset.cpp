@@ -10,7 +10,8 @@ HRESULT __stdcall Hooked::Reset(IDirect3DDevice9* pDevice, D3DPRESENT_PARAMETERS
 	auto ret = oReset(pDevice, pPresentationParameters);
 
 	if (ret == D3D_OK) {
-		Render::DirectX::restore(pDevice); // init would add the fonts to the list a second time
+		if (Render::DirectX::initialized) // not after unload released it
+			Render::DirectX::restore(pDevice); // init would add the fonts to the list a second time
 		vintage::host::AfterReset();
 	}
 

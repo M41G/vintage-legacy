@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <algorithm>
+#include <string>
+#include <vector>
 
 /*
  * The .cfg config format, writer and reader.
@@ -1557,6 +1560,12 @@ namespace menu::config
         }
 
         Section        section = Section::Settings;
+        char           legacyBodyAimWhen[256] = {}; // moved settings, applied after the file (below)
+        bool           legacyRemoveSpread = false, legacyRemoveSpreadSeen = false, removeSpreadBindTaken = false;
+        std::vector<std::string> legacySpreadOn, ownGroups, overrideOff; // weapon groups: Remove spread on, Own settings on,
+                                                                         // the old per-weapon Damage override off
+        bool           newRemoveSpreadSeen = false, newBodyAimWhenSeen = false; // the new rows: they win over the old ones
+        bool           legacySkyboxColor = false, legacySkyboxSeen = false, newSkyboxColorSeen = false; // left World adjustment
         const Control* colorControl = nullptr;
 
         /*
@@ -1691,7 +1700,66 @@ namespace menu::config
                 continue;
             }
 
-            const Control* control = FindControl(key);
+            // settings that moved (2026-12-20): carried over once the file is read, below
+            const std::size_t keyLength = std::strlen(key);
+            if (section != Section::Keybinds)
+            {
+                newSkyboxColorSeen  |= std::strcmp(key, "skyboxColorOn") == 0;
+                if (std::strcmp(key, "worldAdjustment") == 0)
+                {
+                    legacySkyboxSeen  = true;
+                    legacySkyboxColor = std::strstr(value, "Skybox colour") != nullptr;
+                }
+                newRemoveSpreadSeen |= std::strcmp(key, "removeSpread") == 0;
+                newBodyAimWhenSeen  |= std::strncmp(key, "rage", 4) == 0 && keyLength > 11
+                                       && std::strcmp(key + keyLength - 11, "BodyAimWhen") == 0;
+            }
+            if (section != Section::Keybinds && std::strcmp(key, "bodyAimWhen") == 0)
+            {
+                std::snprintf(legacyBodyAimWhen, sizeof(legacyBodyAimWhen), "%s", value);
+                continue;
+            }
+            if (section != Section::Keybinds && std::strncmp(key, "rage", 4) == 0 && keyLength > 12
+                && std::strcmp(key + keyLength - 12, "RemoveSpread") == 0)
+            {
+                legacyRemoveSpreadSeen = true;
+                if (std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0) // as ApplyValue reads a toggle
+                    legacySpreadOn.emplace_back(key, keyLength - 12);
+                continue;
+            }
+            // the old per-weapon switch for Damage override: off, that weapon didn't override (its amount, kept at the
+            // slider's old minimum of 1, now would: the key alone switches every weapon with an amount)
+            if (section != Section::Keybinds && std::strncmp(key, "rage", 4) == 0 && keyLength > 14
+                && std::strcmp(key + keyLength - 14, "DamageOverride") == 0)
+            {
+                if (std::strcmp(value, "false") == 0 || std::strcmp(value, "0") == 0)
+                    overrideOff.emplace_back(key, keyLength - 14);
+                continue;
+            }
+            // which groups used their own settings (Remove spread counted only from those, and Default)
+            if (section != Section::Keybinds && std::strncmp(key, "rage", 4) == 0 && keyLength > 8
+                && std::strcmp(key + keyLength - 8, "Override") == 0 && (std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0))
+                ownGroups.emplace_back(key, keyLength - 8);
+
+            // a bind on a row that moved goes to where it is now (Body aim when: Default's, the one most use)
+            const char* lookup = key;
+            if (section == Section::Keybinds)
+            {
+                if (std::strcmp(key, "bodyAimWhen") == 0)
+                    lookup = "rageDefaultBodyAimWhen";
+                else if (std::strncmp(key, "rage", 4) == 0 && keyLength > 12 && std::strcmp(key + keyLength - 12, "RemoveSpread") == 0)
+                {
+                    // only a bind that did something: Default's, or a group with its own settings (settings come first
+                    // in the file, so those are known), and the first such one
+                    const std::string group(key, keyLength - 12);
+                    const bool used = group == "rageDefault" || std::find(ownGroups.begin(), ownGroups.end(), group) != ownGroups.end();
+                    if (!used || removeSpreadBindTaken)
+                        continue;
+                    removeSpreadBindTaken = true;
+                    lookup = "removeSpread";
+                }
+            }
+            const Control* control = FindControl(lookup);
             if (!control)
                 continue;
 
@@ -1797,6 +1865,34 @@ namespace menu::config
         }
 
         std::fclose(file);
+
+        // A config from before these settings moved: Remove spread was per weapon (on for any weapon: on for all),
+        // Body aim when one global row (now one per weapon, each given the old choice). A newer file has neither line
+        if (legacySkyboxSeen && !newSkyboxColorSeen)
+            if (const Control* control = FindControl("skyboxColorOn"))
+                ApplyValue(*control, legacySkyboxColor ? "true" : "false");
+        for (const std::string& group : legacySpreadOn)
+            legacyRemoveSpread |= group == "rageDefault"
+                                  || std::find(ownGroups.begin(), ownGroups.end(), group) != ownGroups.end();
+        for (const std::string& group : overrideOff)
+            if (const Control* control = FindControl((group + "DamageOverrideAmount").c_str()))
+                ApplyValue(*control, "0");
+        // off as well as on: left alone, the config loaded before this one decided it (and autosave wrote that here)
+        if (legacyRemoveSpreadSeen && !newRemoveSpreadSeen)
+            if (const Control* control = FindControl("removeSpread"))
+                ApplyValue(*control, legacyRemoveSpread ? "true" : "false");
+        if (legacyBodyAimWhen[0] && !newBodyAimWhenSeen)
+        {
+            static const char* const WEAPON_PREFIXES[] = { "rageDefault", "ragePistols", "rageHeavyPistols", "rageRifles",
+                "rageAwp", "rageScout", "rageAutoSnipers", "rageSmgs", "rageHeavys", "rageShotguns" };
+            for (const char* prefix : WEAPON_PREFIXES)
+            {
+                char id[64];
+                std::snprintf(id, sizeof(id), "%sBodyAimWhen", prefix);
+                if (const Control* control = FindControl(id))
+                    ApplyValue(*control, legacyBodyAimWhen);
+            }
+        }
         return LoadResult::Ok;
     }
 

@@ -200,9 +200,10 @@ namespace menu
         const Control*     extras = nullptr;
         int                extrasCount = 0;
 
-        // the row is hidden while *hideWhenOn is true or *hideWhenZero is 0: a setting that does nothing then (Delta,
+        // the row is hidden while *hideWhenOn is true, *hideWhenOff false or *hideWhenZero 0: a setting that does nothing then (Delta,
         // with Body yaw Off or a random breaker delta). Both point at live settings, read every frame
         const bool*        hideWhenOn = nullptr;
+        const bool*        hideWhenOff = nullptr;
         const int*         hideWhenZero = nullptr;
     };
 

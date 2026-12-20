@@ -108,6 +108,10 @@ namespace menu
             {
                 if (rows[i].inlined)
                     continue; // drawn beside the toggle before it
+                // hidden while it does nothing, as on a card (menu.cpp): the World tab's Lighting rows live in here
+                if ((rows[i].hideWhenOn && *rows[i].hideWhenOn) || (rows[i].hideWhenOff && !*rows[i].hideWhenOff)
+                    || (rows[i].hideWhenZero && *rows[i].hideWhenZero == 0))
+                    continue;
                 const float y = std::floor(ImGui::GetCursorScreenPos().y - Scaled(layout.controlGap) * 0.5f);
                 drawList->AddLine(ImVec2(origin.x - pad, y), ImVec2(origin.x + rowWidth + pad, y), ROW_RULE);
                 if (Row(rows[i], i + 1 < rowCount ? &rows[i + 1] : nullptr))

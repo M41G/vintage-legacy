@@ -148,6 +148,11 @@ namespace Hooked
 
 	using FnIsBoxVisible = int(__thiscall*)(void* ECX, const Vector&, const Vector&);
 	inline FnIsBoxVisible oIsBoxVisible;
+	// IVModelInfoClient::GetVCollide(int modelIndex), slot 4 (client.dll's particle rain calls it there): our weather
+	// entity's collision box, see WeatherController.cpp
+	using FnGetVCollide = void*(__thiscall*)(void* ECX, int modelIndex);
+	inline FnGetVCollide oGetVCollide;
+	void* __fastcall hkGetVCollide(void* ECX, uint32_t, int modelIndex);
 	int __fastcall hkIsBoxVisible(void* ECX, uint32_t, const Vector& mins, const Vector& maxs);
 
 	using FnIsPlayingDemo = bool(__thiscall*)(void* ECX);

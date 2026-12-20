@@ -89,6 +89,12 @@ namespace menu
 
     /** The blurred copy of the game frame drawn behind the panel; null draws none. */
     void SetBackdrop(ImTextureID texture);
+    // the HUD pills' copy: 1/4 size, a quarter of the menu's blur (about 5 px against its 20); null when none
+    void SetHudBackdrop(ImTextureID texture);
+    // whether anything will draw the copy this frame (blur on, and the menu open or indicator pills up): the host
+    // skips the capture otherwise
+    bool WantsBackdrop(bool menuOpen);
+    ImTextureID HudBackdrop();
 
     /** A custom logo in place of the VL mark, with its pixel size; null restores the mark. */
     void SetLogo(ImTextureID texture, int width, int height);

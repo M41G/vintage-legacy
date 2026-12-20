@@ -75,6 +75,8 @@ namespace Render {
 
 		void invalidate();
 
+		void release(); // unload: everything above, for good
+
 		void restore(IDirect3DDevice9* p_device);
 
 		void set_viewport(D3DVIEWPORT9 vp);

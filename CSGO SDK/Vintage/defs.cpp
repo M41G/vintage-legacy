@@ -56,10 +56,11 @@ namespace menu
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Opposite", "Opposite, wobbling", "Freestand (exposed)" };
 		const char* const DISTORT_MODE_OPTIONS[] = { "Off", "Sway", "Hop", "Dodge" };
 		const char* const BODY_AIM_OPTIONS[]    = { "In air", "Yaw is a guess", "After a miss" };
+		const char* const AUTOSCOPE_OPTIONS[]   = { "Standing", "Moving", "Crouching", "In air" };
 		const char* const LAG_WHEN_OPTIONS[]    = { "Moving", "In air", "On shot", "On peek", "LBY update", "Break LC" };
 		const char* const LAG_TYPE_OPTIONS[]    = { "Maximum", "Dynamic", "Fluctuate" };
 
-		const char* const FLAG_OPTIONS[]        = { "Zoom", "Flashed", "Money", "Kevlar", "Bomb", "Defusing", "Distance", "Grenade pin", "Resolver mode", "Lethal", "Hit chance", "Fake" };
+		const char* const FLAG_OPTIONS[]        = { "Zoom", "Flashed", "Money", "Kevlar", "Bomb", "Defusing", "Distance", "Grenade pin", "Resolver mode", "Lethal", "Hit chance" };
 		const char* const HITMARKER_OPTIONS[]   = { "World", "Screen" };
 		const char* const HITSOUND_OPTIONS[]    = { "Default", "Custom" };
 		// indices match CChams' ChamsMaterials; Shiny's pearlescence/shine sliders exist for enemy and local only
@@ -69,7 +70,8 @@ namespace menu
 		const char* const GHOST_MODE_OPTIONS[]  = { "Fake (sent yaw)", "LBY" };
 
 		const char* const DROPPED_OPTIONS[]     = { "Text", "Ammo" };
-		const char* const WORLD_ADJ_OPTIONS[]   = { "Nightmode", "Fullbright", "Skybox colour" };
+		const char* const WORLD_ADJ_OPTIONS[]   = { "Nightmode", "Fullbright" };
+		const char* const WEATHER_OPTIONS[]     = { "Off", "Rain", "Snow" }; // WeatherController maps these to particle types
 		const char* const SKYBOX_OPTIONS[]      = { "Default", "cs_baggage_skybox_", "cs_tibet", "embassy", "italy", "jungle", "nukeblank", "office",
 			"sky_csgo_cloudy01", "sky_csgo_night02", "sky_csgo_night02b", "sky_dust", "sky_venice", "vertigo", "vietnam", "sky_descent" };
 		const char* const REMOVAL_OPTIONS[]     = { "Smoke", "Flashbang", "Scope", "Scope zoom", "Scope blur", "Recoil shake", "Recoil punch", "View bob" };
@@ -106,6 +108,13 @@ namespace menu
 		{
 			control.hideWhenOn = on;
 			control.hideWhenZero = zero;
+			return control;
+		}
+
+		// shown only while `on` is: a setting that does nothing with its switch off
+		Control ShownWith(Control control, const bool* on)
+		{
+			control.hideWhenOff = on;
 			return control;
 		}
 
@@ -290,8 +299,10 @@ namespace menu
 			int                    mainCount;
 		};
 
-		AntiAimCards AntiAimControls(const char* prefix, CVariables::ANTIAIM_STATE& state, bool standing)
+		AntiAimCards AntiAimControls(const char* prefix, CVariables::ANTIAIM_STATE& state, bool standing, bool flicks = true)
 		{
+			// hidden, not left out: its value still saves and loads, and still sets the mode (ConditionSettings)
+			static const bool NEVER_FLICKS = true;
 			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
 			AntiAimCards cards{ { {
 				Info(MakeToggle(id("Override"), "Own settings", state.override_stand),
@@ -303,10 +314,11 @@ namespace menu
 				Info(MakeSlider(id("JitterAmount"), "Jitter", state.jitter_amount, 0, 180, DEGREES),
 					"Your real wobbles randomly within this many degrees, kept inside cover. 0 holds it still."),
 				MakeDropdown(id("FakeYaw"), "Fake", state.fake_yaw, FAKE_YAW_OPTIONS),
-				Info(MakeSlider(id("Delta"), "LBY breaker", state.break_delta, -170, 170, DEGREES),
-					"Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle; minus flicks to the "
-					"other side. 0 turns it off. With Random breaker delta on, any value turns it on and each flick picks its own "
-					"distance."),
+				HiddenWhen(Info(MakeSlider(id("Delta"), "LBY breaker", state.break_delta, -170, 170, DEGREES),
+					"Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle. 0 turns it off. Flicks "
+					"go to the side where your head would be in the open when freestanding knows it; otherwise plus alternates "
+					"sides and minus keeps them on one. With Random breaker delta on, each flick picks its own distance."),
+					flicks ? nullptr : &NEVER_FLICKS, nullptr),
 			} }, 6 };
 			if (standing) {
 				std::copy(cards.main.begin() + 1, cards.main.begin() + 6, cards.main.begin());
@@ -317,8 +329,8 @@ namespace menu
 
 		/* ---- per-weapon rage settings: one card per group ---- */
 
-		constexpr int WEAPON_AIMBOT_COUNT = 10;
-		constexpr int WEAPON_OTHER_COUNT  = 7;
+		constexpr int WEAPON_AIMBOT_COUNT = 12;
+		constexpr int WEAPON_OTHER_COUNT  = 6;
 
 		/* One weapon type's settings, split into the AIMBOT and OTHER cards. Ids are unchanged, so old configs load. */
 		struct WeaponCards
@@ -327,11 +339,16 @@ namespace menu
 			std::array<Control, WEAPON_OTHER_COUNT>  other;
 		};
 
-		WeaponCards WeaponControls(const char* prefix, CVariables::RAGE& rbot)
+		WeaponCards WeaponControls(const char* prefix, CVariables::RAGE& rbot, bool scoped)
 		{
 			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
+			// a group with no scoped gun hides the unscoped hit chance (kept, so the card's rows stay the same)
+			static const bool NO_SCOPE = true;
 
 			return { { {
+				// first, under the weapon picker: whether the rest of this page applies to this weapon at all
+				Info(MakeToggle(id("Override"), "Own settings", rbot.active),
+					"Off: this weapon uses Default's settings. On: it uses its own below."),
 				MakeDropdown(id("Target"), "Target selection", rbot.target_selection, TARGET_OPTIONS),
 				BindFlags(id("Hitboxes"), "Hitboxes", { &rbot.hitboxes_head, &rbot.hitboxes_chest, &rbot.hitboxes_stomach,
 					&rbot.hitboxes_pelvis, &rbot.hitboxes_arms, &rbot.hitboxes_legs, &rbot.hitboxes_feets }, HITBOX_OPTIONS),
@@ -340,18 +357,26 @@ namespace menu
 				MakeSlider(id("HeadScale"), "Head scale (0 = auto)", rbot.point_scale, 0.0f, 100.0f, 0, "%"),
 				MakeSlider(id("BodyScale"), "Body scale (0 = auto)", rbot.body_point_scale, 0.0f, 100.0f, 0, "%"),
 				MakeSlider(id("HitChance"), "Hit chance", rbot.hitchance, 0.0f, 100.0f, 0, "%"),
+				HiddenWhen(Info(MakeSlider(id("HitChanceNoScope"), "Unscoped hit chance", rbot.hitchance_noscope, 0.0f, 100.0f, 0, "%"),
+					"The hit chance for a shot without the scope (auto scope off, or before it scopes). 0: the hit chance above."),
+					scoped ? nullptr : &NO_SCOPE, nullptr),
 				MakeSlider(id("MinDamage"), "Minimum damage (100+ = HP+)", rbot.min_damage_visible, 1, 130, " hp"),
-				MakeToggle(id("DamageOverride"), "Minimum damage override", rbot.min_damage_override),
-				MakeSlider(id("DamageOverrideAmount"), "Override amount", rbot.min_damage_override_amount, 1, 130, " hp"),
-				MakeToggle(id("PreferBody"), "Prefer baim", rbot.prefer_body),
+				// always shown: the menu keeps its key binds itself, so the setting's own key field stays 0 and hid it for good
+				Info(MakeSlider(id("DamageOverrideAmount"), "Damage override", rbot.min_damage_override_amount, 0, 130, " hp"),
+					"The minimum damage while Damage override (Rage page) is on. 0: this weapon keeps its normal minimum."),
+				MakeToggle(id("PreferBody"), "Prefer body aim", rbot.prefer_body),
+				Info(BindFlags(id("BodyAimWhen"), "Body aim first when", { &rbot.body_aim_air, &rbot.body_aim_unsure,
+					&rbot.body_aim_missed }, BODY_AIM_OPTIONS),
+					"Shoots the body before the head on these targets, even when only a head shot would kill."),
 			} }, { {
-				MakeToggle(id("Override"), "Override group", rbot.active),
 				MakeToggle(id("Autowall"), "Automatic penetration", rbot.autowall),
 				MakeToggle(id("AutoScope"), "Automatic scope", rbot.autoscope),
+				ShownWith(BindFlags(id("AutoScopeWhen"), "Auto scope when", { &rbot.autoscope_stand, &rbot.autoscope_move,
+					&rbot.autoscope_crouch, &rbot.autoscope_air }, AUTOSCOPE_OPTIONS), &rbot.autoscope),
 				MakeToggle(id("AutoStop"), "Auto stop", rbot.autostop_check),
-				MakeMultiSelect(id("AutoStopModes"), "Auto stop modes", rbot.autostop_modes, AUTOSTOP_OPTIONS),
+				ShownWith(Info(MakeMultiSelect(id("AutoStopModes"), "Auto stop modes", rbot.autostop_modes, AUTOSTOP_OPTIONS),
+					"Auto stop slows you to accurate speed and you keep moving. Full stop stands you still instead."), &rbot.autostop_check),
 				MakeToggle(id("IgnoreLimbs"), "Ignore limbs when moving", rbot.ignorelimbs_ifwalking),
-				MakeToggle(id("RemoveSpread"), "Remove spread", rbot.compensate_spread),
 			} } };
 		}
 
@@ -666,14 +691,14 @@ namespace menu
 			MakeToggle("rageEnabled", "Enabled", g_Vars.rage.enabled),
 			MakeToggle("rageAutoFire", "Automatic fire", g_Vars.rage.auto_fire),
 			MakeToggle("rageSilentAim", "Silent aim", g_Vars.rage.silent_aim),
+			Info(MakeToggle("removeSpread", "Remove spread", g_Vars.rage.remove_spread),
+				"Aims each shot against the spread the game will roll for it. One switch for every weapon."),
 		};
 		static Control rageTargeting[] = {
 			Info(MakeToggle("rageDamageOverrideKey", "Damage override", g_Vars.rage.key_dmg_override.enabled),
-				"While on (bind it to a key), each weapon shoots at its override amount instead of its minimum damage. "
-				"Set the amounts on the Weapons page."),
+				"While on (bind it to a key), every weapon shoots at its Damage override amount instead of its minimum "
+				"damage. Set the amounts on the Weapons page; a weapon left at 0 keeps its normal minimum."),
 			MakeToggle("forceBodyAim", "Force body aim", g_Vars.rage.prefer_body.enabled),
-			BindFlags("bodyAimWhen", "Body aim when", { &g_Vars.rage.body_aim_air, &g_Vars.rage.body_aim_unsure,
-				&g_Vars.rage.body_aim_missed }, BODY_AIM_OPTIONS),
 			Info(MakeToggle("preferSafePoint", "Prefer safe points", g_Vars.rage.prefer_safe.enabled),
 				"Aims first where the enemy's real, LBY and fake models overlap: those spots hit whichever one is real."),
 			MakeToggle("forceSafePoint", "Force safe points", g_Vars.rage.force_safe_point.enabled),
@@ -715,23 +740,24 @@ namespace menu
 			{ "TARGETING",      rageTargeting, IM_ARRAYSIZE(rageTargeting), nullptr, 0, nullptr, 0, 1 },
 			{ "EXPLOITS",       rageExploits,  IM_ARRAYSIZE(rageExploits),  nullptr, 0, nullptr, 0, 0 },
 			{ "RESOLVER",       rageResolver,  IM_ARRAYSIZE(rageResolver),  nullptr, 0, nullptr, 0, 1 },
-			{ "BACKTRACK",      rageBacktrack, IM_ARRAYSIZE(rageBacktrack), nullptr, 0, nullptr, 0, 0 },
+			{ "FAKE LATENCY",   rageBacktrack, IM_ARRAYSIZE(rageBacktrack), nullptr, 0, nullptr, 0, 0 },
 			{ "KNIFE AND ZEUS", rageOther,     IM_ARRAYSIZE(rageOther),     nullptr, 0, nullptr, 0, 1 },
 		};
 
 		/* ---- Weapons: every group listed, so every group saves and searches ---- */
 
 		static WeaponCards weaponCards[WEAPON_TYPE_COUNT] = {
-			WeaponControls("rageDefault", g_Vars.rage_default),
-			WeaponControls("ragePistols", g_Vars.rage_pistols),
-			WeaponControls("rageHeavyPistols", g_Vars.rage_heavypistols),
-			WeaponControls("rageRifles", g_Vars.rage_rifles),
-			WeaponControls("rageAwp", g_Vars.rage_awp),
-			WeaponControls("rageScout", g_Vars.rage_scout),
-			WeaponControls("rageAutoSnipers", g_Vars.rage_autosnipers),
-			WeaponControls("rageSmgs", g_Vars.rage_smgs),
-			WeaponControls("rageHeavys", g_Vars.rage_heavys),
-			WeaponControls("rageShotguns", g_Vars.rage_shotguns),
+			// last: has a scoped gun (rifles: the AUG and SG 553)
+			WeaponControls("rageDefault", g_Vars.rage_default, true),
+			WeaponControls("ragePistols", g_Vars.rage_pistols, false),
+			WeaponControls("rageHeavyPistols", g_Vars.rage_heavypistols, false),
+			WeaponControls("rageRifles", g_Vars.rage_rifles, true),
+			WeaponControls("rageAwp", g_Vars.rage_awp, true),
+			WeaponControls("rageScout", g_Vars.rage_scout, true),
+			WeaponControls("rageAutoSnipers", g_Vars.rage_autosnipers, true),
+			WeaponControls("rageSmgs", g_Vars.rage_smgs, false),
+			WeaponControls("rageHeavys", g_Vars.rage_heavys, false),
+			WeaponControls("rageShotguns", g_Vars.rage_shotguns, false),
 		};
 		static Control weaponTypePicker[] = {
 			MakeDropdown("weaponType", "Weapon type", weaponType, WEAPON_TYPE_OPTIONS),
@@ -744,10 +770,10 @@ namespace menu
 		 */
 		static Group weapons[1 + WEAPON_TYPE_COUNT * 2] = { { "WEAPON TYPE", weaponTypePicker, IM_ARRAYSIZE(weaponTypePicker) } };
 		for (int type = 0; type < WEAPON_TYPE_COUNT; ++type) {
-			// Default is what every type without its own settings uses, so it has no "Override group" (its first row)
+			// Default is what every type without its own settings uses, so it has no "Own settings" (its first row)
 			const int skip = type == 0 ? 1 : 0;
-			weapons[1 + type] = { "OTHER", weaponCards[type].other.data() + skip, WEAPON_OTHER_COUNT - skip, &weaponType, type };
-			weapons[1 + WEAPON_TYPE_COUNT + type] = { "AIMBOT", weaponCards[type].aimbot.data(), WEAPON_AIMBOT_COUNT, &weaponType, type };
+			weapons[1 + type] = { "OTHER", weaponCards[type].other.data(), WEAPON_OTHER_COUNT, &weaponType, type };
+			weapons[1 + WEAPON_TYPE_COUNT + type] = { "AIMBOT", weaponCards[type].aimbot.data() + skip, WEAPON_AIMBOT_COUNT - skip, &weaponType, type };
 		}
 
 		/* ---- Anti-aim ---- */
@@ -782,11 +808,12 @@ namespace menu
 		};
 		static AntiAimCards conditionCards[AA_CONDITION_COUNT] = {
 			AntiAimControls("antiAim", g_Vars.antiaim_stand, true),
-			AntiAimControls("antiAimMove", g_Vars.antiaim_move, false),
-			AntiAimControls("antiAimAir", g_Vars.antiaim_air, false),
+			// moving and in the air the game sets the LBY to your real every tick: no breaker there
+			AntiAimControls("antiAimMove", g_Vars.antiaim_move, false, false),
+			AntiAimControls("antiAimAir", g_Vars.antiaim_air, false, false),
 			AntiAimControls("antiAimFakeWalk", g_Vars.antiaim_fakewalk, false),
 			AntiAimControls("antiAimCrouch", g_Vars.antiaim_crouch, false),
-			AntiAimControls("antiAimAirCrouch", g_Vars.antiaim_air_crouch, false),
+			AntiAimControls("antiAimAirCrouch", g_Vars.antiaim_air_crouch, false, false),
 		};
 		static const char* const CONDITION_TITLES[AA_CONDITION_COUNT] = { "GLOBAL", "MOVING", "IN AIR", "FAKE-WALKING",
 			"CROUCHING", "AIR CROUCH" };
@@ -816,14 +843,10 @@ namespace menu
 				"Fake-walks by itself while an enemy can hit you, and lets you run again once you're out of sight. Moving, "
 				"the 2018 game puts your LBY right on your head, so anyone can resolve you; fake-walking you count as "
 				"standing and the LBY breaker covers you."),
-			Info(MakeToggle("fakeDuck", "Fake duck", g_Vars.misc.fakeduck),
-				"Hold the key: enemies see you fully crouched. When the aimbot can hit someone from standing height, you rise "
-				"for one packet (about a quarter second), shoot over the cover, and are crouched again on the next. Chokes 14 "
-				"ticks, so double tap is paused while you use it."),
 		};
 		static Control antiAimFakeLag[] = {
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
-				"With Double tap or Hide shots on, fake lag chokes 1 tick at most (fake duck and fake-walk excepted): longer "
+				"With Double tap or Hide shots on, fake lag chokes 1 tick at most (fake-walk excepted): longer "
 				"chokes show to everyone as lag and use up the ticks the shift needs."),
 			BindFlags("fakeLagConditions", "Conditions", { &g_Vars.fakelag.when_moving, &g_Vars.fakelag.when_air,
 				&g_Vars.fakelag.trigger_shooting, &g_Vars.fakelag.trigger_on_peek, &g_Vars.fakelag.lby_update,
@@ -893,8 +916,8 @@ namespace menu
 			MakeToggle("espWeaponIcon", "Weapon icon", esp.weapon_icon),
 			Inline(BindColor("espWeaponIconColor", "Weapon icon colour", esp.weapon_icon_color)),
 			BindFlags("espFlags", "Flags", { &esp.draw_scoped, &esp.draw_flashed, &esp.draw_money, &esp.draw_armor,
-				&esp.draw_bombc4, &esp.draw_defusing, &esp.draw_distance, &esp.draw_grenade_pin, &esp.draw_resolver, &esp.draw_lethal, &esp.draw_hitchance,
-				&esp.draw_fake }, FLAG_OPTIONS),
+				&esp.draw_bombc4, &esp.draw_defusing, &esp.draw_distance, &esp.draw_grenade_pin, &esp.draw_resolver, &esp.draw_lethal, &esp.draw_hitchance },
+				FLAG_OPTIONS),
 		};
 		// The ESP editor's numbers, edited in the preview (drag, scroll, right-click), never shown as a card. Listed so
 		// configs save them and the right-click menu can find its rows by id
@@ -940,14 +963,13 @@ namespace menu
 			MakeText("espFlagNameDistance", "Nickname", g_Vars.globals.esp_flag_names[6]),
 			BindColor("espFlagColorPin", "Colour", esp.flag_color_pin),
 			MakeText("espFlagNamePin", "Nickname", g_Vars.globals.esp_flag_names[7]),
-			BindColor("espFlagColorResolver", "Colour", esp.flag_color_resolver),
+			Info(BindColor("espFlagColorResolver", "Colour", esp.flag_color_resolver),
+				"In game this flag is coloured by how sure the resolver is, red to green; this colour shows in the preview only."),
 			MakeText("espFlagNameResolver", "Nickname", g_Vars.globals.esp_flag_names[8]),
 			BindColor("espFlagColorLethal", "Colour", esp.flag_color_lethal),
 			MakeText("espFlagNameLethal", "Nickname", g_Vars.globals.esp_flag_names[9]),
 			BindColor("espFlagColorHitChance", "Colour", esp.flag_color_hitchance),
 			MakeText("espFlagNameHitChance", "Nickname", g_Vars.globals.esp_flag_names[10]),
-			BindColor("espFlagColorFake", "Colour", esp.flag_color_fake),
-			MakeText("espFlagNameFake", "Nickname", g_Vars.globals.esp_flag_names[11]),
 		};
 		static Control playersHits[] = {
 			BindFlags("hitmarkers", "Hitmarkers", { &esp.visualize_hitmarker_world, &esp.vizualize_hitmarker }, HITMARKER_OPTIONS),
@@ -1095,18 +1117,23 @@ namespace menu
 			Transient(MakeToggle("worldOwnMap", maps::label, maps::own)),
 		};
 		static Control worldLighting[] = {
-			BindFlags("worldAdjustment", "World adjustment", { &esp.night_mode, &esp.fullbright, &esp.skybox }, WORLD_ADJ_OPTIONS),
-			MakeSlider("worldBrightness", "World brightness", esp.world_adjustement_value, 1.0f, 100.0f, 0, "%"),
-			MakeSlider("propBrightness", "Prop brightness", esp.prop_adjustement_value, 1.0f, 100.0f, 0, "%"),
-			BindColor("worldColor", "World colour", esp.world_color),
-			BindColor("propColor", "Prop colour", esp.prop_color),
-			MakeSlider("propTransparency", "Prop transparency", esp.transparent_props, 0.0f, 100.0f, 0, "%"),
+			BindFlags("worldAdjustment", "World adjustment", { &esp.night_mode, &esp.fullbright }, WORLD_ADJ_OPTIONS),
+			// night mode's own settings: shown with it, they do nothing without it
+			ShownWith(Info(MakeSlider("worldBrightness", "World brightness", esp.world_adjustement_value, 1.0f, 100.0f, 0, "%"),
+				"How bright the night is: 100% is a normal night, lower is darker."), &esp.night_mode),
+			ShownWith(MakeSlider("propBrightness", "Prop brightness", esp.prop_adjustement_value, 1.0f, 100.0f, 0, "%"), &esp.night_mode),
+			ShownWith(Info(BindColor("worldColor", "World colour", esp.world_color),
+				"A tint over the night. White keeps the map's own colours."), &esp.night_mode),
+			ShownWith(BindColor("propColor", "Prop colour", esp.prop_color), &esp.night_mode),
+			ShownWith(MakeSlider("propTransparency", "Prop transparency", esp.transparent_props, 0.0f, 100.0f, 0, "%"), &esp.night_mode),
 			MakeToggle("ambientLighting", "Ambient lighting", esp.ambient_ligtning),
 			Inline(BindColor("ambientLightingColor", "Ambient lighting colour", esp.ambient_ligtning_color)),
 		};
 		static Control worldSky[] = {
 			MakeDropdown("skyboxChanger", "Skybox", esp.sky_changer, SKYBOX_OPTIONS),
-			BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation),
+			// its switch was a "World adjustment" option, away from the sky it colours
+			MakeToggle("skyboxColorOn", "Skybox colour", esp.skybox),
+			Inline(BindColor("skyboxColor", "Skybox colour", esp.skybox_modulation)),
 		};
 		static Control worldFog[] = {
 			MakeToggle("fogOverride", "Override fog", esp.fog_effect),
@@ -1121,10 +1148,16 @@ namespace menu
 			MakeSlider("shadowYaw", "Sun direction", esp.shadow_yaw, 0.0f, 360.0f, 0, DEGREES),
 			MakeSlider("shadowDistance", "Shadow distance", esp.shadow_distance, 0.0f, 3000.0f, 0, " u"),
 		};
+		static Control worldWeather[] = {
+			Info(MakeDropdown("weather", "Weather", esp.weather, WEATHER_OPTIONS),
+				"Aztec's rain or the winter maps' snow, on any map. Only on your screen: other players and the server see nothing."),
+			MakeSlider("weatherAlpha", "Visibility", esp.weather_alpha, 0.0f, 100.0f, 0, "%"),
+		};
 		static Control worldLook[] = {
 			MakePanel("worldLightingPanel", "Lighting", worldLighting),
 			MakePanel("worldSkyPanel", "Sky", worldSky),
 			MakePanel("worldFogPanel", "Fog", worldFog),
+			MakePanel("worldWeatherPanel", "Weather", worldWeather),
 		};
 
 		static Control worldFov[] = {
@@ -1215,6 +1248,7 @@ namespace menu
 			{ "LIGHTING",        worldLighting,    IM_ARRAYSIZE(worldLighting),    &inPicker, 1 },
 			{ "SKY",             worldSky,         IM_ARRAYSIZE(worldSky),         &inPicker, 1 },
 			{ "FOG",             worldFog,         IM_ARRAYSIZE(worldFog),         &inPicker, 1 },
+			{ "WEATHER",         worldWeather,     IM_ARRAYSIZE(worldWeather),     &inPicker, 1 },
 			{ "SHADOWS",         worldShadows,     IM_ARRAYSIZE(worldShadows),     &inPicker, 1 }, // off the page; still saved
 			{ "FIELD OF VIEW",   worldFov,         IM_ARRAYSIZE(worldFov),         &inPicker, 1 },
 			{ "ASPECT RATIO",    worldAspect,      IM_ARRAYSIZE(worldAspect),      &inPicker, 1 },
@@ -1234,7 +1268,6 @@ namespace menu
 			MakeToggle("autoJump", "Auto jump", misc.autojump),
 			MakeToggle("autoStrafer", "Auto strafe", misc.autostrafer),
 			MakeToggle("directionalStrafe", "Directional strafe", misc.autostrafer_wasd),
-			MakeToggle("moveExploit", "Move exploit", misc.move_exploit),
 			MakeToggle("autoPeek", "Auto peek", misc.autopeek),
 			Info(MakeToggle("retrackPeek", "Retrack peek", misc.retrack_peek),
 				"After an auto peek shot, keeps choking while you walk back, so the packet that finally goes out already has "
@@ -1245,7 +1278,9 @@ namespace menu
 			MakeToggle("edgeJump", "Edge jump", misc.edgejump),
 			MakeToggle("fastStop", "Fast stop", misc.quickstop),
 			MakeToggle("accurateWalk", "Accurate walk", misc.accurate_walk),
-			MakeToggle("slideWalk", "Slide walk", misc.slide_walk),
+			Info(MakeToggle("slideWalk", "Slide walk", misc.slide_walk),
+				"Your legs slide instead of running, for other players and on your own model. Only at running speed on the "
+				"ground: walking, crouching and fake-walk are too slow for it."),
 			MakeToggle("infiniteStamina", "Infinite stamina", misc.fastduck),
 		};
 		static Control miscGeneral[] = {
@@ -1348,9 +1383,16 @@ namespace menu
 				"[aa] every shot at you (where it passed, what it aimed at) and [lby] every flick, whether it landed, and "
 				"your ping."),
 			Info(MakeToggle("debugExploits", "Exploits", misc.debug_exploits),
-				"Double tap charge and shots, hide shots, fake duck packets and the server's command limit."),
+				"Double tap charge and shots, hide shots and the server's command limit."),
 			Info(MakeToggle("debugResolver", "Resolver", misc.debug_resolver),
 				"[resolver] what each player's movement taught it (which side their feet stood when they started moving)."),
+			Info(MakeToggle("debugWeather", "Weather", misc.debug_weather),
+				"[weather] the state of the rain or snow every 2 seconds: the entity, its effects and how many drops they "
+				"hold, and the game's own test of the rain volume."),
+			Info(MakeToggle("debugLandingShots", "Landing shots (data)", misc.debug_landing_shots),
+				"For measuring only: the ragebot fires straight after a landing instead of waiting for your eye height to "
+				"settle, so the shot report's eye line shows where the server really fired from. Some of these shots miss. "
+				"Leave off to play."),
 		};
 		static Group debug[] = {
 			{ "DEBUG", debugGeneral, IM_ARRAYSIZE(debugGeneral) },
@@ -1443,9 +1485,7 @@ namespace menu
 			{ &g_Vars.misc.extended_backtrack, &g_Vars.misc.extended_backtrack_key },
 			{ &g_Vars.rage.exploit, &g_Vars.rage.double_tap_bind },
 			{ &g_Vars.misc.slow_walk, &g_Vars.misc.slow_walk_bind },
-			{ &g_Vars.misc.fakeduck, &g_Vars.misc.fakeduck_bind },
 			{ &g_Vars.misc.third_person, &g_Vars.misc.third_person_bind },
-			{ &g_Vars.misc.move_exploit, &g_Vars.misc.move_exploit_key },
 			{ &g_Vars.misc.autopeek, &g_Vars.misc.autopeek_bind },
 			{ &g_Vars.misc.nade_assist, &g_Vars.misc.nade_assist_bind },
 			{ &g_Vars.misc.edgejump, &g_Vars.misc.edgejump_bind },

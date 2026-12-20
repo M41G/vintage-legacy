@@ -270,9 +270,9 @@ namespace menu
 		void FlagMenu()
 		{
 			static const char* const TITLES[espflags::COUNT] = { "ZOOM", "FLASHED", "MONEY", "KEVLAR", "BOMB", "DEFUSING", "DISTANCE",
-				"GRENADE PIN", "RESOLVER MODE", "LETHAL", "HIT CHANCE", "FAKE" };
+				"GRENADE PIN", "RESOLVER MODE", "LETHAL", "HIT CHANCE" };
 			static const char* const IDS[espflags::COUNT] = { "Zoom", "Flashed", "Money", "Kevlar", "Bomb", "Defusing", "Distance", "Pin",
-				"Resolver", "Lethal", "HitChance", "Fake" };
+				"Resolver", "Lethal", "HitChance" };
 			static int shown = -1;
 			if (editingFlag >= 0) {
 				ImGui::OpenPopup("##espFlagMenu");
@@ -702,26 +702,33 @@ namespace menu
 			// The column moves and sizes as one (drag, scroll); right-clicking a flag opens that flag's own menu
 			{
 				const bool on[espflags::COUNT] = { esp.draw_scoped, esp.draw_flashed, esp.draw_money, esp.draw_armor, esp.draw_bombc4,
-					esp.draw_defusing, esp.draw_distance, esp.draw_grenade_pin, esp.draw_resolver, esp.draw_lethal, esp.draw_hitchance,
-					esp.draw_fake };
+					esp.draw_defusing, esp.draw_distance, esp.draw_grenade_pin, esp.draw_resolver, esp.draw_lethal, esp.draw_hitchance };
 				const FloatColor* const colors[espflags::COUNT] = { &esp.flag_color_zoom, &esp.flag_color_flashed, &esp.flag_color_money,
 					&esp.flag_color_kevlar, &esp.flag_color_bomb, &esp.flag_color_defusing, &esp.flag_color_distance, &esp.flag_color_pin,
-					&esp.flag_color_resolver, &esp.flag_color_lethal, &esp.flag_color_hitchance, &esp.flag_color_fake };
-				static const char* const SAMPLES[espflags::COUNT] = { "", "", "4750", "HK", "", "", "24", "", "LBY", "", "85", "" };
+					&esp.flag_color_resolver, &esp.flag_color_lethal, &esp.flag_color_hitchance };
+				static const char* const SAMPLES[espflags::COUNT] = { "", "", "4750", "HK", "", "", "24", "", "LBY", "", "85" };
 
 				const float  size = tiny * PixelGrow(FLAGS);
 				const ImVec2 shift = Shift(FLAGS), origin(box.max.x + Scaled(5.0f) + shift.x, box.min.y + shift.y);
 				float flagY = origin.y, widest = 0.0f;
-				float lineTop[espflags::COUNT + 1];
+				float lineTop[espflags::COUNT], lineBottom[espflags::COUNT];
+				// shortest first, as the game's ESP draws them
+				std::string texts[espflags::COUNT];
+				int order[espflags::COUNT];
 				for (int flag = 0; flag < espflags::COUNT; ++flag) {
-					const std::string text = espflags::Text(flag, g_Vars.globals.esp_flag_names[flag], SAMPLES[flag]);
+					texts[flag] = espflags::Text(flag, g_Vars.globals.esp_flag_names[flag], SAMPLES[flag]);
+					order[flag] = flag;
+				}
+				std::stable_sort(order, order + espflags::COUNT, [&](int a, int b) { return texts[a].size() < texts[b].size(); });
+				for (const int flag : order) {
+					const std::string& text = texts[flag];
 					fade = on[flag] ? 1.0f : OFF_FADE;
 					lineTop[flag] = flagY;
 					Text(drawList, fonts.pixel, size, ImVec2(origin.x, flagY), Ink(*colors[flag], 230.0f / 255.0f), text.c_str());
 					widest = (std::max)(widest, measure(fonts.pixel, size, text.c_str()).x);
 					flagY += size;
+					lineBottom[flag] = flagY;
 				}
-				lineTop[espflags::COUNT] = flagY;
 				fade = 1.0f;
 
 				// the flag under the mouse, outlined, and the one a right-click picks
@@ -729,11 +736,11 @@ namespace menu
 				int under = -1;
 				if (mouse.x >= origin.x - Scaled(3.0f) && mouse.x <= origin.x + widest + Scaled(3.0f))
 					for (int flag = 0; flag < espflags::COUNT; ++flag)
-						if (mouse.y >= lineTop[flag] && mouse.y < lineTop[flag + 1])
+						if (mouse.y >= lineTop[flag] && mouse.y < lineBottom[flag])
 							under = flag;
 				Edit(drawList, FLAGS, origin, ImVec2(origin.x + widest, flagY));
 				if (under >= 0 && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem))
-					drawList->AddRectFilled(ImVec2(origin.x - Scaled(2.0f), lineTop[under]), ImVec2(origin.x + widest + Scaled(2.0f), lineTop[under + 1]),
+					drawList->AddRectFilled(ImVec2(origin.x - Scaled(2.0f), lineTop[under]), ImVec2(origin.x + widest + Scaled(2.0f), lineBottom[under]),
 					                        (accent & 0x00FFFFFFu) | (40u << 24), Scaled(2.0f));
 				if (editing == FLAGS && under >= 0) {
 					editing = -1;

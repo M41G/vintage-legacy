@@ -77,6 +77,12 @@ HRESULT __stdcall Hooked::Present(LPDIRECT3DDEVICE9 pDevice, const RECT* pSource
 		// unloading: the menu lets go of its DirectX objects here, on the game's own render call
 		if (g_Vars.globals.hackUnload) {
 			vintage::host::Shutdown();
+			// the menu needs two frames to let go (Shutdown), and this whole block is skipped once the renderer is
+			// released: releasing it on the first frame left the menu half shut and the unload waiting forever
+			if (vintage::host::Released()) {
+				Render::DirectX::release();
+				vintage::host::renderReleased = true; // after it: the DLL thread frees nothing release() still uses
+			}
 		}
 		else {
 			if (!vintage::host::IsReady()) {

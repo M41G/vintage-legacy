@@ -142,9 +142,12 @@ namespace vintage::host
 			appliedScale = wantedScale;
 		}
 
-		// before ImGui draws, so the copy is the game frame without the menu on it. Menu only: capturing every frame
-		// for the indicators broke the menu and HUD drawing
-		menu::SetBackdrop(IsOpen() ? CaptureBackdrop() : nullptr);
+		// before ImGui draws, so the copy is the game frame without the menu on it. Every frame: the indicator pills blur
+		// it too. (Menu-only once, when capturing every frame broke drawing; that was the render target and colour-write
+		// states the overlay draw now sets itself)
+		const ImTextureID backdrop = menu::WantsBackdrop(IsOpen()) ? CaptureBackdrop() : nullptr;
+		menu::SetBackdrop(backdrop);
+		menu::SetHudBackdrop(backdrop ? static_cast<ImTextureID>(blurChain[2]) : nullptr); // the 1/4 copy: a light blur, about 5 px
 
 		ImGui_ImplDX9_NewFrame();
 		{
@@ -194,6 +197,7 @@ namespace vintage::host
 	{
 		ReleaseBlur(); // D3DPOOL_DEFAULT: must go before Reset, rebuilt on the next open frame
 		menu::SetBackdrop(nullptr);
+		menu::SetHudBackdrop(nullptr);
 		// also in the frame between Shutdown's two calls, when ready is already false but the backend still holds them
 		if (ImGui::GetCurrentContext() && !released)
 			ImGui_ImplDX9_InvalidateDeviceObjects();

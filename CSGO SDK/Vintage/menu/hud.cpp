@@ -1,4 +1,5 @@
 #include "hud.h"
+#include "menu.h"
 #include "defs.h"
 #include "fonts.h"
 #include "hotkeys.h"
@@ -365,14 +366,30 @@ namespace menu::hud
          * its whole rounded shape (tinted toward `tint` at the left, plain dark by the right), a sheen fading down the
          * top half, and a faint rim.
          */
-        void Glass(ImDrawList* drawList, ImVec2 p0, ImVec2 p1, ImU32 tint, float alpha, float k, int fillAlpha = 215)
+        // shadowSize scales how far the soft shadow spreads, shadowStrength how dark it is
+        void Glass(ImDrawList* drawList, ImVec2 p0, ImVec2 p1, ImU32 tint, float alpha, float k, int fillAlpha = 215,
+                   float shadowSize = 1.0f, float shadowStrength = 1.0f, ImTextureID backdrop = nullptr)
         {
             const float h = p1.y - p0.y, r = h * 0.5f;
             for (int ring = 8; ring >= 1; --ring)
             {
-                const float grow = ring * 1.0f * k;
+                const float grow = ring * 1.0f * k * shadowSize;
                 drawList->AddRectFilled(ImVec2(p0.x - grow, p0.y - grow + 2.0f * k), ImVec2(p1.x + grow, p1.y + grow + 2.0f * k),
-                                        IM_COL32(0, 0, 0, static_cast<int>(9 * alpha)), r + grow);
+                                        IM_COL32(0, 0, 0, static_cast<int>(9 * alpha * shadowStrength)), r + grow);
+            }
+
+            // the blurred game frame, over the shadow (the shadow rings cover the inside too, and darkened the blur):
+            // the host's copy, 3x3 taps averaged
+            if (backdrop) {
+                const ImVec2 screen = ImGui::GetIO().DisplaySize;
+                const ImVec2 uvMin(p0.x / screen.x, p0.y / screen.y), uvMax(p1.x / screen.x, p1.y / screen.y);
+                const ImVec2 texel(6.0f / screen.x, 6.0f / screen.y); // the HUD's light blur, about 5 px (the menu's is 20)
+                int tap = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx, ++tap)
+                        drawList->AddImageRounded(backdrop, p0, p1, ImVec2(uvMin.x + dx * texel.x, uvMin.y + dy * texel.y),
+                                                  ImVec2(uvMax.x + dx * texel.x, uvMax.y + dy * texel.y),
+                                                  IM_COL32(255, 255, 255, static_cast<int>(255.0f * alpha / (tap + 1))), r);
             }
 
             const ImU32 dark = IM_COL32(13, 15, 21, 255);
@@ -1055,11 +1072,25 @@ namespace menu::hud
                 line(0.0f, 0.0f, 0.0f, -0.65f);
                 line(0.0f, 0.0f, 0.45f, 0.3f);
             }
-            else if (id == "lc") { // bolt
-                const ImVec2 bolt[] = { ImVec2(c.x + 0.35f * s, c.y - 1.05f * s), ImVec2(c.x - 0.45f * s, c.y + 0.15f * s),
-                                        ImVec2(c.x + 0.05f * s, c.y + 0.15f * s), ImVec2(c.x - 0.35f * s, c.y + 1.05f * s),
-                                        ImVec2(c.x + 0.45f * s, c.y - 0.15f * s), ImVec2(c.x - 0.05f * s, c.y - 0.15f * s) };
-                drawList->AddPolyline(bolt, 6, ink, ImDrawFlags_Closed, w);
+            else if (id == "lc") { // a chain link, struck through like the hide shots eye: the link to our old positions cut
+                for (const float sign : { -1.0f, 1.0f }) { // two short links on the diagonal, apart
+                    const ImVec2 centre(c.x + 0.5f * sign * s, c.y - 0.5f * sign * s);
+                    const float ca = std::cos(-IM_PI * 0.25f), sa = std::sin(-IM_PI * 0.25f), half = 0.2f * s, radius = 0.27f * s;
+                    ImVec2 path[50];
+                    int count = 0;
+                    for (int i = 0; i <= 24; ++i) {
+                        const float t = -IM_PI * 0.5f + IM_PI * i / 24.0f;
+                        const float px = half + radius * std::cos(t), py = radius * std::sin(t);
+                        path[count++] = ImVec2(centre.x + px * ca - py * sa, centre.y + px * sa + py * ca);
+                    }
+                    for (int i = 0; i <= 24; ++i) {
+                        const float t = IM_PI * 0.5f + IM_PI * i / 24.0f;
+                        const float px = -half + radius * std::cos(t), py = radius * std::sin(t);
+                        path[count++] = ImVec2(centre.x + px * ca - py * sa, centre.y + px * sa + py * ca);
+                    }
+                    drawList->AddPolyline(path, count, ink, ImDrawFlags_Closed, w);
+                }
+                line(-0.42f, -0.42f, 0.42f, 0.42f);
             }
             else if (id == "side") { // arrow the way the anti-aim faces
                 const char side = row.title[0];
@@ -1074,20 +1105,23 @@ namespace menu::hud
                 line(0.0f, -1.15f, 0.0f, -0.35f); line(0.0f, 0.35f, 0.0f, 1.15f);
                 line(-1.15f, 0.0f, -0.35f, 0.0f); line(0.35f, 0.0f, 1.15f, 0.0f);
             }
-            else if (id == "dt") { // two chevrons
-                line(-0.95f, -0.75f, -0.2f, 0.0f); line(-0.2f, 0.0f, -0.95f, 0.75f);
-                line(0.1f, -0.75f, 0.85f, 0.0f); line(0.85f, 0.0f, 0.1f, 0.75f);
+            else if (id == "dt") { // two chevrons in a ring: two shots, fast
+                drawList->AddCircle(c, s, ink, 32, w);
+                line(-0.5f, -0.38f, -0.12f, 0.0f); line(-0.12f, 0.0f, -0.5f, 0.38f);
+                line(0.05f, -0.38f, 0.43f, 0.0f); line(0.43f, 0.0f, 0.05f, 0.38f);
             }
             else if (id == "hs") { // eye, struck through
                 drawList->AddEllipse(c, ImVec2(s, s * 0.55f), ink, 0.0f, 24, w);
                 drawList->AddCircleFilled(c, 0.25f * s, ink, 12);
                 line(-0.85f, 0.85f, 0.85f, -0.85f);
             }
-            else if (id == "fd") { // crouched figure: head low, bent legs
-                drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.35f * s), 0.28f * s, ink, 16);
-                line(0.0f, -0.05f, 0.0f, 0.35f);
-                line(0.0f, 0.35f, 0.6f, 0.55f); line(0.6f, 0.55f, 0.25f, 0.95f);
-                line(0.0f, 0.35f, -0.55f, 0.6f); line(-0.55f, 0.6f, -0.2f, 0.95f);
+            else if (id == "fd") { // head and shoulders ducked under a line, an arrow pushing down
+                line(-1.0f, -0.2f, 1.0f, -0.2f);
+                line(0.0f, -1.05f, 0.0f, -0.5f);
+                line(-0.22f, -0.72f, 0.0f, -0.5f); line(0.22f, -0.72f, 0.0f, -0.5f);
+                drawList->AddCircle(ImVec2(c.x, c.y + 0.3f * s), 0.3f * s, ink, 20, w);
+                drawList->PathArcTo(ImVec2(c.x, c.y + 1.15f * s), 0.62f * s, IM_PI, IM_PI * 2.0f, 16);
+                drawList->PathStroke(ink, 0, w);
             }
             else if (id == "baim") { // body
                 drawList->AddCircleFilled(ImVec2(c.x, c.y - 0.7f * s), 0.3f * s, ink, 16);
@@ -1142,7 +1176,8 @@ namespace menu::hud
             const float width = state.width;
             const ImVec2 p0(left, y), p1(left + width, y + h);
 
-            Glass(drawList, p0, p1, colour, eased, k);
+            // 50% opaque, more see-through than the default fill (215, 84%); a lighter, wider shadow
+            Glass(drawList, p0, p1, colour, eased, k, 128, 1.3f, 0.6f, HudBackdrop()); // with the game frame blurred behind it
 
             // the icon well, the icon on top
             const ImVec2 c(left + r, y + r);

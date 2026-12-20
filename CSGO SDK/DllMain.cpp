@@ -131,7 +131,11 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 	// out, calls already inside them get time to return, and the DLL frees itself so it can be injected again
 	while( !g_Vars.globals.hackUnload )
 		Sleep( 100 );
-	for( int i = 0; i < 40 && !vintage::host::Released( ); ++i )
+	// until the menu and renderer have let go of DirectX, however long the game sits minimised (no Present then):
+	// giving up after 2 s left default-pool textures alive, and the next Reset failed
+	// and until a render frame has taken the game-side overrides off (weather entity, fog, shadows, rain alpha): the
+	// hooks came out after Present's two frames, which at low fps could be before that frame ran
+	while( !vintage::host::renderReleased || !vintage::host::gameRestored )
 		Sleep( 50 );
 
 	Interfaces::Destroy( );

@@ -320,7 +320,6 @@ namespace Menu {
 						{ XorStr("Resolver mode"), &g_Vars.esp.draw_resolver },
 						{ XorStr("Lethal"), &g_Vars.esp.draw_lethal },
 						{ XorStr("Hit chance"), &g_Vars.esp.draw_hitchance },
-						{ XorStr("Fake"), &g_Vars.esp.draw_fake },
 					};
 
 					GUI::Controls::MultiDropdown(XorStr("Flags"), flags);
@@ -634,8 +633,6 @@ namespace Menu {
 				{
 					GUI::Controls::Checkbox(XorStr("Auto jump"), &g_Vars.misc.autojump);
 					GUI::Controls::Checkbox(XorStr("Auto strafe"), &g_Vars.misc.autostrafer);
-					GUI::Controls::Checkbox(XorStr("Move exploit"), &g_Vars.misc.move_exploit);
-					GUI::Controls::Hotkey(XorStr("Move exploit key"), &g_Vars.misc.move_exploit_key);
 
 					GUI::Controls::Checkbox(XorStr("Auto peek"), &g_Vars.misc.autopeek);
 					if (g_Vars.misc.autopeek || GUI::ctx->setup) {

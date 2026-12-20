@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <functional>
 #include <vector>
 #include <d3d9.h>
@@ -24,6 +25,10 @@ namespace vintage::host
 	bool WndProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam, bool gameTyping);
 
 	bool IsReady();
+
+	// The unload handshake the DLL thread waits on (DllMain): set by Present once the renderer is released after the
+	// menu, and by FrameStageNotify once a render frame has taken the weather, fog, shadow and rain overrides off
+	inline std::atomic<bool> renderReleased{ false }, gameRestored{ false };
 
 	// Decodes a PNG/JPG/BMP into a texture for the title-bar logo (replacing the last one); null on failure.
 	void* LoadLogo(const wchar_t* path, int& width, int& height); // an ImTextureID; imgui.h isn't on every includer's path

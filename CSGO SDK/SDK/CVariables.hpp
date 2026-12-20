@@ -350,13 +350,10 @@ public:
 		bool menuOpen = false;
 		bool d3dinitialize = false;
 		bool hackUnload = false;
-		int FakeDuckWillChoke = 0;
 		int FakeWalkWillChoke = 0;
 		bool FixCycle;
 		bool UnknownCycleFix;
 		bool bCreatedRain;
-		bool bMoveExploiting;
-		Vector vecExploitOrigin;
 
 		// cached random values used by spread, faster than RandomFloat call every hitchance tick ( also thread safe )
 		bool RandomInit = false;
@@ -406,8 +403,18 @@ public:
 		bool IsRoundFreeze = false;
 		bool m_bInverted = false;
 		bool Fakewalking = false;
+		// dropping a weapon with anti-aim on, the bomb or any gun (SendNetMsg, CreateMove): 1 = the "drop" held back while
+		// our real angles go out, 2 = "drop" sent again, 3 = it went out (one more real-angle tick)
+		int BombDropState = 0;
+		int BombDropTicks = 0;
+		int BombDropStartTick = 0; // tickcount when it began: a state left behind (death, map change) times out
+		int BombDropWeapon = 0;    // entity index of the weapon being dropped: the resend only drops that one
+		// whether this server lets the knife be dropped (its mp_drop_knife_enable is server-only): learned from one knife
+		// drop let through the plain way. KnifeDropProbe is that knife's entity index, until it's judged
+		int KnifeDropProbe = 0;
+		int KnifeDropProbeTick = 0;
+		bool KnifeDroppable = false;
 		float RageStopUntil = 0.f; // realtime: the aimbot is braking for a shot (NoteStop); fake-walk when seen stands aside
-		bool FakeDucking = false; // fake duck cycling this command (Movement::PrePrediction)
 		bool PeekChoking = false; // fake lag's on-peek trigger is choking this cycle (FakeLag::AlternativeCondition)
 		bool bCanWeaponFire = false;
 		bool bReleaseGrenade = false;
@@ -420,6 +427,10 @@ public:
 		Vector m_vecNetworkedOrigin;
 		float m_flPreviousDuckAmount = 0.0f;
 		int m_iGroundTicks = 0; // predicted ticks on the ground in a row, up to the previous command
+		// the last landing, for the shot report: ticks in the air before it and how fast we fell when we touched down (the
+		// land animation's depth depends on both)
+		int m_iAirTicks = 0, m_iLandAirTicks = 0;
+		float m_flFallSpeed = 0.f, m_flLandFallSpeed = 0.f;
 		bool HackIsReady = false;
 		bool RenderIsReady = false;
 		bool VoiceEnable = false;
@@ -499,6 +510,13 @@ public:
 		bool m_bInPostScreenEffects = false;
 
 		Vector m_vecFixedEyePosition = Vector();
+		// a second model of the same eye, logged beside it (not used to aim yet): the pull worked out from the pose of
+		// the packet's first command, the one the server animates. Height above our origin
+		float m_flPacketPoseEyeHeight = 0.f;
+		float m_flHeadHeightNow = 0.f;    // head bone + 1.7 above our origin, this tick's pose
+		float m_flHeadHeightPacket = 0.f; // the same at the first command of the packet the server holds
+		bool m_bJumpHeld = false; // jump held with auto bunny hop, before auto jump strips it on the landing command
+		int m_iLandingEyeCommand = 0; // the command the landing eye rule last set the eye on (its error is +-2.5 units)
 
 		int m_iFiredShots = 0;
 		bool m_bFirstDoubleTapShot = false;
@@ -521,7 +539,7 @@ public:
 		float m_flServerLby = 0.f; // our LBY as the server last sent it (m_flBody is our prediction)
 		bool m_bFakeLagChoking = false; // fake lag chose to choke this cycle; kept through the cycle's choked ticks
 		QAngle m_angLastReal{};          // the angles the anti-aim last gave a real (choked or fake-lag-off) tick
-		char esp_flag_names[12][16] = {}; // each ESP flag's nickname (EspFlags.hpp), set in the Players preview; saved by the menu
+		char esp_flag_names[11][16] = {}; // each ESP flag's nickname (EspFlags.hpp), set in the Players preview; saved by the menu
 		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server: what the animation records use
 		bool m_bReceivedLby[65] = {};    // one has arrived for this slot since we were injected
 		float m_flBodyPred;
@@ -686,16 +704,14 @@ public:
 	config_keybind(override_reoslver);
 	config_keybind(override_reoslver_lock);
 	config_option(bool, override_resolver_flicks, false);
-	// "body aim when": body before head on these targets, even when only a head shot would kill
-	config_option(bool, body_aim_air, false);
-	config_option(bool, body_aim_unsure, false);
-	config_option(bool, body_aim_missed, false);
 	// shoot a record up to 100 ms back when it takes at least the damage of the newest (Ragebot::GetBestLagRecord)
 	config_option(bool, prefer_backtrack, false);
 	config_option(bool, retro_fire, false); // move a shot into the oldest choked command that could already take it
 
 	// choke the aimbot's shot so the server networks the next command's anti-aim angle, not the aim (Ragebot, CreateMove)
 	config_option(bool, hide_shots, false);
+	// one switch for every weapon: it was per weapon, but whether it helps depends on the game, not the gun
+	config_option(bool, remove_spread, false);
 
 	config_keybind(key_dmg_override);
 	config_keybind(key_dt);
@@ -722,6 +738,7 @@ public:
 	config_option(int, min_damage, 0);
 	config_option(int, min_damage_visible, 0);
 	config_option(float, hitchance, 0.0f);
+	config_option(float, hitchance_noscope, 0.0f); // unscoped, on a gun with a scope; 0: the hit chance above
 	config_option(float, doubletap_hitchance, 55.f);
 	config_option(int, doubletap_dmg, 50);
 	config_option(int, max_misses, 5);
@@ -739,6 +756,11 @@ public:
 	config_option(bool, exploit_enable, false);
 	config_option(bool, autowall, false);
 	config_option(bool, autoscope, false);
+	// when auto scope may scope (defaults: on the ground, as it always did)
+	config_option(bool, autoscope_stand, true);
+	config_option(bool, autoscope_move, true);
+	config_option(bool, autoscope_crouch, true);
+	config_option(bool, autoscope_air, false);
 	config_option(bool, autoscope_hc, false);
 	config_option(int, target_selection, 0);
 	config_option(int, autostop_modes, 1); // bit per AUTOSTOP_* in Movement.hpp; default: between shots
@@ -751,8 +773,12 @@ public:
 	config_option(bool, body_aim_if_lethal, false);
 	config_option(bool, between_shots, false);
 
-	config_option(bool, min_damage_override, false);
+	config_option(bool, min_damage_override, false); // old menu only: the Damage override key alone switches it now
 	config_option(int, min_damage_override_amount, 0);
+	// "body aim when": body before head on these targets, even when only a head shot would kill (per weapon now)
+	config_option(bool, body_aim_air, false);
+	config_option(bool, body_aim_unsure, false);
+	config_option(bool, body_aim_missed, false);
 
 	config_option(int, hitbox_selection, 0); // Damage, Accuracy
 
@@ -938,7 +964,6 @@ public:
 	config_option(bool, draw_money, false);
 	config_option(bool, draw_lethal, false);
 	config_option(bool, draw_hitchance, false);
-	config_option(bool, draw_fake, false);
 	config_option(bool, draw_distance, false);
 	config_option(bool, draw_flashed, false);
 	config_option(bool, draw_reloading, false);
@@ -977,18 +1002,17 @@ public:
 	config_option(FloatColor, weapon_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, ammo_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	// each ESP flag's colour, in Flags order (Features/Visuals/EspFlags.hpp); their nicknames are globals.esp_flag_names
-	config_option(FloatColor, flag_color_zoom, FloatColor(0.000f, 0.588f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_zoom, FloatColor(0.000f, 0.412f, 1.000f, 1.0f)); // #0069FF
 	config_option(FloatColor, flag_color_flashed, FloatColor(1.000f, 0.847f, 0.000f, 1.0f));
 	config_option(FloatColor, flag_color_money, FloatColor(0.522f, 0.776f, 0.086f, 1.0f));
 	config_option(FloatColor, flag_color_kevlar, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
-	config_option(FloatColor, flag_color_bomb, FloatColor(1.000f, 0.000f, 0.000f, 1.0f));
+	config_option(FloatColor, flag_color_bomb, FloatColor(0.612f, 0.780f, 0.271f, 1.0f)); // #9CC745
 	config_option(FloatColor, flag_color_defusing, FloatColor(0.922f, 0.322f, 0.322f, 1.0f));
-	config_option(FloatColor, flag_color_distance, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
+	config_option(FloatColor, flag_color_distance, FloatColor(0.353f, 0.353f, 0.353f, 1.0f)); // dark grey #5A5A5A
 	config_option(FloatColor, flag_color_pin, FloatColor(1.000f, 0.000f, 0.000f, 1.0f));
 	config_option(FloatColor, flag_color_resolver, FloatColor(0.000f, 1.000f, 1.000f, 1.0f));
-	config_option(FloatColor, flag_color_lethal, FloatColor(0.471f, 0.882f, 0.314f, 1.0f));
+	config_option(FloatColor, flag_color_lethal, FloatColor(1.000f, 0.000f, 0.000f, 1.0f)); // red
 	config_option(FloatColor, flag_color_hitchance, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
-	config_option(FloatColor, flag_color_fake, FloatColor(1.000f, 1.000f, 1.000f, 1.0f));
 	config_option(FloatColor, lby_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(bool, weapon, false);
 	config_option(bool, weapon_ammo, false);
@@ -1113,9 +1137,9 @@ public:
 	config_option(FloatColor, hands_chams_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, weapon_chams_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, attachments_chams_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
-	config_option(FloatColor, enemy_chams_color_vis, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(FloatColor, enemy_chams_color_vis, FloatColor(0.612f, 0.780f, 0.271f, 1.0f)); // #9CC745 green
 	config_option(FloatColor, team_chams_color_vis, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
-	config_option(FloatColor, enemy_chams_color_xqz, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(FloatColor, enemy_chams_color_xqz, FloatColor(0.259f, 0.478f, 0.722f, 1.0f)); // #427AB8 blue
 	config_option(FloatColor, team_chams_color_xqz, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	/*config_option( FloatColor, enemy_death_chams_color_vis, FloatColor( 1.0f, 1.0f, 1.0f, 1.0f ) );
 		config_option( FloatColor, team_death_chams_color_vis, FloatColor( 1.0f, 1.0f, 1.0f, 1.0f ) );
@@ -1138,7 +1162,7 @@ public:
 	config_option(bool, glow_grenade, false);
 	config_option(FloatColor, glow_weapons_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(FloatColor, glow_team_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
-	config_option(FloatColor, glow_enemy_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(FloatColor, glow_enemy_color, FloatColor(0.710f, 0.267f, 0.471f, 1.0f)); // #B54478 pink
 	config_option(FloatColor, glow_grenade_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
 	config_option(int, glow_type, 0);
 
@@ -1297,7 +1321,6 @@ public:
 	config_option(bool, indicator_lby, false);
 	config_option(bool, indicator_breaklc, false);
 	config_option(bool, indicator_aimbot, false);
-	config_option(bool, indicator_fake_duck, false);
 	config_option(bool, indicator_bomb, true);
 	config_option(bool, aa_arrows, true); // the real and fake arrows round the crosshair
 	config_option(FloatColor, indicator_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -1327,8 +1350,6 @@ public:
 	config_option(bool, autojump, false);
 	config_option(bool, autostrafer, false);
 	config_option(bool, autostrafer_wasd, false);
-	config_option(bool, move_exploit, false);
-	config_keybind(move_exploit_key);
 
 	config_option(bool, instant_stop, false);
 	config_keybind(instant_stop_key);
@@ -1344,8 +1365,6 @@ public:
 	config_option(bool, quickstop, false);
 	config_option(bool, accurate_walk, false);
 	config_option(bool, slide_walk, false);
-	config_option(bool, fakeduck, false);
-	config_keybind(fakeduck_bind);
 
 	config_option(bool, third_person, false);
 	config_option(bool, third_person_on_grenade, false);
@@ -1381,8 +1400,12 @@ public:
 	config_option(bool, debug_shots, true);    // [shot] reports, hit learning, ruled-out yaws
 	config_option(bool, debug_aimbot, true);   // [autostop], [rage] holds, [retro-fire]
 	config_option(bool, debug_antiaim, true);  // [aa], [lby]
-	config_option(bool, debug_exploits, true); // double tap, hide shots, fake duck, [tick limit]
+	config_option(bool, debug_exploits, true); // double tap, hide shots, [tick limit]
 	config_option(bool, debug_resolver, true); // [resolver]
+	// data collection, off by default: the ragebot fires through its landing eye holds so the shot report's "eye:" line
+	// can measure the server's eye early in a landing (some of those shots will miss)
+	config_option(bool, debug_landing_shots, false);
+	config_option(bool, debug_weather, false); // [weather]: every step of the rain and snow, and the game's volume test
 	config_option(int, menu_scale, 0); // 0 = 100%, 1 = 125%, 2 = 150%
 
 	config_option(bool, chat_spammer, false);
