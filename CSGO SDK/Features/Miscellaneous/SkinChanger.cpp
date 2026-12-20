@@ -33,7 +33,7 @@ static C_BaseAttributableItem* CreateClientWearable(CBaseHandle& handle, int slo
 	}();
 	// its own slot (CVariables.hpp: our gloves above the weather), or if a server entity has reached it, the highest free
 	// one below Vintage's reserved ones. Never "highest + 1": with the weather at the top that was 2048, no slot at all,
-	// and no glove was ever made (logs: "highest entity 2047", our glove -1)
+	// and no glove was ever made (logs: "highest entity 2047" with the weather on)
 	int entry = slot;
 	if (Interfaces::m_pEntList->GetClientEntity(entry))
 		for (entry = SLOT_VINTAGE_BELOW; entry > 0 && Interfaces::m_pEntList->GetClientEntity(entry); --entry) {}
@@ -114,6 +114,7 @@ public:
 	void OnNetUpdateEnd() override;
 	void Reset() override;
 	void ThirdPersonGloves(bool renderStart) override;
+	void ReleaseGloves() override;
 private:
 	void ThirdPersonGlove(C_CSPlayer* local, C_BaseAttributableItem* glove);
 	void ReleaseThirdPersonGlove();
@@ -174,6 +175,20 @@ void CSkinChanger::Destroy() {
 	m_sequence_hook.reset();
 }
 
+// not from Destroy: that runs on the unload thread while the game's thread may be using the gloves (FrameStageNotify
+// calls this in the unloading frame, where the weather goes too)
+void CSkinChanger::ReleaseGloves() {
+	ReleaseThirdPersonGlove();
+	if (auto glove = glove_handle.Get()) {
+		if (auto networkable = glove->GetClientNetworkable()) {
+			networkable->SetDestroyedOnRecreateEntities();
+			networkable->Release();
+		}
+		RebuildArms(C_CSPlayer::GetLocalPlayer()); // the arms back to the game's gloves, not ours left on them
+	}
+	glove_handle.Set(nullptr);
+}
+
 // The full update recreates the local player, and the new one takes the view the server holds, which is the angle our
 // anti-aim sent, not where we look. It can land in any entity's update, so the whole network update is watched: the
 // view noted at the last render start (after our own mouse input) is put back while the window after a skin change lasts.
@@ -216,7 +231,6 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 		if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_gloves && Interfaces::m_pGlobalVars->realtime >= nextGloveLog) {
 			nextGloveLog = Interfaces::m_pGlobalVars->realtime + 2.f;
 			const auto wearables = local->m_hMyWearables();
-			auto* first = wearables ? (C_BaseEntity*)wearables[0].Get() : nullptr;
 			const auto* config = GetDataFromIndex(global.m_gloves_idx);
 			const char* model = k_weapon_info.count(global.m_gloves_idx) ? k_weapon_info.at(global.m_gloves_idx).model : nullptr;
 			char line[400];
@@ -226,7 +240,7 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 				int(global.m_active), int(global.m_glove_changer), global.m_gloves_idx, int(global.m_update_gloves),
 				Interfaces::m_pGlobalVars->realtime - lastGloveUpdate, config != nullptr, config && config->m_enabled,
 				model ? model : "none", model && Interfaces::m_pModelInfo->GetModelIndex(model) != -1,
-				glove_handle.Get() ? glove_handle.Get()->EntIndex() : -1, first ? first->EntIndex() : -1,
+				glove_handle.Get() ? glove_handle.GetEntryIndex() : -1, wearables && wearables[0].IsValid() ? wearables[0].GetEntryIndex() : -1, // (its EntIndex is the -1 we set)
 				wearables && wearables[0] == glove_handle, int(local->IsDead()), Interfaces::m_pEntList->GetHighestEntityIndex());
 			PrintDebugLine(line, Color(180, 160, 255));
 			ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
@@ -315,6 +329,7 @@ void CSkinChanger::PostDataUpdateStart(C_CSPlayer* local) {
 				// unticked: only a weapon still wearing our values (ours: item ID -1 and our account) needs the server's
 				// back. A newly bought one doesn't, so no hitch; one we skinned, dropped and picked up again does
 				active_conf->m_executed = false;
+				active_conf->m_stat_trak_written = false; // the full update below takes its counter too
 				if (weapon->m_Item().m_iItemIDHigh() == -1 && unsigned(weapon->m_Item().m_iAccountID()) == player_info.xuid_low)
 					needFullUpdate = true;
 				EraseOverrideIfExistsByIndex(definition_index);
@@ -469,7 +484,7 @@ void CSkinChanger::ApplyConfigOnAttributableItem(C_BaseAttributableItem* attribu
 }
 
 void CSkinChanger::GloveChanger(C_CSPlayer* local) {
-	if (!local)
+	if (!local || g_Vars.globals.hackUnload) // unloading: ReleaseGloves took them, none made again before the unhook
 		return;
 
 	const auto local_index = local->EntIndex();
@@ -503,10 +518,10 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 		}
 
 		if (local->IsDead()) {
-			// We are dead but we have a glove, destroy it
+			// dead: our gloves go (only ours: a glove the server sent is its to free, or its next update finds none)
 			ReleaseThirdPersonGlove();
-			if (glove) {
-				auto networkable = glove->GetClientNetworkable();
+			if (auto ours = (C_BaseAttributableItem*)glove_handle.Get()) {
+				auto networkable = ours->GetClientNetworkable();
 				if (networkable) {
 					networkable->SetDestroyedOnRecreateEntities();
 					networkable->Release();
@@ -543,7 +558,9 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 
 		glove_config->m_executed = true;
 		if (glove) {
-			*(int*)((uintptr_t)glove + 0x64) = -1; // m_index: client-only (see CreateClientWearable)
+			// m_index -1 marks our client-only glove; a glove the server sent keeps its index (it's only re-skinned)
+			if (glove == (C_BaseAttributableItem*)glove_handle.Get())
+				*(int*)((uintptr_t)glove + 0x64) = -1;
 			ApplyConfigOnAttributableItem(glove, glove_config, player_info.xuid_low);
 			if (just_created) {
 				// the wearable attaches to its owner's view model on its creation update, only with an owner and initialized
@@ -571,7 +588,7 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 				snprintf(line, sizeof(line),
 					"[gloves] ours %d (index %d), wearable[0] is ours %d | item %d, ID high %d, initialized %d, owner ours %d, kit %d"
 					" | v_ model %s loaded %d, entity model %d | bot flag %d, arm config %p",
-					glove->EntIndex(), *(int*)((uintptr_t)glove + 0x64), wearables && wearables[0] == glove_handle,
+					glove_handle.GetEntryIndex(), *(int*)((uintptr_t)glove + 0x64), wearables && wearables[0] == glove_handle,
 					int(glove->m_Item().m_iItemDefinitionIndex()), glove->m_Item().m_iItemIDHigh(),
 					int(*(bool*)&glove->m_Item().m_bInitialized()), glove->m_hOwnerEntity() == local->GetRefEHandle(),
 					glove->m_Item().m_nFallbackPaintKit(), model, Interfaces::m_pModelInfo->GetModelIndex(model) != -1,

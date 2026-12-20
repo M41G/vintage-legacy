@@ -1125,11 +1125,11 @@ bool load_glove_kit(const ReadFile& read, const PaintKitInfo& kit, GloveKit& out
         for (int ch = 0; ch < 3; ++ch)
             out.palette[std::size_t(i)][std::size_t(ch)] = std::clamp(rgb[ch] / 255.0f, 0.0f, 1.0f);
     }
-    out.replace_index = std::int32_t(number("$patternreplaceindex", 0.0f));
+    out.replace_index = std::int32_t(std::clamp(number("$patternreplaceindex", 0.0f), 0.0f, 8.0f));
     float indices[4]{};
     parse_vmt_vector(vmt_value(text, "$patterncolorindices"), indices, 4);
     for (int k = 0; k < 4; ++k)
-        out.color_indices[std::size_t(k)] = std::clamp(std::int32_t(indices[k]), 0, 8);
+        out.color_indices[std::size_t(k)] = std::int32_t(std::clamp(indices[k], 0.0f, 8.0f)); // clamped as float: a huge one doesn't cast
     out.custom_paint = number("$custompaintjob", 0.0f) != 0.0f;
     out.pattern_scale = std::clamp(number("$patternscale", 1.0f), 0.1f, 8.0f);
     out.offset_x_min = number("$pattern_offset_x_start", 0.0f);

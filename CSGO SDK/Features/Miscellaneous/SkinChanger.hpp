@@ -20,6 +20,8 @@ public:
 	// Our glove on the third-person model: at render start it shows the glove in thirdperson and hides the player
 	// model's own gloves for the frame; at render end it gives the player model its value back
 	virtual void ThirdPersonGloves(bool renderStart) = NULL;
+	// Unloading, on the game's thread: our client-only gloves go, or they stay in the game until the map changes
+	virtual void ReleaseGloves() = NULL;
 protected:
 	ISkinChanger() { };
 	virtual ~ISkinChanger() { };

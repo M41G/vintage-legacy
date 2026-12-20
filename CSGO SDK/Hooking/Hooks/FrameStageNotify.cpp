@@ -585,8 +585,10 @@ namespace Hooked
 
 			Interfaces::Miscellaneous::Get()->Main();
 			// the last restores (world tint, sky, viewmodel FOV) ran just now: the DLL thread may take the hooks out
-			if (unloading && s_unloadRenderStartRan)
+			if (unloading && s_unloadRenderStartRan) {
+				ISkinChanger::Get()->ReleaseGloves(); // on this thread: the unload thread would race the entity list
 				vintage::host::gameRestored = true;
+			}
 
 			if (g_Vars.esp.beam_enabled && g_Vars.globals.HackIsReady && g_Vars.globals.RenderIsReady && g_Vars.esp.beam_type == 1)
 				IBulletBeamTracer::Get()->Main();

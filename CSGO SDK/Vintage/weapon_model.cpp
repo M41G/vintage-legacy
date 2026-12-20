@@ -838,8 +838,18 @@ struct WeaponModel::Model3D {
                                                        job_row + band);
                 job_row += band;
                 if (job_row >= rows) {
-                    for (auto& mt : materials)
-                        mt.composited = !mt.skip && mt.paintable ? job_sheet : RgbaImage{};
+                    // the sheet is shared: copied into all but the last painted material, moved into that one
+                    RgbaImage* last = nullptr;
+                    for (auto& mt : materials) {
+                        mt.composited = {};
+                        if (!mt.skip && mt.paintable) {
+                            if (last)
+                                *last = job_sheet;
+                            last = &mt.composited;
+                        }
+                    }
+                    if (last)
+                        *last = std::move(job_sheet);
                     painting = false;
                     job_glove = {};
                     job_sheet = {};

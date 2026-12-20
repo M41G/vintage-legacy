@@ -590,8 +590,6 @@ namespace Interfaces
 			return;
 		}
 		else if (client_class->m_ClassID == ClassId_t::CBaseAnimating) {
-			// the first-person arms: the glove model among them can carry the skin changer's glove chams, as a weapon does;
-			// what those leave at 0 (and the bare arms and sleeves) follow the hands chams
 			// first-person arm models. A glove model (v_glove_*) is one piece holding the bare arm skin ("bare_arm_*"
 			// textures) beside the glove: Arm chams go on the arm skin only, the skin changer's glove chams on the glove
 			// only (OVERRIDE_SELECTIVE per texture). Sleeves and other arm models take Arm chams whole
@@ -619,7 +617,8 @@ namespace Interfaces
 						gloveTextures[gloveCount++] = table[slot];
 				}
 			}
-			const bool split = gloveCount > 0;
+			// a "glove" model with no arm skin (the anarchist hands: only a sleeve texture) is an arm model, whole
+			const bool split = gloveCount > 0 && armTexture >= 0;
 			const int arm[1] = { armTexture };
 			const int armCount = armTexture >= 0 ? 1 : 0;
 			// the chams on these textures only, those not drawn (-: the rest in their own look)
@@ -631,10 +630,9 @@ namespace Interfaces
 			};
 			const auto unselect = [&]() { m_selectiveCount = m_selectiveHideCount = 0; };
 
-			const bool armReachable = !split || armCount; // a glove model without arm skin (full gloves) has none
 			const bool gloveChams = own && own->m_chams_material > 1, gloveGlow = own && own->m_chams_overlay > 1;
-			const bool armChams = g_Vars.esp.chams_hands && armReachable;
-			const bool armGlow = g_Vars.esp.chams_hands && g_Vars.esp.chams_hands_outline && armReachable;
+			const bool armChams = g_Vars.esp.chams_hands;
+			const bool armGlow = g_Vars.esp.chams_hands && g_Vars.esp.chams_hands_outline;
 			if (!gloveChams && !armChams && !gloveGlow && !armGlow)
 				goto end;
 
