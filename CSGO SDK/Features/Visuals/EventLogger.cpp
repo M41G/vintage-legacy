@@ -57,6 +57,8 @@ void CLogger::PushEvent(std::string msg, bool visualise) {
 }
 
 void PrintDebugLine(const char* line, Color tagColor) {
+	if (!(g_Vars.misc.debug_output & 1)) // Debug output: console off
+		return;
 	// a block (the [shot] report): each of its lines on its own, so every "label:" is found
 	if (const char* newline = std::strchr(line, '\n')) {
 		PrintDebugLine(std::string(line, newline).c_str(), tagColor);

@@ -181,7 +181,8 @@ bool __fastcall Hooked::SendNetMsg(INetChannel* pNetChan, void* edx, INetMessage
 		if (state == 2) {
 			state = 3; // ours, sent again: let it through
 			g_Vars.globals.BombDropTicks = 0;
-			ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] sent again");
+			if (g_Vars.misc.resolver_debug)
+				ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] sent again");
 		}
 		else if ((state == 1 || state == 3) && DropKeyDown())
 			return true; // a second press while ours runs
@@ -205,7 +206,8 @@ bool __fastcall Hooked::SendNetMsg(INetChannel* pNetChan, void* edx, INetMessage
 				g_Vars.globals.BombDropTicks = 0;
 				g_Vars.globals.BombDropStartTick = Interfaces::m_pGlobalVars->tickcount;
 				g_Vars.globals.BombDropWeapon = weapon->EntIndex();
-				ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] holding the drop back (weapon %d)", weapon->m_iItemDefinitionIndex());
+				if (g_Vars.misc.resolver_debug)
+					ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] holding the drop back (weapon %d)", weapon->m_iItemDefinitionIndex());
 				return true;
 			}
 		}

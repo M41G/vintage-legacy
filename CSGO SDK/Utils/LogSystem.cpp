@@ -1,4 +1,5 @@
 #include "LogSystem.hpp"
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -17,7 +18,8 @@ Encrypted_t<ILogSystem> ILogSystem::Get( ) {
 }
 
 void LogSystem::Log( const char* file_fmt, const char* fmt, ... ) {
-   if ( !fmt ) return;
+   // debug logs follow Debug output's "Log files"; the crash handler's log.ams always writes
+   if ( !fmt || ( !( g_Vars.misc.debug_output & 2 ) && std::strcmp( file_fmt, ".ams" ) != 0 ) ) return;
 
    va_list va_alist;
    char logBuf[ 4096 ] = { 0 }; // [shot] blocks run to ~1600 chars; 1024 cut them off unterminated

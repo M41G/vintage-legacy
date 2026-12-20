@@ -2178,8 +2178,9 @@ namespace menu::config
         const std::size_t pathChars = std::wcslen(path);
         std::memcpy(tempPath, path, pathChars * sizeof(WCHAR));
         std::memcpy(tempPath + pathChars, L".tmp", 5 * sizeof(WCHAR));
+        DeleteFileW(tempPath); // and "x": like SaveFile, never write through a link planted at the .tmp name
         std::FILE* file = nullptr;
-        if (_wfopen_s(&file, tempPath, L"wb") != 0 || !file)
+        if (_wfopen_s(&file, tempPath, L"wbx") != 0 || !file)
             return false;
         bool written = true;
         for (size_t i = 0; i < count; ++i)
