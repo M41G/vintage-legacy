@@ -197,6 +197,12 @@ namespace menu::config
     bool Exists(const char* name);
 
     /**
+     * Writes `name`'s file from text kept in pieces (the shipped default config), when it doesn't exist yet. Never
+     * overwrites. False when it exists already or the write failed.
+     */
+    bool Install(const char* name, const char* const* pieces, size_t count);
+
+    /**
      * Deletes one config, refusing exactly the names Save refuses.
      *
      * Only the file is touched. Which config the menu currently considers

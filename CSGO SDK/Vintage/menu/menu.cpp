@@ -9,6 +9,7 @@
 #include "hud.h"
 #include "indicators.h"
 #include "imgui_internal.h"
+#include "../default_config.hpp"
 
 #include <windows.h>
 #include <algorithm>
@@ -818,6 +819,8 @@ namespace menu
                 lastActive[std::strcspn(lastActive, "\r\n")] = '\0';
             std::fclose(file);
         }
+        // a first launch: no default.cfg yet, so write the one Vintage ships (configs/default.cfg) and start on it
+        config::Install("default", DEFAULT_CONFIG_PARTS, sizeof(DEFAULT_CONFIG_PARTS) / sizeof(DEFAULT_CONFIG_PARTS[0]));
         if (lastActive[0] && config::Load(lastActive) == config::LoadResult::Ok)
             std::snprintf(configName, sizeof(configName), "%s", lastActive);
         else

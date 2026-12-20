@@ -2167,6 +2167,23 @@ namespace menu::config
                (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
     }
 
+    bool Install(const char* name, const char* const* pieces, size_t count)
+    {
+        WCHAR path[MAX_PATH];
+        if (!ConfigPath(path, name) || Exists(name))
+            return false;
+        std::FILE* file = nullptr;
+        if (_wfopen_s(&file, path, L"wb") != 0 || !file)
+            return false;
+        bool written = true;
+        for (size_t i = 0; i < count; ++i)
+            written &= std::fputs(pieces[i], file) >= 0;
+        written &= std::fclose(file) == 0;
+        if (!written)
+            _wremove(path); // half a config would load as a broken one
+        return written;
+    }
+
     /**
      * Deletes one config, refusing exactly the names ConfigPath refuses.
      *
