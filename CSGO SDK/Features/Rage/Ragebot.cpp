@@ -1004,7 +1004,7 @@ namespace Interfaces
 
 			CGameTrace trace;
 			Ray_t ray;
-			ray.Init(m_rage_data->m_vecEyePos, end);
+			ray.Init(vecStart, end); // from the start asked for: the landing band moves the eye itself, not only the aim
 
 			auto bHit = ClipRayToHitbox(ray, pHitbox, pMatrix[pHitbox->bone], trace) >= 0;
 			if (bHit) {
@@ -1701,7 +1701,8 @@ namespace Interfaces
 			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND);
 		const int sinceSighting = m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast ? command - m_rage_data->m_iEarlyLast : INT_MAX;
 		if (sinceSighting <= 6 && stillFast && earlyStopOn) {
-			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes);
+			// never ducked: the look-ahead judged the shot from the standing eye, with nobody in sight yet
+			Interfaces::Movement::Get()->RageStop(m_rage_data->rbot->autostop_modes & ~Interfaces::AUTOSTOP_DUCK);
 			NoteStop(true);
 		}
 		// slowed to accurate speed with them not yet in sight: creep on at that speed instead of letting go. Letting go

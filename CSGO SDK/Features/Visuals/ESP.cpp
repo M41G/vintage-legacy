@@ -1653,8 +1653,8 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 				// the current mode's own misses: another mode's (an old air miss) say nothing about this guess
 				int misses = lag_data->m_iMissedShots;
 				switch (current->m_iResolverMode) {
-				case Engine::RESOLVE_WALK: misses = lag_data->m_iMissedShotsWalk; break;
-				case Engine::RESOLVE_STAND: misses = lag_data->m_iMissedShotsLBY; break;
+				case Engine::RESOLVE_WALK: misses = (std::min)(lag_data->m_iMissedShotsWalk, 2); break; // a guess slot, not a count
+				case Engine::RESOLVE_LBY_UPDATE: misses = lag_data->m_iMissedShotsLBY; break; // stand misses count in m_iMissedShots
 				case Engine::RESOLVE_FREESTAND: misses = lag_data->m_iMissedShotsFreestand; break;
 				case Engine::RESOLVE_LAST_LBY: misses = lag_data->m_iMissedShotsLastmove; break;
 				case Engine::RESOLVE_BRUTEFORCE: misses = lag_data->m_iMissedShotsBrute; break;
