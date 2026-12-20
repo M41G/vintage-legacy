@@ -410,6 +410,8 @@ void parse_items_game_paintkits(std::string_view text,
                     kit.style = std::atoi(std::string(val).c_str());
                 else if (low == "pattern")
                     kit.pattern = normalize_material_path(std::string(val));
+                else if (low == "vmt_path")
+                    kit.vmt_path = normalize_material_path(std::string(val));
                 else if (low == "color0")
                     kit.colors[0] = parse_rgb_triplet(val);
                 else if (low == "color1")
@@ -508,6 +510,50 @@ float hash_seed(std::int32_t seed, std::uint32_t salt) noexcept {
     x *= 0xC2B2AE35u;
     x ^= x >> 16;
     return float(x & 0xFFFFFFu) / float(0x1000000u);
+}
+
+// The value of a VMT key matched whole (extract_vmt_float's substring search would take "$patternreplaceindex"
+// for "$pattern"), without quotes; empty when the key is missing or commented out.
+std::string_view vmt_value(std::string_view text, std::string_view key) {
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const auto end = std::min(text.find('\n', pos), text.size());
+        std::string_view line = text.substr(pos, end - pos);
+        pos = end + 1;
+        const auto token = [&line]() -> std::string_view {
+            line.remove_prefix(std::min(line.find_first_not_of(" \t\r"), line.size()));
+            if (line.empty())
+                return {};
+            const bool quoted = line.front() == '"';
+            const auto stop = std::min(quoted ? line.find('"', 1) : line.find_first_of(" \t\r\""), line.size());
+            const auto value = line.substr(quoted ? 1 : 0, stop - (quoted ? 1 : 0));
+            line.remove_prefix(std::min(stop + (quoted ? 1 : 0), line.size()));
+            return value;
+        };
+        const auto name = token();
+        if (name.size() == key.size() &&
+            std::equal(name.begin(), name.end(), key.begin(), [](char a, char b) {
+                return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+            }))
+            return token();
+    }
+    return {};
+}
+
+// Up to `count` numbers of a VMT vector such as "[ 139 125 105 ]"; the rest of `out` is left as it was.
+void parse_vmt_vector(std::string_view s, float* out, int count) {
+    const std::string tmp(s);
+    const char* p = tmp.c_str();
+    for (int i = 0; i < count; ++i) {
+        while (*p == ' ' || *p == '\t' || *p == '[')
+            ++p;
+        char* end = nullptr;
+        const float val = std::strtof(p, &end);
+        if (end == p || !std::isfinite(val))
+            return;
+        out[i] = val;
+        p = end;
+    }
 }
 
 } // namespace
@@ -1039,6 +1085,122 @@ std::int32_t composite_weapon_skin(const RgbaImage& base, const RgbaImage* mask,
             };
             out.pixels[std::size_t(y) * std::size_t(w) + std::size_t(x)] =
                 pack_rgba(to_u8(out_rgb[0]), to_u8(out_rgb[1]), to_u8(out_rgb[2]), 255);
+        }
+    }
+    return h;
+}
+
+bool load_glove_kit(const ReadFile& read, const PaintKitInfo& kit, GloveKit& out) {
+    out = {};
+    // the paths come from items_game and the material: like every other path read from a game file, they must not
+    // lead out of the game's folders
+    const auto read_file = [&](const std::string& path, std::vector<unsigned char>& bytes) {
+        return path.find("..") == std::string::npos && path.find(':') == std::string::npos && read(path, bytes) &&
+               !bytes.empty();
+    };
+    std::vector<unsigned char> vmt;
+    if (kit.vmt_path.empty() || !read || !read_file("materials/" + kit.vmt_path, vmt))
+        return false;
+    const std::string_view text(reinterpret_cast<const char*>(vmt.data()), vmt.size());
+    const auto number = [&](std::string_view key, float fallback) {
+        return parse_float_sv(vmt_value(text, key), fallback);
+    };
+    const auto texture = [&](std::string_view key, RgbaImage& img, std::int32_t max_dimension) {
+        const auto path = vmt_value(text, key);
+        std::vector<unsigned char> bytes;
+        return !path.empty() &&
+               read_file("materials/" + normalize_material_path(std::string(path)) + ".vtf", bytes) &&
+               decode_vtf(bytes, img, max_dimension);
+    };
+    // 1024: the palette slots are drawn to the texel, a smaller mip blurs their borders into other slots
+    if (!texture("$materialmask", out.mask, 1024))
+        return false;
+    (void)texture("$ao", out.ao, 512);
+    (void)texture("$grunge", out.grunge, 512);
+    (void)texture("$pattern", out.pattern, 512);
+
+    for (int i = 0; i < 8; ++i) {
+        float rgb[3]{};
+        parse_vmt_vector(vmt_value(text, "$palettecolor" + std::to_string(i + 1)), rgb, 3);
+        for (int ch = 0; ch < 3; ++ch)
+            out.palette[std::size_t(i)][std::size_t(ch)] = std::clamp(rgb[ch] / 255.0f, 0.0f, 1.0f);
+    }
+    out.replace_index = std::int32_t(number("$patternreplaceindex", 0.0f));
+    float indices[4]{};
+    parse_vmt_vector(vmt_value(text, "$patterncolorindices"), indices, 4);
+    for (int k = 0; k < 4; ++k)
+        out.color_indices[std::size_t(k)] = std::clamp(std::int32_t(indices[k]), 0, 8);
+    out.custom_paint = number("$custompaintjob", 0.0f) != 0.0f;
+    out.pattern_scale = std::clamp(number("$patternscale", 1.0f), 0.1f, 8.0f);
+    out.offset_x_min = number("$pattern_offset_x_start", 0.0f);
+    out.offset_x_max = number("$pattern_offset_x_end", 0.0f);
+    out.offset_y_min = number("$pattern_offset_y_start", 0.0f);
+    out.offset_y_max = number("$pattern_offset_y_end", 0.0f);
+    out.rotate_min = number("$pattern_rotate_start", 0.0f);
+    out.rotate_max = number("$pattern_rotate_end", 0.0f);
+    out.grunge_scale = std::clamp(number("$grungescale", 1.0f), 0.1f, 8.0f);
+    out.wear_min = kit.wear_min;
+    out.wear_max = kit.wear_max;
+    return true;
+}
+
+std::int32_t composite_glove_skin(const GloveKit& kit, std::int32_t quality, std::int32_t seed, RgbaImage& out,
+                                  std::int32_t row_begin, std::int32_t row_end) {
+    if (kit.mask.empty()) {
+        out = {};
+        return 0;
+    }
+    const std::int32_t w = kit.mask.width, h = kit.mask.height;
+    out.width = w;
+    out.height = h;
+    out.pixels.resize(std::size_t(w) * std::size_t(h));
+
+    const float q = std::clamp(float(quality) * 0.01f, 0.0f, 1.0f);
+    const float wear = kit.wear_min + (1.0f - q) * (kit.wear_max - kit.wear_min);
+    const float off_x = kit.offset_x_min + hash_seed(seed, 0x11111111u) * (kit.offset_x_max - kit.offset_x_min);
+    const float off_y = kit.offset_y_min + hash_seed(seed, 0x22222222u) * (kit.offset_y_max - kit.offset_y_min);
+    const float rad = (kit.rotate_min + hash_seed(seed, 0x33333333u) * (kit.rotate_max - kit.rotate_min)) * 0.0174532925f;
+    const float cs = std::cos(rad), sn = std::sin(rad);
+    const bool has_pattern = !kit.pattern.empty() && kit.replace_index > 0;
+    const bool pattern_colors = !kit.custom_paint && kit.color_indices[0] > 0;
+
+    for (std::int32_t y = std::max(row_begin, 0); y < std::min(row_end, h); ++y) {
+        const float v = (float(y) + 0.5f) / float(h);
+        for (std::int32_t x = 0; x < w; ++x) {
+            const float u = (float(x) + 0.5f) / float(w);
+            const std::size_t at = std::size_t(y) * std::size_t(w) + std::size_t(x);
+            // read to the texel: a blended alpha between two slots would name a third
+            const auto slot = glove_palette_index(std::uint8_t(kit.mask.pixels[at] >> 24));
+            float col[3]{kit.palette[std::size_t(slot)][0], kit.palette[std::size_t(slot)][1],
+                         kit.palette[std::size_t(slot)][2]};
+            if (has_pattern && slot == kit.replace_index - 1) {
+                float p_px[4]{};
+                const float cu = (u - 0.5f) * kit.pattern_scale, cv = (v - 0.5f) * kit.pattern_scale;
+                sample_bilinear(kit.pattern, cu * cs - cv * sn + 0.5f + off_x, cu * sn + cv * cs + 0.5f + off_y, p_px);
+                if (pattern_colors)
+                    glove_pattern_color(kit.palette, kit.color_indices, p_px, col);
+                else
+                    std::copy_n(p_px, 3, col);
+            }
+            if (!kit.ao.empty()) {
+                float ao_px[4]{};
+                sample_bilinear(kit.ao, u, v, ao_px);
+                for (float& c : col)
+                    c *= ao_px[3];
+            }
+            if (!kit.grunge.empty()) {
+                // shortcut: dirt grows with wear where the grunge noise is high, not the game's curvature wear;
+                // good enough for a preview, upgrade if worn gloves look wrong next to the game
+                float g_px[4]{};
+                sample_bilinear(kit.grunge, u * kit.grunge_scale, v * kit.grunge_scale, g_px);
+                const float dirt = std::clamp(wear * (0.5f + g_px[3]), 0.0f, 1.0f) * 0.6f;
+                for (int ch = 0; ch < 3; ++ch)
+                    col[ch] += (col[ch] * g_px[ch] - col[ch]) * dirt;
+            }
+            const auto to_u8 = [](float val) noexcept {
+                return std::uint8_t(std::clamp(int(std::lround(val * 255.0f)), 0, 255));
+            };
+            out.pixels[at] = pack_rgba(to_u8(col[0]), to_u8(col[1]), to_u8(col[2]), 255);
         }
     }
     return h;

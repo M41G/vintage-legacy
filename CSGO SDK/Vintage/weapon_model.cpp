@@ -77,7 +77,19 @@ constexpr FallbackModelPath fallback_models[] = {
     {522, "models/weapons/w_knife_stiletto_dropped"},
     {523, "models/weapons/w_knife_widowmaker_dropped"},
     {525, "models/weapons/w_knife_skeleton_dropped"},
+    {5027, "models/weapons/w_models/arms/w_glove_bloodhound"},
+    {5030, "models/weapons/w_models/arms/w_glove_sporty"},
+    {5031, "models/weapons/w_models/arms/w_glove_slick"},
+    {5032, "models/weapons/w_models/arms/w_glove_handwrap_leathery"},
+    {5033, "models/weapons/w_models/arms/w_glove_motorcycle"},
+    {5034, "models/weapons/w_models/arms/w_glove_specialist"},
+    {5035, "models/weapons/w_models/arms/w_glove_bloodhound_hydra"},
 };
+
+// 5028 and 5029, the game's own gloves, have no model here and keep their 2D picture.
+bool is_glove(std::int32_t definition) noexcept {
+    return definition >= 5027 && definition <= 5035;
+}
 
 // Canonical materials/models/weapons/customization/<name>/<name>_masks.vtf folder per item def.
 const char* weapon_customization_name(std::int32_t definition) noexcept {
@@ -234,6 +246,42 @@ Vec3 norm3(Vec3 v) noexcept {
 }
 float clamp01(float v) noexcept {
     return std::clamp(v, 0.0f, 1.0f);
+}
+
+// A glove's world model holds both hands about 38 units apart; one (x < 0) fills the preview. Split by position,
+// not material: some models put triangles of both hands in one material. Unused vertices go too, as
+// orient_weapon_mesh frames the model by all of them.
+void keep_one_hand(StudioMesh& mesh) {
+    std::vector<std::uint32_t> remap(mesh.vertices.size(), UINT32_MAX);
+    std::vector<StudioMesh::Vertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<std::uint16_t> materials;
+    for (std::size_t t = 0; t < mesh.triangle_materials.size(); ++t) {
+        const std::uint32_t* tri = &mesh.indices[t * 3];
+        if (mesh.vertices[tri[0]].x >= 0.0f || mesh.vertices[tri[1]].x >= 0.0f || mesh.vertices[tri[2]].x >= 0.0f)
+            continue;
+        for (int k = 0; k < 3; ++k) {
+            auto& slot = remap[tri[k]];
+            if (slot == UINT32_MAX) {
+                slot = std::uint32_t(vertices.size());
+                vertices.push_back(mesh.vertices[tri[k]]);
+            }
+            indices.push_back(slot);
+        }
+        materials.push_back(mesh.triangle_materials[t]);
+    }
+    mesh.vertices = std::move(vertices);
+    mesh.indices = std::move(indices);
+    mesh.triangle_materials = std::move(materials);
+    mesh.minimum = {1e30f, 1e30f, 1e30f};
+    mesh.maximum = {-1e30f, -1e30f, -1e30f};
+    for (const auto& v : mesh.vertices) {
+        const float p[3] = {v.x, v.y, v.z};
+        for (int a = 0; a < 3; ++a) {
+            mesh.minimum[a] = std::min(mesh.minimum[a], p[a]);
+            mesh.maximum[a] = std::max(mesh.maximum[a], p[a]);
+        }
+    }
 }
 
 // Normalizes a weapon mesh into preview space: centered at origin, unit half-extent,
@@ -601,6 +649,8 @@ struct WeaponModel::Model3D {
     float shininess = 24.0f;
     bool metallic_spec = false;
     float metal_tint = 1.0f; // gain of the albedo that tints a metal paint's reflections
+    bool glove = false;
+    bool bare_glove = false; // a glove with no glove finish: its own material is black, so it shows its 2D picture
 
     // A finish costs 20-45 ms to composite, so update_paint does it a couple of milliseconds at a
     // time; this is where the job stands between two frames.
@@ -611,6 +661,8 @@ struct WeaponModel::Model3D {
     bool job_has_pattern = false, job_painted_first = false;
     std::size_t job_material = 0;
     std::int32_t job_row = 0;
+    GloveKit job_glove; // a glove's materials share one UV sheet: painted once, then given to each
+    RgbaImage job_sheet;
 
     // True when it read the files and decoded the textures this call (about 10 ms), false when the
     // model was already loaded.
@@ -627,6 +679,10 @@ struct WeaponModel::Model3D {
         baked_enabled = false;
         painting = false;
         job_pattern = {};
+        job_glove = {};
+        job_sheet = {};
+        glove = is_glove(definition);
+        bare_glove = false;
 
         std::vector<std::string> candidates;
         for (const auto& entry : fallback_models)
@@ -653,7 +709,9 @@ struct WeaponModel::Model3D {
                 break;
             }
         }
-        if (!parsed) {
+        if (parsed && glove)
+            keep_one_hand(mesh);
+        if (!parsed || mesh.indices.empty()) {
             failed = true;
             return true;
         }
@@ -666,6 +724,11 @@ struct WeaponModel::Model3D {
             const auto& mat_name = mesh.materials[i];
             mt.skip = is_overlay_or_sticker_material(mat_name);
             mt.paintable = !mt.skip && !is_unpainted_accessory_material(mat_name);
+            if (glove) { // the other hand's materials have no triangles left; the bare arm keeps its own texture
+                const auto& used = mesh.triangle_materials;
+                mt.skip = std::find(used.begin(), used.end(), std::uint16_t(i)) == used.end();
+                mt.paintable = !mt.skip && lower_copy(mat_name).find("glove") != std::string::npos;
+            }
             if (mt.skip)
                 continue;
 
@@ -769,6 +832,21 @@ struct WeaponModel::Model3D {
             return false;
         constexpr std::int32_t band = 16; // rows composited between two looks at the clock
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2);
+        if (glove) {
+            do {
+                const auto rows = composite_glove_skin(job_glove, baked_quality, baked_seed, job_sheet, job_row,
+                                                       job_row + band);
+                job_row += band;
+                if (job_row >= rows) {
+                    for (auto& mt : materials)
+                        mt.composited = !mt.skip && mt.paintable ? job_sheet : RgbaImage{};
+                    painting = false;
+                    job_glove = {};
+                    job_sheet = {};
+                }
+            } while (painting && std::chrono::steady_clock::now() < deadline);
+            return true;
+        }
         bool worked = false;
         while (job_material < materials.size()) {
             auto& mt = materials[job_material];
@@ -807,6 +885,9 @@ struct WeaponModel::Model3D {
     bool start_paint_job(const ReadFile& read, bool want, const Paint& view) {
         painting = false;
         job_pattern = {};
+        job_glove = {};
+        job_sheet = {};
+        bare_glove = glove;
         baked_enabled = want;
         baked_paintkit = view.paintkit;
         baked_quality = view.quality;
@@ -826,6 +907,16 @@ struct WeaponModel::Model3D {
             for (auto& mt : materials)
                 mt.composited = {};
             return false;
+        }
+        if (glove) {
+            if (!load_glove_kit(read, *kit, job_glove))
+                return false;
+            bare_glove = false;
+            specular_boost = 0.15f; // cloth and leather: a low, broad sheen
+            shininess = 12.0f;
+            job_row = 0;
+            painting = true;
+            return true;
         }
         // Metal finishes (anodized, patina) get albedo-tinted specular highlights, broad and strong
         // as measured against the game's own skin images; the tint gain follows phongalbedoboost.
@@ -900,6 +991,10 @@ bool WeaponModel::Update(const ReadFile& read, const View& view, int width, int 
                           std::int32_t(std::lround((1.0f - within(view.wear, 0.0f, 1.0f, 0.0f)) * 100.0f)),
                           view.seed};
         stepped = stepped || m.update_paint(read, paint);
+        if (m.bare_glove) {
+            failed_ = true;
+            return false;
+        }
         if (stepped)
             return false;
         const float limit_x = float(width) * MAX_PAN_X, limit_y = float(height) * MAX_PAN_Y;
