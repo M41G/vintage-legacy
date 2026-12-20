@@ -70,6 +70,14 @@ inject it or any Fatality DLL. Off limits: its self-erasing init (`erase_fn`/`er
 licensing, protection or evasion code. Credit philip015 only (the owner's choice, 2026-12-19: he is the main
 dev), in one short line in the website's credits (index.html).
 
+Public references, cloned beside this repo in `..\reference\` (2026-12-20; read only, never built into Vintage):
+- `source-sdk-2013` (ValveSoftware, latest snapshot): Valve's public client code. The 2018 client is close to it for
+  rain (`src/game/client/c_effects.cpp`), particles and entities; still verify against the real DLLs.
+- `hl2sdk-csgo` (alliedmodders/hl2sdk, `csgo` branch): CS:GO engine interface headers. Function orders can differ from
+  the 2018 build (its vphysics collision interface has one extra slot at the start), so check a slot before calling it.
+- `hazedumper` (frk1, full history): offset dumps from 08.03.2018 on, to cross-check offsets for build 1.36.2.9.
+- Python package `vpk` (ValvePython): reads the game's `.vpk` archives.
+
 Not usable:
 - The leaked 2018 Valve engine source (taken from Valve, not released).
 - The onetap "byte array" repos (dumped binaries, nothing readable, unverifiable).
@@ -80,7 +88,7 @@ Not usable:
 1. Visual Studio 2022 Build Tools (v143 toolset, Windows 10 SDK).
 2. `powershell -File scripts\get-d3dx.ps1` once: fetches Microsoft's D3DX9 NuGet package into
    `CSGO SDK\Libraries\d3dx` (Microsoft-licensed, so it is not committed).
-3. Build `PasteDora.sln`, configuration `stable` or `Debug`, platform Win32. Output:
+3. Build `Vintage.sln`, configuration `stable` or `Debug`, platform Win32. Output:
    `CSGO SDK\stable\Vintage.dll`.
 
 Command line:

@@ -196,8 +196,8 @@ def build(config):
     for kind, prefix in zip(types, prefixes):
         for title, src in (("AIMBOT", aimbot_src), ("OTHER", other_src)):
             rows = [r for r in (row(e, prefix) for e in split_top(src)) if r]
-            if kind == types[0]:  # Default has no "Override group": every other type falls back to it
-                rows = [r for r in rows if r["l"] != "Override group"]
+            if kind == types[0]:  # Default has no "Own settings": every other type falls back to it
+                rows = [r for r in rows if r["l"] != "Own settings"]
             cards.append({"title": title, "rows": rows, "view": kind})
     pages["Weapons"] = {"category": "Aimbot", "tabs": types, "cards": cards}
     return pages, options

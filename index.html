@@ -114,7 +114,7 @@
                     <div class="slider" data-min="-180" data-max="180" data-dec="0" data-unit="°"><span>Yaw offset</span><i class="info" title="Turns your real from facing away from the enemy (0). Freestanding, when it finds cover, picks the angle itself.">i</i><div class="track"><div style="width:50%"></div></div><em>0°</em></div>
                     <div class="slider" data-min="0" data-max="180" data-dec="0" data-unit="°"><span>Jitter</span><i class="info" title="Your real wobbles randomly within this many degrees, kept inside cover. 0 holds it still.">i</i><div class="track"><div style="width:0%"></div></div><em>0°</em></div>
                     <div class="select" data-list="FAKE_YAW_OPTIONS"><span>Fake</span><b>Opposite</b></div>
-                    <div class="slider" data-min="-170" data-max="170" data-dec="0" data-unit="°"><span>LBY breaker</span><i class="info" title="Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle; minus flicks to the other side. 0 turns it off.">i</i><div class="track"><div style="width:85%"></div></div><em>120°</em></div>
+                    <div class="slider" data-min="-170" data-max="170" data-dec="0" data-unit="°"><span>LBY breaker</span><i class="info" title="Standing, flicks your LBY this far from your real so resolvers aim at the wrong angle. 0 turns it off. Flicks go to the side where your head would be in the open when freestanding knows it; otherwise plus alternates sides and minus keeps them on one. With Random breaker delta on, each flick picks its own distance.">i</i><div class="track"><div style="width:85%"></div></div><em>120°</em></div>
                   </div>
                   <div class="card-title">Fake lag</div>
                   <div class="card">
@@ -215,12 +215,11 @@
             <ul class="ticks">
               <li>Double tap: the follow-up shot about 31 ms after the first</li>
               <li>Hide shots: aimbot shots and your own clicks go out between anti-aim ticks</li>
-              <li>Fake duck: always shown fully crouched, rising only for the shot</li>
               <li>Freestanding, never sideways, and a per-enemy anti-brute that dodges their shots</li>
               <li>An LBY breaker timed to the server's own clock: every flick lands where the server reads it</li>
               <li>Fake-walk when seen: standing to the server whenever an enemy can hit you</li>
             </ul>
-            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>fake duck</span><span>freestand</span><span>anti-brute</span><span>server-timed LBY</span><span>fake-walk when seen</span><span>choke on peek</span></div>
+            <div class="fx-chips"><span>double tap</span><span>hide shots</span><span>freestand</span><span>anti-brute</span><span>server-timed LBY</span><span>fake-walk when seen</span><span>choke on peek</span></div>
           </article>
           <article class="fx-panel" id="fx-visuals" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><h3>Visuals</h3><p class="fx-pitch">A clean read on every player and the map.</p></div></div>
@@ -292,7 +291,7 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
           <li>No anti-cheat evasion: no VAC bypass, hidden threads, syscalls, manual mapping, <code>sv_pure</code> bypass or obfuscation.</li>
           <li>Nothing that targets other players or the server host: no crash exploits, no remote code execution, no denial of service.</li>
         </ul>
-        <p class="note">Double tap, hide shots, fake duck, anti-aim and fakelag only change how your own client reports itself to the server. They affect nobody else's machine.</p>
+        <p class="note">Double tap, hide shots, anti-aim and fakelag only change how your own client reports itself to the server. They affect nobody else's machine.</p>
       </div>
     </section>
 
