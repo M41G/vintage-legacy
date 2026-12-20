@@ -31,6 +31,7 @@ struct WeaponPaintableMaterial_t {
 };
 
 // We need these for overriding viewmodels and icons
+std::map< int, std::string > k_glove_world_models;
 std::map< size_t, Item_t > k_weapon_info = {
 	{ WEAPON_KNIFE_CT, { ("models/weapons/v_knife_default_ct.mdl"), ("knife_default_ct") } },
 	{ WEAPON_KNIFE_BAYONET, { ("models/weapons/v_knife_bayonet.mdl"), ("bayonet") } },
@@ -333,8 +334,11 @@ struct CPaintKit {
 	String_t material_name;   //0x0034
 	String_t image_inventory; //0x0044
 
-	char pad_0x0054[0x8C]; //0x0054
+	char pad_0x0054[0x14]; //0x0054
+	int rarity;            //0x0068 (C_EconItemView::GetRarity reads it here)
+	char pad_0x006C[0x74]; //0x006C
 };                       //Size=0x00E0
+static_assert(sizeof(CPaintKit) == 0xE0);
 
 struct AlternateIconData_t {
 private:
@@ -450,6 +454,8 @@ auto initialize_kits() -> void {
 				def.knife = item->item_sub_position == LOADOUT_POSITION_MELEE;
 				def.display_name = item->item_name;
 				def.model_name = item->model_player;
+				if (item->model_world)
+					def.world_model = item->model_world;
 				items[node.key] = def;
 			}
 		}
@@ -470,13 +476,13 @@ auto initialize_kits() -> void {
 			char name[256];
 			V_UCS2ToUTF8(wide_name, name, sizeof(name));
 
-			all_skins.push_back({ paint_kit->id, name, paint_kit->name.buffer });
+			all_skins.push_back({ paint_kit->id, name, paint_kit->name.buffer, paint_kit->rarity });
 
 			if (paint_kit->id < 10000) {
-				skin_kits.push_back({ paint_kit->id, name, paint_kit->name.buffer });
+				skin_kits.push_back({ paint_kit->id, name, paint_kit->name.buffer, paint_kit->rarity });
 			}
 			else {
-				glove_kits.push_back({ paint_kit->id, name, paint_kit->name.buffer });
+				glove_kits.push_back({ paint_kit->id, name, paint_kit->name.buffer, paint_kit->rarity });
 			}
 		}
 
@@ -640,6 +646,7 @@ auto initialize_kits() -> void {
 			if (items[size_t(info.first)].glove || items[size_t(info.first)].knife) {
 				if (new_item->glove) {
 					k_glove_names.push_back(WeaponName_t(new_item->id, new_item->display_name.c_str()));
+					k_glove_world_models[new_item->id] = items[size_t(info.first)].world_model;
 					k_weapon_info[new_item->id].icon = nullptr;
 				}
 				else {

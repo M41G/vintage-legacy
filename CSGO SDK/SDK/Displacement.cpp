@@ -66,6 +66,8 @@ namespace Engine
 
 		Displacement.DT_BaseAnimating.m_bClientSideAnimation = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_bClientSideAnimation" ) );
 		Displacement.DT_BaseAnimating.m_flPoseParameter = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_flPoseParameter" ) );
+		Displacement.DT_BaseAnimating.m_nBody = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_nBody" ) );
+		Displacement.DT_BaseAnimating.m_nSkin = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_nSkin" ) );
 		Displacement.DT_BaseAnimating.m_nHitboxSet = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_nHitboxSet" ) );
 		Displacement.DT_BaseAnimating.m_flCycle = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_flCycle" ) );
 		Displacement.DT_BaseAnimating.m_nSequence = pPropManager->GetOffset( XorStr( "DT_BaseAnimating" ), XorStr( "m_nSequence" ) );

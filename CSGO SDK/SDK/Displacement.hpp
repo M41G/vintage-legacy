@@ -71,6 +71,8 @@ struct DllInitializeData {
 	  DWORD32 m_flCycle;
 	  DWORD32 m_nSequence;
 	  DWORD32 m_flEncodedController;
+	  DWORD32 m_nBody; // bodygroups (0xA20 in client.dll 1.36.2.9)
+	  DWORD32 m_nSkin; // skin family (0xA1C)
 
    } DT_BaseAnimating;
 

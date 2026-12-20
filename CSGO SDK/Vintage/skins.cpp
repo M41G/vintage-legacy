@@ -40,7 +40,9 @@ namespace menu::skins
 	const char* const PLACEHOLDER[1] = { "Loading..." };
 	bool     active = false;
 	int      knife = 0;
+	int      glove = 0;
 	Control* knifeRow = nullptr;
+	Control* gloveRow = nullptr;
 
 	namespace
 	{
@@ -49,15 +51,15 @@ namespace menu::skins
 		const char* const FILE_NAME = "vintage_skins.txt";
 
 		// the game's item schema is read at load (initialize_kits): these lists are filled on the first frame after it
-		// no gloves: CSkinChanger::GloveChanger returns before doing anything, so glove rows would be inert
-		std::vector<Item> guns, knives;
-		std::vector<const char*> knifeNames, kitNames;
+		std::vector<Item> guns, knives, gloves;
+		std::vector<const char*> knifeNames, gloveNames, kitNames;
 		std::vector<int> kitIds;
 		std::string unlistedKit; // a saved kit this item's list doesn't offer, kept so viewing doesn't drop it
 
-		// what the editor shows; weapon 0 is the chosen knife, then every gun
+		// what the editor shows; weapon 0 is the chosen knife, then every gun, then the chosen gloves (GloveSlot)
 		bool enabled = false;
 		int weapon = 0, kit = 0, seed = 0, statTrak = 0;
+		bool statTrakOn = false;
 		float wear = 0.0f;
 		int chamsMaterial = 0, chamsOverlay = 0; // 0 each: the weapon chams on the Players page
 		ColorValue chamsColor, overlayColor;
@@ -75,9 +77,14 @@ namespace menu::skins
 			return value;
 		}
 
+		int GloveSlot()
+		{
+			return int(guns.size()) + 1;
+		}
+
 		int SelectedItem()
 		{
-			return weapon == 0 ? knives[knife].id : guns[weapon - 1].id;
+			return weapon == 0 ? knives[knife].id : weapon == GloveSlot() ? gloves[glove].id : guns[weapon - 1].id;
 		}
 
 		CVariables::skin_changer_data* DataFor(int id)
@@ -129,6 +136,7 @@ namespace menu::skins
 			wear = data && std::isfinite(data->m_wear) ? std::clamp(data->m_wear, 0.0f, 1.0f) : 0.0f;
 			seed = data ? int(data->m_seed) : 0;
 			statTrak = data ? int(data->m_stat_trak) : 0;
+			statTrakOn = data && data->m_stat_trak_on;
 			chamsMaterial = data ? std::clamp(data->m_chams_material, 0, 8) : 0;
 			chamsOverlay  = data ? std::clamp(data->m_chams_overlay, 0, 3) : 0;
 			chamsColor    = FromFloat(data ? data->m_chams_color : FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
@@ -154,8 +162,8 @@ namespace menu::skins
 			global.m_active = active;
 			global.m_knife_idx = knives[knife].id;
 			global.m_knife_changer = knife > 0;
-			global.m_gloves_idx = 0;
-			global.m_glove_changer = false;
+			global.m_gloves_idx = gloves[std::clamp(glove, 0, int(gloves.size()) - 1)].id;
+			global.m_glove_changer = glove > 0;
 		}
 
 		// editor -> the item it was showing
@@ -168,6 +176,7 @@ namespace menu::skins
 				data->m_wear = std::max(wear, std::numeric_limits<float>::min());
 				data->m_seed = float(seed);
 				data->m_stat_trak = float(statTrak);
+				data->m_stat_trak_on = statTrakOn;
 			}
 		}
 
@@ -179,14 +188,14 @@ namespace menu::skins
 			if (!file)
 				return;
 			const auto& global = g_Vars.m_global_skin_changer;
-			std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak>\n");
+			std::fprintf(file, "# Vintage skins: item <definition index> <on> <paint kit> <wear> <seed> <stattrak kills> <stattrak on>\n");
 			std::fprintf(file, "# chams <definition index> <model 0 global, 1 off, 2+ material> <r g b a> <overlay 0 global, 1 off, 2 glow, 3 wireframe> <r g b a> <glow strength>\n");
-			std::fprintf(file, "active %d\nknife %d\n", int(global.m_active), global.m_knife_idx);
+			std::fprintf(file, "active %d\nknife %d\ngloves %d\n", int(global.m_active), global.m_knife_idx, global.m_gloves_idx);
 			auto& all = g_Vars.m_skin_changer;
 			for (size_t i = 0; i < all.Size(); ++i)
 				if (all[i]->m_enabled || all[i]->m_paint_kit)
-					std::fprintf(file, "item %d %d %d %.4f %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
-						all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak));
+					std::fprintf(file, "item %d %d %d %.4f %d %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
+						all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak), int(all[i]->m_stat_trak_on));
 			for (size_t i = 0; i < all.Size(); ++i)
 				if (all[i]->m_chams_material || all[i]->m_chams_overlay) {
 					const FloatColor& m = all[i]->m_chams_color;
@@ -206,13 +215,16 @@ namespace menu::skins
 				return;
 			char line[160];
 			while (std::fgets(line, sizeof(line), file)) {
-				int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0, model = 0, overlay = 0;
+				int a = 0, id = 0, on = 0, paintKit = 0, seedValue = 0, statTrakValue = 0, statTrakOnValue = -1, model = 0, overlay = 0;
 				float wearValue = 0.0f, mc[4] = {}, oc[4] = {}, strength = 50.0f;
 				if (std::sscanf(line, "active %d", &a) == 1)
 					active = a != 0;
 				else if (std::sscanf(line, "knife %d", &id) == 1)
 					knife = IndexOf(knives, id);
-				else if (std::sscanf(line, "item %d %d %d %f %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue) == 6) {
+				else if (std::sscanf(line, "gloves %d", &id) == 1)
+					glove = IndexOf(gloves, id);
+				else if (std::sscanf(line, "item %d %d %d %f %d %d %d", &id, &on, &paintKit, &wearValue, &seedValue, &statTrakValue,
+				                     &statTrakOnValue) >= 6) {
 					if (auto* data = DataFor(id)) {
 						data->m_enabled = on != 0;
 						data->m_filter_paint_kits = true;
@@ -220,7 +232,9 @@ namespace menu::skins
 						data->m_wear = std::isfinite(wearValue) ? std::clamp(wearValue, std::numeric_limits<float>::min(), 1.0f)
 							: std::numeric_limits<float>::min();
 						data->m_seed = float(seedValue);
-						data->m_stat_trak = float(statTrakValue);
+						data->m_stat_trak = float(std::clamp(statTrakValue, 0, 999999));
+						// files from before the toggle: a count above 0 meant on
+						data->m_stat_trak_on = statTrakOnValue >= 0 ? statTrakOnValue != 0 : statTrakValue > 0;
 					}
 				}
 				else if (std::sscanf(line, "chams %d %d %f %f %f %f %d %f %f %f %f %f", &id, &model, &mc[0], &mc[1], &mc[2], &mc[3],
@@ -245,12 +259,22 @@ namespace menu::skins
 				return false;
 
 			knives.push_back({ 0, "Default", "weapon_knife" });
+			// the game's own gloves as "Default": its own id (not 0, the default knife's: pictures are kept by id), and the
+			// game's T gloves picture, the only glove pictures it ships (pak01 base_weapons: t_gloves, ct_gloves)
+			gloves.push_back({ GLOVE_T_SIDE, "Default", "t_gloves" });
 			for (const auto& item : weapon_skins)
-				if (!item.glove)
+				if (item.glove) {
+					if (item.id != GLOVE_T_SIDE && item.id != GLOVE_CT_SIDE)
+						gloves.push_back({ item.id, item.display_name.c_str(), "t_gloves" });
+				}
+				else
 					(item.knife ? knives : guns).push_back({ item.id, item.display_name.c_str(), std::string(item.name) });
 
 			for (const auto& item : knives) knifeNames.push_back(item.name);
+			for (const auto& item : gloves) gloveNames.push_back(item.name);
 			Point(knifeRow, knifeNames);
+			if (gloveRow)
+				Point(gloveRow, gloveNames);
 
 			Load();
 			StoreGlobal();
@@ -386,7 +410,8 @@ namespace menu::skins
 
 		const Item& ItemAt(int slot)
 		{
-			return slot == 0 ? knives[std::clamp(knife, 0, int(knives.size()) - 1)] : guns[slot - 1];
+			return slot == 0 ? knives[std::clamp(knife, 0, int(knives.size()) - 1)]
+				: slot == GloveSlot() ? gloves[std::clamp(glove, 0, int(gloves.size()) - 1)] : guns[slot - 1];
 		}
 
 		// The skin an item wears, null for none, and whether it is switched on. The viewed item's comes from the
@@ -919,6 +944,20 @@ namespace menu::skins
 				};
 				ImGui::PushItemWidth(inner);
 
+				// the game's own knife or gloves have no settings to keep: say how to get one instead of showing dead controls
+				const bool skinnable = DataFor(SelectedItem()) != nullptr;
+				if (!skinnable) {
+					beginCard("FINISH");
+					ImGui::SetCursorScreenPos(ImVec2(x, cy));
+					ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + inner);
+					ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
+					ImGui::TextUnformatted(weapon == GloveSlot() ? "Pick a glove model to skin it." : "Pick a knife model to skin it.");
+					ImGui::PopStyleColor();
+					ImGui::PopTextWrapPos();
+					below();
+					endCard();
+				}
+				if (skinnable) {
 				beginCard("FINISH");
 				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Checkbox("Custom skin", &enabled);
@@ -927,9 +966,21 @@ namespace menu::skins
 				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Slider("Pattern seed", &seed, 0, 1000);
 				below();
+				const bool canStatTrak = weapon != GloveSlot(); // gloves have no counter
+				if (canStatTrak) {
 				ImGui::SetCursorScreenPos(ImVec2(x, cy));
-				Slider("StatTrak (0 = off)", &statTrak, 0, 9999);
+				Checkbox("StatTrak", &statTrakOn);
 				below();
+				}
+				if (canStatTrak && statTrakOn) {
+					ImGui::SetCursorScreenPos(ImVec2(x, cy));
+					Slider("Kills", &statTrak, 0, 999999); // counts up with your kills with it, in your game only
+					below();
+					ImGui::SetCursorScreenPos(ImVec2(x, cy));
+					if (Button("Reset kills", ImVec2(inner, 0.0f)))
+						statTrak = 0;
+					below();
+				}
 				endCard();
 
 				// the choice, then a swatch at the row's end: "Model   Flat v  [swatch]"
@@ -966,6 +1017,7 @@ namespace menu::skins
 				ImGui::PopTextWrapPos();
 				below();
 				endCard();
+				}
 
 				ImGui::PopItemWidth();
 				cards->ChannelsMerge();
@@ -991,7 +1043,7 @@ namespace menu::skins
 			return;
 
 		struct View {
-			bool active, enabled; int item, knife, kit, seed, statTrak; float wear;
+			bool active, enabled, statTrakOn; int item, knife, glove, kit, seed, statTrak; float wear;
 			bool operator==(const View&) const = default;
 		};
 		static bool first = true;
@@ -1013,7 +1065,16 @@ namespace menu::skins
 		static double lookChangedAt = 0.0;
 		const Look look{ chamsMaterial, chamsOverlay, chamsColor, overlayColor, chamsStrength };
 
-		View now{ active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+		// a kill counted on a StatTrak weapon (ISkinChanger::OnKill raised its count): show it if it's the one open, and save
+		if (g_Vars.m_global_skin_changer.m_kills_changed) {
+			g_Vars.m_global_skin_changer.m_kills_changed = false;
+			// also mid-edit: the edit's apply stores the editor's count, which must be the raised one
+			if (const auto* data = DataFor(SelectedItem()))
+				statTrak = last.statTrak = int(data->m_stat_trak);
+			Save();
+		}
+
+		View now{ active, enabled, statTrakOn, SelectedItem(), knife, glove, kit, seed, statTrak, wear };
 		if (first) {
 			// Ready() already loaded and queued the update: start from here, not from a zeroed view
 			first = false;
@@ -1029,9 +1090,9 @@ namespace menu::skins
 			StoreChams(last.item);
 			ViewItem();
 			lastLook = { chamsMaterial, chamsOverlay, chamsColor, overlayColor, chamsStrength };
-			if (now.knife != last.knife || now.active != last.active)
+			if (now.knife != last.knife || now.glove != last.glove || now.active != last.active)
 				pending = true, changedAt = ImGui::GetTime();
-			now = { active, enabled, SelectedItem(), knife, kit, seed, statTrak, wear };
+			now = { active, enabled, statTrakOn, SelectedItem(), knife, glove, kit, seed, statTrak, wear };
 		}
 		else if (!(now == last)) {
 			pending = true;
@@ -1049,14 +1110,19 @@ namespace menu::skins
 			lookPending = false;
 		}
 
-		// a full update per slider step stutters the game: apply once the rows have been still for 0.4 s
-		if (pending && (ImGui::GetTime() - changedAt > 0.4 || menu::flushing)) {
+		// applied once the rows have been still a moment: each apply rebuilds the weapon's skin textures, too much for
+		// every slider step (it used to be a full update, so it waited 0.4 s)
+		if (pending && (ImGui::GetTime() - changedAt > 0.15 || menu::flushing)) {
 			StoreGlobal();
 			StoreItem(now.item);
 			StoreChams(now.item);
 			Save();
 			lookPending = false;
-			g_Vars.m_global_skin_changer.m_update_skins = g_Vars.m_global_skin_changer.m_update_gloves = true;
+			// the gloves are made again only when they changed: another glove model, or the glove editor's own values
+			static int appliedGlove = -1;
+			g_Vars.m_global_skin_changer.m_update_skins = true;
+			g_Vars.m_global_skin_changer.m_update_gloves = glove != appliedGlove || weapon == GloveSlot();
+			appliedGlove = glove;
 			pending = false;
 		}
 	}
@@ -1139,6 +1205,8 @@ namespace menu::skins
 			if (column == 0) {
 				title("KNIFE");
 				tile(0);
+				title("GLOVES");
+				tile(GloveSlot());
 			}
 			bottom = (std::max)(bottom, at.y);
 		}

@@ -8,6 +8,7 @@
 #include "BulletBeamTracer.hpp"
 #include "../Visuals/Hitmarker.hpp"
 #include "AutoBuy.hpp"
+#include "SkinChanger.hpp"
 #include "../../SDK/core.hpp"
 #include "../Visuals/ESP.hpp"
 #include "../Visuals/CChams.hpp"
@@ -616,6 +617,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 		if (pAttacker) {
 			if (iAttacker == Interfaces::m_pEngine->GetLocalPlayer() && iUserID != Interfaces::m_pEngine->GetLocalPlayer()) {
 				Hitmarkers::AddScreenHitmarker(Color(255, 0, 0));
+				ISkinChanger::Get()->OnKill(pEvent->GetString(XorStr("weapon")), iUserID);
 			}
 		}
 

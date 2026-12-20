@@ -238,10 +238,14 @@ namespace Hooked
 			Engine::g_commandLimitAgreements = 0;
 			Engine::g_commandLimitLastUp = 0;
 			Engine::C_ShotInformation::Get()->m_Shapshots.clear(); // the last server's shots never answer on this one
+			ISkinChanger::Get()->Reset();
 		}
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
 			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
+		// our third-person glove shown, the player model's own gloves hidden for the frame, given back at its end
+		if (stage == FRAME_RENDER_START || stage == FRAME_RENDER_END)
+			ISkinChanger::Get()->ThirdPersonGloves(stage == FRAME_RENDER_START);
 
 		static auto mat_postprocess_enable = Interfaces::m_pCvar->FindVar(XorStr("mat_postprocess_enable"));
 
@@ -635,6 +639,8 @@ namespace Hooked
 
 		if (stage == FRAME_NET_UPDATE_END) {
 			Hooked::CL_FireEvents();
+			if (Interfaces::m_pEngine->IsConnected())
+				ISkinChanger::Get()->OnNetUpdateEnd();
 
 			// tick limit: the packet a probe recorded has been run. Its commands should have moved our tickbase by as many;
 			// any shortfall is commands the server didn't run (CommandLimit.hpp). Not connected: back to the default

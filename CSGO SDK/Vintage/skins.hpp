@@ -13,9 +13,11 @@ namespace menu::skins
 
 	extern bool active; // the "Skin changer" toggle
 	extern int  knife;  // the "Knife" dropdown: which knife model, 0 the default
+	extern int  glove;  // the "Gloves" dropdown: which glove type, 0 the game's own
 
-	// that dropdown's row, set by defs.cpp, so its options can be pointed at the knife list once it is read
+	// those dropdowns' rows, set by defs.cpp, so their options can be pointed at the lists once they are read
 	extern Control* knifeRow;
+	extern Control* gloveRow;
 
 	// Every frame after the menu draws: copies what the editor shows into the item it is for, saves
 	// vintage_skins.txt and asks the game to re-skin, once the values have been still for a moment.

@@ -38,14 +38,13 @@ public:
   __int32 m_NumLocalLights;      //0x023C
   float m_ColorMod[3];           //0x0248
   float m_AlphaMod;              //0x024C
-  IMaterial* m_pForcedMaterial;  //0x0250
-  __int32 m_nForcedMaterialType; //0x0254
-  char pad_0x0258[0xC];          //0x0258
-  __int32 unkhandle1;            //0x0264
-  __int32 unkhandle2;            //0x0268
-  __int32 unkhandle3;            //0x026C
-  __int32 unkhandle4;            //0x0270
-  char pad_0x0274[0x4];          //0x0274
+  // the forced material override (studiorender.dll 1.36.2.9, ForcedMaterialOverride vfunc 33): up to 4 materials, the
+  // override type, and for OVERRIDE_SELECTIVE (3) the model texture index each one replaces (NULL hides that mesh)
+  IMaterial* m_pForcedMaterial;         //0x0250 (the first; the only one outside selective)
+  IMaterial* m_pForcedMaterialMore[3];  //0x0254
+  __int32 m_nForcedMaterialType;        //0x0260
+  __int32 m_nForcedMaterialIndex[4];    //0x0264
+  __int32 m_nForcedMaterialCount;       //0x0274
   lightpos_t m_pLightPos[16];    //0x0278
 
   void SetColorModulation( float const* pColor ) {
@@ -58,9 +57,10 @@ public:
 	  Memory::VCall< DrawModelFn >(this, 29) (this, pResults, pInfo, pBoneToWorld, flpFlexWeights, flpFlexDelayedWeights, vrModelOrigin, iFlags);
   }
 
-  inline void ForcedMaterialOverride( IMaterial* material, OverrideType_t nOverrideType = 0 ) {
-	 m_pForcedMaterial = material;
-	 m_nForcedMaterialType = nOverrideType;
+  // type 3 (selective) appends (material, texture index), up to 4; any other type resets to that one material for all
+  void ForcedMaterialOverride( IMaterial* material, int nOverrideType = 0, int nMaterialIndex = -1 ) {
+	 typedef void( __thiscall * OrigFn )( void*, IMaterial*, int, int );
+	 Memory::VCall< OrigFn >( this, 33 )( this, material, nOverrideType, nMaterialIndex );
   }
 };
 

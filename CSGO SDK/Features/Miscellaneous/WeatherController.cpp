@@ -273,8 +273,8 @@ namespace Engine
 		}
 
 
-		// only ours: it is created at MAX_EDICTS - 1 (UpdateWeather). Releasing every CPrecipitation removed the map's own rain
-		C_BaseEntity* pEntity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(MAX_EDICTS - 1);
+		// only ours: it is created at SLOT_WEATHER (UpdateWeather; below our gloves, CVariables.hpp). Releasing every CPrecipitation removed the map's own rain
+		C_BaseEntity* pEntity = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(SLOT_WEATHER);
 		if (pEntity) {
 			const ClientClass* pClientClass = pEntity->GetClientClass();
 			if (IsPrecipitation(pClientClass) && pEntity->GetClientNetworkable())
@@ -293,7 +293,7 @@ namespace Engine
 
 		// made, and still there: a map change frees every client entity, ours too, without telling us
 		if (g_Vars.globals.bCreatedRain) {
-			C_BaseEntity* ours = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(MAX_EDICTS - 1);
+			C_BaseEntity* ours = (C_BaseEntity*)Interfaces::m_pEntList->GetClientEntity(SLOT_WEATHER);
 			if (ours && IsPrecipitation(ours->GetClientClass())) {
 				if (s_weatherBoxActive) {
 					// should never be needed now the sleep notice is dropped; the diagnostic counts it if it is
@@ -341,7 +341,7 @@ namespace Engine
 		}
 
 		if (pPrecipitation && pPrecipitation->m_pCreateFn) {
-			IClientNetworkable* pRainNetworkable = ((IClientNetworkable * (*)(int, int))pPrecipitation->m_pCreateFn)(MAX_EDICTS - 1, 0);
+			IClientNetworkable* pRainNetworkable = ((IClientNetworkable * (*)(int, int))pPrecipitation->m_pCreateFn)(SLOT_WEATHER, 0);
 			if (!pRainNetworkable) {
 				return;
 			}

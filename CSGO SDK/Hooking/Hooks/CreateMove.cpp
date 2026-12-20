@@ -814,7 +814,7 @@ namespace Hooked
 				const int earlier = RetroFire(cmd.Xor(), retroEye, retroCone, retroPunch, weaponInfo->m_flCycleTime);
 				if (auto& shots = Engine::C_ShotInformation::Get()->m_Shapshots; earlier > 0 && !shots.empty() && shots.back().command == cmd->command_number)
 					shots.back().retroMoved = true;
-				if (earlier > 0 && g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot)
+				if (earlier > 0 && g_Vars.misc.resolver_debug && g_Vars.misc.debug_aimbot && (g_Vars.misc.debug_output & 1))
 					Interfaces::m_pCvar->ConsoleColorPrintf(Color(160, 200, 255), "[retro-fire] shot moved %d ticks earlier (cmd %d -> %d)\n",
 						earlier, cmd->command_number, cmd->command_number - earlier);
 			}
@@ -891,7 +891,8 @@ namespace Hooked
 				if (weapon->EntIndex() == g_Vars.globals.BombDropWeapon) {
 					state = 2;
 					g_Vars.globals.BombDropTicks = 0;
-					ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] real angles sent (yaw %.0f pitch %.0f), sending the drop", real.y, real.x);
+					if (g_Vars.misc.resolver_debug)
+						ILogSystem::Get()->Log(XorStr(".resolver"), "[drop] real angles sent (yaw %.0f pitch %.0f), sending the drop", real.y, real.x);
 					Interfaces::m_pEngine->ServerCmd(XorStr("drop"), true); // straight to the server, as the key's own does
 				}
 				else

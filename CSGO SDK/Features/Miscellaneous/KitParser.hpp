@@ -70,6 +70,7 @@ struct item_cstrike {
 	std::string_view name;
 	std::string display_name;
 	std::string model_name;
+	std::string world_model; // model_world: a glove's third-person model
 };
 
 // Stupid MSVC requires separate constexpr constructors for any initialization
@@ -101,6 +102,7 @@ struct paint_kit {
 	int id;
 	std::string name;
 	std::string_view item_name;
+	int rarity = 0; // the game's 0 default .. 6 ancient (Covert), 7 immortal: CPaintKit + 0x68 in client.dll 1.36.2.9
 
 	auto operator<(const paint_kit& other) const -> bool {
 		return name < other.name;
@@ -141,4 +143,5 @@ extern std::vector< item_skins > weapon_skins;
 extern std::vector< WeaponName_t > k_knife_names;
 extern std::vector< WeaponName_t > k_glove_names;
 extern std::map< size_t, Item_t > k_weapon_info;
+extern std::map< int, std::string > k_glove_world_models; // glove definition -> its third-person (w_) model
 extern auto initialize_kits() -> void;

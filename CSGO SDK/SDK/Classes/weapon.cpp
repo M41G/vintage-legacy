@@ -141,7 +141,9 @@ CUtlVector<IRefCounted*>& C_EconItemView::m_CustomMaterials( ) {
 }
 
 CUtlVector<IRefCounted*>& C_EconItemView::m_VisualsDataProcessors( ) {
-   static auto _m_CustomMaterials = Engine::Displacement.DT_BaseAttributableItem.m_Item + 0x230;
+   // the vector itself (its element pointer is the first field, so 0x230 read that and wrote past it): the item's
+   // constructor in client.dll 1.36.2.9 builds it at m_Item + 0x220, count at + 0x22C
+   static auto _m_CustomMaterials = Engine::Displacement.DT_BaseAttributableItem.m_Item + 0x220;
    return *( CUtlVector< IRefCounted* >* )( ( uintptr_t ) this + _m_CustomMaterials );
 }
 

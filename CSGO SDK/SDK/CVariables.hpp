@@ -19,6 +19,14 @@ inline std::mutex& HitsoundsLock() { static std::mutex lock; return lock; }
 
 #include "../Utils/XorStr.hpp"
 
+// Vintage's client-only entities take the top of the 2048 entity slots, in this order of priority: servers fill slots
+// from the bottom, so the highest ones are the last a server reaches (and a server entity always wins its slot)
+constexpr int SLOT_GLOVE = 2047;          // our first-person glove (our own look first)
+constexpr int SLOT_GLOVE_THIRD = 2046;    // our third-person glove
+constexpr int SLOT_WEATHER = 2045;        // rain or snow
+constexpr int SLOT_VINTAGE_BELOW = 2044;  // anything else of Vintage's: the highest free slot from here down
+
+
 class CUserCmd;
 
 namespace KeyBindType
@@ -571,7 +579,8 @@ public:
 	config_option(int, m_paint_kit, 0);
 	config_option(int, m_paint_kit_no_filter, 0);
 	config_option(float, m_seed, 0);
-	config_option(float, m_stat_trak, 0);
+	config_option(float, m_stat_trak, 0);     // the kill count shown (counted up by our kills with the weapon)
+	config_option(bool, m_stat_trak_on, false); // StatTrak on: a count of 0 shows 000000, not no counter
 	config_option(float, m_wear, std::numeric_limits<float>::min());
 	config_option(std::string, m_custom_name, "");
 
@@ -581,6 +590,7 @@ public:
 	int m_paint_kit_index = 0;
 	uint16_t m_definition_index = 0;
 	bool m_executed = false;
+	bool m_stat_trak_written = false; // we gave its weapon a counter: turning StatTrak off then takes one full update
 
 	// this weapon's own viewmodel chams, saved in vintage_skins.txt; 0 in either follows the Players page's weapon chams
 	int m_chams_material = 0;      // 1 + a chams material (1 is Off)
@@ -604,6 +614,7 @@ public:
 
 	bool m_update_gloves = false;
 	bool m_update_skins = false;
+	bool m_kills_changed = false; // a kill counted on a StatTrak weapon: the skin menu shows and saves the new count
 
 	group_end();
 #pragma endregion
@@ -1396,6 +1407,7 @@ public:
 	config_option(FloatColor, log_color, FloatColor(0.647058824f, 0.57254902f, 0.952941176f, 1.0f));
 	config_option(bool, clantag_changer, false);
 	config_option(bool, resolver_debug, false); // the Debug page's master switch (saved as resolverDebug, as before)
+	config_option(int, debug_output, 3);         // where debug lines go: bit 0 the in-game console, bit 1 the log files
 	// which debug logs run under it
 	config_option(bool, debug_shots, true);    // [shot] reports, hit learning, ruled-out yaws
 	config_option(bool, debug_aimbot, true);   // [autostop], [rage] holds, [retro-fire]
@@ -1405,6 +1417,7 @@ public:
 	// data collection, off by default: the ragebot fires through its landing eye holds so the shot report's "eye:" line
 	// can measure the server's eye early in a landing (some of those shots will miss)
 	config_option(bool, debug_landing_shots, false);
+	config_option(bool, debug_gloves, false); // [gloves]: what the first-person arms see of our glove, every 2 seconds
 	config_option(bool, debug_weather, false); // [weather]: every step of the rain and snow, and the game's volume test
 	config_option(int, menu_scale, 0); // 0 = 100%, 1 = 125%, 2 = 150%
 

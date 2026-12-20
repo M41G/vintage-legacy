@@ -71,6 +71,12 @@ namespace Interfaces
 		CChams();
 		~CChams();
 
+		// OverrideMaterial on these texture indices only (OVERRIDE_SELECTIVE), and m_selectiveHide not drawn (-1: none)
+		int m_selective[3] = {};
+		int m_selectiveCount = 0;
+		int m_selectiveHide[3] = {}; // and these not drawn in the pass
+		int m_selectiveHideCount = 0;
+
 		virtual bool CreateMaterials() {
 			if (m_bInit)
 				return true;
@@ -254,8 +260,7 @@ namespace Interfaces
 			}
 
 			Interfaces::m_pStudioRender->DrawModel(&results, &info, it.pBoneToWorld, pFlexWeights, pFlexDelayedWeights, it.info.origin, drawFlags);
-			Interfaces::m_pStudioRender->m_pForcedMaterial = nullptr;
-			Interfaces::m_pStudioRender->m_nForcedMaterialType = 0;
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
 		};
 
 		auto it = m_Hitmatrix.begin();
@@ -361,8 +366,7 @@ namespace Interfaces
 		}
 
 		if (!material) {
-			Interfaces::m_pStudioRender->m_pForcedMaterial = nullptr;
-			Interfaces::m_pStudioRender->m_nForcedMaterialType = 0;
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
 			return;
 		}
 
@@ -432,8 +436,16 @@ namespace Interfaces
 				rgba.b);
 		}
 
-		Interfaces::m_pStudioRender->m_pForcedMaterial = material;
-		Interfaces::m_pStudioRender->m_nForcedMaterialType = 0;
+		// on chosen textures only (m_selective: the glove's, not the arm skin in the same model), else on the whole model
+		if (m_selectiveCount || m_selectiveHideCount) {
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
+			for (int i = 0; i < m_selectiveCount; ++i)
+				Interfaces::m_pStudioRender->ForcedMaterialOverride(material, 3, m_selective[i]);
+			for (int i = 0; i < m_selectiveHideCount; ++i) // NULL for a texture: that mesh isn't drawn in this pass
+				Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr, 3, m_selectiveHide[i]);
+		}
+		else
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(material);
 	}
 
 	void CChams::DrawModel(void* ECX, IMatRenderContext* MatRenderContext, DrawModelState_t& DrawModelState, ModelRenderInfo_t& RenderInfo, matrix3x4_t* pBoneToWorld) {
@@ -493,8 +505,8 @@ namespace Interfaces
 		}
 
 		auto InvalidateMaterial = [&]() -> void {
-			Interfaces::m_pStudioRender->m_pForcedMaterial = nullptr;
-			Interfaces::m_pStudioRender->m_nForcedMaterialType = 0;
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
+			m_selectiveCount = m_selectiveHideCount = 0;
 		};
 
 		if (g_Vars.esp.chams_attachments) {
@@ -538,7 +550,7 @@ namespace Interfaces
 				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
 
 				if (g_Vars.esp.chams_attachments_outline) {
-					OverrideMaterial(true, MATERIAL_GLOW, g_Vars.esp.chams_attachments_outline_color, std::clamp<float>((100.0f - g_Vars.esp.chams_attachments_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_attachments_outline_wireframe);
+					OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_attachments_outline_color, std::clamp<float>((100.0f - g_Vars.esp.chams_attachments_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_attachments_outline_wireframe);
 					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
 				}
 
@@ -568,7 +580,7 @@ namespace Interfaces
 			Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
 
 			if (overlay) {
-				OverrideMaterial(true, MATERIAL_GLOW, ownOverlay ? own->m_overlay_color : g_Vars.esp.chams_weapon_outline_color,
+				OverrideMaterial(false, MATERIAL_GLOW, ownOverlay ? own->m_overlay_color : g_Vars.esp.chams_weapon_outline_color,
 				                 std::clamp<float>((100.0f - (ownOverlay ? own->m_overlay_strength : g_Vars.esp.chams_weapon_outline_value)) * 0.2f, 1.f, 20.f),
 				                 ownOverlay ? own->m_chams_overlay == 3 : g_Vars.esp.chams_weapon_outline_wireframe);
 				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
@@ -578,18 +590,93 @@ namespace Interfaces
 			return;
 		}
 		else if (client_class->m_ClassID == ClassId_t::CBaseAnimating) {
-			if (!g_Vars.esp.chams_hands)
+			// the first-person arms: the glove model among them can carry the skin changer's glove chams, as a weapon does;
+			// what those leave at 0 (and the bare arms and sleeves) follow the hands chams
+			// first-person arm models. A glove model (v_glove_*) is one piece holding the bare arm skin ("bare_arm_*"
+			// textures) beside the glove: Arm chams go on the arm skin only, the skin changer's glove chams on the glove
+			// only (OVERRIDE_SELECTIVE per texture). Sleeves and other arm models take Arm chams whole
+			const char* name = Interfaces::m_pModelInfo->GetModelName(RenderInfo.pModel);
+			const bool gloveModel = name && std::strstr(name, "glove");
+			const CVariables::skin_changer_data* own = nullptr;
+			const auto& skins = g_Vars.m_global_skin_changer;
+			if (gloveModel && skins.m_active && skins.m_glove_changer)
+				for (size_t i = 0; i < g_Vars.m_skin_changer.Size() && !own; ++i)
+					if (g_Vars.m_skin_changer[i]->m_definition_index == skins.m_gloves_idx)
+						own = g_Vars.m_skin_changer[i];
+
+			int gloveTextures[3], gloveCount = 0, armTexture = -1;
+			if (gloveModel) {
+				const auto* hdr = DrawModelState.m_pStudioHdr;
+				const int skin = RenderInfo.skin > 0 && RenderInfo.skin < hdr->numskinfamilies ? RenderInfo.skin : 0;
+				const auto* table = (const short*)(uintptr_t(hdr) + hdr->skinindex) + skin * hdr->numskinref;
+				for (int slot = 0; slot < hdr->numskinref && slot < hdr->numtextures; ++slot) {
+					const auto texture = uintptr_t(hdr) + hdr->textureindex + slot * 0x40; // mstudiotexture_t: name index first
+					if (std::strstr((const char*)(texture + *(int*)texture), "bare_arm")) {
+						if (armTexture < 0)
+							armTexture = table[slot];
+					}
+					else if (gloveCount < 3)
+						gloveTextures[gloveCount++] = table[slot];
+				}
+			}
+			const bool split = gloveCount > 0;
+			const int arm[1] = { armTexture };
+			const int armCount = armTexture >= 0 ? 1 : 0;
+			// the chams on these textures only, those not drawn (-: the rest in their own look)
+			const auto select = [&](const int* on, int onCount, const int* hide, int hideCount) {
+				std::copy(on, on + onCount, m_selective);
+				m_selectiveCount = onCount;
+				std::copy(hide, hide + hideCount, m_selectiveHide);
+				m_selectiveHideCount = hideCount;
+			};
+			const auto unselect = [&]() { m_selectiveCount = m_selectiveHideCount = 0; };
+
+			const bool armReachable = !split || armCount; // a glove model without arm skin (full gloves) has none
+			const bool gloveChams = own && own->m_chams_material > 1, gloveGlow = own && own->m_chams_overlay > 1;
+			const bool armChams = g_Vars.esp.chams_hands && armReachable;
+			const bool armGlow = g_Vars.esp.chams_hands && g_Vars.esp.chams_hands_outline && armReachable;
+			if (!gloveChams && !armChams && !gloveGlow && !armGlow)
 				goto end;
 
-			int material = g_Vars.esp.hands_chams_mat;
-
-
-			OverrideMaterial(false, material, g_Vars.esp.hands_chams_color, 0.f);
-			Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-			if (g_Vars.esp.chams_hands_outline) {
-				OverrideMaterial(true, MATERIAL_GLOW, g_Vars.esp.chams_hands_outline_color, std::clamp<float>((100.0f - g_Vars.esp.chams_hands_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_hands_outline_wireframe);
+			const auto armMaterial = [&]() { OverrideMaterial(false, g_Vars.esp.hands_chams_mat, g_Vars.esp.hands_chams_color, 0.f); };
+			const auto gloveMaterial = [&]() { OverrideMaterial(false, own->m_chams_material - 1, own->m_chams_color, 0.f); };
+			// A selective pass draws the meshes it doesn't override with the model's plain materials, not the glove skin the
+			// game generated for this entity (the glove came out chrome under Arm chams: its plain material is black with an
+			// envmap). So the model is drawn in its own look first, then each part's chams over it, the other part hidden
+			if (!split) {
+				if (armChams)
+					armMaterial();
 				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+			}
+			else {
+				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				if (gloveChams) {
+					select(gloveTextures, gloveCount, arm, armCount), gloveMaterial();
+					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				}
+				if (armChams) {
+					select(arm, armCount, gloveTextures, gloveCount), armMaterial();
+					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				}
+			}
+			unselect();
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr); // the glows below start from the plain state
+
+			// the glows, each on its own part, depth-tested: an overlay with ignore-Z drew the hand through the gun
+			if (split && gloveGlow) {
+				select(gloveTextures, gloveCount, arm, armCount);
+				OverrideMaterial(false, MATERIAL_GLOW, own->m_overlay_color, std::clamp<float>((100.0f - own->m_overlay_strength) * 0.2f, 1.f, 20.f),
+				                 own->m_chams_overlay == 3);
+				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				unselect();
+			}
+			if (armGlow) {
+				if (split)
+					select(arm, armCount, gloveTextures, gloveCount);
+				OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_hands_outline_color,
+				                 std::clamp<float>((100.0f - g_Vars.esp.chams_hands_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_hands_outline_wireframe);
+				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				unselect();
 			}
 
 			InvalidateMaterial();

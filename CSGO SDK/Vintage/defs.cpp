@@ -49,6 +49,7 @@ namespace menu
 		constexpr int WEAPON_TYPE_COUNT = IM_ARRAYSIZE(WEAPON_TYPE_OPTIONS);
 		const char* const KNIFE_BOT_OPTIONS[]   = { "Default", "Backstab", "Quick" };
 		const char* const AUTOSTOP_OPTIONS[]    = { "Between shots", "Full stop", "Duck", "Early" }; // bit order = AUTOSTOP_* in Movement.hpp
+		const char* const DEBUG_OUTPUT_OPTIONS[] = { "Console", "Log files" }; // bit order = misc.debug_output
 
 		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
 		const char* const AA_CONDITION_OPTIONS[] = { "Global", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
@@ -1071,9 +1072,10 @@ namespace menu
 			MakeToggle("weaponChams", "Weapon chams", esp.chams_weapon),
 			Extras(Inline(BindColor("weaponChamsColor", "Weapon chams", esp.weapon_chams_color)), weaponMaterial),
 			MakeDropdown("weaponChamsMaterial", "Weapon material", esp.weapon_chams_mat, MATERIAL_OPTIONS),
-			MakeToggle("handChams", "Hand chams", esp.chams_hands),
-			Extras(Inline(BindColor("handChamsColor", "Hand chams", esp.hands_chams_color)), handMaterial),
-			MakeDropdown("handChamsMaterial", "Hand material", esp.hands_chams_mat, MATERIAL_OPTIONS),
+			Info(MakeToggle("handChams", "Arm chams", esp.chams_hands),
+				"Your first-person arms and sleeves. Not the gloves: they take the glove's own chams on the Skins page."),
+			Extras(Inline(BindColor("handChamsColor", "Arm chams", esp.hands_chams_color)), handMaterial),
+			MakeDropdown("handChamsMaterial", "Arm material", esp.hands_chams_mat, MATERIAL_OPTIONS),
 			MakeToggle("attachmentChams", "Attachment chams", esp.chams_attachments),
 			Extras(Inline(BindColor("attachmentChamsColor", "Attachment chams", esp.attachments_chams_color)), attachmentMaterial),
 			MakeDropdown("attachmentChamsMaterial", "Attachment material", esp.attachments_chams_mat, MATERIAL_OPTIONS),
@@ -1103,7 +1105,7 @@ namespace menu
 			{ "LOCAL CHAMS COLOUR",      localMaterial,      IM_ARRAYSIZE(localMaterial),      &inPicker, 1 },
 			{ "GHOST CHAMS COLOUR",      ghostMaterial,      IM_ARRAYSIZE(ghostMaterial),      &inPicker, 1 },
 			{ "WEAPON CHAMS COLOUR",     weaponMaterial,     IM_ARRAYSIZE(weaponMaterial),     &inPicker, 1 },
-			{ "HAND CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
+			{ "ARM CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
 			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial, IM_ARRAYSIZE(attachmentMaterial), &inPicker, 1 },
 			{ "ESP LAYOUT",              playersEspLayout,   IM_ARRAYSIZE(playersEspLayout),   &inPicker, 1 },
 			{ "ESP FLAGS",               playersEspFlags,    IM_ARRAYSIZE(playersEspFlags),    &inPicker, 1 },
@@ -1372,6 +1374,9 @@ namespace menu
 			Info(MakeToggle("resolverDebug", "Debug logs", misc.resolver_debug),
 				"Detailed logs in the console and in log files next to the game, for tuning and for sending in when "
 				"something misses. Pick which below."),
+			ShownWith(Info(MakeMultiSelect("debugOutput", "Output", misc.debug_output, DEBUG_OUTPUT_OPTIONS),
+				"Console: lines in the in-game console as they happen. Log files: log.resolver, log.antiaim and "
+				"log.doubletap in the game folder. Log files alone keeps the console quiet while you play."), &misc.resolver_debug),
 		};
 		static Control debugLogs[] = {
 			Info(MakeToggle("debugShots", "Shot reports", misc.debug_shots),
@@ -1386,6 +1391,8 @@ namespace menu
 				"Double tap charge and shots, hide shots and the server's command limit."),
 			Info(MakeToggle("debugResolver", "Resolver", misc.debug_resolver),
 				"[resolver] what each player's movement taught it (which side their feet stood when they started moving)."),
+			Info(MakeToggle("debugGloves", "Gloves", misc.debug_gloves),
+				"[gloves] every 2 seconds: our glove, its item and model, and what the first-person arms check before using it."),
 			Info(MakeToggle("debugWeather", "Weather", misc.debug_weather),
 				"[weather] the state of the rain or snow every 2 seconds: the entity, its effects and how many drops they "
 				"hold, and the game's own test of the rain volume."),
@@ -1416,10 +1423,17 @@ namespace menu
 			Transient(MakeDropdown("skinKnife", "Model", skins::knife, skins::PLACEHOLDER)),
 		};
 		skins::knifeRow = &skinsKnife[0];
-		// the weapons themselves are the grid under these two cards (skins::DrawGrid)
+		static Control skinsGloves[] = {
+			Info(Transient(MakeDropdown("skinGloves", "Model", skins::glove, skins::PLACEHOLDER)),
+				"Your gloves, in first person and on your own model in thirdperson. Shown in your game only; others see the "
+				"server's."),
+		};
+		skins::gloveRow = &skinsGloves[0];
+		// the weapons themselves are the grid under these cards (skins::DrawGrid)
 		static Group skinsTab[] = {
-			{ "SKINS", skinsGeneral, IM_ARRAYSIZE(skinsGeneral) },
-			{ "KNIFE", skinsKnife,   IM_ARRAYSIZE(skinsKnife) },
+			{ "SKINS",  skinsGeneral, IM_ARRAYSIZE(skinsGeneral) },
+			{ "KNIFE",  skinsKnife,   IM_ARRAYSIZE(skinsKnife) },
+			{ "GLOVES", skinsGloves,  IM_ARRAYSIZE(skinsGloves) },
 		};
 
 		// no Braces or List icon: those ask menu.cpp for the script and player list panes
