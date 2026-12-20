@@ -105,6 +105,13 @@ Command line:
   `m_nExplodeEffectTickBegin` absent.
 - **Self-test pure math.** Logic that can be pure lives in small headers with an assert-based test
   compiled on its own: `Features/Rage/LagCompMath.hpp`, `Features/Rage/ResolverMath.hpp`.
+- **Self-test every geometry or math fix** (rays, eye heights, angles, spread), even inline ones that can't
+  move to a header: a few asserts that pin the behaviour the fix is for. The 1.1.1 landing band bug (ray
+  aimed from the moved eye, so it went through the point) would have failed "a ray from 2.5 units up, aimed
+  from the real eye, passes 2.5 units from the point". Agreed 2026-12-20.
+- **Audit before release.** No tag or GitHub release until a bug audit of everything since the last release
+  comes back with nothing medium or higher (fix and re-audit until it does). 1.1.1 shipped first and its
+  audit found a high. Agreed 2026-12-20.
 - **Build both configs** (`stable` and `Debug`) after every change; 0 errors before handing back.
 - **The owner tests in game, Claude doesn't.** Ask for the logs below instead of guessing; never claim
   an in-game result that wasn't reported.
