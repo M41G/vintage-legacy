@@ -3,7 +3,7 @@
 // (system DLLs load at the same base in every process for the session).
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_BAD_LENGTH, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
@@ -17,16 +17,17 @@ use windows_sys::Win32::System::Threading::{
 
 // Whether the game already has Vintage loaded (as Vintage.dll or the launcher's Vintage.dll.live copy). A second
 // copy would hook everything twice and crash the game.
-fn already_loaded(pid: u32) -> bool {
+fn already_loaded(pid: u32) -> Result<bool, String> {
     has_module(pid, &["vintage.dll", "vintage.dll.live"])
 }
 
 // Waits for a module the game loads late in its start: injecting before the client has built its HUD fails Vintage's
-// setup, and the DLL then stays loaded, refusing every retry
-pub fn wait_for_module(game: &mut std::process::Child, name: &str, timeout: std::time::Duration) -> Result<(), String> {
+// setup (the DLL then shows why and unloads itself, so a retry works)
+pub fn wait_for_module(pid: u32, name: &str, timeout: std::time::Duration) -> Result<(), String> {
     let start = std::time::Instant::now();
-    while !has_module(game.id(), &[name]) {
-        if !matches!(game.try_wait(), Ok(None)) {
+    // a failed module list counts as not loaded yet: a starting process can refuse one
+    while !has_module(pid, &[name]).unwrap_or(false) {
+        if !crate::game::alive(pid) {
             return Err("The game closed before it finished starting.".to_owned());
         }
         if start.elapsed() > timeout {
@@ -37,11 +38,25 @@ pub fn wait_for_module(game: &mut std::process::Child, name: &str, timeout: std:
     Ok(())
 }
 
-fn has_module(pid: u32, names: &[&str]) -> bool {
+// An error, not false, when the module list can't be read: "not loaded" then let Vintage be injected twice
+fn has_module(pid: u32, names: &[&str]) -> Result<bool, String> {
     unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
-        if snapshot.is_null() || snapshot as isize == -1 {
-            return false;
+        let mut snapshot = INVALID_HANDLE_VALUE;
+        let mut error = 0;
+        // ERROR_BAD_LENGTH: the list changed while it was read (a module loading), so it is worth another try
+        for _ in 0..5 {
+            snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+            if snapshot != INVALID_HANDLE_VALUE {
+                break;
+            }
+            error = GetLastError();
+            if error != ERROR_BAD_LENGTH {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(format!("Couldn't list the game's modules (error {error}). Try again."));
         }
         let mut entry: MODULEENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
@@ -54,12 +69,12 @@ fn has_module(pid: u32, names: &[&str]) -> bool {
             more = Module32NextW(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
-        found
+        Ok(found)
     }
 }
 
 pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
-    if already_loaded(pid) {
+    if already_loaded(pid)? {
         return Err("Vintage is already loaded in this game.".into());
     }
     let dll = std::fs::canonicalize(dll).map_err(|e| format!("Vintage.dll: {e}"))?;

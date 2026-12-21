@@ -229,7 +229,7 @@ fn window_of(pid: u32) -> bool {
     search.found
 }
 
-fn alive(pid: u32) -> bool {
+pub fn alive(pid: u32) -> bool {
     let Ok(mut system) = sysinfo::System::new() else { return true };
     system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]), true);
     system.process(sysinfo::Pid::from_u32(pid)).is_some()

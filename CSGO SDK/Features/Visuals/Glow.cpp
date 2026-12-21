@@ -20,6 +20,10 @@ GlowOutline* GlowOutline::Get() {
 void C_GlowOutline::Render() {
 	static bool weapon_enabled = false;
 
+	// unloading: Shutdown (the unloading frame) took the glow off, and this hook runs until the DLL thread unhooks
+	if (g_Vars.globals.hackUnload)
+		return;
+
 	auto pLocal = C_CSPlayer::GetLocalPlayer();
 	if (!pLocal)
 		return;

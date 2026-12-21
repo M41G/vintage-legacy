@@ -230,6 +230,11 @@ namespace Hooked
 		// while the unload was signalled as done)
 		const bool unloading = g_Vars.globals.hackUnload;
 		g_Vars.globals.szLastHookCalled = XorStr("9");
+		static bool s_playersHooked = false;
+		if (!s_playersHooked && !unloading) {
+			Interfaces::HookPlayers();
+			s_playersHooked = true;
+		}
 		if (!Interfaces::m_pEngine->IsConnected()) { // a new server measures its own tick limit
 			Engine::g_serverCommandLimit = 16;
 			Engine::g_commandProbe.pending = false;
@@ -585,8 +590,9 @@ namespace Hooked
 
 			Interfaces::Miscellaneous::Get()->Main();
 			// the last restores (world tint, sky, viewmodel FOV) ran just now: the DLL thread may take the hooks out
-			if (unloading && s_unloadRenderStartRan) {
+			if (unloading && s_unloadRenderStartRan && !vintage::host::gameRestored) {
 				ISkinChanger::Get()->ReleaseGloves(); // on this thread: the unload thread would race the entity list
+				Interfaces::RestoreGameState(); // player hooks, glow, event listeners: the same race
 				vintage::host::gameRestored = true;
 			}
 

@@ -141,6 +141,9 @@ fn inject_running(settings: &game::Settings, running: game::Running, status: &Ar
     if !running.legacy {
         return Err(format!("The running csgo.exe isn't the {BUILD} client."));
     }
+    // as launch_and_inject: a game still starting fails Vintage's setup
+    Launcher::set_status(status, "Waiting for the game to finish starting...", false);
+    inject::wait_for_module(running.pid, "serverbrowser.dll", std::time::Duration::from_secs(90))?;
     Launcher::set_status(status, format!("Injecting into the running game (pid {})...", running.pid), false);
     inject::inject(running.pid, &settings.dll)?;
     Ok(format!("Injected into the running game (pid {}).", running.pid))
@@ -159,7 +162,7 @@ fn launch_and_inject(settings: &game::Settings, status: &Arc<Mutex<(String, bool
     game::wait_for_window(pid)?;
     // serverbrowser.dll loads once the main menu is built, after the client's HUD that Vintage's setup needs
     Launcher::set_status(status, "Waiting for the game to finish starting...", false);
-    inject::wait_for_module(&mut child, "serverbrowser.dll", std::time::Duration::from_secs(90))?;
+    inject::wait_for_module(pid, "serverbrowser.dll", std::time::Duration::from_secs(90))?;
     for left in (1..=2).rev() {
         Launcher::set_status(status, format!("Game is up, injecting in {left} s..."), false);
         std::thread::sleep(std::time::Duration::from_secs(1));

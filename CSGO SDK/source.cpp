@@ -685,12 +685,46 @@ namespace Interfaces
 		if( !g_pDeathNotices.IsValid( ) )
 			return false;
 
+		// every step that can fail runs before the first change to the game (the window hook below), or undoes what
+		// it did: a failed setup leaves nothing behind, and Entry frees the DLL so it can be injected again
+		Hooked::CL_FireEvents = reinterpret_cast< Hooked::CL_FireEventsFn >( Memory::Scan( XorStr( "engine.dll" ), XorStr( "55 8B EC 83 EC 08 53 8B 1D ?? ?? ?? ?? 56 57 83 BB ?? ?? 00 00 06" ) ) );
+		if( !Hooked::CL_FireEvents )
+			return false;
+
+		for( auto clientclass = Interfaces::m_pClient->GetAllClasses( );
+			clientclass != nullptr;
+			clientclass = clientclass->m_pNext ) {
+			if( !strcmp( clientclass->m_pNetworkName, XorStr( "CCSPlayer" ) ) ) {
+				CCSPlayerClass = clientclass;
+				oCreateCCSPlayer = ( CreateClientClassFn )clientclass->m_pCreateFn;
+				break;
+			}
+		}
+		if( !CCSPlayerClass )
+			return false;
+
 		// pMethod
 		D3DDEVICE_CREATION_PARAMETERS params;
 		D3DDevice9->GetCreationParameters( &params );
 		hWindow = params.hFocusWindow;
 
 		if( !InputSys::Get( )->Initialize( D3DDevice9 ) ) {
+			return false;
+		}
+
+		MH_Initialize( );
+
+		// kinda clean LOL; these two only touch the tickbase code's own state, so they can go live this early
+		Hooked::RunSimulationDetor.m_nAddress = Engine::Displacement.Function.m_RunSimulation;
+		Hooked::PredictionUpdateDetor.m_nAddress = Engine::Displacement.Function.m_PredictionUpdate;
+		if( ( Hooked::RunSimulationDetor.m_nAddress && !Hooked::RunSimulationDetor.Hook( ) )
+			|| ( Hooked::PredictionUpdateDetor.m_nAddress && !Hooked::PredictionUpdateDetor.Hook( ) ) ) {
+			// the last failure setup can have: undo the window hook and the first detour, let a call inside either
+			// return, then free
+			MH_DisableHook( MH_ALL_HOOKS );
+			InputSys::Get( )->Destroy( );
+			Sleep( 100 );
+			MH_Uninitialize( );
 			return false;
 		}
 
@@ -708,31 +742,7 @@ namespace Interfaces
 
 		ISkinChanger::Get( )->Create( );
 
-		for( auto clientclass = Interfaces::m_pClient->GetAllClasses( );
-			clientclass != nullptr;
-			clientclass = clientclass->m_pNext ) {
-			if( !strcmp( clientclass->m_pNetworkName, XorStr( "CCSPlayer" ) ) ) {
-				CCSPlayerClass = clientclass;
-				oCreateCCSPlayer = ( CreateClientClassFn )clientclass->m_pCreateFn;
-
-				clientclass->m_pCreateFn = Hooked::hkCreateCCSPlayer;
-				break;
-			}
-		}
-
-		if( Interfaces::m_pEngine->IsInGame( ) ) {
-			for( int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i ) {
-				auto entity = C_CSPlayer::GetPlayerByIndex( i );
-				if( !entity || !entity->IsPlayer( ) )
-					continue;
-
-				auto& new_hook = Hooked::player_hooks[ i ];
-				new_hook.clientHook.Create( entity );
-				new_hook.renderableHook.Create( ( void* )( ( uintptr_t )entity + 0x4 ) );
-				new_hook.networkableHook.Create( ( void* )( ( uintptr_t )entity + 0x8 ) );
-				new_hook.SetHooks( );
-			}
-		}
+		// the players are hooked by HookPlayers, on the game thread
 
 		for( ClientClass* pClass = Interfaces::m_pClient->GetAllClasses( ); pClass; pClass = pClass->m_pNext ) {
 			if( !strcmp( pClass->m_pNetworkName, XorStr( "CPlayerResource" ) ) ) {
@@ -787,31 +797,7 @@ namespace Interfaces
 		pPropManager->GetProp( XorStr( "DT_BaseAnimating" ), XorStr( "bClientSideAnimation" ), &prop );
 		m_bClientSideAnimationSwap = std::make_shared<RecvPropHook>( prop, &Hooked::m_bClientSideAnimation );
 
-		MH_Initialize( );
-
 		using namespace Hooked;
-
-		// kinda clean LOL;
-		RunSimulationDetor.m_nAddress = Engine::Displacement.Function.m_RunSimulation;
-		if( RunSimulationDetor.m_nAddress ) {
-			if( !RunSimulationDetor.Hook( ) ) {
-				return false;
-			}
-		}
-
-		PredictionUpdateDetor.m_nAddress = Engine::Displacement.Function.m_PredictionUpdate;
-		if( PredictionUpdateDetor.m_nAddress ) {
-			if( !PredictionUpdateDetor.Hook( ) ) {
-				return false;
-			}
-		}
-
-		Hooked::CL_FireEvents = reinterpret_cast< Hooked::CL_FireEventsFn >( Memory::Scan( XorStr( "engine.dll" ), XorStr( "55 8B EC 83 EC 08 53 8B 1D ?? ?? ?? ?? 56 57 83 BB ?? ?? 00 00 06" ) ) );
-
-		if( !Hooked::CL_FireEvents ) {
-			MessageBoxA( NULL, XorStr( "error!" ), XorStr( "" ), NULL );
-			return false;
-		}
 
 		oGetScreenAspectRatio = Hooked::HooksManager.HookVirtual<decltype( oGetScreenAspectRatio )>( m_pEngine.Xor( ), &Hooked::hkGetScreenAspectRatio, Index::EngineClient::GetScreenAspectRatio );
 		oIsBoxVisible = Hooked::HooksManager.HookVirtual<decltype( oIsBoxVisible )>( m_pEngine.Xor( ), &Hooked::hkIsBoxVisible, 32 );
@@ -900,26 +886,55 @@ namespace Interfaces
 		return true;
 	}
 
-	void Destroy( ) {
-		// unhook first, free later: calls already inside a hook keep using its trampoline or its vtable copy, so
-		// both stay alive until the wait below has let them return (freeing them first crashed an unload mid-frame)
-		Hooked::HooksManager.Restore( );
+	// First FrameStageNotify, on the game thread: it creates and releases the players, so player_hooks is never
+	// written from two threads (the create hook went in before this loop, both inserting, when it ran at inject)
+	void HookPlayers( ) {
+		CCSPlayerClass->m_pCreateFn = Hooked::hkCreateCCSPlayer;
 
+		if( !Interfaces::m_pEngine->IsInGame( ) )
+			return;
+
+		for( int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i ) {
+			auto entity = C_CSPlayer::GetPlayerByIndex( i );
+			if( !entity || !entity->IsPlayer( ) || Hooked::player_hooks.count( i ) )
+				continue;
+
+			auto& new_hook = Hooked::player_hooks[ i ];
+			new_hook.clientHook.Create( entity );
+			new_hook.renderableHook.Create( ( void* )( ( uintptr_t )entity + 0x4 ) );
+			new_hook.networkableHook.Create( ( void* )( ( uintptr_t )entity + 0x8 ) );
+			new_hook.SetHooks( );
+		}
+	}
+
+	// The unloading frame, on the game thread (FrameStageNotify), before the DLL thread takes the hooks out: what
+	// touches players, glow entities and event listeners, which the game changes on this thread
+	void RestoreGameState( ) {
 		CCSPlayerClass->m_pCreateFn = oCreateCCSPlayer;
-		// Detach: restored and the entity forgotten, so a player released during the wait isn't written to after it is
-		// freed; the copied vtables and originals stay alive for calls already inside a hook until the map is cleared
+		// Detach: restored and the entity forgotten, so a player released later isn't written to after it is freed;
+		// the copied vtables and originals stay alive for calls already inside a hook until Destroy clears the map
 		for( auto& [index, hook] : Hooked::player_hooks ) {
 			hook.clientHook.Detach( );
 			hook.renderableHook.Detach( );
 			hook.networkableHook.Detach( );
 		}
+
+		GameEvent::Get( )->Shutdown( );
+		GlowOutline::Get( )->Shutdown( );
+	}
+
+	void Destroy( ) {
+		// unhook first, free later: calls already inside a hook keep using its trampoline or its vtable copy, so
+		// both stay alive until the wait below has let them return (freeing them first crashed an unload mid-frame)
+		Hooked::HooksManager.Restore( );
+		Hooked::RunSimulationDetor.Restore( );
+		Hooked::PredictionUpdateDetor.Restore( );
+
 		// proxies: unhooked now, freed after the wait (a proxy already running still reads its original)
 		for( auto* proxy : { &m_pDidSmokeEffectSwap, &m_pFlAbsYawSwap, &m_pLbySwap, &m_pPlaybackRateSwap, &m_bClientSideAnimationSwap } )
 			if( *proxy )
 				( *proxy )->Unhook( );
 
-		GameEvent::Get( )->Shutdown( );
-		GlowOutline::Get( )->Shutdown( );
 		ISkinChanger::Get( )->Destroy( );
 		InputSys::Get( )->Destroy( );
 

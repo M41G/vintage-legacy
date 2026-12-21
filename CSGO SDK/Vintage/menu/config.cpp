@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <cwchar>
 #include <algorithm>
@@ -1047,16 +1048,30 @@ namespace menu::config
                     *static_cast<bool*>(control.value) = false;
                 break;
 
+            /*
+             * strtol/strtof with the end checked, not atoi/atof: those read
+             * garbage as 0, which a slider then clamped to its minimum. A value
+             * that isn't wholly a number is skipped, like an unknown toggle.
+             */
             case ControlType::SliderInt:
-                *static_cast<int*>(control.value) = Clamp(std::atoi(value),
-                                                          static_cast<int>(control.minValue),
-                                                          static_cast<int>(control.maxValue));
+            {
+                char*      end    = nullptr;
+                const long parsed = std::strtol(value, &end, 10);
+                if (end != value && *end == '\0')
+                    *static_cast<int*>(control.value) = Clamp(static_cast<int>(parsed),
+                                                              static_cast<int>(control.minValue),
+                                                              static_cast<int>(control.maxValue));
                 break;
+            }
 
             case ControlType::SliderFloat:
-                *static_cast<float*>(control.value) =
-                    Clamp(static_cast<float>(std::atof(value)), control.minValue, control.maxValue);
+            {
+                char*       end    = nullptr;
+                const float parsed = std::strtof(value, &end);
+                if (end != value && *end == '\0' && std::isfinite(parsed)) // "nan" parses: skipped too
+                    *static_cast<float*>(control.value) = Clamp(parsed, control.minValue, control.maxValue);
                 break;
+            }
 
             case ControlType::Dropdown:
             {
@@ -1064,10 +1079,12 @@ namespace menu::config
                  * Accept the name as readily as the index, so editing the
                  * comment's wording into the value works.
                  */
-                const int byName = IndexOfOption(control, value);
-                const int index  = byName >= 0 ? byName : std::atoi(value);
+                char*      end     = nullptr;
+                const int  byName  = IndexOfOption(control, value);
+                const long byIndex = std::strtol(value, &end, 10);
+                const long index   = byName >= 0 ? byName : (end != value && *end == '\0' ? byIndex : -1);
                 if (index >= 0 && index < control.optionCount)
-                    *static_cast<int*>(control.value) = index;
+                    *static_cast<int*>(control.value) = static_cast<int>(index);
                 break;
             }
 
@@ -1252,6 +1269,54 @@ namespace menu::config
                     for (int controlIndex = 0;
                          controlIndex < tabs[tabIndex].groups[groupIndex].controlCount; ++controlIndex)
                         fn(tabs[tabIndex].groups[groupIndex].controls[controlIndex]);
+        }
+
+        /* Bytes behind a saved control's value; 0 for an Action or a transient row, which no config holds. */
+        std::size_t SavedSize(const Control& control)
+        {
+            if (control.transient)
+                return 0;
+            switch (control.type)
+            {
+            case ControlType::Toggle:      return sizeof(bool);
+            case ControlType::SliderInt:
+            case ControlType::Dropdown:
+            case ControlType::MultiSelect: return sizeof(int);
+            case ControlType::SliderFloat: return sizeof(float);
+            case ControlType::Color:       return sizeof(ColorValue);
+            case ControlType::Text:        return static_cast<std::size_t>(control.capacity);
+            default:                       return 0;
+            }
+        }
+
+        /*
+         * Every saved control's compiled-in value, in ForEachControl order. Taken by the first LoadFile, which is
+         * Panel::Init's right after BuildControls, before anything could change a value.
+         */
+        std::vector<unsigned char> compiledDefaults;
+
+        void CaptureDefaults()
+        {
+            if (!compiledDefaults.empty())
+                return;
+            ForEachControl([](const Control& control)
+                           {
+                               const auto* bytes = static_cast<const unsigned char*>(control.value);
+                               compiledDefaults.insert(compiledDefaults.end(), bytes, bytes + SavedSize(control));
+                           });
+        }
+
+        /* A loaded file then sets only what it names: a key it leaves out was keeping the previous config's value. */
+        void RestoreDefaults()
+        {
+            std::size_t offset = 0;
+            ForEachControl([&](const Control& control)
+                           {
+                               const std::size_t size = SavedSize(control);
+                               if (size)
+                                   std::memcpy(control.value, compiledDefaults.data() + offset, size);
+                               offset += size;
+                           });
         }
 
         /* ------------------------------------------------- enumerating ---- */
@@ -1540,6 +1605,8 @@ namespace menu::config
      */
     LoadResult LoadFile(const char* name)
     {
+        CaptureDefaults();
+
         WCHAR path[MAX_PATH];
         if (!ConfigPath(path, name))
             return LoadResult::NotFound;
@@ -1558,6 +1625,8 @@ namespace menu::config
                        ? LoadResult::NotFound
                        : LoadResult::Unreadable;
         }
+
+        RestoreDefaults(); // after the open: a file that isn't there still changes nothing
 
         Section        section = Section::Settings;
         char           legacyBodyAimWhen[256] = {}; // moved settings, applied after the file (below)

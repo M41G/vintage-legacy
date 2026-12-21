@@ -95,6 +95,9 @@ namespace Interfaces
 
    bool Create( void* reserved );
    void Destroy( );
+   // game thread only (FrameStageNotify): the first frame, and the unloading frame
+   void HookPlayers( );
+   void RestoreGameState( );
 
    void* CreateInterface( const std::string& image_name, const std::string& name );
 

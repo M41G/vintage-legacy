@@ -82,6 +82,19 @@ static void RemoveCrashHandlers( ) {
 		SetUnhandledExceptionFilter( current );
 }
 
+// the last of an unload or a failed setup: worker threads, crash handlers, then the DLL itself
+[[noreturn]] static void FreeSelf( DllArguments* pArgs, DWORD exitCode ) {
+	Threading::FinishQueue( );
+	DispatchToAllThreads<decltype( FreeThreadIDWrapper ), FreeThreadIDWrapper>( nullptr );
+	Threading::EndThreads( );
+
+	RemoveCrashHandlers( );
+
+	const HMODULE module = pArgs->hModule;
+	delete pArgs;
+	FreeLibraryAndExitThread( module, exitCode );
+}
+
 DWORD WINAPI Entry( DllArguments* pArgs ) {
 	// VINTAGE_INSECURE_GUARD (see Utils/InsecureGuard.hpp and CLAUDE.md): insecure, HvH servers only
 	if( !LaunchedInsecure( ) ) {
@@ -113,18 +126,21 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 		bDownloaded = true;
 	}
 
-	if( Interfaces::Create( pArgs->lpReserved ) ) {
-		Interfaces::m_pInputSystem->EnableInput( true );
-
-		for( auto& child : g_Vars.m_children ) {
-			child->Save( );
-
-			auto json = child->GetJson( );
-			g_Vars.m_json_default_cfg[ child->GetName( ) ] = ( json );
-		}
+	// Create fails only before its first change to the game, so there is nothing to unhook: free the DLL, or it
+	// stayed loaded without a menu and the launcher refused every retry as "already loaded"
+	if( !Interfaces::Create( pArgs->lpReserved ) ) {
+		MessageBoxA( nullptr, "Vintage couldn't start: the game hasn't finished loading, or isn't build 1.36.2.9.\n"
+			"Inject again from the main menu.", "Vintage", MB_ICONERROR );
+		FreeSelf( pArgs, EXIT_FAILURE );
 	}
-	else {
-		return FALSE;
+
+	Interfaces::m_pInputSystem->EnableInput( true );
+
+	for( auto& child : g_Vars.m_children ) {
+		child->Save( );
+
+		auto json = child->GetJson( );
+		g_Vars.m_json_default_cfg[ child->GetName( ) ] = ( json );
 	}
 
 	// unload (the menu's footer button): the menu lets go of DirectX on the game's next frames, the hooks come
@@ -141,15 +157,7 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 	Interfaces::Destroy( );
 	Sleep( 500 );
 
-	Threading::FinishQueue( );
-	DispatchToAllThreads<decltype( FreeThreadIDWrapper ), FreeThreadIDWrapper>( nullptr );
-	Threading::EndThreads( );
-
-	RemoveCrashHandlers( );
-
-	const HMODULE module = pArgs->hModule;
-	delete pArgs;
-	FreeLibraryAndExitThread( module, EXIT_SUCCESS );
+	FreeSelf( pArgs, EXIT_SUCCESS );
 }
 
 LONG WINAPI CrashHandlerWrapper( struct _EXCEPTION_POINTERS* exception ) {
