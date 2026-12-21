@@ -260,8 +260,8 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .post-role { padding: 1px 9px; border-radius: 5px; border: 1px solid rgba(76, 141, 255, 0.4); background: rgba(76, 141, 255, 0.12); color: #A9C4FF; font-size: 11px; font-weight: 600; }
 .post-tally { display: flex; gap: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .post-tally span { position: relative; padding-left: 12px; }
-.post-tally span::before { content: ""; position: absolute; left: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
-.post-tally .log-fix::before { background: #FF6B6B; }
+.post-tally span::before { content: ""; position: absolute; left: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--dot); }
+.post-tally strong { font-weight: 400; }
 .post-head time { margin-left: auto; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .post-count { color: var(--muted); font-size: 13px; min-width: 82px; text-align: right; white-space: nowrap; }
 .post-arrow { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: rgba(76, 141, 255, 0.14); }
@@ -276,8 +276,12 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .log-list > li { border-radius: 10px; box-shadow: inset 0 0 0 1px transparent; transition: background 0.25s, box-shadow 0.25s; }
 .log-list > li.open { background: rgba(76, 141, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(76, 141, 255, 0.2); }
 .log-line { display: flex; align-items: flex-start; gap: 10px; padding: 7px 12px; border-radius: 10px; transition: background 0.2s, color 0.2s; }
-.log-line::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 8px; border-radius: 50%; background: var(--accent); }
-.log-fix > .log-line::before { background: #FF6B6B; }
+/* the dot of each kind: green added, blue fixed, red removed, pink changed */
+.log-add { --dot: #3DDC84; }
+.log-fix { --dot: #4C8DFF; }
+.log-remove { --dot: #FF6B6B; }
+.log-change { --dot: #FF7AC6; }
+.log-line::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 8px; border-radius: 50%; background: var(--dot); }
 @media (hover: hover) { button.log-line:hover { background: rgba(76, 141, 255, 0.07); color: #fff; } }
 .open > .log-line { color: #fff; }
 .log-time { flex: none; margin-left: auto; padding-left: 12px; color: var(--muted); font-size: 12px; line-height: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: 0.8; }
@@ -291,13 +295,11 @@ div.log-line > .log-time { margin-right: 24px; } /* no arrow on a row without de
 .log-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: -24px 0 26px; } /* tucked under the heading, whose margin is 40px */
 .log-stats span { position: relative; padding: 5px 12px 5px 24px; border: 1px solid var(--steel); border-radius: 999px; background: rgba(0, 0, 0, 0.22); color: var(--muted); font-size: 13px; }
 .log-stats strong { color: var(--cloud); font-variant-numeric: tabular-nums; }
-.log-stats span::before { content: ""; position: absolute; left: 11px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
+.log-stats span::before { content: ""; position: absolute; left: 11px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--dot); }
 .log-stats .log-total::before { background: var(--muted); }
-.log-stats .log-fix::before { background: #FF6B6B; }
 .log-legend { display: flex; flex-wrap: wrap; gap: 20px; margin: 14px 4px 0; color: var(--muted); font-size: 12px; }
 .log-legend span { position: relative; padding-left: 14px; }
-.log-legend span::before { content: ""; position: absolute; left: 1px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.log-legend .log-fix::before { background: #FF6B6B; }
+.log-legend span::before { content: ""; position: absolute; left: 1px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--dot); }
 @media (max-width: 640px) {
   .post-role, .post-tally { display: none; }
   .post-head { gap: 8px; padding: 10px 12px; }

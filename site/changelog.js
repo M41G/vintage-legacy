@@ -19,11 +19,24 @@
     return node;
   }
 
+  // the four kinds, in the order the legend, the totals and each day's tally list them: [kind, one, many]
+  var KINDS = [["add", "added", "added"], ["fix", "fix", "fixes"], ["remove", "removed", "removed"], ["change", "change", "changes"]];
+  function tally(className, counts) {
+    var box = el("span", className);
+    KINDS.forEach(function (k) {
+      if (!counts[k[0]]) return; // a kind with none is left out
+      var item = el("span", "log-" + k[0]);
+      item.append(el("strong", null, String(counts[k[0]])), " " + (counts[k[0]] === 1 ? k[1] : k[2]));
+      box.append(item);
+    });
+    return box;
+  }
+
   // days, newest first; in each, areas in the order they first appear, each with its commits
   var days = [];
   window.VINTAGE_CHANGELOG.forEach(function (commit) {
     var day = days.find(function (d) { return d.date === commit.d; }); // a rebased commit can sit out of date order
-    if (!day) days.push(day = { date: commit.d, count: 0, fixes: 0, areas: [] });
+    if (!day) days.push(day = { date: commit.d, count: 0, kinds: {}, areas: [] });
     var cut = commit.s.indexOf(": ");
     var named = cut > 0 && cut <= AREA_LIMIT && !/^(Fix|Revert)\b/.test(commit.s); // a verb is not an area
     var name = named ? commit.s.slice(0, cut) : NO_AREA;
@@ -33,7 +46,7 @@
     var lead = /^\S*\./.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1); // "play.ps1" stays a file name
     area.entries.push({ kind: commit.k, time: commit.t, text: lead, points: commit.b });
     ++day.count;
-    if (commit.k === "fix") ++day.fixes;
+    day.kinds[commit.k] = (day.kinds[commit.k] || 0) + 1;
   });
 
   function button(className) {
@@ -89,17 +102,15 @@
   var legend = document.querySelector(".log-legend");
   if (legend) legend.hidden = false;
 
-  // the totals under the heading: every commit listed, then how many changed something and how many fixed something
+  // the totals under the heading: every commit listed, then how many of each kind
   var stats = document.querySelector(".log-stats");
   if (stats) {
-    var total = window.VINTAGE_CHANGELOG.length;
-    var fixes = window.VINTAGE_CHANGELOG.filter(function (c) { return c.k === "fix"; }).length;
-    [[total, total === 1 ? "commit" : "commits", "log-total"], [total - fixes, total - fixes === 1 ? "change" : "changes", "log-change"],
-     [fixes, fixes === 1 ? "fix" : "fixes", "log-fix"]].forEach(function (part) {
-      var item = el("span", part[2]);
-      item.append(el("strong", null, String(part[0])), " " + part[1]);
-      stats.append(item);
-    });
+    var total = window.VINTAGE_CHANGELOG.length, counts = {};
+    window.VINTAGE_CHANGELOG.forEach(function (c) { counts[c.k] = (counts[c.k] || 0) + 1; });
+    var all = el("span", "log-total");
+    all.append(el("strong", null, String(total)), total === 1 ? " commit" : " commits");
+    stats.append(all);
+    tally(null, counts).childNodes.forEach(function (item) { stats.append(item.cloneNode(true)); });
     stats.hidden = false;
   }
   days.forEach(function (day, index) {
@@ -111,11 +122,8 @@
     var date = day.date.split("-"), when = el("time", null, MONTHS[date[1] - 1] + " " + Number(date[2]) + ", " + date[0]);
     when.dateTime = day.date;
     var head = button("post-head");
-    // the day's changes and fixes beside the badge, dotted like the rows (a part with none is left out)
-    var tally = el("span", "post-tally"), changes = day.count - day.fixes;
-    [[changes, changes === 1 ? "change" : "changes", "log-change"], [day.fixes, day.fixes === 1 ? "fix" : "fixes", "log-fix"]]
-      .forEach(function (part) { if (part[0]) tally.append(el("span", part[2], part[0] + " " + part[1])); });
-    head.append(avatar, el("strong", "post-name", "prompter"), el("span", "post-role", "Developer"), tally,
+    // the day's kinds beside the badge, dotted like the rows
+    head.append(avatar, el("strong", "post-name", "M41G"), el("span", "post-role", "Dev"), tally("post-tally", day.kinds),
                 when,
                 el("span", "post-count", day.count + (day.count === 1 ? " commit" : " commits")),
                 el("span", "post-arrow"));

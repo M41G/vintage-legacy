@@ -118,8 +118,101 @@ def points(body):
 
 
 def kind(subject):
-    """Which dot the entry gets. Only what the subject says outright: no guessing at added against changed."""
-    return "fix" if re.search(r"\bfix|audit|\bcrash(es|ed)?\b(?! log)", subject, re.I) else "change"  # "crash logging" is a feature
+    """Which dot a new commit gets, from what its subject says outright; KINDS overrides it for the history."""
+    if re.search(r"\bfix|audit|\bcrash(es|ed)?\b(?! log)", subject, re.I):  # "crash logging" is a feature
+        return "fix"
+    if re.match(r"(Remove|Drop)\b", subject) or re.search(r"\bremoved\b", subject, re.I):
+        return "remove"
+    if re.match(r"Add\b", subject) or re.search(r"\bnew\b", subject, re.I):
+        return "add"
+    return "change"
+
+
+# Each listed commit read and sorted by what it mostly did (added, fixed, removed or changed), by original subject,
+# where kind() above guesses otherwise. A commit that does several goes by its lead.
+KINDS = {
+    'Load and unload: clean refusal when setup fails, game-thread cleanup, config defaults': 'fix',
+    'Visuals: Zeus ring on the nearest enemy, round-start ESP fade, knife remap only when swapped': 'fix',
+    'Rage: pre-flick waits for the flick, LBY-fake needs 3 in a row, spawn clears records': 'fix',
+    'Skins: server gloves left alone, gloves released on unload, anarchist arm chams': 'fix',
+    'Skin changer: instant repaint, gloves, StatTrak kills, rarity colours': 'add',
+    'Skins menu: glove previews painted like the game paints glove skins': 'add',
+    'Logs: debug output to console, log files or both': 'add',
+    'Rage: landing hit chance band works again; default config written safely': 'fix',
+    'Configs: ship the tuned default config': 'add',
+    'Rage: early stop never ducks, landing band moves the eye, resolver flag misses': 'fix',
+    'Visuals: chams through walls, ESP flags, night mode, grenade warnings': 'fix',
+    'Rage and movement: landing eye, autostop, forward drops, seed check': 'add',
+    'Anti-aim: simple cards, distortion rebuilt, Misdirection; audit fixes, Debug page': 'add',
+    'Rage and netcode: shot timing, command limit, eye holds, fake-walk when seen': 'add',
+    'Resolver: choke count, velocity on long chokes, close-range eye verdict': 'fix',
+    'Launcher: wait for the game to finish starting before injecting': 'fix',
+    'Ragebot, anti-aim, fake lag: FamilyHook peek and fire ideas, audit fixes': 'add',
+    'Resolver and shot logs: server-record miss check, move-start learning, walk resolver': 'add',
+    'Visuals and misc: viewmodel in scope, faster buy bot': 'add',
+    'Anti-aim: Never sideways is its own toggle': 'add',
+    'Anti-aim: per-enemy anti-brute, never sideways, random breaker delta': 'add',
+    'Ragebot: lag-breaker shot window, strafe-curved prediction': 'add',
+    'Visuals and menu: ghost shot chams, keybind list restyle, removed rows': 'change',
+    'Resolver and anti-aim: stale-LBY feet, no swing on wide enemy misses': 'fix',
+    'Ragebot: lag-breaker prediction, early stop creep, rise-only fake duck': 'add',
+    'Skins: full-page editor, grade and collection, wear bar, per-weapon chams': 'add',
+    'Readers and crash log: bounded pack, texture and model reads': 'fix',
+    "Menu: 3D weapon and player previews drawn from the game's own files": 'add',
+    'World tint: touch only materials whose file still exists': 'fix',
+    'Clan tag: stop the KeyValues flood that got us kicked': 'fix',
+    'Visuals: ground item and bomb ESP after Fatality 2018': 'add',
+    'Skins: gloves created as CEconWearable': 'fix',
+    'Double tap and anti-aim: Deatomizer removed, automatic miss reaction, audit fixes': 'remove',
+    'Double tap log: a clock-corrected skipped-extras shift is not a failure': 'fix',
+    'Clan tag: dove and "vintage" typed out and back': 'add',
+    'Fake duck, hide shots rework, manual tick shift fix, LBY guesses at 120': 'change',
+    'Launcher: refuse to inject Vintage twice': 'fix',
+    'Hide shots: shift only after the shot command, no knife teleport': 'fix',
+    'Visuals and menu: hide shots pill and tooltips, wider fire area, 32 px arrows, world look kept on inject': 'add',
+    'Menu and visuals: ESP editor, per-flag settings, skin pictures, panels': 'add',
+    'World tint and nade lineups work on renamed maps': 'fix',
+    'Ragebot: early stop checks where the body really stops; Default always runs': 'fix',
+    'Hide shots': 'add',
+    "Resolver: use each enemy's LBY as the server sent it": 'fix',
+    'Menu: picture in the Players preview, config load button, Tick shift name': 'add',
+    'Menu: Players preview, material settings in the picker, compact configs, skin grid': 'add',
+    'Visuals: real/fake arrows, dormant off-screen arrows, thicker badge ring': 'add',
+    'Menu: per-map look rows, held binds on save, logo and nade editor fixes': 'add',
+    'Tick shift charge starts after a send; avoid walls resets per hop': 'fix',
+    'Shot log and resolver: kills counted, unfired shots expired, LBY held': 'fix',
+    'Menu: load the last active config on inject': 'add',
+    'Launcher: legacy build check, d3dx without the font, -condebug': 'add',
+    'Visuals: bomb pill site and heat colour, old bomb timer removed': 'change',
+    'Anti-aim: per-enemy miss reactions, fake lag aware real, lean removed': 'change',
+    'Launcher: dependency installer, resolution dropdown, credits': 'add',
+    'Visuals: glowing nade warnings, nade helper spot tags, Smallest Pixel-7 ESP': 'add',
+    'Safe points as real/LBY/fake overlap; ideal tick on the shot command': 'add',
+    'Ragebot: early auto stop, game-accurate wall penetration, spread-aware wallbangs': 'add',
+    'Menu and visuals: Skins tab, glass theme, logos, per-map world, grenade timers': 'add',
+    "Eye position: server's landing/crouch pull, hold fire while pulled, shot log detail": 'add',
+    'Animation: land time from layer 5, only when landed during the choke': 'fix',
+    'solace ports, safe points, air jump, lineup walker on CS:GO physics': 'add',
+    'World visuals (fog, shadows, tint) and quality of life': 'add',
+    'Lag comp: whole-second history cutoff, unrounded lerp': 'fix',
+    'Ragebot: one min-damage rule, real spread seeds, leg armor': 'fix',
+    'Keybinds: toggles decide from the row, config load keeps its values': 'fix',
+    'Anti-aim: exact LBY timer, pre-flick, decoys, hit-taken log': 'add',
+    'Resolver: in-place choking targets stand, fake-walk guesses from us': 'fix',
+    'Nade helper, indicator panels, grenade visuals, unload and crash logging': 'add',
+    'Ideal tick: teleport back to the auto peek start after slow-gun shots': 'add',
+    'Grenade ESP: badge on flying nades, red "!" when one can reach us': 'add',
+    "Vintage menu framework as the cheat's menu": 'add',
+    'Hold fire while the landing pose lowers the eye': 'add',
+    'Log engine errors with their call stack to log.error': 'add',
+    'Shot records: resolve to the aim angles when they fire on the sent tick': 'add',
+    'Annihilator anti-aim, on a held key': 'add',
+    'Resolver learns from hits; detailed hit log': 'add',
+    'Fake-walk resolver': 'add',
+    'Walk and air resolvers learn from misses; no shots mid-crouch': 'add',
+    'ESP in the onetap-js style: health fade, bold name, new flags': 'change',
+    'Detect LBY breakers from layer 3 balance adjust': 'add',
+}
 
 
 def commits():
@@ -130,14 +223,16 @@ def commits():
         when, subject, body = record.split(FIELD, 2)
         date, time = when.split()  # the commit's own clock, 24-hour
         if not NOT_LISTED.match(subject):
-            yield {"d": date, "t": time, "s": reword(RETITLED.get(subject, subject)), "k": kind(subject),  # the dot goes by the original
+            yield {"d": date, "t": time, "s": reword(RETITLED.get(subject, subject)), "k": KINDS.get(subject) or kind(subject),  # the dot goes by the original
                    "b": [p for p in map(reword, points(body)) if p]}
 
 
 if __name__ == "__main__":
     assert points("- a\n  b\n- c\n\nd\ne\n\nCo-Authored-By: X <x@y.z>") == ["a b", "c", "d e"]
     assert [kind(s) for s in ("Fix the freeze", "Menu: tabs", "ESP and README: audit fixes", "Skins: no crash on exit",
-                              "Nade helper, unload and crash logging")] == ["fix", "change", "fix", "fix", "change"]
+                              "Nade helper, unload and crash logging", "Remove fake duck", "Visuals: lean removed",
+                              "Add play.ps1", "ESP: new flags")] == ["fix", "change", "fix", "fix", "change", "remove", "remove", "add", "add"]
+    assert set(KINDS.values()) <= {"add", "fix", "remove", "change"}
     assert reword("Fake duck, after Fatality 2018's: 15") == "Fake duck: 15"
     assert TRAILER.match("Co-authored-by: Someone") and not TRAILER.match("Menu: tabs")
     assert all(NOT_LISTED.match(s) for s in ("Site: icons", "README and site: 1.0.0", "Docs: credits", "Vintage Legacy branding and a site"))
