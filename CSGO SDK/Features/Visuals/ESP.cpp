@@ -99,7 +99,6 @@ private:
 	int oldframecount = 0;
 	int curfps = 0;
 
-	bool m_bAlphaFix[65];
 	bool Begin(C_CSPlayer* player);
 	bool ValidPlayer(C_CSPlayer* player);
 	void AmmoBar(C_CSPlayer* player, BBox_t bbox);
@@ -782,7 +781,7 @@ void CEsp::DrawZeusDistance() {
 
 		C_CSPlayer* player = (C_CSPlayer*)(Interfaces::m_pEntList->GetClientEntity(i));
 
-		if (!player || player->IsDead() || player->IsDormant())
+		if (!player || player == pLocalPlayer || player->IsTeammate(pLocalPlayer) || player->IsDead() || player->IsDormant())
 			continue;
 
 		float Dist = pLocalPlayer->m_vecOrigin().Distance(player->m_vecOrigin());
@@ -1324,7 +1323,8 @@ void CEsp::Main() {
 }
 
 void CEsp::SetAlpha(int idx) {
-	m_bAlphaFix[idx] = true;
+	if (idx >= 1 && idx <= 64)
+		m_flAlpha[idx] = 0.f;
 }
 
 float CEsp::GetAlpha(int idx) {
@@ -2014,12 +2014,13 @@ void CEsp::OverlayInfo() {
 	if (!local)
 		return;
 
+	// the arrows don't need a weapon, so they stay while dead or spectating
+	if (g_Vars.esp.offscren_enabled)
+		Offscreen();
+
 	C_WeaponCSBaseGun* weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get();
 	if (!weapon)
 		return;
-
-	if (g_Vars.esp.offscren_enabled)
-		Offscreen();
 
 	PenetrateCrosshair(Render::GetScreenSize() / 2);
 }

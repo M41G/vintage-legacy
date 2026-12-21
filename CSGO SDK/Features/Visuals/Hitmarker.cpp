@@ -63,7 +63,7 @@ void Hitmarkers::RenderWorldHitmarkers() {
 		return;
 	}
 
-	for (size_t i{ }; i < Hitmarkers::m_vecWorldHitmarkers.size(); ++i) {
+	for (size_t i{ }; i < Hitmarkers::m_vecWorldHitmarkers.size(); ) {
 		Hitmarkers::Hitmarkers_t& info = Hitmarkers::m_vecWorldHitmarkers[i];
 		// bool bLastHitmarker = Hitmarkers::m_vecWorldHitmarkers.begin( ) + 1 == Hitmarkers::m_vecWorldHitmarkers.end( );
 
@@ -115,6 +115,8 @@ void Hitmarkers::RenderWorldHitmarkers() {
 			//printf( "cleared hit at %i (expired)\n", i );
 			Hitmarkers::m_vecWorldHitmarkers.erase(Hitmarkers::m_vecWorldHitmarkers.begin() + i);
 		}
+		else
+			++i; // after an erase, i is already the next marker
 	}
 }
 

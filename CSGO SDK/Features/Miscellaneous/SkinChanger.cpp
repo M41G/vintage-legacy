@@ -143,6 +143,8 @@ private:
 	// a kill counted on this weapon's StatTrak: its counter is redrawn at the end of the update (by handle: an index
 	// can mean another entity after a map change)
 	CBaseHandle statTrakWeapon{};
+	// the default knife we gave another model: the only one whose sequences GetNewAnimation knows how to remap
+	CBaseHandle swappedKnife{};
 	// the third-person glove: whether ours wears its world model (attached to us), is drawn, and the player model's
 	// m_nBody we replaced for this frame (-1: none)
 	bool gloveAttached = false;
@@ -460,6 +462,8 @@ void CSkinChanger::ApplyConfigOnAttributableItem(C_BaseAttributableItem* attribu
 
 			item.m_iItemDefinitionIndex() = definition_override;
 			attribute->SetModelIndex(idx);
+			if (old_definition_index == WEAPON_KNIFE_T || old_definition_index == WEAPON_KNIFE_CT)
+				swappedKnife = attribute->GetRefEHandle();
 
 			auto networkable = attribute->GetClientNetworkable();
 			if (networkable) {
@@ -749,6 +753,7 @@ void CSkinChanger::Reset() {
 	needFullUpdate = false;
 	freshWeapons.clear();
 	statTrakWeapon = CBaseHandle{};
+	swappedKnife = CBaseHandle{};
 	glove3p_handle.Set(nullptr); // the engine dropped the entities with the connection
 	gloveAttached = false;
 }
@@ -842,7 +847,7 @@ void CSkinChanger::DoSequenceRemapping(CRecvProxyData* data, C_BaseViewModel* en
 
 	// only a knife we swapped in: the remap assumes the default knife's sequences, and shifted a real one a server gives
 	const auto& global = g_Vars.m_global_skin_changer;
-	if (!global.m_active || !global.m_knife_idx)
+	if (!global.m_active || !global.m_knife_idx || view_model_weapon->GetRefEHandle() != swappedKnife)
 		return;
 
 	auto idx = view_model_weapon->m_Item().m_iItemDefinitionIndex();

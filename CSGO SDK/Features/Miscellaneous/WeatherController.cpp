@@ -340,6 +340,10 @@ namespace Engine
 			}
 		}
 
+		// ours is gone by now (released or freed with the map), so anything here is a server entity: never create over it
+		if (Interfaces::m_pEntList->GetClientEntity(SLOT_WEATHER))
+			return;
+
 		if (pPrecipitation && pPrecipitation->m_pCreateFn) {
 			IClientNetworkable* pRainNetworkable = ((IClientNetworkable * (*)(int, int))pPrecipitation->m_pCreateFn)(SLOT_WEATHER, 0);
 			if (!pRainNetworkable) {
