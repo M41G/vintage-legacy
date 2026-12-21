@@ -258,6 +258,10 @@ pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .post-avatar { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(76, 141, 255, 0.55); object-fit: cover; background: var(--night); }
 .post-name { color: var(--accent); font-size: 15px; }
 .post-role { padding: 1px 9px; border-radius: 5px; border: 1px solid rgba(76, 141, 255, 0.4); background: rgba(76, 141, 255, 0.12); color: #A9C4FF; font-size: 11px; font-weight: 600; }
+.post-tally { display: flex; gap: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.post-tally span { position: relative; padding-left: 12px; }
+.post-tally span::before { content: ""; position: absolute; left: 0; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: var(--accent); }
+.post-tally .log-fix::before { background: #FF6B6B; }
 .post-head time { margin-left: auto; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .post-count { color: var(--muted); font-size: 13px; min-width: 82px; text-align: right; white-space: nowrap; }
 .post-arrow { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: rgba(76, 141, 255, 0.14); }
@@ -295,7 +299,7 @@ div.log-line > .log-time { margin-right: 24px; } /* no arrow on a row without de
 .log-legend span::before { content: ""; position: absolute; left: 1px; top: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .log-legend .log-fix::before { background: #FF6B6B; }
 @media (max-width: 640px) {
-  .post-role { display: none; }
+  .post-role, .post-tally { display: none; }
   .post-head { gap: 8px; padding: 10px 12px; }
   .post-count { min-width: 0; font-size: 12px; }
   .post-head time { font-size: 13px; }

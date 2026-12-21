@@ -23,7 +23,7 @@
   var days = [];
   window.VINTAGE_CHANGELOG.forEach(function (commit) {
     var day = days.find(function (d) { return d.date === commit.d; }); // a rebased commit can sit out of date order
-    if (!day) days.push(day = { date: commit.d, count: 0, areas: [] });
+    if (!day) days.push(day = { date: commit.d, count: 0, fixes: 0, areas: [] });
     var cut = commit.s.indexOf(": ");
     var named = cut > 0 && cut <= AREA_LIMIT && !/^(Fix|Revert)\b/.test(commit.s); // a verb is not an area
     var name = named ? commit.s.slice(0, cut) : NO_AREA;
@@ -33,6 +33,7 @@
     var lead = /^\S*\./.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1); // "play.ps1" stays a file name
     area.entries.push({ kind: commit.k, time: commit.t, text: lead, points: commit.b });
     ++day.count;
+    if (commit.k === "fix") ++day.fixes;
   });
 
   function button(className) {
@@ -110,7 +111,11 @@
     var date = day.date.split("-"), when = el("time", null, MONTHS[date[1] - 1] + " " + Number(date[2]) + ", " + date[0]);
     when.dateTime = day.date;
     var head = button("post-head");
-    head.append(avatar, el("strong", "post-name", "prompter"), el("span", "post-role", "Developer"),
+    // the day's changes and fixes beside the badge, dotted like the rows (a part with none is left out)
+    var tally = el("span", "post-tally"), changes = day.count - day.fixes;
+    [[changes, changes === 1 ? "change" : "changes", "log-change"], [day.fixes, day.fixes === 1 ? "fix" : "fixes", "log-fix"]]
+      .forEach(function (part) { if (part[0]) tally.append(el("span", part[2], part[0] + " " + part[1])); });
+    head.append(avatar, el("strong", "post-name", "prompter"), el("span", "post-role", "Developer"), tally,
                 when,
                 el("span", "post-count", day.count + (day.count === 1 ? " commit" : " commits")),
                 el("span", "post-arrow"));
