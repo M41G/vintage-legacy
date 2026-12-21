@@ -27,6 +27,8 @@
 #include <initializer_list>
 #include "../Rage/TickbaseShift.hpp"
 #include "ExtendedEsp.hpp"
+#include "ScopeLinesMath.hpp"
+#include "../Game/Prediction.hpp"
 #include <sstream>
 #include <ctime>
 //#include "../Rage/AnimationSystem.hpp"
@@ -46,6 +48,8 @@ public:
 	void PenetrateCrosshair(Vector2D center);
 	void DrawAntiAimIndicator() override;
 	void DrawZeusDistance();
+	void ScopeLines(bool scoped);
+	void NetInfo();
 	void Main() override;
 	void SetAlpha(int idx) override;
 	float GetAlpha(int idx) override;
@@ -1014,6 +1018,61 @@ static void DrawSmoke(C_BaseEntity* smoke, float timeLeft) {
 
 static int EspPercent();
 
+// "Gradient lines" scope effect: grows in while scoped and out after, at the speed slider's percent per second
+void CEsp::ScopeLines(bool scoped) {
+	static float grow = 0.f, spread = 0.f;
+	const float frameTime = Interfaces::m_pGlobalVars->absoluteframetime;
+	const bool on = g_Vars.esp.remove_scope && g_Vars.esp.remove_scope_type == 1;
+	grow = std::clamp(grow + (on && scoped ? 1.f : -1.f) * frameTime * g_Vars.esp.scope_line_speed / 100.f, 0.f, 1.f);
+	if (!on || grow <= 0.f)
+		return;
+
+	const Vector2D screen = Render::GetScreenSize();
+	// the cone (the same spread + inaccuracy hit chance uses) in pixels: Source's fov is 4:3 horizontal, so the
+	// screen's half height spans tan(fov / 2) * 0.75
+	float target = 0.f;
+	if (g_Vars.esp.scope_line_spread) {
+		const float cone = Engine::Prediction::Instance()->GetSpread() + Engine::Prediction::Instance()->GetInaccuracy();
+		target = screen.y * 0.5f * std::tan(cone) / (std::tan(DEG2RAD(g_Vars.globals.m_flViewFov) * 0.5f) * 0.75f);
+	}
+	spread += (target - spread) * std::min(1.f, frameTime * 12.f);
+
+	Engine::ScopeLineRect lines[4];
+	Engine::ScopeLineRects(int(screen.x / 2), int(screen.y / 2), g_Vars.esp.scope_line_gap, int(spread),
+		int(g_Vars.esp.scope_line_length * grow), g_Vars.esp.scope_line_thickness, lines);
+	FloatColor& inner = g_Vars.esp.scope_line_inner;
+	FloatColor& outer = g_Vars.esp.scope_line_outer;
+	for (const auto& line : lines) {
+		// two fades over each other make the gradient: the inner colour fading out, the outer one fading in
+		const int innerAlpha = int(inner.a * 255.f), outerAlpha = int(outer.a * 255.f);
+		Interfaces::m_pSurface->DrawSetColor(inner.ToRegularColor().OverrideAlpha(255));
+		Interfaces::m_pSurface->DrawFilledRectFade(line.x, line.y, line.x + line.w, line.y + line.h,
+			line.innerAtStart ? innerAlpha : 0, line.innerAtStart ? 0 : innerAlpha, line.horizontal);
+		Interfaces::m_pSurface->DrawSetColor(outer.ToRegularColor().OverrideAlpha(255));
+		Interfaces::m_pSurface->DrawFilledRectFade(line.x, line.y, line.x + line.w, line.y + line.h,
+			line.innerAtStart ? 0 : outerAlpha, line.innerAtStart ? outerAlpha : 0, line.horizontal);
+	}
+}
+
+// the net info bar's numbers, read here on the game's thread and drawn by the HUD (Vintage/menu/hud.cpp)
+void CEsp::NetInfo() {
+	menu::NetInfoValues values;
+	INetChannelInfo* netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
+	values.shown = g_Vars.esp.net_info && netChannel && !m_LocalPlayer->IsDead();
+	const int frames = fps(); // every paint, so its rolling average stays current
+	if (values.shown) {
+		float frameTime = 0.f, deviation = 0.f, startDeviation = 0.f;
+		netChannel->GetRemoteFramerate(&frameTime, &deviation, &startDeviation);
+		values.ping = int(netChannel->GetAvgLatency(FLOW_OUTGOING) * 1000.f + 0.5f);
+		values.fps = frames;
+		values.variance = startDeviation * 1000.f;
+		values.speed = int(m_LocalPlayer->m_vecVelocity().Length2D());
+		Color color = g_Vars.esp.net_info_color.ToRegularColor();
+		values.color = unsigned(color.r()) | unsigned(color.g()) << 8 | unsigned(color.b()) << 16 | unsigned(color.a()) << 24;
+	}
+	menu::SetNetInfo(values);
+}
+
 void CEsp::Main() {
 	Render::Engine::SyncScreen();
 	Render::Engine::ScaleEspFonts(EspPercent());
@@ -1037,17 +1096,23 @@ void CEsp::Main() {
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame()) {
 		menu::SetIndicators(nullptr, 0);
 		menu::SetArrows(0.f, 0.f, false);
+		menu::SetNetInfo({});
 	}
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		return;
 
-	if (g_Vars.esp.remove_scope && g_Vars.esp.remove_scope_type == 0 && (m_LocalPlayer && m_LocalPlayer->m_hActiveWeapon().Get() && ((C_WeaponCSBaseGun*)m_LocalPlayer->m_hActiveWeapon().Get())->GetCSWeaponData().IsValid() && ((C_WeaponCSBaseGun*)m_LocalPlayer->m_hActiveWeapon().Get())->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_SNIPER_RIFLE && m_LocalPlayer->m_bIsScoped())) {
+	auto* activeGun = (C_WeaponCSBaseGun*)m_LocalPlayer->m_hActiveWeapon().Get();
+	const bool sniperScoped = activeGun && activeGun->GetCSWeaponData().IsValid()
+		&& activeGun->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_SNIPER_RIFLE && m_LocalPlayer->m_bIsScoped();
+	if (g_Vars.esp.remove_scope && g_Vars.esp.remove_scope_type == 0 && sniperScoped) {
 		Interfaces::m_pSurface->DrawSetColor(Color(0, 0, 0, 255));
 		Vector2D center = Render::GetScreenSize();
 		Interfaces::m_pSurface->DrawLine(center.x / 2, 0, center.x / 2, center.y);
 		Interfaces::m_pSurface->DrawLine(0, center.y / 2, center.x, center.y / 2);
 
 	}
+	ScopeLines(sniperScoped);
+	NetInfo();
 
 	Indicators(); // dead too: the rows go out switched off (the bomb's stays), so the pills fade instead of vanishing
 
@@ -1915,7 +1980,8 @@ void CEsp::DrawHitSkeleton() {
 void CEsp::Offscreen() {
 	C_CSPlayer* LocalPlayer = C_CSPlayer::GetLocalPlayer();
 
-	if (!LocalPlayer)
+	// dead: the arrows were aimed from our body, not from the view we spectate
+	if (!LocalPlayer || LocalPlayer->IsDead())
 		return;
 
 	QAngle viewangles;

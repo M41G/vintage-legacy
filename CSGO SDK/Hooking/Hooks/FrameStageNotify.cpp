@@ -35,6 +35,7 @@ void RefreshPlacedPlayers(bool wanted); // ListLeavesInBox.cpp
 #include "../../Features/Miscellaneous/BulletBeamTracer.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
 #include "../../Features/Visuals/CChams.hpp"
+#include "../../Features/Visuals/NadeHelper.hpp"
 #include "../../Features/Miscellaneous/WeatherController.hpp"
 
 namespace {
@@ -248,6 +249,8 @@ namespace Hooked
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
 			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
+		if (stage == FRAME_RENDER_START)
+			nade::SkipDraw();
 		// our third-person glove shown, the player model's own gloves hidden for the frame, given back at its end
 		if (stage == FRAME_RENDER_START || stage == FRAME_RENDER_END)
 			ISkinChanger::Get()->ThirdPersonGloves(stage == FRAME_RENDER_START);
@@ -312,6 +315,27 @@ namespace Hooked
 					if (auto* material = Interfaces::m_pMatSystem->FindMaterial(name, XorStr(TEXTURE_GROUP_OTHER)))
 						material->SetMaterialVarFlag(MATERIAL_VAR_NO_DRAW, want == 0);
 				shown = want;
+			}
+		}
+
+		// wireframe fire: the molotov's flame materials; set again after each map load, which can reload them
+		{
+			static int wireframe = -1; // -1 unknown, 0 solid, 1 wireframe
+			static bool wasReady = false;
+			if (g_Vars.globals.HackIsReady && !wasReady)
+				wireframe = -1;
+			wasReady = g_Vars.globals.HackIsReady;
+			const int want = g_Vars.esp.wireframe_fire && !unloading ? 1 : 0;
+			if (want != wireframe) {
+				for (const char* name : { "particle/fire_burning_character/fire_env_fire_depthblend_oriented",
+				                          "particle/fire_burning_character/fire_burning_character",
+				                          "particle/fire_explosion_1/fire_explosion_1_oriented",
+				                          "particle/fire_explosion_1/fire_explosion_1_bright",
+				                          "particle/fire_burning_character/fire_burning_character_depthblend",
+				                          "particle/fire_burning_character/fire_env_fire_depthblend" })
+					if (auto* material = Interfaces::m_pMatSystem->FindMaterial(name, XorStr(TEXTURE_GROUP_PARTICLE)))
+						material->SetMaterialVarFlag(MATERIAL_VAR_WIREFRAME, want == 1);
+				wireframe = want;
 			}
 		}
 

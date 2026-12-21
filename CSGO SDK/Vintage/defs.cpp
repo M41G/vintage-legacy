@@ -76,14 +76,16 @@ namespace menu
 		const char* const SKYBOX_OPTIONS[]      = { "Default", "cs_baggage_skybox_", "cs_tibet", "embassy", "italy", "jungle", "nukeblank", "office",
 			"sky_csgo_cloudy01", "sky_csgo_night02", "sky_csgo_night02b", "sky_dust", "sky_venice", "vertigo", "vietnam", "sky_descent" };
 		const char* const REMOVAL_OPTIONS[]     = { "Smoke", "Flashbang", "Scope", "Scope zoom", "Scope blur", "Recoil shake", "Recoil punch", "View bob" };
-		const char* const SCOPE_TYPE_OPTIONS[]  = { "Static" };
+		const char* const SCOPE_TYPE_OPTIONS[]  = { "Static", "Gradient lines" };
 		const char* const TRACER_OPTIONS[]      = { "Line", "Beam" };
+		const char* const RAGDOLL_OPTIONS[]     = { "Normal", "Disabled", "Zero gravity", "Launch to space" };
 
 		const char* const PRIMARY_OPTIONS[]     = { "None", "SCAR-20 / G3SG1", "SSG-08", "AWP" };
 		const char* const SECONDARY_OPTIONS[]   = { "None", "Dualies", "Desert Eagle / R8 Revolver" };
 		const char* const UTILITY_OPTIONS[]     = { "Armor", "Flashbang", "HE grenade", "Molotov", "Smoke", "Decoy", "Taser", "Defuse kit" };
 		const char* const NADE_CLICK_OPTIONS[]  = { "Left click", "Both (half throw)", "Right click" };
 		const char* const NADE_RUN_OPTIONS[]    = { "Forward", "Back", "Left", "Right" };
+		const char* const NADE_STYLE_OPTIONS[]  = { "Stand", "Jump", "Run", "Run + jump" }; // bit 0 jump, bit 1 run (nade::Editor::style)
 		const char* const INDICATOR_OPTIONS[]   = { "Exploits", "Damage override", "Prefer baim", "LBY", "LC", "Manual direction", "Bomb" };
 		const char* const MENU_SCALE_OPTIONS[]  = { "100%", "125%", "150%", "175%", "200%" };
 		const char* const EVENT_OPTIONS[]       = { "Bomb", "Damage dealt", "Damage taken", "Purchases", "Misses" };
@@ -116,6 +118,13 @@ namespace menu
 		Control ShownWith(Control control, const bool* on)
 		{
 			control.hideWhenOff = on;
+			return control;
+		}
+
+		// a button greyed out and not clickable while *on is false
+		Control EnabledWith(Control control, const bool* on)
+		{
+			control.disabledWhenOff = on;
 			return control;
 		}
 
@@ -212,6 +221,8 @@ namespace menu
 		bool manualLeft = false, manualBack = false, manualRight = false; // one row per direction, each with its own key
 		int weaponType = 0;
 		int menuScaleChoice = 2;
+		Group*   nadeLineupCard = nullptr; // its title and Delete's label follow the editor (SyncToCheat)
+		Control* nadeDeleteRow = nullptr;
 
 		Control BindColor(const char* id, const char* label, FloatColor& target)
 		{
@@ -1211,6 +1222,18 @@ namespace menu
 			BindFlags("removals", "Remove", { &esp.remove_smoke, &esp.remove_flash, &esp.remove_scope, &esp.remove_scope_zoom,
 				&esp.remove_scope_blur, &esp.remove_recoil_shake, &esp.remove_recoil_punch, &esp.remove_bob }, REMOVAL_OPTIONS),
 			MakeDropdown("scopeEffectType", "Scope effect", esp.remove_scope_type, SCOPE_TYPE_OPTIONS),
+			// the gradient lines' own settings: hidden while the effect is Static (0)
+			HiddenWhen(MakeSlider("scopeLineLength", "Line length", esp.scope_line_length, 1, 100, " px"), nullptr, &esp.remove_scope_type),
+			HiddenWhen(MakeSlider("scopeLineGap", "Line gap", esp.scope_line_gap, 1, 100, " px"), nullptr, &esp.remove_scope_type),
+			HiddenWhen(MakeSlider("scopeLineThickness", "Line thickness", esp.scope_line_thickness, 1, 5, " px"), nullptr, &esp.remove_scope_type),
+			HiddenWhen(Info(MakeSlider("scopeLineSpeed", "Animation speed", esp.scope_line_speed, 1, 500, "%"),
+				"How fast the lines grow in when you scope and shrink out after: 100% takes a second, 200% half a second."),
+				nullptr, &esp.remove_scope_type),
+			HiddenWhen(Info(MakeToggle("scopeLineSpread", "Spread with inaccuracy", esp.scope_line_spread),
+				"Pushes the lines out to your weapon's current spread and inaccuracy, as hit chance sees it."),
+				nullptr, &esp.remove_scope_type),
+			HiddenWhen(BindColor("scopeLineInner", "Inner colour", esp.scope_line_inner), nullptr, &esp.remove_scope_type),
+			HiddenWhen(BindColor("scopeLineOuter", "Outer colour", esp.scope_line_outer), nullptr, &esp.remove_scope_type),
 			Info(MakeToggle("viewmodelInScope", "Viewmodel in scope", esp.viewmodel_in_scope),
 				"Keeps your gun on screen while a sniper is scoped, instead of the game hiding it."),
 			MakeToggle("removeSleeves", "Remove sleeves", esp.remove_sleeves),
@@ -1220,6 +1243,10 @@ namespace menu
 			MakePanel("worldTracersPanel", "Bullet tracers", worldTracers),
 			MakePanel("worldImpactsPanel", "Bullet impacts", worldImpacts),
 			MakePanel("worldRemovalsPanel", "Removals", worldRemovals),
+			Info(MakeDropdown("ragdollPhysics", "Ragdoll physics", esp.ragdoll_physics, RAGDOLL_OPTIONS),
+				"How bodies fall, on your screen only: without physics, floating, or flung upwards."),
+			Info(MakeToggle("wireframeFire", "Wireframe fire", esp.wireframe_fire),
+				"Molotov and incendiary flames drawn as wireframe, so you can see through them."),
 		};
 
 		static Control worldCrosshairs[] = {
@@ -1234,6 +1261,9 @@ namespace menu
 			MakeToggle("radar", "Radar", g_Vars.misc.ingame_radar),
 			MakeToggle("preserveKillfeed", "Keep kill feed", esp.preserve_killfeed),
 			MakeToggle("visualizeDamage", "Damage numbers", esp.visualize_damage),
+			Info(MakeToggle("netInfo", "Net info bar", esp.net_info),
+				"A strip along the bottom: ping, frames per second, the server's frame-time variance and your speed."),
+			Inline(BindColor("netInfoColor", "Net info bar colour", esp.net_info_color)),
 			MakePanel("worldCrosshairsPanel", "Crosshairs", worldCrosshairs),
 			MakePanel("worldWindowsPanel", "Windows", worldWindows),
 		};
@@ -1307,34 +1337,71 @@ namespace menu
 		static Control miscMenu[] = {
 			MakeDropdown("menuKey", "Panel key", settings.menuKey, MENU_KEY_OPTIONS),
 		};
-		// the editor works on the lineup you stand on and aim nearest to
-		auto& nadeEditor = nade::GetEditor();
-		static Control miscNades[] = {
-			MakeToggle("nadeHelper", "Nade helper", misc.nade_helper),
-			MakeToggle("nadeAssist", "Auto throw", misc.nade_assist),
-			MakeToggle("nadeRecord", "Record throws", misc.nade_record),
-			MakeAction("nadeImport", "Import v3_helper.data", nade::ImportHelper),
-			// the editor rows below show the lineup you stand on; saved in a config, loading it wrote stale values over that lineup
-			Transient(MakeText("nadeName", "Name", nadeEditor.name)),
-			MakeAction("nadeRename", "Rename this lineup", nade::RenameSelected),
-			Transient(MakeSlider("nadePitch", "Pitch", nadeEditor.pitch, -89.0f, 89.0f, 2)),
-			Transient(MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2)),
-			Transient(MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS)),
-			Transient(MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 0, 64, " ticks")),
-			Transient(MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS)),
-			Transient(MakeToggle("nadeJump", "Jump", nadeEditor.jump)),
-			Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks")),
-			Transient(MakeToggle("nadeDuck", "Crouch", nadeEditor.duck)),
-			MakeAction("nadeMoveHere", "Set to my spot and aim", nade::MoveSelectedHere),
-			MakeAction("nadeDelete", "Delete this lineup", nade::DeleteSelected),
-		};
 		static Group miscTab[] = {
 			{ "MOVEMENT", miscMovement, IM_ARRAYSIZE(miscMovement) },
-			{ "NADE HELPER", miscNades, IM_ARRAYSIZE(miscNades) },
 			{ "GENERAL",  miscGeneral,  IM_ARRAYSIZE(miscGeneral) },
 			{ "BUY BOT",  miscBuyBot,   IM_ARRAYSIZE(miscBuyBot) },
 			{ "MENU",     miscMenu,     IM_ARRAYSIZE(miscMenu) },
 		};
+
+		/* ---- Nades ---- */
+
+		// Import, Copy all and Paste are buttons over the list (DrawNadeList)
+		static Control nadesHelper[] = {
+			MakeToggle("nadeHelper", "Nade helper", misc.nade_helper),
+			MakeToggle("nadeTagCustom", "Custom tag colour", misc.nade_tag_custom),
+			Inline(BindColor("nadeTagColor", "Tag colour", misc.nade_tag_color)),
+			MakeToggle("nadeAssist", "Auto throw", misc.nade_assist),
+			// one row for fast throw and the skipped draw (old configs: on if any of nadeFastThrow, nadeFastSwap, nadeSkipDraw
+			// was, menu/config.cpp)
+			Info(MakeToggle("nadeFast", "Fast nades", misc.nade_fast),
+				"Throw: auto throw runs a half or right-click throw's strength slide in one go, on a tick charge it takes while you "
+				"stand still with a grenade out and nothing pressed (no double tap key needed; shares double tap's charge). "
+				"Skip animation: your own view model shows the grenade ready at once (visual only; the server still decides when "
+				"the pin comes out)."),
+			MakeToggle("nadeRecord", "Record throws", misc.nade_record),
+			MakeToggle("nadeOnlyHeld", "Only the grenade in hand", misc.nade_only_held),
+			MakeSlider("nadeDrawDistance", "Draw distance", misc.nade_draw_distance, 250, 4000, " units"),
+		};
+		// One card for the lineup picked in the list (else the one you stand on): edit mode, changes write straight back.
+		// With "+ New lineup" picked, or nothing, it builds a new one instead (create mode, title NEW LINEUP, Save).
+		// Transient: saved in a config, loading it wrote stale values over that lineup
+		auto& nadeEditor = nade::GetEditor();
+		static Control nadesEditor[] = {
+			// names
+			Transient(MakeText("nadeFrom", "From", nadeEditor.from)),
+			Transient(MakeText("nadeTo", "To", nadeEditor.to)),
+			Transient(MakeText("nadeDescription", "Description", nadeEditor.description)),
+			ShownWith(MakeAction("nadeRename", "Save names", nade::RenameSelected), &nadeEditor.existing),
+			// position
+			MakeAction("nadeUseSpot", "Use my spot", nade::UseSpot),
+			MakeAction("nadeUseAim", "Use my aim", nade::UseAim),
+			ShownWith(EnabledWith(Info(MakeAction("nadeTeleport", "Teleport there", nade::TeleportToSelected),
+				"Needs sv_cheats 1 (local server): runs the game's setpos_exact and setang_exact."), &nadeEditor.cheats), &nadeEditor.existing),
+			ShownWith(MakeAction("nadeWalk", "Walk there", nade::WalkToSelected), &nadeEditor.existing),
+			Transient(MakeSlider("nadePitch", "Pitch", nadeEditor.pitch, -89.0f, 89.0f, 2)),
+			Transient(MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2)),
+			// throw
+			Transient(MakeDropdown("nadeStyle", "Throw", nadeEditor.style, NADE_STYLE_OPTIONS)),
+			Transient(MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS)),
+			ShownWith(Transient(MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 1, 64, " ticks")), &nadeEditor.run),
+			ShownWith(Transient(MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS)), &nadeEditor.run),
+			ShownWith(Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks")), &nadeEditor.jump),
+			Transient(MakeToggle("nadeDuck", "Crouch", nadeEditor.duck)),
+			// actions
+			HiddenWhen(MakeAction("nadeSave", "Save", nade::SaveNew), &nadeEditor.existing, nullptr),
+			ShownWith(MakeAction("nadeTest", "Test throw", nade::TestSelected), &nadeEditor.existing),
+			ShownWith(MakeAction("nadeCopy", "Copy", nade::CopySelected), &nadeEditor.existing),
+			ShownWith(MakeAction("nadeDuplicate", "Duplicate", nade::DuplicateSelected), &nadeEditor.existing),
+			ShownWith(MakeAction("nadeDelete", "Delete", nade::DeleteSelected), &nadeEditor.existing),
+		};
+		nadeDeleteRow = &nadesEditor[IM_ARRAYSIZE(nadesEditor) - 1];
+		// the map's lineups are the list under these cards (DrawNadeList)
+		static Group nadesTab[] = {
+			{ "NADE HELPER", nadesHelper, IM_ARRAYSIZE(nadesHelper) },
+			{ "LINEUP",      nadesEditor, IM_ARRAYSIZE(nadesEditor) },
+		};
+		nadeLineupCard = &nadesTab[1];
 
 		/* ---- Style ---- */
 
@@ -1445,6 +1512,7 @@ namespace menu
 			{ "World",    world,    IM_ARRAYSIZE(world),    TabIcon::Globe },
 			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate, nullptr, skins::DrawGrid },
 			{ "Misc",     miscTab,  IM_ARRAYSIZE(miscTab),  TabIcon::Sliders },
+			{ "Nades",    nadesTab, IM_ARRAYSIZE(nadesTab), TabIcon::Grenade, nullptr, DrawNadeList },
 			{ "Style",    style,    IM_ARRAYSIZE(style),    TabIcon::Droplet },
 			{ "Debug",    debug,    IM_ARRAYSIZE(debug),    TabIcon::Terminal },
 		};
@@ -1452,7 +1520,7 @@ namespace menu
 		static Category categories[] = {
 			{ "Aimbot",        tabs + 0, 3 },
 			{ "Visuals",       tabs + 3, 3 },
-			{ "Miscellaneous", tabs + 6, 3 },
+			{ "Miscellaneous", tabs + 6, 4 },
 		};
 
 		tabTable = tabs;
@@ -1523,6 +1591,9 @@ namespace menu
 		// the cheat's -1 off / 0 left / 1 back / 2 right; the Manual toggle gates it
 		const int direction = manualLeft ? 0 : manualBack ? 1 : manualRight ? 2 : -1;
 		g_Vars.globals.manual_aa = g_Vars.antiaim.manual ? direction : -1;
+
+		nadeLineupCard->title = nade::GetEditor().existing ? "LINEUP" : "NEW LINEUP";
+		nadeDeleteRow->label = nade::DeleteArmed() ? "Click again to delete" : "Delete";
 
 		if (liveSettings)
 			g_Vars.menu.ascent = ToFloatColor(ResolveColor(liveSettings->accentColor));

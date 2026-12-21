@@ -367,10 +367,11 @@ namespace menu::hud
          * top half, and a faint rim.
          */
         // shadowSize scales how far the soft shadow spreads, shadowStrength how dark it is
+        // rounding below 0 makes the full pill (half the height)
         void Glass(ImDrawList* drawList, ImVec2 p0, ImVec2 p1, ImU32 tint, float alpha, float k, int fillAlpha = 215,
-                   float shadowSize = 1.0f, float shadowStrength = 1.0f, ImTextureID backdrop = nullptr)
+                   float shadowSize = 1.0f, float shadowStrength = 1.0f, ImTextureID backdrop = nullptr, float rounding = -1.0f)
         {
-            const float h = p1.y - p0.y, r = h * 0.5f;
+            const float h = p1.y - p0.y, r = rounding >= 0.0f ? rounding : h * 0.5f;
             for (int ring = 8; ring >= 1; --ring)
             {
                 const float grow = ring * 1.0f * k * shadowSize;
@@ -1205,6 +1206,127 @@ namespace menu::hud
                              row.valueColor, eased * stacked, state.text.c_str());
 
             y += (h + 8.0f * k) * eased;
+        }
+    }
+
+    void NadeTags(const Fonts& fonts, ImU32 accentColor, const NadeTag* tags, int count, ImVec2 scale)
+    {
+        ImFont* textFont = fonts.indicatorValue;
+        ImFont* iconFont = fonts.weaponIcons;
+        if (!textFont || !iconFont)
+            return;
+
+        const ImGuiIO& io = ImGui::GetIO();
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f); // the indicator pills' scale
+        // smaller than the pills: these sit in the world, over the map
+        const float textSize = textFont->FontSize * 0.8f;
+        const float line = std::floor(textSize * 1.1f);
+        const float subSize = textSize * 0.85f, iconSize = 20.0f * k, dot = 3.5f * k;
+        ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+        const auto width = [&](ImFont* font, float size, const char* text) { return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x; };
+        const auto shadowed = [&](ImFont* font, float size, ImVec2 at, ImU32 color, float alpha, const char* text) {
+            drawList->AddText(font, size, ImVec2(at.x + 1.0f * k, at.y + 1.0f * k), IM_COL32(0, 0, 0, static_cast<int>(150 * alpha)), text);
+            drawList->AddText(font, size, at, WithAlpha(color, alpha), text);
+        };
+
+        for (int i = 0; i < count; ++i)
+        {
+            const NadeTag& tag = tags[i];
+            const float  alpha = tag.alpha;
+            const ImVec2 at(tag.x * scale.x, tag.y * scale.y);
+            const bool   spot = tag.glyph[0] != '\0';
+            const float  pad = (spot ? 3.0f : 5.0f) * k, gap = (spot ? 4.0f : 5.0f) * k; // spot tags kept tight round their big icon
+
+            // the left part: a spot's grenade icon, or the aim point's dot (the tag starts beside it)
+            const float lead = spot ? width(iconFont, iconSize, tag.glyph) : dot * 2.0f;
+            float widest = 0.0f;
+            for (int n = 0; n < tag.lineCount; ++n)
+                widest = std::fmax(widest, width(textFont, textSize, tag.lines[n]));
+            if (tag.sub[0])
+                widest = std::fmax(widest, width(textFont, subSize, tag.sub));
+            const float textHeight = line * tag.lineCount + (tag.sub[0] ? std::floor(subSize * 1.1f) : 0.0f);
+            const float h = std::floor(std::fmax(spot ? iconSize : 0.0f, textHeight) + pad * 2.0f);
+            const float w = std::floor(pad + lead + gap + 1.0f + gap + widest + pad);
+            const ImVec2 p0 = spot ? ImVec2(std::floor(at.x - w * 0.5f), std::floor(at.y - h))
+                                   : ImVec2(std::floor(at.x - pad - dot), std::floor(at.y - h * 0.5f));
+            const ImVec2 p1(p0.x + w, p0.y + h);
+
+            // 75% fill over the blur, so the text holds on bright walls
+            Glass(drawList, p0, p1, tag.color, alpha, k, 191, 1.0f, 0.6f, HudBackdrop(), std::fmin((spot ? 5.0f : 6.0f) * k, h * 0.5f));
+
+            const float leadX = p0.x + pad;
+            if (spot)
+            {
+                const float iconWidth = width(iconFont, iconSize, tag.glyph);
+                shadowed(iconFont, iconSize, ImVec2(std::floor(leadX + (lead - iconWidth) * 0.5f), std::floor(p0.y + (h - iconSize) * 0.5f)),
+                         tag.color, alpha, tag.glyph);
+            }
+            else
+            {
+                // the dot on the aim point, with a soft glow of its colour
+                for (int ring = 4; ring >= 1; --ring)
+                    drawList->AddCircleFilled(at, dot + ring * 1.3f * k, WithAlpha(tag.accent ? tag.accent : tag.color, 0.06f * alpha), 24);
+                drawList->AddCircleFilled(at, dot + 1.0f * k, IM_COL32(0, 0, 0, static_cast<int>(140 * alpha)), 24);
+                drawList->AddCircleFilled(at, dot, WithAlpha(tag.color, alpha), 24);
+            }
+
+            // the divider in a faint accent, then the lines
+            const float rule = std::floor(leadX + lead + gap);
+            drawList->AddLine(ImVec2(rule, p0.y + pad), ImVec2(rule, p1.y - pad), WithAlpha(tag.accent ? tag.accent : accentColor, 0.45f * alpha), 1.0f);
+            float y = std::floor(p0.y + (h - textHeight) * 0.5f);
+            for (int n = 0; n < tag.lineCount; ++n, y += line)
+                shadowed(textFont, textSize, ImVec2(rule + 1.0f + gap, y), IM_COL32(236, 239, 244, 255), alpha, tag.lines[n]);
+            if (tag.sub[0])
+                shadowed(textFont, subSize, ImVec2(rule + 1.0f + gap, y), IM_COL32(160, 166, 178, 255), alpha, tag.sub);
+        }
+    }
+
+    void NetInfoBar(const Fonts& fonts, const NetInfoValues& values)
+    {
+        ImFont* numberFont = fonts.indicator;
+        ImFont* labelFont  = fonts.indicatorValue;
+        if (!numberFont || !labelFont)
+            return;
+
+        const ImGuiIO& io = ImGui::GetIO();
+        const float k = std::fmax(io.DisplaySize.y / 1080.0f, 1.0f);
+        ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+
+        // the strip: black, alpha 200 at the centre fading to 0 300 px out each side
+        const float cx = std::floor(io.DisplaySize.x * 0.5f), bottom = io.DisplaySize.y, top = bottom - std::floor(30.0f * k);
+        const float reach = 300.0f * k;
+        const ImU32 dark = IM_COL32(0, 0, 0, 200), clear = IM_COL32(0, 0, 0, 0);
+        drawList->AddRectFilledMultiColor(ImVec2(cx - reach, top), ImVec2(cx, bottom), clear, dark, dark, clear);
+        drawList->AddRectFilledMultiColor(ImVec2(cx, top), ImVec2(cx + reach, bottom), dark, clear, clear, dark);
+
+        char numbers[4][16];
+        std::snprintf(numbers[0], sizeof(numbers[0]), "%d", values.ping);
+        std::snprintf(numbers[1], sizeof(numbers[1]), "%d", values.fps);
+        std::snprintf(numbers[2], sizeof(numbers[2]), "%.1f", values.variance);
+        std::snprintf(numbers[3], sizeof(numbers[3]), "%d", values.speed);
+        const char* const labels[4] = { "ms", "fps", "var", "speed" };
+
+        // the pills' fonts: the bold title for the number, the value face a size down for its label
+        const float numberSize = numberFont->FontSize, labelSize = labelFont->FontSize * 0.8f;
+        const float space = 3.0f * k, gap = 16.0f * k;
+        const auto width = [](ImFont* font, float size, const char* text) { return font->CalcTextSizeA(size, FLT_MAX, 0.0f, text).x; };
+        float total = gap * 3.0f;
+        for (int i = 0; i < 4; ++i)
+            total += width(numberFont, numberSize, numbers[i]) + space + width(labelFont, labelSize, labels[i]);
+
+        const auto shadowed = [&](ImFont* font, float size, ImVec2 at, ImU32 color, const char* text) {
+            drawList->AddText(font, size, ImVec2(at.x + 1.0f * k, at.y + 1.0f * k), IM_COL32(0, 0, 0, 150), text);
+            drawList->AddText(font, size, at, color, text);
+        };
+        const float numberY = std::floor(top + (bottom - top - numberSize) * 0.5f);
+        const float labelY  = std::floor(numberY + numberSize - labelSize - 1.0f * k); // bottoms lined up
+        float x = std::floor(cx - total * 0.5f);
+        for (int i = 0; i < 4; ++i)
+        {
+            shadowed(numberFont, numberSize, ImVec2(x, numberY), values.color, numbers[i]);
+            x += width(numberFont, numberSize, numbers[i]) + space;
+            shadowed(labelFont, labelSize, ImVec2(std::floor(x), labelY), IM_COL32(255, 255, 255, 235), labels[i]);
+            x = std::floor(x + width(labelFont, labelSize, labels[i]) + gap);
         }
     }
 }

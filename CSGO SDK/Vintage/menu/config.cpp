@@ -1635,6 +1635,7 @@ namespace menu::config
                                                                          // the old per-weapon Damage override off
         bool           newRemoveSpreadSeen = false, newBodyAimWhenSeen = false; // the new rows: they win over the old ones
         bool           legacySkyboxColor = false, legacySkyboxSeen = false, newSkyboxColorSeen = false; // left World adjustment
+        bool           legacyFastNades = false, legacyFastNadesSeen = false, newFastNadesSeen = false; // three rows made one
         const Control* colorControl = nullptr;
 
         /*
@@ -1774,6 +1775,13 @@ namespace menu::config
             if (section != Section::Keybinds)
             {
                 newSkyboxColorSeen  |= std::strcmp(key, "skyboxColorOn") == 0;
+                newFastNadesSeen    |= std::strcmp(key, "nadeFast") == 0;
+                if (std::strcmp(key, "nadeFastThrow") == 0 || std::strcmp(key, "nadeFastSwap") == 0
+                    || std::strcmp(key, "nadeSkipDraw") == 0)
+                {
+                    legacyFastNadesSeen = true;
+                    legacyFastNades |= std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0; // as ApplyValue reads a toggle
+                }
                 if (std::strcmp(key, "worldAdjustment") == 0)
                 {
                     legacySkyboxSeen  = true;
@@ -1937,6 +1945,9 @@ namespace menu::config
 
         // A config from before these settings moved: Remove spread was per weapon (on for any weapon: on for all),
         // Body aim when one global row (now one per weapon, each given the old choice). A newer file has neither line
+        if (legacyFastNadesSeen && !newFastNadesSeen)
+            if (const Control* control = FindControl("nadeFast"))
+                ApplyValue(*control, legacyFastNades ? "true" : "false");
         if (legacySkyboxSeen && !newSkyboxColorSeen)
             if (const Control* control = FindControl("skyboxColorOn"))
                 ApplyValue(*control, legacySkyboxColor ? "true" : "false");

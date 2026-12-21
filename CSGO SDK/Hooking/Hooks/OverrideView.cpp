@@ -42,6 +42,8 @@ void __fastcall Hooked::OverrideView(void* ECX, int EDX, CViewSetup* vsView) {
 	}
 
 	oOverrideView(ECX, vsView);
+	if (vsView)
+		g_Vars.globals.m_flViewFov = vsView->fov;
 }
 
 // Viewmodel in scope: the game hides the gun while a sniper is zoomed in ClientModeCSNormal::ShouldDrawViewModel (it

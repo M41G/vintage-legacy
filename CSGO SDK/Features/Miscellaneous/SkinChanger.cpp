@@ -199,17 +199,34 @@ void CSkinChanger::HoldView(bool renderStart) {
 		viewHeldSet = false;
 		return;
 	}
+	QAngle now;
+	Interfaces::m_pEngine->GetViewAngles(now);
+	const bool holding = viewHeldSet && Interfaces::m_pGlobalVars->realtime < viewKeepUntil;
 	if (renderStart) {
-		Interfaces::m_pEngine->GetViewAngles(viewHeld);
+		// a snap that landed outside the network update (StatTrak toggles showed it): the view jumped onto the angles the
+		// server holds for us (our anti-aim) since the last frame. Only that is put back, so mouse movement still counts
+		auto local = C_CSPlayer::GetLocalPlayer();
+		const QAngle eye = local ? local->m_angEyeAngles() : QAngle();
+		const auto within = [](const QAngle& a, const QAngle& b, float within) {
+			return std::fabs(a.x - b.x) < within && std::fabs(Math::AngleNormalize(a.y - b.y)) < within;
+		};
+		if (holding && local && within(now, eye, 1.f) && !within(now, viewHeld, 5.f)) {
+			Interfaces::m_pEngine->SetViewAngles(viewHeld);
+			return;
+		}
+		viewHeld = now;
 		viewHeldSet = true;
 		return;
 	}
-	if (!viewHeldSet || Interfaces::m_pGlobalVars->realtime >= viewKeepUntil)
-		return;
-	QAngle now;
-	Interfaces::m_pEngine->GetViewAngles(now);
-	if (now.x != viewHeld.x || now.y != viewHeld.y)
-		Interfaces::m_pEngine->SetViewAngles(viewHeld);
+	// the network update: only a jump onto our server angles is undone, so the mouse keeps working through the window
+	auto local = C_CSPlayer::GetLocalPlayer();
+	if (holding && local) {
+		const QAngle eye = local->m_angEyeAngles();
+		const bool onEye = std::fabs(now.x - eye.x) < 1.f && std::fabs(Math::AngleNormalize(now.y - eye.y)) < 1.f;
+		const bool moved = std::fabs(now.x - viewHeld.x) >= 5.f || std::fabs(Math::AngleNormalize(now.y - viewHeld.y)) >= 5.f;
+		if (onEye && moved)
+			Interfaces::m_pEngine->SetViewAngles(viewHeld);
+	}
 }
 
 void CSkinChanger::OnNetworkUpdate(bool start) {
@@ -727,6 +744,7 @@ void CSkinChanger::OnNetUpdateEnd() {
 	// The menu's change: rebuild each skinned weapon from the values written at the update's start, as the game does
 	// for a new weapon. No full update, no hitch, no view snap
 	if (global.m_update_skins && !(global.m_update_gloves && global.m_glove_changer)) {
+		viewKeepUntil = Interfaces::m_pGlobalVars->realtime + 2.0f; // any apply can recreate state that resets the view
 		if (!layoutKnown)
 			needFullUpdate = true;
 		else if (!local->IsDead()) {

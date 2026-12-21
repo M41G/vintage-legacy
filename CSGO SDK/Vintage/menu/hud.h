@@ -128,5 +128,11 @@ namespace menu
          * white). Angles are degrees from the view, positive to the left; they turn smoothly and fade in and out.
          */
         void Arrows(ImU32 accentColor, float realFromView, float fakeFromView, bool shown);
+
+        /** The net info bar, bottom centre: a black strip fading out both ways, each value a big number and a small label. */
+        void NetInfoBar(const Fonts& fonts, const NetInfoValues& values);
+
+        /** The nade helper's tags, in the indicator pills' glass; `scale` maps the game's screen pixels onto ours. */
+        void NadeTags(const Fonts& fonts, ImU32 accentColor, const NadeTag* tags, int count, ImVec2 scale);
     }
 }

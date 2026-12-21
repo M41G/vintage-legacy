@@ -57,6 +57,9 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	}
 	messageWritten = true;
 
+	// a shift's one-off modes are spent here even when no extras went out, or a later double tap ran with them
+	const bool fastThrow = g_DoubleTap.fastThrow;
+	g_DoubleTap.fastThrow = false;
 	if (shift <= 0)
 		return true;
 
@@ -68,7 +71,7 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	const bool handBack = g_DoubleTap.handBack;
 	const int handBackJump = handBack ? g_DoubleTap.handBackJump : 0;
 	g_DoubleTap.handBackJump = 0;
-	const bool runExtras = g_DoubleTap.teleport || g_DoubleTap.airJump || handBack;
+	const bool runExtras = g_DoubleTap.teleport || g_DoubleTap.airJump || handBack || fastThrow;
 	const bool airJump = g_DoubleTap.airJump;
 	g_DoubleTap.airJump = false;
 	g_DoubleTap.handBack = false;
@@ -84,7 +87,7 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 
 	DoubleTapLog("SHIFT packet: %d real + %d extra commands (asked %d, cap %d), backup %d -> 0, newest cmd %d, extras %s; "
 		"%s tickbase %d for cmd %d (shot tickbase %d on cmd %d)", realCommands, shift, requested, DoubleTap_t::MAX_NEW_COMMANDS,
-		backupBefore, newestCommand, g_DoubleTap.idealTick ? "run (ideal tick, toward peek start)" : handBack ? "run (hand-back, no input)" : airJump ? "run (air jump, jump every other one)" : g_DoubleTap.teleport ? "run (teleport, our movement)" : "tick_count in the future (counted, skipped)",
+		backupBefore, newestCommand, g_DoubleTap.idealTick ? "run (ideal tick, toward peek start)" : fastThrow ? "run (fast throw, throw buttons held, no input)" : handBack ? "run (hand-back, no input)" : airJump ? "run (air jump, jump every other one)" : g_DoubleTap.teleport ? "run (teleport, our movement)" : "tick_count in the future (counted, skipped)",
 		runExtras ? "expect" : "pinned", nextTickbase, newestCommand + 1, g_DoubleTap.shotTickbase, g_DoubleTap.shotCommand);
 	if (shift < requested)
 		DoubleTapLog("  %d of the charge lost: %d real commands left room for only %d extras", requested - shift, realCommands, shift);
@@ -92,7 +95,8 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	// the extra commands: the newest one again, minus anything that acts
 	CUserCmd fromCmd = *newest;
 	CUserCmd toCmd = *newest;
-	toCmd.buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_USE | IN_JUMP | IN_RELOAD);
+	// fast throw keeps the throw buttons: a release in the extras would throw the grenade there
+	toCmd.buttons &= ~((fastThrow ? 0 : IN_ATTACK | IN_ATTACK2) | IN_USE | IN_JUMP | IN_RELOAD);
 
 	// The server's DetermineSimulationTicks counts every command in the message (numcmds) and
 	// shifts the timebase by that much, but RunCommand skips any command whose tick_count is past
@@ -103,7 +107,7 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	// the first ~5 fakes run at 190 ms (phantom movement, tickbase off the pinned value)
 	const int futureSkip = g_Vars.sv_max_usercmd_future_ticks->GetInt() + 200;
 
-	if (handBack) {
+	if (handBack || fastThrow) { // fast throw stands on the lineup's spot: its extras only run the slide
 		toCmd.forwardmove = toCmd.sidemove = 0.f;
 	}
 	else if (runExtras) {

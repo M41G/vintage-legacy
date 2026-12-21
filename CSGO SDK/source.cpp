@@ -177,7 +177,7 @@ bool __fastcall OverrideConfig( IMaterialSystem* ecx, void* edx, MaterialSystemC
 
 enum {
 	NO_SCOPE_STATIC,
-	NO_SCOPE_DYNAMIC
+	NO_SCOPE_GRADIENT // the scope effect dropdown's "Gradient lines": ours replace the game's lines
 };
 
 int no_scope_mode = NO_SCOPE_STATIC;
@@ -206,12 +206,11 @@ void __fastcall DrawSetColor( ISurface* thisptr, void* edx, int r, int g, int b,
 	}
 
 
-	if( g_Vars.esp.remove_scope_type == NO_SCOPE_DYNAMIC ||
-		( return_address != return_to_scope_lines_clear &&
-			return_address != return_to_scope_lines_blurry ) )
+	if( return_address != return_to_scope_lines_clear &&
+		return_address != return_to_scope_lines_blurry )
 		return oDrawSetColor( thisptr, r, g, b, a );
 
-	oDrawSetColor( thisptr, r, g, b, g_Vars.esp.remove_scope_blur ? 0 : a );
+	oDrawSetColor( thisptr, r, g, b, g_Vars.esp.remove_scope_blur || g_Vars.esp.remove_scope_type == NO_SCOPE_GRADIENT ? 0 : a );
 }
 
 using FnProcessMovement = void( __thiscall* )( void*, int, uint8_t* );

@@ -439,6 +439,7 @@ public:
 		// land animation's depth depends on both)
 		int m_iAirTicks = 0, m_iLandAirTicks = 0;
 		float m_flFallSpeed = 0.f, m_flLandFallSpeed = 0.f;
+		float m_flViewFov = 90.f; // the view's FOV after our override (4:3 horizontal, zoom included), for screen-space spread
 		bool HackIsReady = false;
 		bool RenderIsReady = false;
 		bool VoiceEnable = false;
@@ -1206,6 +1207,15 @@ public:
 	config_option(bool, remove_scope_zoom, false);
 	config_option(bool, remove_scope_blur, false);
 	config_option(bool, viewmodel_in_scope, false); // keep the gun on screen while a sniper is scoped
+	// scope effect "Gradient lines": four lines from the centre
+	config_option(int, scope_line_length, 60);
+	config_option(int, scope_line_gap, 10);
+	config_option(int, scope_line_thickness, 1);
+	config_option(int, scope_line_speed, 200);
+	config_option(bool, scope_line_spread, false);
+	config_option(FloatColor, scope_line_inner, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(FloatColor, scope_line_outer, FloatColor(1.0f, 1.0f, 1.0f, 0.0f));
+	config_option(bool, wireframe_fire, false);
 	config_option(bool, remove_recoil_shake, false);
 	config_option(bool, remove_recoil_punch, false);
 	config_option(bool, remove_flash, false);
@@ -1324,6 +1334,9 @@ public:
 	config_option(float, transparent_props, 67.f);
 	config_option(int, weather, 0);
 	config_option(float, weather_alpha, 40.f);
+	config_option(int, ragdoll_physics, 0); // Normal, Disabled, Zero gravity, Launch to space
+	config_option(bool, net_info, false);
+	config_option(FloatColor, net_info_color, FloatColor(0.6f, 0.8f, 1.0f, 1.0f));
 
 	config_option(bool, indicator_side, false);
 	config_option(bool, indicator_exploits, false);
@@ -1466,7 +1479,12 @@ public:
 	config_option(bool, nade_helper, false);
 	config_option(bool, nade_assist, false);
 	config_keybind(nade_assist_bind); // throws the lineup you stand on while held
+	config_option(bool, nade_fast, false); // Fast nades: fast throw (strength slide) and the grenade draw animation skipped
 	config_option(bool, nade_record, false);
+	config_option(bool, nade_only_held, true);     // spots of the grenade in hand only, else of every kind
+	config_option(int, nade_draw_distance, 1500); // units
+	config_option(bool, nade_tag_custom, false);  // off: each grenade's own colour on the tags
+	config_option(FloatColor, nade_tag_color, FloatColor(0.3f, 0.57f, 1.0f, 1.0f));
 
 	config_option(bool, skins_model, false);
 	config_option(int, ct_model_type, 0);

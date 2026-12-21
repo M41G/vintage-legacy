@@ -124,6 +124,9 @@ namespace menu
             config.OversampleH         = 2;
             config.OversampleV         = 1;
             config.PixelSnapH          = true;
+            // ImGui's default Latin-1, plus the arrow in nade lineup titles ("From \u2192 To")
+            static const ImWchar ranges[] = { 0x0020, 0x00FF, 0x2192, 0x2192, 0 };
+            config.GlyphRanges         = ranges;
             return atlas->AddFontFromFileTTF(utf8Path, pixelSize, &config);
         }
     }

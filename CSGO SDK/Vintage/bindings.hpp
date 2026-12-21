@@ -19,6 +19,9 @@ namespace menu
 	// the Players tab's pane: a figure wearing the ESP, chams and glow settings as they stand
 	void DrawPlayersPreview(ImDrawList* drawList, ImVec2 topLeft, ImVec2 bottomRight);
 
+	// the Nades tab's body: the map's lineups, filtered by kind; a click picks the one the editor card works on
+	void DrawNadeList();
+
 	// Every frame after the menu draws: frees the preview's models and pictures when the page wasn't shown
 	void ReleaseIdlePreviews();
 }

@@ -24,4 +24,31 @@ namespace menu
      * (0 = the way we look, positive = to our left, as yaw runs). `shown` false hides them.
      */
     void SetArrows(float realFromView, float fakeFromView, bool shown);
+
+    // the net info bar along the bottom: ping, fps, server frame-time variance (ms), speed; `shown` false hides it
+    struct NetInfoValues
+    {
+        int      ping = 0, fps = 0, speed = 0;
+        float    variance = 0.0f;
+        unsigned color = 0; // the numbers' colour, packed like IM_COL32
+        bool     shown = false;
+    };
+
+    void SetNetInfo(const NetInfoValues& values);
+
+    // the nade helper's tags in the world: a stand spot's (grenade icon, names) or an aim point's (dot, title, sub line)
+    struct NadeTag
+    {
+        float    x = 0.0f, y = 0.0f; // game screen pixels: a spot tag's bottom centre, an aim tag's dot
+        char     glyph[4] = "";      // a weapon-icon glyph for a spot tag, "" for an aim tag (a dot)
+        unsigned color = 0;          // the icon's or the dot's colour, packed like IM_COL32
+        unsigned accent = 0;         // the divider and the dot's glow, 0 for the HUD's accent (or the dot's own colour)
+        char     lines[8][96] = {};  // a spot's names, or an aim tag's title
+        int      lineCount = 0;
+        char     sub[96] = "";       // an aim tag's smaller, dimmer line, "" for none
+        float    alpha = 1.0f;
+    };
+
+    // this frame's tags; screen size is the game's, which WorldToScreen worked in
+    void SetNadeTags(const NadeTag* tags, int count, float screenWidth, float screenHeight);
 }

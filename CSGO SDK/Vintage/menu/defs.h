@@ -205,6 +205,8 @@ namespace menu
         const bool*        hideWhenOn = nullptr;
         const bool*        hideWhenOff = nullptr;
         const int*         hideWhenZero = nullptr;
+        // an Action drawn greyed out and not clickable while *disabledWhenOff is false (Teleport without sv_cheats)
+        const bool*        disabledWhenOff = nullptr;
     };
 
     /**
@@ -255,6 +257,7 @@ namespace menu
         Droplet,     /* styling, colour and corners   */
         Rifle,       /* weapons: the AK-47 glyph of the weapon icon font */
         Terminal,    /* debug: a prompt                */
+        Grenade,     /* grenade lineups               */
     };
 
     struct Tab

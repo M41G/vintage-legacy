@@ -365,6 +365,10 @@ namespace Interfaces
 			}
 		}
 
+		// off on ladders again: its ladder branch mirrors A/D on ladders facing -y and takes look-to-climb away
+		if (LocalPlayer->m_MoveType() == MOVETYPE_LADDER)
+			return false;
+
 		return true;
 	}
 

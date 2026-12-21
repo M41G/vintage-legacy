@@ -57,6 +57,7 @@ namespace Interfaces
 		virtual void ClantagChanger();
 		virtual void ViewModelChanger();
 		virtual void SkyboxChanger();
+		virtual void RagdollPhysics();
 	};
 
 	C_Miscellaneous g_Misc;
@@ -68,6 +69,7 @@ namespace Interfaces
 		ModulateWorld();
 		SkyboxChanger();
 		ViewModelChanger(); // in menus too, so an unload there still puts the player's FOV back
+		RagdollPhysics();
 
 		if (!g_Vars.globals.HackIsReady)
 			return;
@@ -308,6 +310,21 @@ namespace Interfaces
 		const float want = g_Vars.globals.hackUnload ? original : float(g_Vars.misc.viewmodel_fov);
 		if (g_Vars.viewmodel_fov->GetFloat() != want)
 			g_Vars.viewmodel_fov->SetValue(want);
+	}
+
+	void C_Miscellaneous::RagdollPhysics() {
+		// both client cvars; cl_ragdoll_gravity is FCVAR_CHEAT, which only blocks the console, not SetValue
+		static ConVar* enable = Interfaces::m_pCvar->FindVar(XorStr("cl_ragdoll_physics_enable"));
+		static ConVar* gravity = Interfaces::m_pCvar->FindVar(XorStr("cl_ragdoll_gravity"));
+		if (!enable || !gravity)
+			return;
+		const int mode = g_Vars.globals.hackUnload ? 0 : g_Vars.esp.ragdoll_physics; // unloading: the game's defaults
+		const int wantEnable = mode == 1 ? 0 : 1;
+		const float wantGravity = mode == 2 ? 0.f : mode == 3 ? -10000.f : float(std::atof(gravity->GetString())); // GetString is the default ("600")
+		if (enable->GetInt() != wantEnable)
+			enable->SetValue(wantEnable);
+		if (gravity->GetFloat() != wantGravity)
+			gravity->SetValueFloat(wantGravity);
 	}
 
 	void C_Miscellaneous::SkyboxChanger() {

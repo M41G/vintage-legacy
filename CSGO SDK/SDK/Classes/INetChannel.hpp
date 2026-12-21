@@ -41,6 +41,7 @@ public:
   virtual float		GetAvgData( int flow ) const = 0;	 // data flow in bytes/sec
   virtual float		GetAvgPackets( int flow ) const = 0; // avg packets/sec
   virtual int			GetTotalData( int flow ) const = 0;	 // total flow in/out in bytes
+  virtual int			GetTotalPackets( int flow ) const = 0; // in the 1.36.2.9 engine.dll: GetRemoteFramerate is slot 25
   virtual int			GetSequenceNr( int flow ) const = 0;	// last send seq number
   virtual bool		IsValidPacket( int flow, int frame_number ) const = 0; // true if packet was not lost/dropped/chocked/flushed
   virtual float		GetPacketTime( int flow, int frame_number ) const = 0; // time when packet was send
@@ -49,7 +50,7 @@ public:
   virtual float		GetTimeSinceLastReceived( void ) const = 0;	// get time since last recieved packet in seconds
   virtual	float		GetCommandInterpolationAmount( int flow, int frame_number ) const = 0;
   virtual void		GetPacketResponseLatency( int flow, int frame_number, int *pnLatencyMsecs, int *pnChoke ) const = 0;
-  virtual void		GetRemoteFramerate( float *pflFrameTime, float *pflFrameTimeStdDeviation ) const = 0;
+  virtual void		GetRemoteFramerate( float *pflFrameTime, float *pflFrameTimeStdDeviation, float *pflFrameStartTimeStdDeviation ) const = 0;
 
   virtual float		GetTimeoutSeconds( ) const = 0;
 };

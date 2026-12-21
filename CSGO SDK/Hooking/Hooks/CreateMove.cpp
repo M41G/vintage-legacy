@@ -471,13 +471,44 @@ namespace Hooked
 		}
 
 		nade::CreateMove(_cmd, pLocal, weapon);
+		// fast throw: the nade helper spends part of the charge on its strength slide (not with fake walk, so no
+		// hand-back below takes the charge this command). Sent at once, like a charged shot
+		if (const int ticks = nade::TakeFastThrow()) {
+			const int left = g_DoubleTap.charged - ticks;
+			ReleaseCharge(pLocal, _cmd->command_number, false);
+			g_DoubleTap.shiftAmount = ticks;
+			g_DoubleTap.charged = left;
+			g_DoubleTap.fastThrow = true;
+		}
 		IAutoBuy::Get()->Think();
 
-		if (!DoubleTapActive(weapon)) {
+		// Fast nades keeps a charge without the double tap key: standing still with a grenade out and nothing pressed,
+		// never during the auto throw. Each charge tick is a command the server drops, so it would freeze any move,
+		// switch or press. Charging during the throw itself would cost the ticks it later wins back
+		const bool doubleTap = DoubleTapActive(weapon);
+		const bool fakeWalking = g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled;
+		const bool still = (pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK
+			&& pLocal->m_vecVelocity().Length2D() < 0.1f && pLocal->m_flDuckAmount() == 0.f;
+		auto heldData = weapon->GetCSWeaponData();
+		const bool grenade = heldData.IsValid() && heldData->m_iWeaponType == WEAPONTYPE_GRENADE;
+		const bool nadeCharge = !doubleTap && g_Vars.misc.nade_fast && grenade
+			&& !fakeWalking && !nade::Busy() && still
+			&& _cmd->forwardmove == 0.f && _cmd->sidemove == 0.f && _cmd->weaponselect == 0
+			&& !(_cmd->buttons & (IN_ATTACK | IN_ATTACK2 | IN_JUMP | IN_DUCK | IN_USE | IN_RELOAD));
+		if (!doubleTap && !nadeCharge) {
 			// switched off while charged: hand the server its ticks back. Not on a weapon switch: the charge stays
 			// good on the server, and handing it back ran 14 ticks of friction at once (~33 units at full speed)
-			const bool switchedOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled)
-				|| (g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled)
+			// a Fast nades charge (key off) is held while a grenade is out or thrown, and until we stand still: handed back
+			// moving, its extras would brake us. Held, it keeps fake lag and hide shots off, so it isn't kept longer
+			const bool keyOff = !(g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled);
+			// moving after the grenade is put away: held a moment for a stop, then handed back anyway (held while running,
+			// fake lag and hide shots stayed off for as long as we kept moving)
+			static float lastNadeOut = 0.f;
+			if (grenade || nade::Busy())
+				lastNadeOut = Interfaces::m_pGlobalVars->realtime;
+			const bool nadeHold = g_Vars.misc.nade_fast && (grenade || nade::Busy()
+				|| (!still && Interfaces::m_pGlobalVars->realtime - lastNadeOut < 1.f));
+			const bool switchedOff = (keyOff && !nadeHold) || fakeWalking
 				|| weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER;
 			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
@@ -529,7 +560,8 @@ namespace Hooked
 			// finish as the gun is ready again (a slow gun's charge is no use before that)
 			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)
 			&& (g_DoubleTap.charged > 0 || (!g_Vars.globals.WasShootingInPeek
-				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::ChargeLimit())))) {
+				&& weapon->m_flNextPrimaryAttack() - TICKS_TO_TIME(pLocal->m_nTickBase()) <= TICKS_TO_TIME(DoubleTap_t::ChargeLimit()))
+				|| nadeCharge)) {
 			// recharge: dropped by the server (tick_count INT_MAX), so its tickbase falls a tick
 			// behind. Sent at once, together with any choked commands (those still run), so a full
 			// charge takes 14 ticks instead of waiting for fakelag cycles. Nothing else runs for it.
@@ -564,6 +596,7 @@ namespace Hooked
 				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
 				: Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime <= 0.2f ? "less than 0.2 s since the last shot"
 				: g_Vars.globals.WasShootingInPeek ? "auto peek is walking us back"
+				: nadeCharge ? "waiting for a send to start on"
 				: "the gun is not ready soon enough to need it";
 			if (wait != g_DoubleTap.lastWait)
 				DoubleTapLog("charge paused at %d: %s (cmd %d)", g_DoubleTap.charged, wait, _cmd->command_number);
@@ -626,8 +659,11 @@ namespace Hooked
 		if (g_Vars.globals.menuOpen) {
 			// just looks nicer
 			auto RemoveButtons = [&](int key) { cmd->buttons &= ~key; };
-			RemoveButtons(IN_ATTACK);
-			RemoveButtons(IN_ATTACK2);
+			// not the nade helper's own clicks: the menu's Test throw pulls the pin and throws with it open
+			if (!nade::Busy()) {
+				RemoveButtons(IN_ATTACK);
+				RemoveButtons(IN_ATTACK2);
+			}
 			RemoveButtons(IN_USE);
 
 			if (GUI::ctx->typing) {
@@ -741,7 +777,8 @@ namespace Hooked
 					DoubleTapLog("SECOND SHOT: cmd %d, %d commands after the charged shot, tickbase %d", cmd->command_number,
 						cmd->command_number - g_DoubleTap.traceShotCommand, pLocal->m_nTickBase());
 				g_DoubleTap.followUp = false; // one follow-up per charged shot
-				if (g_DoubleTap.charged > 0) {
+				// only with double tap on: a Fast nades charge kept with the key off is not a double tap or teleport
+				if (g_DoubleTap.charged > 0 && doubleTap) {
 					DoubleTapLog("SHOT with %d charged: cmd %d, tickbase %d (%.3f s), next primary attack %.3f s, choked %d, ragebot %d",
 						g_DoubleTap.charged, cmd->command_number, pLocal->m_nTickBase(), TICKS_TO_TIME(pLocal->m_nTickBase()),
 						weapon->m_flNextPrimaryAttack(), Interfaces::m_pClientState->m_nChokedCommands(),

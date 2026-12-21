@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <optional>
@@ -29,7 +30,8 @@ namespace nade {
 	}
 
 	struct Lineup {
-		std::string name;
+		std::string from, to; // where it's thrown from (a place) and what it does ("Xbox smoke"); either may be empty
+		std::string description;
 		Kind kind = Kind::None;
 		float pos[3] = {};     // where to stand (feet)
 		float pitch = 0.f, yaw = 0.f;
@@ -62,6 +64,13 @@ namespace nade {
 			if (name == KindName(kind))
 				return kind;
 		return Kind::None;
+	}
+
+	// "From → To", or whichever of the two is set
+	inline std::string Title(const Lineup& l) {
+		if (l.from.empty() || l.to.empty())
+			return l.from.empty() ? l.to : l.from;
+		return l.from + " \xE2\x86\x92 " + l.to;
 	}
 
 	// "Jumpthrow", "Run 15 + jump", "Strafe left 10, half throw, crouch", ...
@@ -108,12 +117,15 @@ namespace nade {
 	}
 
 	inline nlohmann::json ToJson(const Lineup& l) {
+		// "name" only for older builds, which read nothing else: without it one of them saving the file drops the names
 		nlohmann::json j = {
-			{ "name", l.name }, { "kind", KindName(l.kind) },
+			{ "name", Title(l) }, { "from", l.from }, { "to", l.to }, { "kind", KindName(l.kind) },
 			{ "pos", { l.pos[0], l.pos[1], l.pos[2] } }, { "pitch", l.pitch }, { "yaw", l.yaw },
 			{ "strength", l.strength }, { "runTicks", l.runTicks }, { "runDir", l.runDir },
 			{ "jump", l.jump }, { "jumpTicks", l.jumpTicks }, { "duck", l.duck },
 		};
+		if (!l.description.empty())
+			j["description"] = l.description;
 		if (l.hasLanding)
 			j["landing"] = { l.landing[0], l.landing[1], l.landing[2] };
 		if (l.hasJumpPos)
@@ -127,31 +139,88 @@ namespace nade {
 		if (!j.is_object() || j.find("pos") == j.end() || !j["pos"].is_array() || j["pos"].size() != 3)
 			return std::nullopt;
 		Lineup l;
-		l.name = j.value("name", std::string());
+		// files from before from/to: the one name becomes To
+		if (j.find("from") == j.end() && j.find("to") == j.end())
+			l.to = j.value("name", std::string());
+		else {
+			l.from = j.value("from", std::string());
+			l.to = j.value("to", std::string());
+		}
+		l.description = j.value("description", std::string());
 		l.kind = KindFromName(j.value("kind", std::string()));
 		if (l.kind == Kind::None)
 			return std::nullopt;
+		bool finite = true;
+		const auto number = [&](float value) { finite &= std::isfinite(value); return value; };
 		for (int i = 0; i < 3; ++i)
-			l.pos[i] = j["pos"][i].get<float>();
-		l.pitch = j.value("pitch", 0.f);
-		l.yaw = j.value("yaw", 0.f);
-		l.strength = j.value("strength", 1.f);
-		l.runTicks = j.value("runTicks", 0);
+			l.pos[i] = number(j["pos"][i].get<float>());
+		l.pitch = std::clamp(number(j.value("pitch", 0.f)), -89.f, 89.f);
+		l.yaw = number(j.value("yaw", 0.f));
+		l.strength = std::clamp(number(j.value("strength", 1.f)), 0.f, 1.f);
+		l.runTicks = std::clamp(j.value("runTicks", 0), 0, 64); // the editor's ranges
 		l.runDir = j.value("runDir", 0) & 3;
 		l.jump = j.value("jump", false);
-		l.jumpTicks = j.value("jumpTicks", 0);
+		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), 0, 32);
 		l.duck = j.value("duck", false);
 		const auto point = [&](const char* key, bool& has, float (&out)[3]) {
 			if (j.find(key) == j.end() || !j[key].is_array() || j[key].size() != 3)
 				return;
 			has = true;
 			for (int i = 0; i < 3; ++i)
-				out[i] = j[key][i].get<float>();
+				out[i] = number(j[key][i].get<float>());
 		};
 		point("landing", l.hasLanding, l.landing);
 		point("jumpPos", l.hasJumpPos, l.jumpPos);
 		point("releasePos", l.hasReleasePos, l.releasePos);
+		if (!finite || std::fabs(l.yaw) > 360.f)
+			return std::nullopt; // NaN or garbage: a spot nobody can stand on, and NaN would spread into the aim
 		return l;
+	}
+
+	// One location in sapphyrus's gamesense helper format: { name: [from, to] or "to", description, weapon: "weapon_smokegrenade",
+	// position: [x, y, z] (feet), viewangles: [pitch, yaw], duck, grenade: { jump, run (ticks), run_yaw (0 forward, 90 left),
+	// strength (1 left, 0.5 both, 0 right) } }. Put through FromJson for the same checks; `ignored` gets the keys we
+	// have no setting for
+	inline std::optional<Lineup> FromHelperJson(const nlohmann::json& j, std::string& ignored) {
+		if (!j.is_object() || j.find("position") == j.end() || j.find("viewangles") == j.end() || !j["viewangles"].is_array()
+			|| j["viewangles"].size() < 2)
+			return std::nullopt;
+		const std::string weapon = j.value("weapon", std::string());
+		const Kind kind = weapon == "weapon_hegrenade" ? Kind::HE : weapon == "weapon_smokegrenade" ? Kind::Smoke
+			: weapon == "weapon_molotov" || weapon == "weapon_incgrenade" ? Kind::Fire : weapon == "weapon_flashbang" ? Kind::Flash
+			: weapon == "weapon_decoy" ? Kind::Decoy : Kind::None;
+		if (kind == Kind::None)
+			return std::nullopt;
+		nlohmann::json ours = {
+			{ "kind", KindName(kind) }, { "pos", j["position"] }, { "pitch", j["viewangles"][0] }, { "yaw", j["viewangles"][1] },
+			{ "duck", j.value("duck", false) }, { "description", j.value("description", std::string()) },
+		};
+		const auto name = j.find("name");
+		if (name != j.end() && name->is_array() && name->size() == 2) {
+			ours["from"] = (*name)[0].get<std::string>();
+			ours["to"] = (*name)[1].get<std::string>();
+		}
+		else if (name != j.end() && name->is_string())
+			ours["to"] = name->get<std::string>();
+		const auto note = [&](const std::string& key) { ignored += (ignored.empty() ? "" : ", ") + key; };
+		for (auto it = j.begin(); it != j.end(); ++it)
+			if (it.key() != "name" && it.key() != "description" && it.key() != "weapon" && it.key() != "position"
+				&& it.key() != "viewangles" && it.key() != "duck" && it.key() != "grenade")
+				note(it.key());
+		const auto grenade = j.find("grenade");
+		if (grenade != j.end() && grenade->is_object()) {
+			const nlohmann::json& g = *grenade;
+			ours["jump"] = g.value("jump", false);
+			ours["runTicks"] = g.value("run", 0);
+			// the run's direction against the aim, to the nearest of forward, left, back and right
+			const int quarter = int(std::lround(std::remainder(g.value("run_yaw", 0.f), 360.f) / 90.f)) & 3;
+			ours["runDir"] = quarter == 0 ? RunForward : quarter == 1 ? RunLeft : quarter == 2 ? RunBack : RunRight;
+			ours["strength"] = g.value("strength", 1.f);
+			for (auto it = g.begin(); it != g.end(); ++it)
+				if (it.key() != "jump" && it.key() != "run" && it.key() != "run_yaw" && it.key() != "strength")
+					note("grenade." + it.key());
+		}
+		return FromJson(ours);
 	}
 
 	// One line of v1pix's nade helper file, v3_helper.data:
@@ -179,7 +248,7 @@ namespace nade {
 		if (l.kind == Kind::None || move == "wallbang")
 			return std::nullopt;
 
-		l.name = j[4].get<std::string>();
+		l.to = j[4].get<std::string>();
 		// that file stores where to stand at standing eye level (feet + 64); its landing points are on the ground
 		constexpr float EYE = 64.f;
 		for (int i = 0; i < 3; ++i)

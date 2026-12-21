@@ -111,6 +111,24 @@ namespace menu
         indicators.assign(rows, rows + count);
     }
 
+    NetInfoValues netInfo;
+
+    void SetNetInfo(const NetInfoValues& values)
+    {
+        std::lock_guard<std::mutex> lock(handoff);
+        netInfo = values;
+    }
+
+    std::vector<NadeTag> nadeTags;
+    ImVec2               nadeTagScreen;
+
+    void SetNadeTags(const NadeTag* tags, int count, float screenWidth, float screenHeight)
+    {
+        std::lock_guard<std::mutex> lock(handoff);
+        nadeTags.assign(tags, tags + count);
+        nadeTagScreen = ImVec2(screenWidth, screenHeight);
+    }
+
     void SetSpectators(const char* const* names, int count, bool shown)
     {
         std::lock_guard<std::mutex> lock(handoff);
@@ -394,6 +412,14 @@ namespace menu
                 drawList->AddLine(point(0.12f, 0.28f), point(0.42f, 0.52f), color, thickness);
                 drawList->AddLine(point(0.42f, 0.52f), point(0.12f, 0.76f), color, thickness);
                 drawList->AddLine(point(0.52f, 0.78f), point(0.90f, 0.78f), color, thickness);
+                break;
+
+            case TabIcon::Grenade:
+                // a round body, its fuse cap, the lever down its side and the pin's ring
+                drawList->AddCircle(point(0.44f, 0.62f), size * 0.30f, color, 0, thickness);
+                drawList->AddRect(point(0.34f, 0.20f), point(0.54f, 0.32f), color, 0.0f, 0, thickness);
+                drawList->AddLine(point(0.54f, 0.22f), point(0.84f, 0.50f), color, thickness);
+                drawList->AddCircle(point(0.76f, 0.14f), size * 0.10f, color, 0, thickness);
                 break;
 
             case TabIcon::Sliders:
@@ -1074,11 +1100,19 @@ namespace menu
         std::vector<std::string>  shownSpectators;
         std::vector<IndicatorRow> shownIndicators;
         bool                      showSpectators;
+        NetInfoValues             shownNetInfo;
+        std::vector<NadeTag>      shownNadeTags;
+        ImVec2                    nadeTagScale(1.0f, 1.0f);
         {
             std::lock_guard<std::mutex> lock(handoff);
+            shownNadeTags = nadeTags;
+            // the game's screen onto the overlay's: the same size in practice, scaled in case the back buffer isn't
+            if (nadeTagScreen.x > 0.0f && nadeTagScreen.y > 0.0f)
+                nadeTagScale = ImVec2(ImGui::GetIO().DisplaySize.x / nadeTagScreen.x, ImGui::GetIO().DisplaySize.y / nadeTagScreen.y);
             shownSpectators = spectators;
             shownIndicators = indicators;
             showSpectators  = spectatorsShown;
+            shownNetInfo    = netInfo;
         }
         if (showSpectators)
         {
@@ -1089,9 +1123,12 @@ namespace menu
             hud::Spectators(fonts, hudAccent, hudBottom + Scaled(160.0f), names, count, isOpen);
         }
 
+        hud::NadeTags(fonts, hudAccent, shownNadeTags.data(), static_cast<int>(shownNadeTags.size()), nadeTagScale);
         hud::Indicators(fonts, shownIndicators.data(), static_cast<int>(shownIndicators.size()));
         hud::EventLog(fonts, hudAccent);
         hud::Arrows(hudAccent, arrowReal, arrowFake, arrowsShown);
+        if (shownNetInfo.shown)
+            hud::NetInfoBar(fonts, shownNetInfo);
 
         if (!isOpen)
             return;
@@ -3440,6 +3477,14 @@ namespace menu
                             OnChanged(changedId);
                         break;
                     }
+                    if (control.disabledWhenOff && !*control.disabledWhenOff)
+                    {
+                        // drawn, then dimmed under a veil of the card's colour, and its click ignored
+                        Button(control.label, ImVec2(rowWidth, 0.0f));
+                        ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                                                  (CARD_BG & 0x00FFFFFFu) | (160u << 24), Scaled(buttonRadius));
+                        break;
+                    }
                     if (Button(control.label, ImVec2(rowWidth, 0.0f)) && control.action)
                     {
                         control.action();
@@ -3458,8 +3503,16 @@ namespace menu
                 if (control.info)
                 {
                     const float  radius = Scaled(6.5f);
-                    const ImVec2 centre(std::floor(rowTopLeft.x + ImGui::CalcTextSize(control.label).x + Scaled(8.0f) + radius),
-                                        std::floor(rowTopLeft.y + Scaled(layout.rowHeight) * 0.5f));
+                    ImVec2 centre(std::floor(rowTopLeft.x + ImGui::CalcTextSize(control.label).x + Scaled(8.0f) + radius),
+                                  std::floor(rowTopLeft.y + Scaled(layout.rowHeight) * 0.5f));
+                    if (control.type == ControlType::Action && !control.extras)
+                    {
+                        // a button's label is centred in it, in the button font: the mark follows it, on the button's middle
+                        ImFont* font = Panel::GetFonts().tabLabel;
+                        const float label = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, control.label).x;
+                        centre = ImVec2(std::floor(rowTopLeft.x + (rowWidth + label) * 0.5f + Scaled(8.0f) + radius),
+                                        std::floor((ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f));
+                    }
                     const ImVec2 reach(radius + Scaled(3.0f), radius + Scaled(3.0f));
                     const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
                         && ImGui::IsMouseHoveringRect(ImVec2(centre.x - reach.x, centre.y - reach.y),
