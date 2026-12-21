@@ -20,7 +20,7 @@ FACTORIES = ("MakePanel", "MakeToggle", "MakeSlider", "MakeDropdown", "MakeMulti
 UNITS = {"DEGREES": "\u00b0"}  # named unit constants in defs.cpp
 LABELS = {"maps::label": "Use a look for this map"}  # labels the menu fills in at run time
 CATEGORY = {"Rage": "Aimbot", "Weapons": "Aimbot", "Players": "Visuals", "World": "Visuals", "Skins": "Visuals",
-            "Misc": "Miscellaneous", "Style": "Miscellaneous"}
+            "Misc": "Miscellaneous", "Nades": "Miscellaneous", "Style": "Miscellaneous"}
 
 
 def split_top(text):
@@ -177,7 +177,7 @@ def build(config):
         return cards
 
     pages = {}
-    for tab in ("Rage", "Players", "World", "Skins", "Misc", "Style"):
+    for tab in ("Rage", "Players", "World", "Skins", "Misc", "Nades", "Style"):
         array = re.search(r'\{ "' + tab + r'",\s*(\w+),', block_after(source, source.index("static Tab tabs[]"))).group(1)
         cards = groups_of(array)
         page = {"category": CATEGORY[tab], "cards": cards}
