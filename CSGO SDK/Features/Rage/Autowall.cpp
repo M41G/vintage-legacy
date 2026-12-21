@@ -67,16 +67,15 @@ bool Autowall::IsArmored(C_CSPlayer* player, int nHitgroup) {
 }
 
 // references CCSPlayer::TraceAttack and CCSPlayer::OnTakeDamage
-float Autowall::ScaleDamage(C_CSPlayer* player, float flDamage, float flArmorRatio, int nHitgroup) {
+float Autowall::ScaleDamage(C_CSPlayer* player, float flDamage, float flArmorRatio, int nHitgroup, C_WeaponCSBaseGun* pWeapon) {
 	if (!player)
 		return -1.f;
 
-	C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
-
-	if (!pLocal)
-		return -1.f;
-
-	C_WeaponCSBaseGun* pWeapon = (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get();
+	// the shooter's gun (an enemy's when fake lag scores their bullets on us); callers without one fire ours
+	if (!pWeapon) {
+		C_CSPlayer* pLocal = C_CSPlayer::GetLocalPlayer();
+		pWeapon = pLocal ? (C_WeaponCSBaseGun*)pLocal->m_hActiveWeapon().Get() : nullptr;
+	}
 
 	if (!pWeapon)
 		return -1.f;
@@ -615,7 +614,7 @@ float Autowall::FireBullets(Encrypted_t<C_FireBulletData> data) {
 		const bool bTargetIsValid = !data->m_TargetPlayer || (pHittedPlayer != nullptr && pHittedPlayer->m_entIndex == data->m_TargetPlayer->m_entIndex);
 		if (pHittedPlayer != nullptr) {
 			if (bTargetIsValid && bHitgroupIsValid && pHittedPlayer->IsPlayer() && pHittedPlayer->m_entIndex <= Interfaces::m_pGlobalVars->maxClients && pHittedPlayer->m_entIndex > 0) {
-				data->m_flCurrentDamage = ScaleDamage(pHittedPlayer, data->m_flCurrentDamage, data->m_WeaponData->m_flArmorRatio, data->m_Weapon->m_iItemDefinitionIndex() == WEAPON_ZEUS ? Hitgroup_Generic : nHitGroup);
+				data->m_flCurrentDamage = ScaleDamage(pHittedPlayer, data->m_flCurrentDamage, data->m_WeaponData->m_flArmorRatio, data->m_Weapon->m_iItemDefinitionIndex() == WEAPON_ZEUS ? Hitgroup_Generic : nHitGroup, data->m_Weapon);
 				data->m_iHitgroup = nHitGroup;
 
 

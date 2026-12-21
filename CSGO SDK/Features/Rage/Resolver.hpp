@@ -47,6 +47,7 @@ namespace Engine {
 		bool m_bBreaksLby = false;
 		int m_iBalanceAdjusts = 0;
 		bool m_bFakeOnLby = false; // standing with a choked fake sent on their LBY: Deatomizer's signature
+		int m_iFakeOnLbyRecords = 0; // standing choked records in a row with the fake on their LBY
 		float m_flLbyChangeTime = 0.f; // simulation time their LBY last changed (or they last moved)
 		bool m_bLbyHeld = false;   // standing with no LBY update well past 1.1 s
 		int m_iMoveStartSide = 0;  // side of their standing LBY their feet were on at their last move start (MoveStartSide)

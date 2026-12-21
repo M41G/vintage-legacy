@@ -454,6 +454,7 @@ namespace Engine {
 			data.m_bBreaksLby = false;
 			data.m_iBalanceAdjusts = 0;
 			data.m_bFakeOnLby = false;
+			data.m_iFakeOnLbyRecords = 0;
 			data.m_bLbyHeld = false;
 			data.m_flLbyChangeTime = record->m_flSimulationTime;
 			return;
@@ -477,8 +478,11 @@ namespace Engine {
 
 		// runs before ResolveYaw, so the eye yaw is still the one they sent
 		constexpr float FAKE_ON_LBY_TOLERANCE = 20.f;
-		data.m_bFakeOnLby = data.m_bFakeOnLby || record->m_iChokeTicks > 1 && !record->m_bFakeWalking
+		const bool fakeOnLby = record->m_iChokeTicks > 1 && !record->m_bFakeWalking
 			&& std::abs(Math::AngleNormalize(record->m_angEyeAngles.y - record->m_flLowerBodyYawTarget)) < FAKE_ON_LBY_TOLERANCE;
+		data.m_iFakeOnLbyRecords = fakeOnLby ? data.m_iFakeOnLbyRecords + 1 : 0;
+		// several in a row: a jitter or random fake lands within 20 of the LBY about one packet in nine (audit)
+		data.m_bFakeOnLby = data.m_bFakeOnLby || data.m_iFakeOnLbyRecords >= 3;
 		if (data.m_bFakeOnLby)
 			data.m_bBreaksLby = true;
 

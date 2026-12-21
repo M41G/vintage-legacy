@@ -36,15 +36,17 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	const int realCommands = *newCommands;
 	const int requested = g_DoubleTap.shiftAmount;
 	const int backupBefore = *backupCommands;
+	const int newestCommand = Interfaces::m_pClientState->m_nLastOutgoingCommand() + Interfaces::m_pClientState->m_nChokedCommands() + 1;
+	// the extras are copies of it: without it none get written, so none may be counted
+	CUserCmd* newest = Interfaces::m_pInput->GetUserCmd(nSlot, newestCommand);
+
 	// the server's measured limit, not the default 16: on a 12-command server a full shift went over and was cut (audit)
 	// (never a negative bound: a limit measured down under the commands already choked made the shift negative)
-	const int shift = std::clamp(g_DoubleTap.shiftAmount, 0, (std::max)(0, Engine::g_serverCommandLimit - realCommands));
+	const int shift = newest ? std::clamp(g_DoubleTap.shiftAmount, 0, (std::max)(0, Engine::g_serverCommandLimit - realCommands)) : 0;
 	g_DoubleTap.shiftAmount = 0;
 
 	*backupCommands = 0;
 	*newCommands = realCommands + shift;
-
-	const int newestCommand = Interfaces::m_pClientState->m_nLastOutgoingCommand() + Interfaces::m_pClientState->m_nChokedCommands() + 1;
 
 	// the real commands, as the engine would have written them
 	int from = -1;
@@ -55,8 +57,7 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	}
 	messageWritten = true;
 
-	CUserCmd* newest = Interfaces::m_pInput->GetUserCmd(nSlot, newestCommand);
-	if (!newest || shift <= 0)
+	if (shift <= 0)
 		return true;
 
 	// doubletap: the server's tickbase lands `shift` ticks past what we predicted; pin the next

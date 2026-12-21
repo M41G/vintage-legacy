@@ -567,7 +567,7 @@ namespace Interfaces
 			if (g_Vars.fakelag.trigger_duck && local->m_flDuckAmount() > 0.0f && g_Vars.globals.m_flPreviousDuckAmount > local->m_flDuckAmount()) {
 				fakelagData->m_bAlternative = true;
 			}
-			else if (g_Vars.fakelag.trigger_weapon_activity && (local->m_flNextAttack() == Interfaces::m_pGlobalVars->curtime)) {
+			else if (g_Vars.fakelag.trigger_weapon_activity && (local->m_flNextAttack() > Interfaces::m_pGlobalVars->curtime)) { // busy: deploying or reloading
 				fakelagData->m_bAlternative = true;
 			}
 			else if (g_Vars.fakelag.trigger_reloading && local->IsReloading()) {

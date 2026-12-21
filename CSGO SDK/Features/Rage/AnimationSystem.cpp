@@ -406,12 +406,13 @@ namespace Engine
 			}
 
 			pThis->m_flSpawnTime = pThis->player->m_flSpawnTime();
+			// last round's records: the spawn teleport read as running from them
+			pThis->m_AnimationRecord.clear();
 
 			// new life: last round's moving LBY means nothing now
 			Engine::g_ResolverData[player->EntIndex()].m_sMoveData.m_flSimulationTime = 0.f;
 			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false; // stale last move fed the breaker check
 			Engine::g_ResolverData[player->EntIndex()].m_iMoveStartSide = 0;
-			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
 		}
 
 		int nTickRate = int(1.0f / Interfaces::m_pGlobalVars->interval_per_tick);

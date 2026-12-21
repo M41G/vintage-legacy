@@ -365,9 +365,6 @@ namespace Interfaces
 			}
 		}
 
-		if (LocalPlayer->m_MoveType() == MOVETYPE_LADDER)
-			return false;
-
 		return true;
 	}
 
@@ -876,7 +873,8 @@ namespace Interfaces
 		}
 		g_Vars.globals.m_flNextLbyUpdate = m_nextLbyUpdate;
 		// on a first command only: the forced send above makes one, and on any other the server never sees it
-		const bool preFlickTick = preFlickMode && onGround && !move && !flickTick && firstCommand
+		// not while a flick waits for the server: its timer stays due until then, and each packet sent the pre-flick (audit)
+		const bool preFlickTick = preFlickMode && onGround && !move && !flickTick && firstCommand && !m_flickPending
 			&& now >= m_nextLbyUpdate - Interfaces::m_pGlobalVars->interval_per_tick * 2.f;
 		// the flick goes to the side where a head at the LBY would be in the open: a resolver trusting the LBY shoots a
 		// head that isn't there. Freestand scores it already (its fake, the most exposed yaw); without it, alternating
