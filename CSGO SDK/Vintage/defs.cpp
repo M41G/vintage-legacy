@@ -20,6 +20,7 @@
 #include "../SDK/CVariables.hpp"
 #include "../source.hpp"
 #include "../Features/Visuals/NadeHelper.hpp"
+#include "../Features/Visuals/ShownModelMath.hpp"
 #include "../Features/Miscellaneous/KitParser.hpp"
 
 #include <algorithm>
@@ -64,11 +65,31 @@ namespace menu
 		const char* const FLAG_OPTIONS[]        = { "Zoom", "Flashed", "Money", "Kevlar", "Bomb", "Defusing", "Distance", "Grenade pin", "Resolver mode", "Lethal", "Hit chance" };
 		const char* const HITMARKER_OPTIONS[]   = { "World", "Screen" };
 		const char* const HITSOUND_OPTIONS[]    = { "Default", "Custom" };
-		// indices match CChams' ChamsMaterials; Shiny's pearlescence/shine sliders exist for enemy and local only
+		// indices match CChams' ChamsMaterials; Shiny is the one with rows of its own (ChamsControls)
 		const char* const MATERIAL_OPTIONS[]    = { "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
 		const char* const SHINY_MAT_OPTIONS[]   = { "Off", "Flat", "Material", "Ghost", "Outline", "Shiny", "Metallic", "Crystal" };
+		const char* const ANIMATED_OPTIONS[]    = { "Off", "Tazer beam", "Phone cable", "Hemisphere", "Bendy beam", "Metal fence", "Ring wave", "Star" }; // 1 + CChams' ANIMATED_TEXTURES
 		const char* const GLOW_STYLE_OPTIONS[]  = { "Default", "Rim pulse", "Edge", "Edge pulse" };
 		const char* const GHOST_MODE_OPTIONS[]  = { "Fake (sent yaw)", "LBY" };
+		const char* const LEG_SLIDE_OPTIONS[]   = { "Off", "Forward", "Backwards" }; // LooksMath::LegSlide
+		// "Default", the CTs, then the Ts: the order of ShownModelMath::MODELS
+		const char* const AGENT_OPTIONS[]       = { "Default",
+			"FBI", "FBI A", "FBI B", "FBI C", "FBI D",
+			"GIGN", "GIGN A", "GIGN B", "GIGN C", "GIGN D",
+			"GSG-9", "GSG-9 A", "GSG-9 B", "GSG-9 C", "GSG-9 D",
+			"IDF", "IDF B", "IDF C", "IDF D", "IDF E", "IDF F",
+			"SAS", "SAS A", "SAS B", "SAS C", "SAS D", "SAS E",
+			"SEAL Team 6", "SEAL Team 6 A", "SEAL Team 6 B", "SEAL Team 6 C", "SEAL Team 6 D",
+			"SWAT", "SWAT A", "SWAT B", "SWAT C", "SWAT D",
+			"CT Heavy",
+			"Anarchist", "Anarchist A", "Anarchist B", "Anarchist C", "Anarchist D",
+			"Balkan A", "Balkan B", "Balkan C", "Balkan D", "Balkan E",
+			"Elite Crew A", "Elite Crew B", "Elite Crew C", "Elite Crew D", "Elite Crew E",
+			"Phoenix", "Phoenix A", "Phoenix B", "Phoenix C", "Phoenix D", "Phoenix Heavy",
+			"Pirate", "Pirate A", "Pirate B", "Pirate C", "Pirate D",
+			"Professional", "Professional 1", "Professional 2", "Professional 3", "Professional 4",
+			"Separatist", "Separatist A", "Separatist B", "Separatist C", "Separatist D" };
+		static_assert(IM_ARRAYSIZE(AGENT_OPTIONS) == ShownModelMath::MODEL_COUNT);
 
 		const char* const DROPPED_OPTIONS[]     = { "Text", "Ammo" };
 		const char* const WORLD_ADJ_OPTIONS[]   = { "Nightmode", "Fullbright" };
@@ -140,6 +161,14 @@ namespace menu
 		Control Extras(Control control, const Control (&extras)[N])
 		{
 			control.extras = extras;
+			control.extrasCount = N;
+			return control;
+		}
+
+		template <size_t N>
+		Control Extras(Control control, const std::array<Control, N>& extras)
+		{
+			control.extras = extras.data();
 			control.extrasCount = N;
 			return control;
 		}
@@ -390,6 +419,47 @@ namespace menu
 					"Auto stop slows you to accurate speed and you keep moving. Full stop stands you still instead."), &rbot.autostop_check),
 				MakeToggle(id("IgnoreLimbs"), "Ignore limbs when moving", rbot.ignorelimbs_ifwalking),
 			} } };
+		}
+
+		/* ---- per-group chams: what a chams colour is tied to, apart from its material (a row of its own on the card) ----
+		   Drawn inside that colour's picker: the Colors as tabs next to it, the rest as rows under it. */
+
+		// whether a group's material is Shiny, for the rows only Shiny has. Kept up by SyncToCheat; a deque, as rows point in
+		struct ShinyCheck { const int* material; bool on; };
+		std::deque<ShinyCheck> shinyChecks;
+
+		constexpr int CHAMS_ROW_COUNT = 17;
+		using ChamsRows = std::array<Control, CHAMS_ROW_COUNT>;
+
+		/* Shine, reflections and the glow come in on their own: they are older than CHAMS_LAYERS and stay where they were,
+		   as do their ids ("Pearlescence" is the reflections), so old configs load. */
+		ChamsRows ChamsControls(const char* prefix, CVariables::CHAMS_LAYERS& layers, int& material, float& shine, float& reflections,
+			FloatColor& reflectionsColor, bool& glow, FloatColor& glowColor, float& glowStrength, bool& glowWireframe)
+		{
+			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
+			const bool* const shiny = &shinyChecks.emplace_back(ShinyCheck{ &material, false }).on;
+			const auto animated = [&layers](Control control) { return HiddenWhen(control, nullptr, &layers.animated); };
+
+			return { {
+				// nothing to draw as wires with the material Off: that is the model's own look
+				HiddenWhen(MakeToggle(id("Wireframe"), "Wireframe", layers.wireframe), nullptr, &material),
+				ShownWith(MakeSlider(id("Shine"), "Shine", shine, 0.0f, 100.0f, 0), shiny),
+				ShownWith(MakeSlider(id("Pearlescence"), "Reflections", reflections, 0.0f, 100.0f, 0), shiny),
+				ShownWith(BindColor(id("PearlescenceColor"), "Reflect", reflectionsColor), shiny),
+				ShownWith(MakeSlider(id("RimLight"), "Rim light", layers.rim_light, 0.0f, 100.0f, 0), shiny),
+				MakeDropdown(id("Animated"), "Animated layer", layers.animated, ANIMATED_OPTIONS),
+				animated(BindColor(id("AnimatedColor"), "Animated", layers.animated_color)),
+				animated(MakeSlider(id("AnimatedScale"), "Texture scale", layers.animated_scale, 0.1f, 10.0f, 1, "x")),
+				animated(MakeSlider(id("AnimatedAngle"), "Texture angle", layers.animated_angle, 0.0f, 360.0f, 0, DEGREES)),
+				animated(MakeSlider(id("AnimatedDirection"), "Scroll direction", layers.animated_direction, 0.0f, 360.0f, 0, DEGREES)),
+				animated(MakeSlider(id("AnimatedSpeed"), "Scroll speed", layers.animated_speed, 0.0f, 5.0f, 1)),
+				animated(MakeToggle(id("AnimatedWireframe"), "Animated wireframe", layers.animated_wireframe)),
+				MakeToggle(id("Outline"), "Inner glow", glow),
+				BindColor(id("OutlineColor"), "Inner glow", glowColor),
+				MakeSlider(id("OutlineStrength"), "Glow strength", glowStrength, 1.0f, 100.0f, 0),
+				MakeSlider(id("GlowFill"), "Glow fill", layers.glow_fill, 0.0f, 100.0f, 0),
+				MakeToggle(id("OutlineWireframe"), "Glow wireframe", glowWireframe),
+			} };
 		}
 
 		/* ---- tables ---- */
@@ -811,16 +881,20 @@ namespace menu
 				"angle (freestanding, the decoy, the anti-brute), it's turned to within 45\xC2\xB0 of facing them or "
 				"away. Manual left and right are left alone."),
 			Info(MakeToggle("antiAimMisdirection", "Misdirection", g_Vars.antiaim.misdirection),
-				"Standing, resolvers try a fixed list of angles first: facing away from them, the side with the most cover, "
-				"your LBY and the usual breaker deltas off it, where you last moved. A plain 180 and freestanding put your "
-				"head on the first two. This picks the angle, still in cover and never sideways, furthest from all of them."),
+				"Standing, fake-walking and in the air, your real head jumps to a new random spot every packet: usually out to "
+				"the left or right of the nearest enemy's line to you, sometimes in the middle. No one angle stays right for "
+				"a resolver. Your fake turns fully at random too, so it says nothing about where your real is.\n\n"
+				"With freestanding on, only spots behind cover are used. Manual directions win. Running on the ground, your "
+				"real stays as it was, and so it does with no enemy around.\n\n"
+				"While it moves your head it takes over from Never sideways, Distortion, Jitter, Yaw offset, the anti-brute and "
+				"the gap kept from your LBY. The LBY breaker keeps working, and so does Last-move decoy while you slow down."),
 			Info(MakeToggle("antiAimRandomBreakDelta", "Random breaker delta", g_Vars.antiaim.random_break_delta),
 				"Every LBY flick lands at a new, random delta instead of your Delta slider, never on the 90, 120 or 180 "
 				"that resolvers try first. Their LBY guesses stop lining up from one flick to the next."),
 		};
 		static AntiAimCards conditionCards[AA_CONDITION_COUNT] = {
 			AntiAimControls("antiAim", g_Vars.antiaim_stand, true),
-			// moving and in the air the game sets the LBY to your real every tick: no breaker there
+			// moving, the game sets the LBY to your real every packet; in the air it stays where the takeoff left it: no breaker there
 			AntiAimControls("antiAimMove", g_Vars.antiaim_move, false, false),
 			AntiAimControls("antiAimAir", g_Vars.antiaim_air, false, false),
 			AntiAimControls("antiAimFakeWalk", g_Vars.antiaim_fakewalk, false),
@@ -994,51 +1068,26 @@ namespace menu
 		};
 		hitsoundControl = &playersHits[3];
 
-		// What a chams colour is tied to, apart from its material (a row of its own on the card). These are drawn inside
-		// that colour's picker: the Colors as tabs next to it, the rest as rows under it. Their ids are the ones they had
-		// as rows, so saved configs still load.
-		static Control enemyMaterial[] = {
-			MakeSlider("enemyShine", "Shine (shiny)", esp.chams_enemy_shine, 0.0f, 100.0f, 0),
-			MakeSlider("enemyPearlescence", "Pearl (shiny)", esp.chams_enemy_pearlescence, 0.0f, 100.0f, 0),
-			BindColor("enemyPearlescenceColor", "Pearl", esp.chams_enemy_pearlescence_color),
-			MakeToggle("enemyOutline", "Inner glow", esp.chams_enemy_outline),
-			BindColor("enemyOutlineColor", "Inner glow", esp.chams_enemy_outline_color),
-			MakeSlider("enemyOutlineStrength", "Glow strength", esp.chams_enemy_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("enemyOutlineWireframe", "Glow wireframe", esp.chams_enemy_outline_wireframe),
+		static const ChamsRows enemyMaterial = ChamsControls("enemy", g_Vars.chams_enemy_layers, esp.enemy_chams_mat,
+			esp.chams_enemy_shine, esp.chams_enemy_pearlescence, esp.chams_enemy_pearlescence_color,
+			esp.chams_enemy_outline, esp.chams_enemy_outline_color, esp.chams_enemy_outline_value, esp.chams_enemy_outline_wireframe);
+		static const ChamsRows localMaterial = ChamsControls("local", g_Vars.chams_local_layers, esp.chams_local_mat,
+			esp.chams_local_shine, esp.chams_local_pearlescence, esp.chams_local_pearlescence_color,
+			esp.chams_local_outline, esp.chams_local_outline_color, esp.chams_local_outline_value, esp.chams_local_outline_wireframe);
+		const auto layeredChams = [](const char* prefix, CVariables::CHAMS_LAYERS& layers, int& material, bool& glow, FloatColor& glowColor,
+			float& glowStrength, bool& glowWireframe) {
+			return ChamsControls(prefix, layers, material, layers.shine, layers.reflections, layers.reflections_color, glow, glowColor,
+				glowStrength, glowWireframe);
 		};
-		static Control localMaterial[] = {
-			MakeSlider("localShine", "Shine (shiny)", esp.chams_local_shine, 0.0f, 100.0f, 0),
-			MakeSlider("localPearlescence", "Pearl (shiny)", esp.chams_local_pearlescence, 0.0f, 100.0f, 0),
-			BindColor("localPearlescenceColor", "Pearl", esp.chams_local_pearlescence_color),
-			MakeToggle("localOutline", "Inner glow", esp.chams_local_outline),
-			BindColor("localOutlineColor", "Inner glow", esp.chams_local_outline_color),
-			MakeSlider("localOutlineStrength", "Glow strength", esp.chams_local_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("localOutlineWireframe", "Glow wireframe", esp.chams_local_outline_wireframe),
-		};
-		static Control ghostMaterial[] = {
-			MakeToggle("ghostOutline", "Inner glow", esp.chams_ghost_outline),
-			BindColor("ghostOutlineColor", "Inner glow", esp.chams_ghost_outline_color),
-			MakeSlider("ghostOutlineStrength", "Glow strength", esp.chams_ghost_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("ghostOutlineWireframe", "Glow wireframe", esp.chams_ghost_outline_wireframe),
-		};
-		static Control weaponMaterial[] = {
-			MakeToggle("weaponOutline", "Inner glow", esp.chams_weapon_outline),
-			BindColor("weaponOutlineColor", "Inner glow", esp.chams_weapon_outline_color),
-			MakeSlider("weaponOutlineStrength", "Glow strength", esp.chams_weapon_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("weaponOutlineWireframe", "Glow wireframe", esp.chams_weapon_outline_wireframe),
-		};
-		static Control handMaterial[] = {
-			MakeToggle("handOutline", "Inner glow", esp.chams_hands_outline),
-			BindColor("handOutlineColor", "Inner glow", esp.chams_hands_outline_color),
-			MakeSlider("handOutlineStrength", "Glow strength", esp.chams_hands_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("handOutlineWireframe", "Glow wireframe", esp.chams_hands_outline_wireframe),
-		};
-		static Control attachmentMaterial[] = {
-			MakeToggle("attachmentOutline", "Inner glow", esp.chams_attachments_outline),
-			BindColor("attachmentOutlineColor", "Inner glow", esp.chams_attachments_outline_color),
-			MakeSlider("attachmentOutlineStrength", "Glow strength", esp.chams_attachments_outline_value, 1.0f, 100.0f, 0),
-			MakeToggle("attachmentOutlineWireframe", "Glow wireframe", esp.chams_attachments_outline_wireframe),
-		};
+		static const ChamsRows ghostMaterial = layeredChams("ghost", g_Vars.chams_ghost_layers, esp.chams_desync_mat,
+			esp.chams_ghost_outline, esp.chams_ghost_outline_color, esp.chams_ghost_outline_value, esp.chams_ghost_outline_wireframe);
+		static const ChamsRows weaponMaterial = layeredChams("weapon", g_Vars.chams_weapon_layers, esp.weapon_chams_mat,
+			esp.chams_weapon_outline, esp.chams_weapon_outline_color, esp.chams_weapon_outline_value, esp.chams_weapon_outline_wireframe);
+		static const ChamsRows handMaterial = layeredChams("hand", g_Vars.chams_hands_layers, esp.hands_chams_mat,
+			esp.chams_hands_outline, esp.chams_hands_outline_color, esp.chams_hands_outline_value, esp.chams_hands_outline_wireframe);
+		static const ChamsRows attachmentMaterial = layeredChams("attachment", g_Vars.chams_attachments_layers, esp.attachments_chams_mat,
+			esp.chams_attachments_outline, esp.chams_attachments_outline_color, esp.chams_attachments_outline_value,
+			esp.chams_attachments_outline_wireframe);
 
 		static Control playersEnemy[] = {
 			MakeToggle("enemyChams", "Enemy chams", esp.chams_enemy),
@@ -1057,8 +1106,34 @@ namespace menu
 			MakeDropdown("localChamsMaterial", "Material", esp.chams_local_mat, SHINY_MAT_OPTIONS),
 			MakeToggle("localGlow", "Glow outline", esp.glow_local),
 			Inline(BindColor("localGlowColor", "Local glow outline", esp.glow_local_color)),
-			MakeToggle("scopeTransparency", "Transparency in scope", esp.blur_in_scoped),
-			MakeSlider("scopeTransparencyValue", "Transparency", esp.blur_in_scoped_value, 0.0f, 100.0f, 0, "%"),
+			Info(MakeToggle("scopeTransparency", "Transparency in scope", esp.blur_in_scoped),
+				"Your own model, ghost, gun, arms and gloves fade while you are scoped."),
+			Info(MakeToggle("grenadeTransparency", "Transparency with a grenade", esp.blur_with_grenade),
+				"The same while you hold a grenade."),
+			Info(MakeSlider("scopeTransparencyValue", "Transparency", esp.blur_in_scoped_value, 0.0f, 100.0f, 0, "%"),
+				"How much of them is left while faded: 0% is gone, 100% is solid."),
+		};
+		static Control playersAgent[] = {
+			Info(MakeToggle("agentChanger", "Agent changer", esp.agent_changer),
+				"Only you see it: your own player in third person as another of the game's player models. The server and "
+				"everyone else keep your real one, and so do your hitboxes and shots. The first time a model shows on a map "
+				"can hitch for a moment."),
+			ShownWith(MakeDropdown("agentCt", "As CT", esp.agent_ct, AGENT_OPTIONS), &esp.agent_changer),
+			ShownWith(MakeDropdown("agentT", "As T", esp.agent_t, AGENT_OPTIONS), &esp.agent_changer),
+		};
+		static Control playersPose[] = {
+			Info(MakeDropdown("lookLegSlide", "Leg slide", esp.look_leg_slide, LEG_SLIDE_OPTIONS),
+				"Only you see it: your own model in third person slides instead of running, legs out in front (Forward) or "
+				"trailing behind (Backwards). Slide walk on the Misc page is the one other players see."),
+			Info(MakeToggle("lookStaticSlowWalk", "Static legs on fake-walk", esp.look_static_slow_walk),
+				"Only you see it: your legs stand still while you fake-walk (Anti-aim page), and don't slide."),
+			Info(MakeToggle("lookStaticAir", "Static legs in air", esp.look_static_air),
+				"Only you see it: your legs hold the falling pose for the whole jump."),
+			Info(MakeToggle("lookLeanAir", "Lean in air", esp.look_lean_air),
+				"Only you see it: your model runs and leans in the air. With Static legs in air on too, the legs stay static "
+				"and it only leans."),
+			Info(MakeToggle("lookFlatLanding", "Look ahead on landing", esp.look_flat_landing),
+				"Only you see it: your model looks straight ahead for a second after landing."),
 		};
 		static Control playersGhost[] = {
 			Info(MakeToggle("ghostChams", "Ghost chams", esp.chams_ghost),
@@ -1110,14 +1185,16 @@ namespace menu
 			{ "HISTORY",      playersHistory,   IM_ARRAYSIZE(playersHistory),   &playersView, VIEW_ENEMY },
 			{ "HITS",         playersHits,      IM_ARRAYSIZE(playersHits),      &playersView, VIEW_ENEMY },
 			{ "LOCAL MODEL",  playersLocal,     IM_ARRAYSIZE(playersLocal),     &playersView, VIEW_LOCAL },
+			{ "AGENT",        playersAgent,     IM_ARRAYSIZE(playersAgent),     &playersView, VIEW_LOCAL },
+			{ "YOUR MODEL'S POSE", playersPose, IM_ARRAYSIZE(playersPose),      &playersView, VIEW_LOCAL },
 			{ "FAKE GHOST",   playersGhost,     IM_ARRAYSIZE(playersGhost),     &playersView, VIEW_LOCAL },
 			{ "VIEWMODEL",    playersViewmodel, IM_ARRAYSIZE(playersViewmodel), &playersView, VIEW_VIEWMODEL },
-			{ "ENEMY CHAMS COLOUR",      enemyMaterial,      IM_ARRAYSIZE(enemyMaterial),      &inPicker, 1 },
-			{ "LOCAL CHAMS COLOUR",      localMaterial,      IM_ARRAYSIZE(localMaterial),      &inPicker, 1 },
-			{ "GHOST CHAMS COLOUR",      ghostMaterial,      IM_ARRAYSIZE(ghostMaterial),      &inPicker, 1 },
-			{ "WEAPON CHAMS COLOUR",     weaponMaterial,     IM_ARRAYSIZE(weaponMaterial),     &inPicker, 1 },
-			{ "ARM CHAMS COLOUR",       handMaterial,       IM_ARRAYSIZE(handMaterial),       &inPicker, 1 },
-			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial, IM_ARRAYSIZE(attachmentMaterial), &inPicker, 1 },
+			{ "ENEMY CHAMS COLOUR",      enemyMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
+			{ "LOCAL CHAMS COLOUR",      localMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
+			{ "GHOST CHAMS COLOUR",      ghostMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
+			{ "WEAPON CHAMS COLOUR",     weaponMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
+			{ "ARM CHAMS COLOUR",       handMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
+			{ "ATTACHMENT CHAMS COLOUR", attachmentMaterial.data(), CHAMS_ROW_COUNT, &inPicker, 1 },
 			{ "ESP LAYOUT",              playersEspLayout,   IM_ARRAYSIZE(playersEspLayout),   &inPicker, 1 },
 			{ "ESP FLAGS",               playersEspFlags,    IM_ARRAYSIZE(playersEspFlags),    &inPicker, 1 },
 		};
@@ -1460,6 +1537,9 @@ namespace menu
 				"[resolver] what each player's movement taught it (which side their feet stood when they started moving)."),
 			Info(MakeToggle("debugGloves", "Gloves", misc.debug_gloves),
 				"[gloves] every 2 seconds: our glove, its item and model, and what the first-person arms check before using it."),
+			Info(MakeToggle("debugSkins", "Skins", misc.debug_skins),
+				"[skins] once for each weapon you carry and each time its skin is rebuilt: the skin wanted, what the server "
+				"sent and whether it was repainted."),
 			Info(MakeToggle("debugWeather", "Weather", misc.debug_weather),
 				"[weather] the state of the rain or snow every 2 seconds: the entity, its effects and how many drops they "
 				"hold, and the game's own test of the rain volume."),
@@ -1503,11 +1583,41 @@ namespace menu
 			{ "GLOVES", skinsGloves,  IM_ARRAYSIZE(skinsGloves) },
 		};
 
+		/* ---- Player list ---- */
+
+		// Transient: kept by Steam ID in players.json, not in configs
+		auto& player = playerlist::editing;
+		static Control playerListPlayer[] = {
+			Transient(MakeDropdown("playerPick", "Player", playerlist::choice, playerlist::NOBODY)),
+			Info(Transient(MakeToggle("playerFriendly", "Friendly", player.friendly)),
+				"Never a target: no shots, knife or zeus from the aimbot."),
+			Info(Transient(MakeToggle("playerPriority", "Priority", player.priority)),
+				"The aimbot picks them ahead of everyone without it."),
+			Info(Transient(MakeToggle("playerForceSafe", "Force safe point", player.forceSafe)),
+				"Only shoots them where their real, LBY and fake models overlap."),
+		};
+		playerlist::choiceRow = &playerListPlayer[0];
+		static Control playerListOverrides[] = {
+			Transient(MakeToggle("playerOwnDamage", "Own min damage", player.ownDamage)),
+			ShownWith(Transient(MakeSlider("playerMinDamage", "Minimum damage (100+ = HP+)", player.minDamage, 1, 130, " hp")), &player.ownDamage),
+			Transient(MakeToggle("playerOwnHitChance", "Own hit chance", player.ownHitchance)),
+			ShownWith(Transient(MakeSlider("playerHitChance", "Hit chance", player.hitchance, 0, 100, "%")), &player.ownHitchance),
+			Transient(MakeToggle("playerOwnHitboxes", "Own hitboxes", player.ownHitboxes)),
+			// HITBOX_OPTIONS is in players::HitboxBit's order
+			ShownWith(Transient(MakeMultiSelect("playerHitboxes", "Hitboxes", player.hitboxes, HITBOX_OPTIONS)), &player.ownHitboxes),
+		};
+		// the pattern and everyone on the server are under these cards (playerlist::Draw)
+		static Group playerList[] = {
+			{ "PLAYER",    playerListPlayer,    IM_ARRAYSIZE(playerListPlayer),    &playerlist::hasPick, 1 },
+			{ "OVERRIDES", playerListOverrides, IM_ARRAYSIZE(playerListOverrides), &playerlist::hasPick, 1 },
+		};
+
 		// no Braces or List icon: those ask menu.cpp for the script and player list panes
 		static Tab tabs[] = {
 			{ "Rage",     rage,     IM_ARRAYSIZE(rage),     TabIcon::Crosshair },
 			{ "Weapons",  weapons,  IM_ARRAYSIZE(weapons),  TabIcon::Rifle },
 			{ "Anti-aim", antiAim,  IM_ARRAYSIZE(antiAim),  TabIcon::Compass },
+			{ "Player list", playerList, IM_ARRAYSIZE(playerList), TabIcon::Roster, nullptr, playerlist::Draw },
 			{ "Players",  players,  IM_ARRAYSIZE(players),  TabIcon::Person, DrawPlayersPreview },
 			{ "World",    world,    IM_ARRAYSIZE(world),    TabIcon::Globe },
 			{ "Skins",    skinsTab, IM_ARRAYSIZE(skinsTab), TabIcon::Crate, nullptr, skins::DrawGrid },
@@ -1518,9 +1628,9 @@ namespace menu
 		};
 
 		static Category categories[] = {
-			{ "Aimbot",        tabs + 0, 3 },
-			{ "Visuals",       tabs + 3, 3 },
-			{ "Miscellaneous", tabs + 6, 4 },
+			{ "Aimbot",        tabs + 0, 4 },
+			{ "Visuals",       tabs + 4, 3 },
+			{ "Miscellaneous", tabs + 7, 4 },
 		};
 
 		tabTable = tabs;
@@ -1557,6 +1667,10 @@ namespace menu
 		for (const ColorBinding& binding : colorBindings)
 			*binding.target = ToFloatColor(ResolveColor(binding.value));
 
+		constexpr int SHINY = 5; // in MATERIAL_OPTIONS
+		for (ShinyCheck& check : shinyChecks)
+			check.on = *check.material == SHINY;
+
 		for (const FlagsBinding& binding : flagsBindings)
 			for (size_t bit = 0; bit < binding.targets.size(); ++bit)
 				*binding.targets[bit] = (binding.mask >> bit) & 1;
@@ -1577,19 +1691,25 @@ namespace menu
 		for (const auto& [feature, bind] : keyedFeatures)
 			bind->enabled = *feature;
 
-		// dropdown Off/Left/Back/Right -> the cheat's -1/0/1/2
-		// one direction at a time: the row just switched on (by its key or a click) turns the other two off
-		static bool wasLeft = false, wasBack = false, wasRight = false;
-		if (manualLeft && !wasLeft)
-			manualBack = manualRight = false;
-		else if (manualBack && !wasBack)
-			manualLeft = manualRight = false;
-		else if (manualRight && !wasRight)
-			manualLeft = manualBack = false;
-		wasLeft = manualLeft, wasBack = manualBack, wasRight = manualRight;
+		// one direction at a time, in the cheat's order (-1 off, 0 left, 1 back, 2 right): the row just switched on (by
+		// its key or a click) wins until it goes off. wasOn is taken before the losers are cleared: a held key writes its
+		// row again every frame, and that must not count as a new press.
+		static int  direction = -1;
+		static bool wasOn[3] = {};
+		bool* const manualRows[3] = { &manualLeft, &manualBack, &manualRight };
+		if (direction >= 0 && !*manualRows[direction])
+			direction = -1;
+		for (int row = 2; row >= 0; --row)
+		{
+			const bool on = *manualRows[row];
+			if (on && (!wasOn[row] || direction < 0))
+				direction = row;
+			wasOn[row] = on;
+		}
+		for (int row = 0; row < 3; ++row)
+			*manualRows[row] = row == direction;
 
-		// the cheat's -1 off / 0 left / 1 back / 2 right; the Manual toggle gates it
-		const int direction = manualLeft ? 0 : manualBack ? 1 : manualRight ? 2 : -1;
+		// the Manual toggle gates it
 		g_Vars.globals.manual_aa = g_Vars.antiaim.manual ? direction : -1;
 
 		nadeLineupCard->title = nade::GetEditor().existing ? "LINEUP" : "NEW LINEUP";

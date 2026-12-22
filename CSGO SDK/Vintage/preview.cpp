@@ -4,6 +4,7 @@
 // The player is the game's own model, read from its files and drawn in software (player_model.hpp), so chams show
 // in their material and a drag turns it. When the model can't be read, the owner's flat picture stands in
 // (assets/preview-figure.png, carried in the DLL as figure_png.hpp), with chams as a flat colour over it.
+// Not shown: the chams' animated layer, wireframes and rim light.
 
 #include "bindings.hpp"
 #include "figure_png.hpp"
@@ -18,6 +19,7 @@
 #include "controls/controls.h"
 #include "defs.h"
 #include "../Features/Visuals/EspFlags.hpp"
+#include "../Features/Visuals/ShownModelMath.hpp"
 #include <string>
 #include "../SDK/CVariables.hpp"
 
@@ -573,6 +575,7 @@ namespace menu
 			                       esp.chams_enemy_outline_value, esp.chams_enemy_shine, esp.chams_enemy_pearlescence, esp.chams_enemy_pearlescence_color);
 			scene.occluded  = Pass(esp.chams_enemy && esp.enemy_chams_xqz, esp.enemy_chams_mat, esp.enemy_chams_color_xqz, rim, esp.chams_enemy_outline_color,
 			                       esp.chams_enemy_outline_value, esp.chams_enemy_shine, esp.chams_enemy_pearlescence, esp.chams_enemy_pearlescence_color);
+			scene.visible.glowFill = scene.occluded.glowFill = g_Vars.chams_enemy_layers.glow_fill / 100.0f;
 			scene.wallShare = scene.occluded.enabled ? WALL_SHARE : -1.0f;
 			scene.glow      = esp.glow_enemy;
 			scene.glowColor = Ink(esp.glow_enemy_color);
@@ -757,6 +760,23 @@ namespace menu
 			}
 		}
 
+		// the agent changer's pick, the one of the two changed last; LOCAL_MODEL while there is none
+		std::string LocalModel()
+		{
+			const auto& esp = g_Vars.esp;
+			static int lastT = esp.agent_t, lastCt = esp.agent_ct;
+			static bool showT = !esp.agent_ct;
+			if (esp.agent_t != lastT || esp.agent_ct != lastCt)
+				showT = esp.agent_t != lastT;
+			lastT  = esp.agent_t;
+			lastCt = esp.agent_ct;
+			const int changed = showT ? lastT : lastCt;
+			const int pick = changed ? changed : showT ? lastCt : lastT;
+			if (!esp.agent_changer || pick <= 0 || pick >= ShownModelMath::MODEL_COUNT)
+				return LOCAL_MODEL;
+			return std::string(ShownModelMath::MODEL_FOLDER) + ShownModelMath::MODELS[pick];
+		}
+
 		void DrawLocal(ImDrawList* drawList, const Rect& frame)
 		{
 			const auto&  esp    = g_Vars.esp;
@@ -770,12 +790,14 @@ namespace menu
 			scene.visible   = Pass(esp.chams_local, esp.chams_local_mat, esp.chams_local_color, esp.chams_local && esp.chams_local_outline,
 			                       esp.chams_local_outline_color, esp.chams_local_outline_value, esp.chams_local_shine, esp.chams_local_pearlescence,
 			                       esp.chams_local_pearlescence_color);
+			scene.visible.glowFill = g_Vars.chams_local_layers.glow_fill / 100.0f;
 			scene.glow      = esp.glow_local;
 			scene.glowColor = Ink(esp.glow_local_color);
 			scene.glowStyle = std::clamp(esp.glow_type, 0, 3);
 
 			Figure      figure{};
-			const Stood stood = Stand3D(Made(localBody), LOCAL_MODEL, scene, frame, shiftX, figure);
+			const std::string model = LocalModel();
+			const Stood stood = Stand3D(Made(localBody), model.c_str(), scene, frame, shiftX, figure);
 			if (stood == Stood::Nothing)
 				return;
 			if (stood == Stood::Model) {
@@ -789,8 +811,9 @@ namespace menu
 					ghost.held = ImGui::IsMouseDown(ImGuiMouseButton_Left);
 					ghost.yaw     = turn + FAKE_TURN;
 					ghost.visible = Pass(true, 1, esp.chams_desync_color, esp.chams_ghost_outline, esp.chams_ghost_outline_color, esp.chams_ghost_outline_value);
+					ghost.visible.glowFill = g_Vars.chams_ghost_layers.glow_fill / 100.0f;
 					Figure at{};
-					if (Stand3D(*fake, LOCAL_MODEL, ghost, frame, shiftX + Scaled(30.0f), at) == Stood::Model) {
+					if (Stand3D(*fake, model.c_str(), ghost, frame, shiftX + Scaled(30.0f), at) == Stood::Model) {
 						DrawModel(drawList, *fake);
 						Text(drawList, fonts.monospace, tiny, ImVec2(at.right + Scaled(14.0f), label), TEXT_DIM, esp.chams_ghost_mode == 0 ? "FAKE" : "LBY", true);
 					}

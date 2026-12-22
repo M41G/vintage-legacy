@@ -383,7 +383,7 @@ void Render::DirectX::circle_filled(Vector2D center, float radius, int rotate, i
 	// Rotate matrix
 	int _res = resolution + 2;
 
-	// Want smoke? blow me Nigga
+	// rotate the circle's points about its centre
 	for (int i = 0; i < _res; i++) {
 		circle[i].x = center.x + cos(angle) * (circle[i].x - center.x) - sin(angle) * (circle[i].y - center.y);
 		circle[i].y = center.y + sin(angle) * (circle[i].x - center.x) - cos(angle) * (circle[i].y - center.y);

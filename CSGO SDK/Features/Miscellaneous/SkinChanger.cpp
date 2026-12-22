@@ -89,19 +89,92 @@ static void UpdateVisibility(C_BaseEntity* entity) {
 		fn(entity);
 }
 
-// The StatTrak digits read the item's "kill eater" attribute (definition 80) every frame: write the count there and
-// the weapon shows it next frame, no repaint. The attribute list is at item + 0x234 (elements at +4, count at +0x10,
-// 0x18 apiece: definition u16 at +4, value at +8). False when the weapon has no counter yet
-static bool SetKillEater(C_BaseAttributableItem* weapon, int kills) {
+static void SetHidden(C_BaseEntity* entity, bool hidden) {
+	int& effects = entity->m_fEffects();
+	if (bool(effects & EF_NODRAW) == hidden)
+		return;
+	effects ^= EF_NODRAW;
+	UpdateVisibility(entity);
+}
+
+// A glove's third-person model, -1 when there is none or this server hasn't loaded it
+static int WorldModelIndex(int glove) {
+	const auto world = k_glove_world_models.find(glove);
+	return world == k_glove_world_models.end() || world->second.empty() ? -1 : Interfaces::m_pModelInfo->GetModelIndex(world->second.c_str());
+}
+
+// client.dll 1.36.2.9 (0x38DEF0, matches once): drops a weapon's pending first-person skin texture for one material slot.
+// They finish some frames later and aren't checked against newer ones, so an older skin could land last and stay
+static void CancelPendingTexture(const CBaseHandle& weapon, int slot) {
+	static auto fn = reinterpret_cast<void(__stdcall*)(int, int)>(Memory::Scan(XorStr("client.dll"),
+		XorStr("55 8B EC 51 53 8B 1D ? ? ? ? 83 EB 01 0F 88")));
+	if (fn)
+		fn(weapon.ToInt(), slot);
+}
+
+static void CancelPendingTextures(C_BaseAttributableItem* weapon) {
+	for (int slot = 0; slot < reinterpret_cast<C_BaseCombatWeapon*>(weapon)->m_CustomMaterials().Count(); ++slot)
+		CancelPendingTexture(weapon->GetRefEHandle(), slot);
+}
+
+// What a weapon's look is built from. Compared before and after our values are written: item ID -1 alone doesn't mean
+// painted with these (a server plugin sends -1 too, and ours stays on a dropped weapon whose skin then changes)
+struct SkinValues {
+	int idHigh, definition, paintKit, seed;
+	float wear;
+	int statTrak;
+};
+
+static constexpr bool NeedsRepaint(const SkinValues& before, const SkinValues& now) {
+	return before.idHigh != -1 || before.definition != now.definition || before.paintKit != now.paintKit
+		|| before.seed != now.seed || before.wear != now.wear
+		|| (before.statTrak < 0 && now.statTrak >= 0); // a counter to add; a new count alone needs no repaint
+}
+static_assert(NeedsRepaint({ 0, 7, 38, 1, 0.1f, -1 }, { -1, 7, 38, 1, 0.1f, -1 }), "the server's item");
+static_assert(!NeedsRepaint({ -1, 7, 38, 1, 0.1f, 5 }, { -1, 7, 38, 1, 0.1f, 5 }), "already ours: never every packet");
+static_assert(NeedsRepaint({ -1, 7, 38, 1, 0.1f, -1 }, { -1, 7, 44, 1, 0.1f, -1 }), "a plugin's kit, or changed while dropped");
+static_assert(NeedsRepaint({ -1, 42, 0, 0, 0.1f, -1 }, { -1, 508, 0, 0, 0.1f, -1 }), "another knife model");
+static_assert(NeedsRepaint({ -1, 7, 38, 1, 0.1f, -1 }, { -1, 7, 38, 1, 0.1f, 0 }), "StatTrak turned on");
+static_assert(!NeedsRepaint({ -1, 7, 38, 1, 0.1f, 5 }, { -1, 7, 38, 1, 0.1f, 6 }), "a kill");
+static_assert(!NeedsRepaint({ -1, 7, 38, 1, 0.1f, 5 }, { -1, 7, 38, 1, 0.1f, -1 }), "StatTrak off: the full update's job");
+
+static SkinValues ValuesOf(C_BaseAttributableItem* weapon) {
+	auto& item = weapon->m_Item();
+	return { int(item.m_iItemIDHigh()), int(item.m_iItemDefinitionIndex()), int(item.m_nFallbackPaintKit()),
+		int(item.m_nFallbackSeed()), item.m_flFallbackWear(), int(item.m_nFallbackStatTrak()) };
+}
+
+// Overwrites one of the item's attributes, by definition and raw value; false when it doesn't have it. The list is at
+// item + 0x234 (elements at +4, count at +0x10, 0x18 apiece: definition u16 at +4, value at +8). The StatTrak digits
+// read the kill count every frame, so writing that one shows next frame, no repaint
+constexpr int ATTRIBUTE_PAINT_KIT = 6, ATTRIBUTE_SEED = 7, ATTRIBUTE_WEAR = 8, ATTRIBUTE_KILLS = 80; // items_game.txt
+static bool SetAttribute(C_BaseAttributableItem* weapon, int definition, uint32_t value) {
 	const uintptr_t list = uintptr_t(weapon) + Engine::Displacement.DT_BaseAttributableItem.m_Item + 0x234;
 	const auto elements = *(uint8_t**)(list + 4);
 	const int count = *(int*)(list + 0x10);
 	for (int i = 0; elements && i < count && i < 64; ++i)
-		if (*(uint16_t*)(elements + i * 0x18 + 4) == 80) {
-			*(uint32_t*)(elements + i * 0x18 + 8) = uint32_t(kills);
+		if (*(uint16_t*)(elements + i * 0x18 + 4) == definition) {
+			*(uint32_t*)(elements + i * 0x18 + 8) = value;
 			return true;
 		}
 	return false;
+}
+
+// Takes a weapon's or glove's paint off, so the game builds it again from the fallback values
+static void ClearSkin(C_BaseAttributableItem* weapon) {
+	const auto releaseAll = [](CUtlVector<IRefCounted*>& list) {
+		for (int i = 0; i < list.Count(); ++i)
+			if (list.Element(i))
+				list.Element(i)->unreference();
+		list.RemoveAll();
+	};
+	CancelPendingTextures(weapon);
+	// InitializeAttributes writes only values above 0 and removes none: without this, back to 0 kept the old skin or seed
+	for (const int attribute : { ATTRIBUTE_PAINT_KIT, ATTRIBUTE_SEED, ATTRIBUTE_WEAR })
+		SetAttribute(weapon, attribute, 0);
+	releaseAll(reinterpret_cast<C_BaseCombatWeapon*>(weapon)->m_CustomMaterials()); // C_BaseAnimating's (+0x9DC): a glove has it too
+	releaseAll(weapon->m_Item().m_CustomMaterials());
+	releaseAll(weapon->m_Item().m_VisualsDataProcessors());
 }
 
 class CSkinChanger : public ISkinChanger {
@@ -138,8 +211,15 @@ private:
 	// the changer or the knife model turned off gives the game's own weapons back: that too takes a full update
 	bool lastActive = false;
 	int lastKnife = 0;
-	// weapons skinned for the first time this update (picked up, bought, re-created): repainted at its end
-	std::vector<CBaseHandle> freshWeapons;
+	// weapons whose values changed this update (picked up, bought, re-created, the menu): repainted at its end
+	struct FreshWeapon {
+		CBaseHandle handle;
+		int idHigh;   // as it was before we wrote ours
+		bool applied; // it wears our skin
+		bool repaint; // false: only first seen, for the debug line
+	};
+	std::vector<FreshWeapon> freshWeapons;
+	std::vector<CBaseHandle> loggedWeapons; // [skins]: the ones that had their line
 	// a kill counted on this weapon's StatTrak: its counter is redrawn at the end of the update (by handle: an index
 	// can mean another entity after a map change)
 	CBaseHandle statTrakWeapon{};
@@ -149,7 +229,7 @@ private:
 	// m_nBody we replaced for this frame (-1: none)
 	bool gloveAttached = false;
 	int armsRebuildIn = 0; // updates until the arms are rebuilt again after the third-person glove was made
-	bool gloveShown = true;
+	bool serverGloveSkinned = false; // the glove in m_hMyWearables[0] is the server's and wears our values
 	int savedBody = -1;
 
 	// the full update that applies a skin re-creates our player and copies the server's eye angles (anti-aim
@@ -181,6 +261,9 @@ void CSkinChanger::Destroy() {
 // calls this in the unloading frame, where the weather goes too)
 void CSkinChanger::ReleaseGloves() {
 	ReleaseThirdPersonGlove();
+	if (auto local = C_CSPlayer::GetLocalPlayer(); local && serverGloveSkinned)
+		if (auto glove = (C_BaseEntity*)local->m_hMyWearables()[0].Get())
+			SetHidden(glove, false); // hidden behind ours
 	if (auto glove = glove_handle.Get()) {
 		if (auto networkable = glove->GetClientNetworkable()) {
 			networkable->SetDestroyedOnRecreateEntities();
@@ -238,6 +321,10 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 
 	if (!start) {
 		if (needFullUpdate && Interfaces::m_pGlobalVars->realtime - lastSkinUpdate >= 0.5f) {
+			// a skin just taken off could still land on the plain gun; the ones that stay are painted again after the update
+			for (int i = 0; i < 48; ++i)
+				if (auto weapon = (C_BaseAttributableItem*)local->m_hMyWeapons()[i].Get(); weapon && weapon->m_Item().m_iItemIDHigh() == -1)
+					CancelPendingTextures(weapon);
 			// a full update (cl_fullupdate): the server resends our weapons and PostDataUpdate applies their skins
 			Interfaces::m_pClientState->m_nDeltaTick() = -1;
 			viewKeepUntil = Interfaces::m_pGlobalVars->realtime + 2.0f;
@@ -266,9 +353,9 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 		}
 
 		if ((!global.m_active || !global.m_glove_changer) || global.m_update_gloves) {
+			ReleaseThirdPersonGlove(); // also made over a glove the server gave, where glove_handle is empty
 			auto glove = glove_handle.Get();
 			if (glove) {
-				ReleaseThirdPersonGlove();
 				auto networkable = glove->GetClientNetworkable();
 				if (networkable) {
 					networkable->SetDestroyedOnRecreateEntities();
@@ -301,6 +388,10 @@ void CSkinChanger::OnNetworkUpdate(bool start) {
 		needFullUpdate = true;
 	lastActive = global.m_active;
 	lastKnife = global.m_knife_idx;
+	if (serverGloveSkinned && (!global.m_active || !global.m_glove_changer)) {
+		needFullUpdate = true; // the server's glove gets its own values back
+		serverGloveSkinned = false;
+	}
 
 	if (!global.m_active)
 		return;
@@ -334,15 +425,20 @@ void CSkinChanger::PostDataUpdateStart(C_CSPlayer* local) {
 			const auto active_conf = GetDataFromIndex(idx);
 			// only with the changer on and the weapon's "Custom skin" ticked (a knife also when another knife model is
 			// picked). It used to apply every saved skin, ticked or not, and forced paint kit 0 on the rest, which
-			// stripped skins a server plugin gives. Unticking one takes a full update to give the game's values back
+			// stripped skins a server plugin gives. Unticking one takes a full update to give the game's values back.
+			// Ticked with no skin picked (and no StatTrak) is nothing to apply either
 			const bool apply = active_conf && global.m_active
-				&& (active_conf->m_enabled || (is_knife(definition_index) && global.m_knife_idx != 0));
+				&& ((active_conf->m_enabled && (active_conf->m_paint_kit || active_conf->m_stat_trak_on))
+					|| (is_knife(definition_index) && global.m_knife_idx != 0));
+			const SkinValues before = ValuesOf(weapon);
+			bool repaint = false;
 			if (apply) {
-				const bool fresh = weapon->m_Item().m_iItemIDHigh() != -1;
 				ApplyConfigOnAttributableItem(weapon, active_conf, player_info.xuid_low);
 				active_conf->m_executed = true;
-				if (fresh)
-					freshWeapons.push_back(weapon->GetRefEHandle());
+				const SkinValues now = ValuesOf(weapon);
+				repaint = NeedsRepaint(before, now);
+				if (!repaint && now.statTrak >= 0 && now.statTrak != before.statTrak)
+					SetAttribute(weapon, ATTRIBUTE_KILLS, uint32_t(now.statTrak));
 			}
 			else if (active_conf && active_conf->m_executed) {
 				// unticked: only a weapon still wearing our values (ours: item ID -1 and our account) needs the server's
@@ -356,6 +452,10 @@ void CSkinChanger::PostDataUpdateStart(C_CSPlayer* local) {
 			else {
 				EraseOverrideIfExistsByIndex(definition_index);
 			}
+			const CBaseHandle handle = weapon->GetRefEHandle();
+			if (repaint || (g_Vars.misc.resolver_debug && g_Vars.misc.debug_skins
+				&& std::find(loggedWeapons.begin(), loggedWeapons.end(), handle) == loggedWeapons.end()))
+				freshWeapons.push_back({ handle, before.idHigh, apply, repaint });
 		}
 	}
 	const auto view_model = (C_BaseViewModel*)local->m_hViewModel().Get();
@@ -477,8 +577,14 @@ void CSkinChanger::ApplyConfigOnAttributableItem(C_BaseAttributableItem* attribu
 
 			const auto old_definition_index = definition_index;
 
+			// a glove the server gave is the one on our body: its world model there, as the v_ one has none of the
+			// player's bones to follow. First person takes the v_ model from the item definition
+			if (!knife && attribute != (C_BaseAttributableItem*)glove_handle.Get())
+				idx = WorldModelIndex(definition_override);
+
 			item.m_iItemDefinitionIndex() = definition_override;
-			attribute->SetModelIndex(idx);
+			if (idx != -1)
+				attribute->SetModelIndex(idx);
 			if (old_definition_index == WEAPON_KNIFE_T || old_definition_index == WEAPON_KNIFE_CT)
 				swappedKnife = attribute->GetRefEHandle();
 
@@ -580,9 +686,20 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 		glove_config->m_executed = true;
 		if (glove) {
 			// m_index -1 marks our client-only glove; a glove the server sent keeps its index (it's only re-skinned)
-			if (glove == (C_BaseAttributableItem*)glove_handle.Get())
+			serverGloveSkinned = glove != (C_BaseAttributableItem*)glove_handle.Get();
+			if (!serverGloveSkinned)
 				*(int*)((uintptr_t)glove + 0x64) = -1;
+			const SkinValues before = ValuesOf(glove);
 			ApplyConfigOnAttributableItem(glove, glove_config, player_info.xuid_low);
+			if (serverGloveSkinned && NeedsRepaint(before, ValuesOf(glove))) {
+				// the game reads the values only when the glove is created: read them again, and queue its creation update,
+				// which gives the glove its new materials
+				ClearSkin(glove);
+				InitializeAttributes(glove);
+				if (auto networkable = glove->GetClientNetworkable())
+					networkable->PreDataUpdate(0);
+				RebuildArms(local);
+			}
 			if (just_created) {
 				// the wearable attaches to its owner's view model on its creation update, only with an owner and initialized
 				glove->m_hOwnerEntity() = local->GetRefEHandle();
@@ -591,6 +708,8 @@ void CSkinChanger::GloveChanger(C_CSPlayer* local) {
 				RebuildArms(local);
 			}
 			ThirdPersonGlove(local, glove);
+			if (serverGloveSkinned)
+				SetHidden(glove, gloveAttached); // ours is on the body: not both
 			// its creation update may take our first-person arms down (it clears the view model's arms of the glove slot
 			// before deciding it isn't initialized): rebuild them from our glove once that update has run
 			if (armsRebuildIn > 0 && --armsRebuildIn == 0)
@@ -633,10 +752,9 @@ void CSkinChanger::ThirdPersonGlove(C_CSPlayer* local, C_BaseAttributableItem* g
 	auto third = (C_BaseAttributableItem*)glove3p_handle.Get();
 	if (!third) {
 		gloveAttached = false;
-		const auto world = k_glove_world_models.find(global.m_gloves_idx);
-		if (!sourceMaterials || world == k_glove_world_models.end() || world->second.empty())
+		if (!sourceMaterials)
 			return;
-		const int model = Interfaces::m_pModelInfo->GetModelIndex(world->second.c_str());
+		const int model = WorldModelIndex(global.m_gloves_idx);
 		if (model == -1)
 			return;
 		CBaseHandle handle;
@@ -656,7 +774,6 @@ void CSkinChanger::ThirdPersonGlove(C_CSPlayer* local, C_BaseAttributableItem* g
 		*(int*)(uintptr_t(third) + Engine::Displacement.DT_BaseAnimating.m_nSkin) =
 			(*(int(__thiscall**)(void*))(*(uintptr_t*)renderable + 38 * 4))((void*)renderable);
 		gloveAttached = true;
-		gloveShown = true; // drawn until the first frame decides
 		armsRebuildIn = 2;
 	}
 	// the paint: the first-person glove's materials (its list's vfunc 3 copies them, reference-counted). Every update,
@@ -692,14 +809,7 @@ void CSkinChanger::ThirdPersonGloves(bool renderStart) {
 		return;
 	// drawn only in thirdperson: wearables have no first-person hide of their own (ShouldDraw doesn't ask)
 	const bool show = gloveAttached && !local->IsDead() && Interfaces::m_pInput->CAM_IsThirdPerson();
-	if (show != gloveShown) {
-		gloveShown = show;
-		if (show)
-			glove->m_fEffects() &= ~0x20; // EF_NODRAW
-		else
-			glove->m_fEffects() |= 0x20;
-		UpdateVisibility(glove);
-	}
+	SetHidden(glove, !show);
 	if (!show)
 		return;
 	// the player model's own gloves off for this frame: its "gloves" bodygroup's blank (model 1; studio is part 0, so
@@ -737,29 +847,41 @@ void CSkinChanger::OnNetUpdateEnd() {
 	// a kill on a StatTrak weapon: its count was raised and written into it (OnKill)
 	if (statTrakWeapon.IsValid() && layoutKnown)
 		if (auto weapon = entity(statTrakWeapon); weapon && weapon->m_Item().m_iItemIDHigh() == -1
-			&& !SetKillEater(weapon, weapon->m_Item().m_nFallbackStatTrak()))
+			&& !SetAttribute(weapon, ATTRIBUTE_KILLS, uint32_t(weapon->m_Item().m_nFallbackStatTrak())))
 			InitializeAttributes(weapon); // no counter on it yet: add one from the fallback value
 	statTrakWeapon = CBaseHandle{};
 
-	// The menu's change: rebuild each skinned weapon from the values written at the update's start, as the game does
-	// for a new weapon. No full update, no hitch, no view snap
+	// The menu's change: the weapons it changed are in freshWeapons, in this update or the next (the menu can store it
+	// after this one's values were written), so nothing is repainted from here
 	if (global.m_update_skins && !(global.m_update_gloves && global.m_glove_changer)) {
 		viewKeepUntil = Interfaces::m_pGlobalVars->realtime + 2.0f; // any apply can recreate state that resets the view
 		if (!layoutKnown)
 			needFullUpdate = true;
-		else if (!local->IsDead()) {
-			auto weapons = local->m_hMyWeapons();
-			for (int i = 0; i < 48; ++i)
-				if (auto weapon = (C_BaseAttributableItem*)weapons[i].Get(); weapon && weapon->m_Item().m_iItemIDHigh() == -1)
-					RefreshSkin(weapon); // only ours: -1 is what ApplyConfigOnAttributableItem writes
-		}
 		global.m_update_skins = false;
 	}
-	// first skinned this update (picked up, bought, re-created), unless the pass above just did them all
-	else if (layoutKnown)
-		for (const CBaseHandle& handle : freshWeapons)
-			if (auto weapon = entity(handle))
-				RefreshSkin(weapon);
+	// rebuilt from the values written at the update's start, as the game does for a new weapon. No full update, no
+	// hitch, no view snap
+	for (const FreshWeapon& fresh : freshWeapons) {
+		auto weapon = entity(fresh.handle);
+		if (!weapon)
+			continue;
+		const bool repaint = fresh.repaint && layoutKnown;
+		if (repaint)
+			RefreshSkin(weapon);
+
+		// [skins]: one line for each weapon when it is first seen, and for each repaint
+		if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_skins) {
+			if (std::find(loggedWeapons.begin(), loggedWeapons.end(), fresh.handle) == loggedWeapons.end())
+				loggedWeapons.push_back(fresh.handle);
+			const SkinValues now = ValuesOf(weapon);
+			char line[200];
+			snprintf(line, sizeof(line), "[skins] item %d (entity %d) | ours %d, kit %d, seed %d | ID high before %d | repainted %d, materials %d",
+				now.definition, fresh.handle.GetEntryIndex(), int(fresh.applied), now.paintKit, now.seed, fresh.idHigh, int(repaint),
+				reinterpret_cast<C_BaseCombatWeapon*>(weapon)->m_CustomMaterials().Count());
+			PrintDebugLine(line, Color(180, 160, 255));
+			ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+		}
+	}
 	freshWeapons.clear();
 }
 
@@ -769,7 +891,9 @@ void CSkinChanger::Reset() {
 	lastActive = g_Vars.m_global_skin_changer.m_active;
 	lastKnife = g_Vars.m_global_skin_changer.m_knife_idx;
 	needFullUpdate = false;
+	serverGloveSkinned = false;
 	freshWeapons.clear();
+	loggedWeapons.clear();
 	statTrakWeapon = CBaseHandle{};
 	swappedKnife = CBaseHandle{};
 	glove3p_handle.Set(nullptr); // the engine dropped the entities with the connection
@@ -816,17 +940,8 @@ void CSkinChanger::OnKill(const char* killWeapon, int victim) {
 // the weapon only while m_bCustomMaterialInitialized is false and its own list is empty. (Fatality 2018 has the same
 // steps, commented out.)
 void CSkinChanger::RefreshSkin(C_BaseAttributableItem* weapon) {
-	const auto releaseAll = [](CUtlVector<IRefCounted*>& list) {
-		for (int i = 0; i < list.Count(); ++i)
-			if (list.Element(i))
-				list.Element(i)->unreference();
-		list.RemoveAll();
-	};
-	auto gun = reinterpret_cast<C_BaseCombatWeapon*>(weapon);
-	releaseAll(gun->m_CustomMaterials());
-	releaseAll(weapon->m_Item().m_CustomMaterials());
-	releaseAll(weapon->m_Item().m_VisualsDataProcessors());
-	gun->m_bCustomMaterialInitialized() = false;
+	ClearSkin(weapon);
+	reinterpret_cast<C_BaseCombatWeapon*>(weapon)->m_bCustomMaterialInitialized() = false;
 	if (auto networkable = weapon->GetClientNetworkable()) {
 		networkable->PostDataUpdate(0); // DATA_UPDATE_CREATED
 		networkable->OnDataChanged(0);

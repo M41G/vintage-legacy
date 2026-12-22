@@ -193,7 +193,7 @@ namespace menu::skins
 			std::fprintf(file, "active %d\nknife %d\ngloves %d\n", int(global.m_active), global.m_knife_idx, global.m_gloves_idx);
 			auto& all = g_Vars.m_skin_changer;
 			for (size_t i = 0; i < all.Size(); ++i)
-				if (all[i]->m_enabled || all[i]->m_paint_kit)
+				if (all[i]->m_enabled || all[i]->m_paint_kit || all[i]->m_stat_trak_on || all[i]->m_stat_trak > 0.0f)
 					std::fprintf(file, "item %d %d %d %.4f %d %d %d\n", int(all[i]->m_definition_index), int(all[i]->m_enabled),
 						all[i]->m_paint_kit, all[i]->m_wear, int(all[i]->m_seed), int(all[i]->m_stat_trak), int(all[i]->m_stat_trak_on));
 			for (size_t i = 0; i < all.Size(); ++i)
@@ -962,6 +962,13 @@ namespace menu::skins
 				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Checkbox("Custom skin", &enabled);
 				below();
+				if (enabled && !kitIds[std::clamp(kit, 0, int(kitIds.size()) - 1)]) {
+					ImGui::SetCursorScreenPos(ImVec2(x, cy));
+					ImGui::PushStyleColor(ImGuiCol_Text, TEXT_DIM);
+					ImGui::TextUnformatted("No skin picked yet.");
+					ImGui::PopStyleColor();
+					below();
+				}
 				cy = WearBar(cards, ImVec2(x, cy), inner, &wear);
 				ImGui::SetCursorScreenPos(ImVec2(x, cy));
 				Slider("Pattern seed", &seed, 0, 1000);

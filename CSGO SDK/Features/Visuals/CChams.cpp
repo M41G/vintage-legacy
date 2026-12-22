@@ -1,4 +1,5 @@
 #include "CChams.hpp"
+#include "ChamsMath.hpp"
 #include "../../source.hpp"
 #include <fstream>
 #include "../../SDK/Classes/Player.hpp"
@@ -27,6 +28,108 @@ namespace Interfaces
 		MATERIAL_METALLIC,
 		MATERIAL_CRYSTAL,
 	};
+
+	// the "Animated layer" pictures, in the menu's order (ANIMATED_OPTIONS). Ours are plain materials on the game's textures,
+	// as its own are sprites and ropes. A texture with a cut-out alpha is $translucent too, or its dark surround hazes
+	struct AnimatedTexture { const char* file; const char* shader; const char* parameters; };
+	constexpr AnimatedTexture ANIMATED_TEXTURES[] = {
+		{ "pdr_anim_tazer", "UnlitGeneric", R"("$basetexture" "particle/beam_taser" "$translucent" "1")" },
+		{ "pdr_anim_cable", "UnlitGeneric", R"("$basetexture" "cable/phonecable" "$translucent" "1")" },
+		// a normal map: as a picture it is a blue disc, so its domes bend a reflection instead. Phong reads it, and only the
+		// reflection is wanted of that
+		{ "pdr_anim_hemisphere", "VertexLitGeneric", R"("$basetexture" "vgui/black" "$bumpmap" "dev/hemisphere_normal"
+			"$bumptransform" "center .5 .5 scale 1 1 rotate 0 translate 0 0"
+			"$phong" "1" "$phongexponent" "15" "$phongboost" "0" "$envmap" "env_cubemap" "$envmaptint" "[1 1 1]")" },
+		{ "pdr_anim_bendy", "UnlitGeneric", R"("$basetexture" "particle/bendibeam")" },
+		// its wire is nearly black (0.04 linear), so it is brightened to be seen
+		{ "pdr_anim_fence", "UnlitGeneric", R"("$basetexture" "effects/metalfence007a" "$translucent" "1" "$color2" "[3.5 3.5 3.5]")" },
+		{ "pdr_anim_ring", "UnlitGeneric", R"("$basetexture" "particle/particle_ring_wave_2" "$translucent" "1")" },
+		{ "pdr_anim_star", "UnlitGeneric", R"("$basetexture" "models/inventory_items/dreamhack_trophies/dreamhack_star_blur")" },
+	};
+	constexpr int ANIMATED_COUNT = int(std::size(ANIMATED_TEXTURES));
+	constexpr int ANIMATED_CABLE = 1, ANIMATED_HEMISPHERE = 2;
+
+	enum ChamsGroup { GROUP_ENEMY, GROUP_LOCAL, GROUP_GHOST, GROUP_WEAPON, GROUP_ARMS, GROUP_ATTACHMENTS, GROUP_COUNT };
+
+	CVariables::CHAMS_LAYERS& GroupLayers(int group) {
+		CVariables::CHAMS_LAYERS* const layers[GROUP_COUNT] = { &g_Vars.chams_enemy_layers, &g_Vars.chams_local_layers,
+			&g_Vars.chams_ghost_layers, &g_Vars.chams_weapon_layers, &g_Vars.chams_hands_layers, &g_Vars.chams_attachments_layers };
+		return *layers[group];
+	}
+
+	// what DrawLayers draws: a group's settings, or those with a weapon's own chams put in
+	struct ChamsLook {
+		ChamsGroup group;
+		int material;
+		FloatColor color;
+		bool wireframe;
+		float shine, reflections;
+		FloatColor reflectionsColor;
+		float rimLight;
+		bool animated;
+		bool glow;
+		FloatColor glowColor;
+		float glowStrength, glowFill;
+		bool glowWireframe;
+	};
+
+	ChamsLook GroupLook(ChamsGroup group) {
+		const auto& esp = g_Vars.esp;
+		const auto& layers = GroupLayers(group);
+		const auto look = [&](int material, const FloatColor& color, bool glow, const FloatColor& glowColor, float glowStrength, bool glowWireframe) {
+			return ChamsLook{ group, material, color, layers.wireframe, layers.shine, layers.reflections, layers.reflections_color,
+				layers.rim_light, layers.animated > 0, glow, glowColor, glowStrength, layers.glow_fill, glowWireframe };
+		};
+		switch (group) {
+		case GROUP_ENEMY: { // the visible colour; the pass behind walls puts its own in
+			ChamsLook enemy = look(esp.enemy_chams_mat, esp.enemy_chams_color_vis, esp.chams_enemy_outline, esp.chams_enemy_outline_color,
+				esp.chams_enemy_outline_value, esp.chams_enemy_outline_wireframe);
+			enemy.shine = esp.chams_enemy_shine;
+			enemy.reflections = esp.chams_enemy_pearlescence;
+			enemy.reflectionsColor = esp.chams_enemy_pearlescence_color;
+			return enemy;
+		}
+		case GROUP_LOCAL: {
+			ChamsLook local = look(esp.chams_local_mat, esp.chams_local_color, esp.chams_local_outline, esp.chams_local_outline_color,
+				esp.chams_local_outline_value, esp.chams_local_outline_wireframe);
+			local.shine = esp.chams_local_shine;
+			local.reflections = esp.chams_local_pearlescence;
+			local.reflectionsColor = esp.chams_local_pearlescence_color;
+			return local;
+		}
+		case GROUP_GHOST:
+			return look(esp.chams_desync_mat, esp.chams_desync_color, esp.chams_ghost_outline, esp.chams_ghost_outline_color,
+				esp.chams_ghost_outline_value, esp.chams_ghost_outline_wireframe);
+		case GROUP_WEAPON:
+			return look(esp.weapon_chams_mat, esp.weapon_chams_color, esp.chams_weapon_outline, esp.chams_weapon_outline_color,
+				esp.chams_weapon_outline_value, esp.chams_weapon_outline_wireframe);
+		case GROUP_ARMS:
+			return look(esp.hands_chams_mat, esp.hands_chams_color, esp.chams_hands_outline, esp.chams_hands_outline_color,
+				esp.chams_hands_outline_value, esp.chams_hands_outline_wireframe);
+		default:
+			return look(esp.attachments_chams_mat, esp.attachments_chams_color, esp.chams_attachments_outline, esp.chams_attachments_outline_color,
+				esp.chams_attachments_outline_value, esp.chams_attachments_outline_wireframe);
+		}
+	}
+
+	// the skin changer's own chams for a weapon or glove: its material in place of a group's base and animated layer
+	void PutOwnMaterial(ChamsLook& look, const CVariables::skin_changer_data& own) {
+		look.material = own.m_chams_material - 1;
+		look.color = own.m_chams_color;
+		look.wireframe = look.animated = false;
+		look.shine = 100.f;
+		look.reflections = 30.f;
+		look.reflectionsColor = FloatColor(1.f, 1.f, 1.f, 1.f);
+		look.rimLight = 0.f;
+	}
+	// and its overlay in place of the glow
+	void PutOwnOverlay(ChamsLook& look, const CVariables::skin_changer_data& own) {
+		look.glow = own.m_chams_overlay > 1;
+		look.glowColor = own.m_overlay_color;
+		look.glowStrength = own.m_overlay_strength;
+		look.glowFill = 0.f;
+		look.glowWireframe = own.m_chams_overlay == 3;
+	}
 
 	// Turns a rendered skeleton about the player's origin by `degrees` of yaw: the same
 	// pose, facing another way. Draws the local player where the server's LBY has them.
@@ -76,6 +179,30 @@ namespace Interfaces
 		int m_selectiveCount = 0;
 		int m_selectiveHide[3] = {}; // and these not drawn in the pass
 		int m_selectiveHideCount = 0;
+
+		// DrawLayers' passes: the enemy's glow is drawn once, after both of its depth passes
+		enum { LAYER_BASE = 1, LAYER_ANIMATED = 2, LAYER_GLOW = 4, LAYERS_ALL = 7 };
+
+		// A look's layers over each other: base, animated, glow. `pass` draws the model once, on whichever bones it holds;
+		// a layer that is off costs no pass. Leaves no material forced
+		template <typename Pass>
+		void DrawLayers(const Pass& pass, const ChamsLook& look, bool ignoreZ, int layers = LAYERS_ALL) {
+			if (layers & LAYER_BASE) {
+				// Off: the model as the game draws it. Clearing the override here took a skinned weapon's painted materials
+				// off it (the game hands them to the renderer as an override just before the draw): stock gun plus glow
+				if (look.material != MATERIAL_OFF)
+					OverrideMaterial(ignoreZ, look.material, look.color, 0.f, look.wireframe, look.reflectionsColor, look.reflections, look.shine, look.rimLight);
+				pass();
+			}
+			if ((layers & LAYER_ANIMATED) && look.animated && OverrideAnimated(ignoreZ, look.group))
+				pass();
+			if ((layers & LAYER_GLOW) && look.glow) {
+				OverrideMaterial(ignoreZ, MATERIAL_GLOW, look.glowColor, ChamsMath::GlowExponent(look.glowStrength), look.glowWireframe,
+					FloatColor(1.f, 1.f, 1.f, 1.f), 0.f, 0.f, 0.f, look.glowFill);
+				pass();
+			}
+			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
+		}
 
 		virtual bool CreateMaterials() {
 			if (m_bInit)
@@ -145,6 +272,46 @@ namespace Interfaces
 			}
 			)#";
 			m_matCrystal = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_crystal"), TEXTURE_GROUP_MODEL);
+
+			// Shiny with a rim light: $rimlight picks the shader, so it is a material of its own, used only when asked for
+			if (!s_filesWritten)
+			std::ofstream("csgo\\materials\\pdr_shine_rim.vmt") << R"#("VertexLitGeneric"
+			{
+					"$basetexture" "vgui/white_additive"
+					"$phong"        "1"
+					"$BasemapAlphaPhongMask"        "1"
+					"$phongexponent" "15"
+					"$normalmapalphaenvmask" "1"
+					"$envmap"       "env_cubemap"
+					"$envmaptint"   "[0.6 0.6 0.6]"
+					"$phongboost"   "0.6"
+					"$rimlight"     "1"
+					"$rimlightexponent" "4"
+					"$rimlightboost" "1"
+					"$nofog"        "1"
+					"$model"        "1"
+					"$selfillum"    "1"
+					"$halflambert"  "1"
+					"$flat"         "1"
+			}
+			)#";
+			m_matShinyRim = Interfaces::m_pMatSystem->FindMaterial(XorStr("pdr_shine_rim"), TEXTURE_GROUP_MODEL);
+
+			for (int i = 0; i < ANIMATED_COUNT; ++i) {
+				const AnimatedTexture& texture = ANIMATED_TEXTURES[i];
+				if (!s_filesWritten)
+					std::ofstream(std::string("csgo\\materials\\") + texture.file + ".vmt") << '"' << texture.shader << "\"\n{\n"
+						<< texture.parameters << R"#(
+	"$basetexturetransform" "center .5 .5 scale 1 1 rotate 0 translate 0 0"
+	"$additive" "1"
+	"$model" "1"
+	"$nofog" "1"
+}
+)#";
+				m_matAnimated[i] = Interfaces::m_pMatSystem->FindMaterial(texture.file, TEXTURE_GROUP_MODEL);
+				if (m_matAnimated[i] && m_matAnimated[i]->IsErrorMaterial())
+					m_matAnimated[i] = nullptr; // that layer isn't drawn
+			}
 			s_filesWritten = true;
 
 			if (!m_matRegular || m_matRegular == nullptr || m_matRegular->IsErrorMaterial())
@@ -164,27 +331,53 @@ namespace Interfaces
 				m_matMetallic = nullptr;
 			if (m_matCrystal && m_matCrystal->IsErrorMaterial())
 				m_matCrystal = nullptr;
+			if (m_matShinyRim && m_matShinyRim->IsErrorMaterial())
+				m_matShinyRim = nullptr;
 
 			// one reference each, held for good: without it SetMaterialVarFlag could crash after a config load. It was
 			// taken on every override (several per player per frame) and never released, until the count wrapped
-			for (IMaterial* material : { m_matRegular, m_matFlat, m_matGlow, m_matShiny, m_matMetallic, m_matCrystal })
-				if (material)
-					material->IncrementReferenceCount();
+			ForEachMaterial([](IMaterial* material) { material->IncrementReferenceCount(); });
 
 			m_bInit = true;
 			return true;
 		}
 
 	private:
-		void OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod = 0, bool wf = false, const FloatColor& pearlescence_clr = FloatColor(1.f, 1.f, 1.f, 1.f), float pearlescence = 30.f, float shine = 100.f); // defaults: Shiny on rows with no shine sliders
+		void OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod = 0, bool wf = false, const FloatColor& pearlescence_clr = FloatColor(1.f, 1.f, 1.f, 1.f), float pearlescence = 30.f, float shine = 100.f, float rim_light = 0.f, float glow_fill = 0.f); // defaults: Shiny on rows with no shine sliders
+		bool OverrideAnimated(bool ignoreZ, ChamsGroup group);
+		void ForceMaterial(IMaterial* material);
+		void RestoreMaterials();
+		void DrawChams(void* ECX, IMatRenderContext* MatRenderContext, DrawModelState_t& DrawModelState, ModelRenderInfo_t& RenderInfo, matrix3x4_t* pBoneToWorld);
+
+		void UpdateFrame();
+		float OwnModelBlend(const ModelRenderInfo_t& RenderInfo) const;
+
+		template <typename Action>
+		void ForEachMaterial(const Action& action) {
+			for (IMaterial* material : { m_matRegular, m_matFlat, m_matGlow, m_matShiny, m_matShinyRim, m_matMetallic, m_matCrystal })
+				if (material)
+					action(material);
+			for (IMaterial* material : m_matAnimated)
+				if (material)
+					action(material);
+		}
+
+		// kept per group and moved once a frame (UpdateFrame)
+		ChamsMath::ScrollOffset m_scroll[GROUP_COUNT];
+		int m_frame = -1;
+		// how far your own models are into "Transparency in scope": 0 solid, 1 at the slider. The first-person ones apart:
+		// they stay solid behind an AUG's or SG's scope, which is part of the gun
+		float m_worldFade = 0.f, m_viewFade = 0.f;
 
 		bool m_bInit = false;
 		IMaterial* m_matFlat = nullptr;
 		IMaterial* m_matRegular = nullptr;
 		IMaterial* m_matGlow = nullptr;
 		IMaterial* m_matShiny = nullptr;
+		IMaterial* m_matShinyRim = nullptr;
 		IMaterial* m_matMetallic = nullptr;
 		IMaterial* m_matCrystal = nullptr;
+		IMaterial* m_matAnimated[ANIMATED_COUNT] = {};
 
 		std::vector<C_HitMatrixEntry> m_Hitmatrix;
 	};
@@ -203,6 +396,11 @@ namespace Interfaces
 	}
 
 	void CChams::OnPostScreenEffects() {
+		if (g_Vars.globals.hackUnload) {
+			RestoreMaterials();
+			return;
+		}
+
 		auto pLocal = C_CSPlayer::GetLocalPlayer();
 
 		if (!g_Vars.globals.HackIsReady || !Interfaces::m_pEngine->IsConnected() || !Interfaces::m_pEngine->IsInGame() || !pLocal) {
@@ -345,7 +543,62 @@ namespace Interfaces
 		hit.model_to_world.AngleMatrix(hit.info.angles, hit.info.origin);
 	}
 
-	void CChams::OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod, bool wf, const FloatColor& pearlescence_clr, float pearlescence, float shine) {
+	// Unloading: the game's three materials as their files have them, and ours let go. DrawModel forces nothing from here on
+	void CChams::RestoreMaterials() {
+		if (!m_bInit)
+			return;
+		m_bInit = false;
+
+		ForEachMaterial([](IMaterial* material) {
+			material->SetMaterialVarFlag(MATERIAL_VAR_IGNOREZ, false);
+			material->SetMaterialVarFlag(MATERIAL_VAR_WIREFRAME, false);
+			material->AlphaModulate(1.f);
+			material->ColorModulate(1.f, 1.f, 1.f);
+		});
+		// dev/glow_armsrace.vmt's own values
+		m_matGlow->AlphaModulate(0.8f);
+		m_matGlow->FindVar(XorStr("$envmaptint"), nullptr)->SetVecValue(255.f, 0.f, 0.f);
+		m_matGlow->FindVar(XorStr("$envmapfresnelminmaxexp"), nullptr)->SetVecValue(0.f, 255.f, 18.f);
+		ForEachMaterial([](IMaterial* material) { material->DecrementReferenceCount(); });
+	}
+
+	// A group's animated layer; false when there is nothing to draw. Its values are set per draw on one material per
+	// texture, like the glow's colour: with a queued render thread each of these setters is queued in order with the draws
+	// (a material proxy would run as the queue plays back, and see only the last group's settings)
+	bool CChams::OverrideAnimated(bool ignoreZ, ChamsGroup group) {
+		const auto& layer = GroupLayers(group);
+		const int texture = layer.animated - 1;
+		if (texture < 0 || texture >= ANIMATED_COUNT || !m_matAnimated[texture])
+			return false;
+		IMaterial* const material = m_matAnimated[texture];
+		const FloatColor& color = layer.animated_color;
+
+		material->SetMaterialVarFlag(MATERIAL_VAR_IGNOREZ, ignoreZ);
+		material->SetMaterialVarFlag(MATERIAL_VAR_WIREFRAME, layer.animated_wireframe);
+		material->AlphaModulate(color.a);
+		material->ColorModulate(color.r, color.g, color.b);
+
+		ChamsMath::ScrollOffset scroll = m_scroll[group];
+		if (texture == ANIMATED_CABLE)
+			scroll.u = 0.f; // it repeats along its length only: across it the wrap would jump
+		VMatrix transform;
+		ChamsMath::TextureTransform(transform.m, layer.animated_scale, layer.animated_angle, scroll);
+		const auto setTransform = [&](const char* name) {
+			bool found = false;
+			if (auto* const var = material->FindVar(name, &found); var && found)
+				var->SetMatrixValue(transform);
+		};
+		setTransform(XorStr("$basetexturetransform"));
+		if (texture == ANIMATED_HEMISPHERE) { // the bump map has a transform of its own, and the reflection its own colour
+			setTransform(XorStr("$bumptransform"));
+			material->FindVar(XorStr("$envmaptint"), nullptr)->SetVecValue(color.r, color.g, color.b);
+		}
+
+		ForceMaterial(material);
+		return true;
+	}
+
+	void CChams::OverrideMaterial(bool ignoreZ, int type, const FloatColor& rgba, float glow_mod, bool wf, const FloatColor& pearlescence_clr, float pearlescence, float shine, float rim_light, float glow_fill) {
 		IMaterial* material = nullptr;
 
 		switch (type) {
@@ -358,7 +611,7 @@ namespace Interfaces
 		case MATERIAL_OUTLINE:
 			material = m_matGlow; break;
 		case MATERIAL_SHINY:
-			material = m_matShiny; break;
+			material = rim_light > 0.f && m_matShinyRim ? m_matShinyRim : m_matShiny; break;
 		case MATERIAL_METALLIC:
 			material = m_matMetallic ? m_matMetallic : m_matRegular; break;
 		case MATERIAL_CRYSTAL:
@@ -385,8 +638,9 @@ namespace Interfaces
 				alpha->SetFloatValue(rgba.a);
 
 			auto envmap = material->FindVar(XorStr("$envmapfresnelminmaxexp"), nullptr);
+			const auto range = ChamsMath::GlowFill(glow_fill);
 			if (envmap)
-				envmap->SetVecValue(0.f, 1.f, glow_mod);
+				envmap->SetVecValue(range.min, range.max, glow_mod);
 		}
 		else if (type == MATERIAL_OUTLINE) {
 			auto tint = material->FindVar(XorStr("$envmaptint"), nullptr);
@@ -416,6 +670,10 @@ namespace Interfaces
 			auto envmap = material->FindVar(XorStr("$phongboost"), nullptr);
 			if (envmap)
 				envmap->SetVecValue(shine / 100.f, shine / 100.f, shine / 100.f);
+
+			if (material == m_matShinyRim)
+				if (auto* const boost = material->FindVar(XorStr("$rimlightboost"), nullptr))
+					boost->SetFloatValue(rim_light * 0.05f); // up to 5: it multiplies the map's ambient light, which is dim
 		}
 		else if (type == MATERIAL_METALLIC) {
 			material->AlphaModulate(rgba.a);
@@ -436,6 +694,10 @@ namespace Interfaces
 				rgba.b);
 		}
 
+		ForceMaterial(material);
+	}
+
+	void CChams::ForceMaterial(IMaterial* material) {
 		// on chosen textures only (m_selective: the glove's, not the arm skin in the same model), else on the whole model
 		if (m_selectiveCount || m_selectiveHideCount) {
 			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
@@ -448,7 +710,93 @@ namespace Interfaces
 			Interfaces::m_pStudioRender->ForcedMaterialOverride(material);
 	}
 
+	// once a frame, by the first model drawn in it
+	void CChams::UpdateFrame() {
+		if (m_frame == Interfaces::m_pGlobalVars->framecount)
+			return;
+		m_frame = Interfaces::m_pGlobalVars->framecount;
+		const float seconds = Interfaces::m_pGlobalVars->absoluteframetime; // the real one: prediction sets frametime to a tick
+
+		for (int group = 0; group < GROUP_COUNT; ++group) {
+			const auto& layer = GroupLayers(group);
+			if (layer.animated - 1 == ANIMATED_CABLE) // along its length only (OverrideAnimated), at full speed; the direction picks which way
+				ChamsMath::Scroll(m_scroll[group], ChamsMath::LengthwiseTurn(layer.animated_direction, layer.animated_angle), 0.f, layer.animated_speed, seconds);
+			else if (layer.animated > 0)
+				ChamsMath::Scroll(m_scroll[group], layer.animated_direction, layer.animated_angle, layer.animated_speed, seconds);
+		}
+
+		bool scoped = false, scopeOnGun = false, grenade = false;
+		C_CSPlayer* const local = C_CSPlayer::GetLocalPlayer();
+		if (local && !local->IsDead()) {
+			scoped = g_Vars.esp.blur_in_scoped && local->m_bIsScoped();
+			if (auto* const weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get()) {
+				const int definition = weapon->m_Item().m_iItemDefinitionIndex();
+				scopeOnGun = definition == WEAPON_AUG || definition == WEAPON_SG553;
+				auto info = weapon->GetCSWeaponData();
+				grenade = g_Vars.esp.blur_with_grenade && info.IsValid() && info->m_iWeaponType == WEAPONTYPE_GRENADE;
+			}
+		}
+		constexpr float FADE_TIME = 0.15f;
+		m_worldFade = ChamsMath::FadeStep(m_worldFade, scoped || grenade, seconds, FADE_TIME);
+		m_viewFade = ChamsMath::FadeStep(m_viewFade, scoped && !scopeOnGun || grenade, seconds, FADE_TIME);
+	}
+
+	// what is left of this model: under 1 only for your own things while they fade
+	float CChams::OwnModelBlend(const ModelRenderInfo_t& RenderInfo) const {
+		if (m_worldFade <= 0.f && m_viewFade <= 0.f || !RenderInfo.pRenderable || !RenderInfo.pModel || g_Vars.globals.m_bInPostScreenEffects
+			|| RenderInfo.flags & STUDIO_SHADOWDEPTHTEXTURE)
+			return 1.f;
+		const auto unknown = RenderInfo.pRenderable->GetIClientUnknown();
+		C_BaseEntity* const entity = unknown ? (C_BaseEntity*)unknown->GetBaseEntity() : nullptr;
+		C_CSPlayer* const local = C_CSPlayer::GetLocalPlayer();
+		const auto client_class = entity ? entity->GetClientClass() : nullptr;
+		if (!client_class || !local)
+			return 1.f;
+
+		const auto left = [](float fade) { return 1.f + (g_Vars.esp.blur_in_scoped_value / 100.f - 1.f) * fade; };
+		if (entity == local)
+			return left(m_worldFade);
+		switch (client_class->m_ClassID) {
+		case ClassId_t::CPredictedViewModel:
+			return left(m_viewFade);
+		case ClassId_t::CBaseAnimating: { // the first-person arms, gloves and sleeves, and what hangs on the gun
+			const char* const name = Interfaces::m_pModelInfo->GetModelName(RenderInfo.pModel);
+			return name && std::strstr(name, "models/weapons/") ? left(m_viewFade) : 1.f;
+		}
+		case ClassId_t::CBaseWeaponWorldModel: {
+			auto* const weapon = (C_CSPlayer*)((C_CSPlayer*)entity)->m_hCombatWeaponParent().Get();
+			return weapon && weapon->m_hOwnerEntity().Get() == local ? left(m_worldFade) : 1.f;
+		}
+		case ClassId_t::CBreakableProp:
+			return entity->moveparent().Get() == local ? left(m_worldFade) : 1.f;
+		case ClassId_t::CEconWearable: // the skin changer's third-person glove
+			return entity->m_hOwnerEntity().Get() == local ? left(m_worldFade) : 1.f;
+		default:
+			return 1.f;
+		}
+	}
+
 	void CChams::DrawModel(void* ECX, IMatRenderContext* MatRenderContext, DrawModelState_t& DrawModelState, ModelRenderInfo_t& RenderInfo, matrix3x4_t* pBoneToWorld) {
+		if (g_Vars.globals.hackUnload) { // the materials are going back (RestoreMaterials)
+			Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+			return;
+		}
+
+		UpdateFrame();
+		// the engine multiplies the blend into every material, the model's own and each chams layer alike. Put back after:
+		// it is global, and the next model would take it
+		const float left = OwnModelBlend(RenderInfo);
+		if (left >= 1.f) {
+			DrawChams(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+			return;
+		}
+		const float blend = Interfaces::m_pRenderView->GetBlend();
+		Interfaces::m_pRenderView->SetBlend(blend * left);
+		DrawChams(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+		Interfaces::m_pRenderView->SetBlend(blend);
+	}
+
+	void CChams::DrawChams(void* ECX, IMatRenderContext* MatRenderContext, DrawModelState_t& DrawModelState, ModelRenderInfo_t& RenderInfo, matrix3x4_t* pBoneToWorld) {
 		if (!Interfaces::m_pStudioRender.IsValid())
 			goto end;
 
@@ -508,6 +856,7 @@ namespace Interfaces
 			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr);
 			m_selectiveCount = m_selectiveHideCount = 0;
 		};
+		const auto draw = [&]() { Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld); };
 
 		if (g_Vars.esp.chams_attachments) {
 			if (client_class->m_ClassID == ClassId_t::CBaseWeaponWorldModel || client_class->m_ClassID == ClassId_t::CBreakableProp) {
@@ -544,19 +893,16 @@ namespace Interfaces
 					}
 				}
 
-				int material = g_Vars.esp.attachments_chams_mat;
-
-				OverrideMaterial(false, material, g_Vars.esp.attachments_chams_color, 0.f);
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-				if (g_Vars.esp.chams_attachments_outline) {
-					OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_attachments_outline_color, std::clamp<float>((100.0f - g_Vars.esp.chams_attachments_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_attachments_outline_wireframe);
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-				}
-
+				DrawLayers(draw, GroupLook(GROUP_ATTACHMENTS), false);
 				InvalidateMaterial();
 				return;
 			}
+		}
+
+		if (g_Vars.esp.chams_local && client_class->m_ClassID == ClassId_t::CEconWearable && entity->m_hOwnerEntity().Get() == local) {
+			DrawLayers(draw, GroupLook(GROUP_LOCAL), false); // the gloves on our body, drawn apart from it
+			InvalidateMaterial();
+			return;
 		}
 
 		if (client_class->m_ClassID == ClassId_t::CPredictedViewModel) {
@@ -568,23 +914,18 @@ namespace Interfaces
 					if (g_Vars.m_skin_changer[i]->m_definition_index == definition)
 						own = g_Vars.m_skin_changer[i];
 			}
-			const bool ownModel = own && own->m_chams_material > 0, ownOverlay = own && own->m_chams_overlay > 0;
-			const bool model   = ownModel ? own->m_chams_material > 1 : g_Vars.esp.chams_weapon;
-			const bool overlay = ownOverlay ? own->m_chams_overlay > 1 : g_Vars.esp.chams_weapon && g_Vars.esp.chams_weapon_outline;
-			if (!model && !overlay)
-				goto end;
-
-			if (model)
-				OverrideMaterial(false, ownModel ? own->m_chams_material - 1 : g_Vars.esp.weapon_chams_mat,
-				                 ownModel ? own->m_chams_color : g_Vars.esp.weapon_chams_color, 0.f);
-			Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-			if (overlay) {
-				OverrideMaterial(false, MATERIAL_GLOW, ownOverlay ? own->m_overlay_color : g_Vars.esp.chams_weapon_outline_color,
-				                 std::clamp<float>((100.0f - (ownOverlay ? own->m_overlay_strength : g_Vars.esp.chams_weapon_outline_value)) * 0.2f, 1.f, 20.f),
-				                 ownOverlay ? own->m_chams_overlay == 3 : g_Vars.esp.chams_weapon_outline_wireframe);
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+			ChamsLook look = GroupLook(GROUP_WEAPON);
+			if (!g_Vars.esp.chams_weapon) {
+				look.material = MATERIAL_OFF;
+				look.animated = look.glow = false;
 			}
+			if (own && own->m_chams_material > 0)
+				PutOwnMaterial(look, *own);
+			if (own && own->m_chams_overlay > 0)
+				PutOwnOverlay(look, *own);
+			if (look.material == MATERIAL_OFF && !look.animated && !look.glow)
+				goto end;
+			DrawLayers(draw, look, false);
 
 			InvalidateMaterial();
 			return;
@@ -628,53 +969,38 @@ namespace Interfaces
 				std::copy(hide, hide + hideCount, m_selectiveHide);
 				m_selectiveHideCount = hideCount;
 			};
-			const auto unselect = [&]() { m_selectiveCount = m_selectiveHideCount = 0; };
 
 			const bool gloveChams = own && own->m_chams_material > 1, gloveGlow = own && own->m_chams_overlay > 1;
 			const bool armChams = g_Vars.esp.chams_hands;
-			const bool armGlow = g_Vars.esp.chams_hands && g_Vars.esp.chams_hands_outline;
-			if (!gloveChams && !armChams && !gloveGlow && !armGlow)
+			if (!gloveChams && !armChams && !gloveGlow)
 				goto end;
 
-			const auto armMaterial = [&]() { OverrideMaterial(false, g_Vars.esp.hands_chams_mat, g_Vars.esp.hands_chams_color, 0.f); };
-			const auto gloveMaterial = [&]() { OverrideMaterial(false, own->m_chams_material - 1, own->m_chams_color, 0.f); };
 			// A selective pass draws the meshes it doesn't override with the model's plain materials, not the glove skin the
 			// game generated for this entity (the glove came out chrome under Arm chams: its plain material is black with an
-			// envmap). So the model is drawn in its own look first, then each part's chams over it, the other part hidden
+			// envmap). So the model is drawn in its own look first, then each part's chams over it, the other part hidden.
+			// All depth-tested: an overlay with ignore-Z drew the hand through the gun
 			if (!split) {
 				if (armChams)
-					armMaterial();
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+					DrawLayers(draw, GroupLook(GROUP_ARMS), false);
+				else
+					draw();
 			}
 			else {
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-				if (gloveChams) {
-					select(gloveTextures, gloveCount, arm, armCount), gloveMaterial();
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+				draw();
+				if (gloveChams || gloveGlow) {
+					ChamsLook glove = GroupLook(GROUP_ARMS);
+					PutOwnMaterial(glove, *own);
+					PutOwnOverlay(glove, *own);
+					select(gloveTextures, gloveCount, arm, armCount);
+					DrawLayers(draw, glove, false, (gloveChams ? LAYER_BASE : 0) | LAYER_GLOW);
 				}
 				if (armChams) {
-					select(arm, armCount, gloveTextures, gloveCount), armMaterial();
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-				}
-			}
-			unselect();
-			Interfaces::m_pStudioRender->ForcedMaterialOverride(nullptr); // the glows below start from the plain state
-
-			// the glows, each on its own part, depth-tested: an overlay with ignore-Z drew the hand through the gun
-			if (split && gloveGlow) {
-				select(gloveTextures, gloveCount, arm, armCount);
-				OverrideMaterial(false, MATERIAL_GLOW, own->m_overlay_color, std::clamp<float>((100.0f - own->m_overlay_strength) * 0.2f, 1.f, 20.f),
-				                 own->m_chams_overlay == 3);
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-				unselect();
-			}
-			if (armGlow) {
-				if (split)
 					select(arm, armCount, gloveTextures, gloveCount);
-				OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_hands_outline_color,
-				                 std::clamp<float>((100.0f - g_Vars.esp.chams_hands_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_hands_outline_wireframe);
-				Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-				unselect();
+					// drawn already in its own look: with material Off a base pass would paint the whole model, glove and all,
+					// over what the glove just got
+					const ChamsLook arms = GroupLook(GROUP_ARMS);
+					DrawLayers(draw, arms, false, arms.material == MATERIAL_OFF ? LAYER_ANIMATED | LAYER_GLOW : LAYERS_ALL);
+				}
 			}
 
 			InvalidateMaterial();
@@ -688,14 +1014,6 @@ namespace Interfaces
 				is_enemy = true;
 			else
 				is_teammate = true;
-
-			if (entity == local) {
-				if (g_Vars.esp.blur_in_scoped && Interfaces::m_pInput->CAM_IsThirdPerson()) {
-					if (local && !local->IsDead() && local->m_bIsScoped()) {
-						Interfaces::m_pRenderView->SetBlend(g_Vars.esp.blur_in_scoped_value / 100.f);
-					}
-				}
-			}
 
 			bool ragdoll = entity->GetClientClass()->m_ClassID == ClassId_t::CCSRagdoll;
 			// bodies draw as the game draws them: every branch below skipped them, so no body was ever shown
@@ -725,42 +1043,27 @@ namespace Interfaces
 				const float shownEyeYaw = ghostState && !ghostIsLby ? ghostState->m_flEyeYaw : entity->GetAbsAngles().y;
 				const float ghostYaw = Math::AngleNormalize(ghostTarget - shownEyeYaw);
 				const bool ghostHasData = ghostIsLby || g_Vars.antiaim.enabled;
-				CStudioHdr* studioHdr = entity->m_pStudioHdr();
+				const studiohdr_t* const studioHdr = DrawModelState.m_pStudioHdr; // of the model drawn: the agent changer's has other bones
 				if (g_Vars.esp.chams_ghost && ghostHasData && !invalid && pBoneToWorld && studioHdr && std::abs(ghostYaw) >= 1.0f) {
 					constexpr int MAX_BONES = 128;
 					matrix3x4_t ghost[MAX_BONES];
-					const int boneCount = std::min(studioHdr->_m_pStudioHdr->numbones, MAX_BONES);
+					const int boneCount = std::min<int>(studioHdr->numbones, MAX_BONES);
 					RotateBonesAboutZ(pBoneToWorld, ghost, boneCount, entity->GetAbsOrigin(), ghostYaw);
 
-					OverrideMaterial(false, g_Vars.esp.chams_desync_mat, g_Vars.esp.chams_desync_color);
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, ghost);
-
-					if (g_Vars.esp.chams_ghost_outline) {
-						OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_ghost_outline_color,
-							std::clamp<float>((100.0f - g_Vars.esp.chams_ghost_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_ghost_outline_wireframe);
-						Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, ghost);
-					}
+					ModelRenderInfo_t ghostInfo = RenderInfo;
+					ghostInfo.body = 0; // its own gloves: ours follow the real pose, and hide these on it (ThirdPersonGloves)
+					DrawLayers([&]() { Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, ghostInfo, ghost); },
+						GroupLook(GROUP_GHOST), false);
 
 					InvalidateMaterial();
 				}
 
 				//set local player chams
-				if (g_Vars.esp.chams_local) {
-					OverrideMaterial(false, g_Vars.esp.chams_local_mat, g_Vars.esp.chams_local_color, 0.f, false,
-						g_Vars.esp.chams_local_pearlescence_color, g_Vars.esp.chams_local_pearlescence, g_Vars.esp.chams_local_shine);
-
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-					if (g_Vars.esp.chams_local_outline) {
-						OverrideMaterial(false, MATERIAL_GLOW, g_Vars.esp.chams_local_outline_color,
-							std::clamp<float>((100.0f - g_Vars.esp.chams_local_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_local_outline_wireframe);
-
-						Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-					}
-				}
+				if (g_Vars.esp.chams_local)
+					DrawLayers(draw, GroupLook(GROUP_LOCAL), false);
 				else {
-					OverrideMaterial(false, 0, vis);
-					Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
+					InvalidateMaterial();
+					draw();
 				}
 
 				InvalidateMaterial();
@@ -788,32 +1091,19 @@ namespace Interfaces
 				//set enemy chams
 				if (g_Vars.esp.chams_enemy) {
 					if (!ragdoll) {
-						int material = g_Vars.esp.enemy_chams_mat;
-
+						// behind walls first, so the visible pass covers it; the glow last, once, through walls as always
+						ChamsLook look = GroupLook(GROUP_ENEMY);
 						if (should_xqz) {
-							OverrideMaterial(true, material, xqz, 0.f, false,
-								g_Vars.esp.chams_enemy_pearlescence_color, g_Vars.esp.chams_enemy_pearlescence, g_Vars.esp.chams_enemy_shine);
-							Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-							InvalidateMaterial();
+							look.color = xqz;
+							DrawLayers(draw, look, true, LAYER_BASE | LAYER_ANIMATED);
 						}
-
-						if (should_vis) {
-							OverrideMaterial(false, material, vis, 0.f, false,
-								g_Vars.esp.chams_enemy_pearlescence_color, g_Vars.esp.chams_enemy_pearlescence, g_Vars.esp.chams_enemy_shine);
-							Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-							InvalidateMaterial();
+						if (should_vis || !should_xqz) {
+							look.color = vis;
+							if (!should_vis) // neither pass on: the plain model, or the enemy isn't drawn at all
+								look.material = MATERIAL_OFF;
+							DrawLayers(draw, look, false, LAYER_BASE | LAYER_ANIMATED);
 						}
-
-						if (g_Vars.esp.chams_enemy_outline) {
-							OverrideMaterial(true, MATERIAL_GLOW, g_Vars.esp.chams_enemy_outline_color,
-								std::clamp<float>((100.0f - g_Vars.esp.chams_enemy_outline_value) * 0.2f, 1.f, 20.f), g_Vars.esp.chams_enemy_outline_wireframe);
-
-							Hooked::oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pBoneToWorld);
-
-							InvalidateMaterial();
-						}
+						DrawLayers(draw, look, true, LAYER_GLOW);
 					}
 				}
 				else {

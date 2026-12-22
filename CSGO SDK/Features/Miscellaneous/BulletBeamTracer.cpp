@@ -2,6 +2,7 @@
 #include "../../source.hpp"
 #include "../../SDK/CVariables.hpp"
 #include "../../SDK/Classes/Player.hpp"
+#include "../../SDK/Classes/weapon.hpp"
 #include "../Rage/ShotInformation.hpp"
 
 class CBulletBeamTracer : public IBulletBeamTracer {
@@ -15,7 +16,7 @@ private:
 	void DrawBeam();
 	std::vector<BulletImpactInfo> bulletImpactInfo;
 
-	struct EyeSample { float time; Vector eye; };
+	struct EyeSample { float time; Vector eye; bool shotgun; };
 	static constexpr int EYE_SAMPLES = 128; // two seconds of commands: more than any round trip we play at
 	EyeSample m_eyes[EYE_SAMPLES] = { };
 	int m_eyeHead = 0;
@@ -37,7 +38,11 @@ void CBulletBeamTracer::PushBeamInfo(BulletImpactInfo beam_info) {
 
 void CBulletBeamTracer::NoteLocalEye(const Vector& eye) {
 	m_eyeHead = (m_eyeHead + 1) % EYE_SAMPLES;
-	m_eyes[m_eyeHead] = { Interfaces::m_pGlobalVars->realtime, eye };
+	C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+	auto* gun = local ? (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get() : nullptr;
+	const bool shotgun = gun && gun->GetCSWeaponData().IsValid()
+		&& gun->GetCSWeaponData()->m_iWeaponType == WEAPONTYPE_SHOTGUN;
+	m_eyes[m_eyeHead] = { Interfaces::m_pGlobalVars->realtime, eye, shotgun };
 }
 
 void CBulletBeamTracer::PushLocalImpact(const Vector& hit) {
@@ -50,14 +55,19 @@ void CBulletBeamTracer::PushLocalImpact(const Vector& hit) {
 	const float shotTime = Interfaces::m_pGlobalVars->realtime
 		- (channel ? channel->GetLatency(FLOW_OUTGOING) + channel->GetLatency(FLOW_INCOMING) : 0.f);
 	Vector eye = local->GetEyePosition();
+	bool shotgun = false;
 	for (int back = 0; back < EYE_SAMPLES; ++back) {
 		const EyeSample& sample = m_eyes[(m_eyeHead - back + EYE_SAMPLES) % EYE_SAMPLES];
 		if (sample.time <= 0.f)
 			break; // never filled
 		eye = sample.eye;
+		shotgun = sample.shotgun;
 		if (sample.time <= shotTime)
 			break;
 	}
+	// all of a shotgun's pellets come under one weapon_fire: a serial each, or only the last one's tracer stays
+	if (shotgun)
+		++m_shotSerial;
 	bulletImpactInfo.push_back({ Interfaces::m_pGlobalVars->curtime, eye, hit, Color(), local->EntIndex(), m_shotSerial });
 }
 

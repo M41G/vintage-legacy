@@ -3,6 +3,7 @@
 #include "../../SDK/Classes/Player.hpp"
 #include "../../Features/Game/SetupBones.hpp"
 #include "../../Features/Rage/LagCompensation.hpp"
+#include "../../Features/Visuals/ShownPose.hpp"
 
 namespace Hooked
 {
@@ -44,6 +45,9 @@ namespace Hooked
 			}
 
 			pLocal->m_BoneAccessor().m_pBones = pBackupBones;
+
+			// last: right after this the game starts the frame's bone setups, the weapon's and gloves' included
+			ShownPose::Show(pLocal, matWorldMatrix);
 		}
 	}
 }

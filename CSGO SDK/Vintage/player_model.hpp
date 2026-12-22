@@ -25,6 +25,7 @@ struct PlayerPass {
     std::uint32_t color = 0xFFFFFFFFu, secondary = 0xFFFFFFFFu;
     float shine = 0.5f;     // Shaded: how bright the phong highlight is (the menu's shine, 0..1)
     float rimWidth = 2.5f;  // Glow: the falloff power of the rim, lower is wider (the menu's glow strength)
+    float glowFill = 0.0f;  // Glow: how much of it reaches the middle of the body, 0..1
     bool operator==(const PlayerPass&) const = default;
 };
 

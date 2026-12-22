@@ -1097,6 +1097,7 @@ void CEsp::Main() {
 		menu::SetIndicators(nullptr, 0);
 		menu::SetArrows(0.f, 0.f, false);
 		menu::SetNetInfo({});
+		m_Hitmatrix.clear(); // the last map's positions and models
 	}
 	if (!g_Vars.globals.HackIsReady || !m_LocalPlayer || !Interfaces::m_pEngine->IsInGame())
 		return;
@@ -1510,7 +1511,7 @@ void CEsp::AmmoBar(C_CSPlayer* player, BBox_t bbox) {
 		int max = pWeaponData->m_iMaxClip;
 		float scale;
 
-		float flUpdateTime = Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate - player->m_flAnimationTime();
+		float flUpdateTime = Engine::g_ResolverData[player->EntIndex()].m_LbyTimer.due - player->m_flAnimationTime();
 
 		// check for pred.
 		scale = (1.1f - flUpdateTime) / 1.1f;
@@ -1548,7 +1549,7 @@ void CEsp::DrawHealthBar(C_CSPlayer* player, BBox_t bbox) {
 	int y = bbox.y + 1;
 	int h = bbox.h - 2;
 
-	// retarded servers that go above 100 hp..
+	// servers that go above 100 hp..
 	int hp = std::min(100, player->m_iHealth());
 
 	// calculate hp bar color: a soft red at 0 hp fading to green at full
@@ -1712,7 +1713,7 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 				switch (current->m_iResolverMode) {
 				case Engine::RESOLVE_SHOT: case Engine::RESOLVE_LBY_UPDATE: case Engine::RESOLVE_WALK: sure = 1.0f; break;
 				case Engine::RESOLVE_NONE: sure = 0.85f; break;
-				case Engine::RESOLVE_AIR: case Engine::RESOLVE_LAST_LBY: sure = 0.7f; break;
+				case Engine::RESOLVE_AIR: case Engine::RESOLVE_LAST_LBY: case Engine::RESOLVE_PATTERN: sure = 0.7f; break;
 				default: sure = 0.4f; break; // stand, freestand, fake walk, brute force: guesses
 				}
 				// the current mode's own misses: another mode's (an old air miss) say nothing about this guess
@@ -1866,8 +1867,8 @@ void CEsp::DrawBottomInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_
 }
 
 void CEsp::DrawName(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) {
-	// fix retards with their namechange meme 
-	// the point of this is overflowing unicode compares with hardcoded buffers, good hvh strat
+	// players who change their name to fill the buffer: cut it short
+	// (a unicode name could overflow a fixed size compare)
 	std::string name{ std::string(player_info.szName).substr(0, 24) };
 
 	//#if defined (DEV)

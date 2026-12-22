@@ -66,8 +66,8 @@ namespace Interfaces
 	}
 
 	void C_Miscellaneous::Main() {
+		SkyboxChanger(); // first: a sky loaded now is tinted by ModulateWorld in the same frame
 		ModulateWorld();
-		SkyboxChanger();
 		ViewModelChanger(); // in menus too, so an unload there still puts the player's FOV back
 		RagdollPhysics();
 
@@ -261,7 +261,7 @@ namespace Interfaces
 			lastSent = -1;
 		lastCall = realtime;
 
-		if (!g_Vars.misc.clantag_changer) {
+		if (!g_Vars.misc.clantag_changer || g_Vars.globals.hackUnload) { // unloading: the tag goes too
 			if (run_once) {
 				fnClantagChanged(XorStr(""), XorStr(""));
 				run_once = false;
@@ -340,9 +340,11 @@ namespace Interfaces
 		if (default_skyname) {
 			const int sky = g_Vars.globals.hackUnload ? 0 : g_Vars.esp.sky_changer; // unloading: the map's own sky
 			if (iOldSky != sky) {
-				const char* sky_name = sky != 0 ? skynames[sky] : default_skyname->GetString();
+				// the cvar's current value is what the map set (loading a sky never writes it); GetString is the default
+				const char* sky_name = sky != 0 ? skynames[sky] : default_skyname->pParent->strString;
 				fnLoadNamedSkys(sky_name);
 				iOldSky = sky;
+				skybox = FloatColor(-1.0f, -1.0f, -1.0f, -1.0f); // its materials are new: tint them
 			}
 		}
 	}

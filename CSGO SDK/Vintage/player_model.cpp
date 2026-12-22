@@ -111,7 +111,7 @@ Color shade(const PlayerPass* pass, Vec n, const Color& surface) noexcept {
         break;
     }
     case 4: { // Glow: the second color along the silhouette, as wide as the rim width says
-        const float glow = std::pow(edge, pass->rimWidth) * 1.4f;
+        const float glow = (pass->glowFill + (1.0f - pass->glowFill) * std::pow(edge, pass->rimWidth)) * 1.4f;
         out = {out.r + s.r * glow, out.g + s.g * glow, out.b + s.b * glow, c.a};
         break;
     }

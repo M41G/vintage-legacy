@@ -1,5 +1,6 @@
 #include "../hooked.hpp"
 #include "../../Features/Visuals/CChams.hpp"
+#include "../../Features/Visuals/ShownModel.hpp"
 #include "../../SDK/Classes/Player.hpp"
 //-----------------------------------------------------------------------------
 // Forward declarations
@@ -99,9 +100,16 @@ void __fastcall Hooked::DrawModelExecute(void* ECX, void* EDX, IMatRenderContext
 	if (!local || !Interfaces::m_pEngine->IsInGame())
 		return oDrawModelExecute(ECX, MatRenderContext, DrawModelState, RenderInfo, pCustomBoneToWorld);
 
-	// fuck a nigga named shadow
+	// the blob shadow models are never drawn
 	if (strstr(RenderInfo.pModel->szName, XorStr("shadow")) != nullptr)
 		return;
 
-	Interfaces::IChams::Get()->DrawModel(ECX, MatRenderContext, DrawModelState, RenderInfo, pCustomBoneToWorld);
+	// here, so the chams' layers, the ghost, glow, fade and sun shadow all take the shown model
+	DrawModelState_t state = DrawModelState;
+	ModelRenderInfo_t info = RenderInfo;
+	alignas(16) matrix3x4_t bones[MAXSTUDIOBONES];
+	if (ShownModel::Replace(state, info, pCustomBoneToWorld, bones))
+		return Interfaces::IChams::Get()->DrawModel(ECX, MatRenderContext, state, info, bones);
+	ShownModel::MatchGloveSkin(DrawModelState, info);
+	Interfaces::IChams::Get()->DrawModel(ECX, MatRenderContext, DrawModelState, info, pCustomBoneToWorld);
 }
