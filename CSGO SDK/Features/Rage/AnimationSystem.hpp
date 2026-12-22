@@ -3,6 +3,8 @@
 
 #include "../../SDK/Classes/Weapon.hpp"
 #include "../../SDK/Classes/Player.hpp"
+#include "PlayerPattern.hpp"
+#include "ResolverMath.hpp"
 
 #include <map>
 #include <deque>
@@ -55,10 +57,11 @@ namespace Engine
 		Vector m_vecVelocity;
 		Vector m_vecAnimationVelocity;
 		QAngle m_angEyeAngles;
-		QAngle m_angLastFlick;
 		float m_flNetworkedEyeYaw = 0.f; // what they sent, before the resolver replaces it
 		float m_flMoveYaw = 0.f;         // direction their origin moved since the last update (kept when they stand)
 		int m_iResolverStep = -1;        // which guess of the mode's rotation the resolver used
+		players::Stance m_Stance = players::Stance::Standing; // when it was resolved, with the yaws a pattern can hang on
+		players::References m_References;
 
 		int m_fFlags;
 		int m_iChokeTicks;
@@ -75,7 +78,8 @@ namespace Engine
 		float m_flFeetCycle;
 
 		int m_iResolverMode;
-		bool m_bFlickGuessed = false; // LBY_UPDATE from the 1.1 s timer alone, no LBY change seen
+		LbyTiming m_LbyTiming = LbyTiming::NoChange; // an LBY change seen on this record while standing or fake walking
+		bool m_bEarlyLby = false; // LAST_LBY from an early LBY change, not the last move
 		std::string m_resolver_mode;
 		std::string m_resolver_mode2;
 		C_AnimationLayer m_serverAnimOverlays[13];

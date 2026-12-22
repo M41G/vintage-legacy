@@ -4,9 +4,10 @@
 namespace Interfaces
 {
 
-	// what our anti-aim showed the server on one tick, for the "hit taken" log
+	// what our anti-aim showed the server on one command, for the "hit taken" log
 	struct AntiAimSnapshot {
-		int         tick = 0;           // our tickbase
+		int         command = 0;
+		float       time = 0.f;         // realtime when it was made
 		const char* condition = "";
 		bool        ownSettings = true; // false: an unset condition fell back to standing's
 		float       view = 0.f, real = 0.f, fake = 0.f, lby = 0.f;
@@ -18,13 +19,15 @@ namespace Interfaces
 		bool        freestand = false, onGround = true;
 		int         choked = 0;
 		float       speed = 0.f, duck = 0.f;
+		const char* spot = "none";     // misdirection's head spot that packet (left and right as we face the enemy)
 	};
 
 	class __declspec(novtable) AntiAimbot : public NonCopyable {
 	public:
 		static Encrypted_t<AntiAimbot> Get();
-		// newest snapshot at or before tick, nullptr if anti-aim wasn't running then
-		virtual const AntiAimSnapshot* SnapshotAt(int tick) = 0;
+		// what `shooter` was aiming at when the shot we heard about at `heardAt` (realtime) was fired: older than when the
+		// server ran it, by their own round trip. An estimate (their ping, 2 ticks of interpolation). False: nothing recorded
+		virtual bool SnapshotForShot(C_CSPlayer* shooter, float heardAt, AntiAimSnapshot& out) = 0;
 		// an enemy bullet's path (from bullet_impact) and our taking damage (attacker's index), for "hide in last miss"
 		virtual void OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) = 0;
 		virtual void OnHitTaken(int attacker) = 0;

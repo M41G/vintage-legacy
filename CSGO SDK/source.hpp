@@ -91,7 +91,6 @@ namespace Interfaces
    extern RecvPropHook::Shared m_pFlAbsYawSwap;
    extern RecvPropHook::Shared m_pLbySwap;
    extern RecvPropHook::Shared m_pPlaybackRateSwap;
-   extern RecvPropHook::Shared m_bClientSideAnimationSwap;
 
    bool Create( void* reserved );
    void Destroy( );

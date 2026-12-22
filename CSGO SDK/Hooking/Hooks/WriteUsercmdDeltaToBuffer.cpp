@@ -107,10 +107,11 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 	// the first ~5 fakes run at 190 ms (phantom movement, tickbase off the pinned value)
 	const int futureSkip = g_Vars.sv_max_usercmd_future_ticks->GetInt() + 200;
 
-	if (handBack || fastThrow) { // fast throw stands on the lineup's spot: its extras only run the slide
+	// skipped extras: the last one is the command the server repeats while it waits for our next packet, movement included
+	if (!runExtras || handBack || fastThrow) { // fast throw stands on the lineup's spot: its extras only run the slide
 		toCmd.forwardmove = toCmd.sidemove = 0.f;
 	}
-	else if (runExtras) {
+	else {
 		// ideal tick releases on the shot command itself: copied as is, every extra would run with the aimbot's
 		// angles and, moving, update our LBY to face the enemy. They carry our anti-aim's last real instead
 		// (RegularAngles is the shot command's own angles when nothing was choked before it)
@@ -158,5 +159,9 @@ bool __fastcall Hooked::WriteUsercmdDeltaToBuffer(void* ECX, void* EDX, int nSlo
 		fromCmd = toCmd;
 	}
 
+	if (runExtras)
+		g_DoubleTap.server.Spend(shift);
+	g_DoubleTap.server.forward = toCmd.forwardmove;
+	g_DoubleTap.server.side = toCmd.sidemove;
 	return true;
 }

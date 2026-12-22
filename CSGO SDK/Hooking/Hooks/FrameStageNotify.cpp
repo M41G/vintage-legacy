@@ -30,12 +30,15 @@ void RefreshPlacedPlayers(bool wanted); // ListLeavesInBox.cpp
 #include "../../Features/Rage/ShotInformation.hpp"
 #include "../../Features/Rage/CommandLimit.hpp"
 #include "../../Features/Rage/Resolver.hpp"
+#include "../../Features/Rage/PlayerList.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
 #include "../../Utils/LogSystem.hpp"
 #include "../../Features/Miscellaneous/BulletBeamTracer.hpp"
 #include "../../Features/Rage/TickbaseShift.hpp"
 #include "../../Features/Visuals/CChams.hpp"
 #include "../../Features/Visuals/NadeHelper.hpp"
+#include "../../Features/Visuals/ShownPose.hpp"
+#include "../../Features/Visuals/ShownModel.hpp"
 #include "../../Features/Miscellaneous/WeatherController.hpp"
 
 namespace {
@@ -227,6 +230,7 @@ namespace Hooked
 	};
 
 	void __fastcall FrameStageNotify(void* ecx, void* edx, ClientFrameStage_t stage) {
+		ShownPose::Hide(); // first, and on every stage: drawing is over at RENDER_END, and nothing after it may see the shown bones
 		// read once: Present sets it on the render thread, and two reads in one call could disagree (weather left up
 		// while the unload was signalled as done)
 		const bool unloading = g_Vars.globals.hackUnload;
@@ -245,12 +249,19 @@ namespace Hooked
 			Engine::g_commandLimitLastUp = 0;
 			Engine::C_ShotInformation::Get()->m_Shapshots.clear(); // the last server's shots never answer on this one
 			ISkinChanger::Get()->Reset();
+			g_Vars.globals.m_flServerLby = 0.f; // the last server's: an LBY of 0 may never be sent on this one
 		}
+		// the resolver's memory of each player: user ids start over on a new server, so index and id can both match the
+		// last one's. The clears inside the lag compensation only run in game
+		if (!Interfaces::m_pEngine->IsInGame())
+			Engine::LagCompensation::Get()->ClearLagData();
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
 			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
-		if (stage == FRAME_RENDER_START)
+		if (stage == FRAME_RENDER_START) {
 			nade::SkipDraw();
+			ShownModel::Update(local);
+		}
 		// our third-person glove shown, the player model's own gloves hidden for the frame, given back at its end
 		if (stage == FRAME_RENDER_START || stage == FRAME_RENDER_END)
 			ISkinChanger::Get()->ThirdPersonGloves(stage == FRAME_RENDER_START);
@@ -339,17 +350,18 @@ namespace Hooked
 			}
 		}
 
-		// rain alpha: its change callbacks are muted while we set it (in game, below); both go back on unload
+		// rain alpha (set in game, below) and radius (WeatherController): their change callbacks are muted while we set
+		// them; values and callbacks go back on unload
 		{
-			static int savedCallbacks = -1;
-			static float savedAlpha = 1.f;
-			if (savedCallbacks < 0) {
-				savedCallbacks = g_Vars.r_rainalpha->fnChangeCallback.m_Size;
-				savedAlpha = g_Vars.r_rainalpha->GetFloat();
-			}
-			if (unloading && g_Vars.r_rainalpha->fnChangeCallback.m_Size != savedCallbacks) {
-				g_Vars.r_rainalpha->SetValueFloat(savedAlpha);
-				g_Vars.r_rainalpha->fnChangeCallback.m_Size = savedCallbacks;
+			struct SavedCvar { ConVar* cvar; float value; int callbacks; };
+			const auto save = [](ConVar* cvar) { return SavedCvar{ cvar, cvar->GetFloat(), cvar->fnChangeCallback.m_Size }; };
+			static const SavedCvar saved[] = { save(g_Vars.r_rainalpha), save(g_Vars.r_RainRadius) };
+			if (unloading) {
+				for (const SavedCvar& rain : saved) {
+					if (rain.cvar->GetFloat() != rain.value)
+						rain.cvar->SetValueFloat(rain.value);
+					rain.cvar->fnChangeCallback.m_Size = rain.callbacks;
+				}
 			}
 		}
 
@@ -451,7 +463,7 @@ namespace Hooked
 			}
 
 			static bool bReset = false;
-			if (g_Vars.esp.ambient_ligtning) {
+			if (g_Vars.esp.ambient_ligtning && !unloading) {
 				bReset = false;
 				if (g_Vars.mat_ambient_light_r->GetFloat() != g_Vars.esp.ambient_ligtning_color.r)
 					g_Vars.mat_ambient_light_r->SetValueFloat(g_Vars.esp.ambient_ligtning_color.r);
@@ -612,11 +624,15 @@ namespace Hooked
 			else
 				g_Vars.globals.m_iServerType = -1; // no connected
 
+			if (!unloading)
+				players::Update(); // in menus too: a change made on the way out still gets saved
+
 			Interfaces::Miscellaneous::Get()->Main();
 			// the last restores (world tint, sky, viewmodel FOV) ran just now: the DLL thread may take the hooks out
 			if (unloading && s_unloadRenderStartRan && !vintage::host::gameRestored) {
 				ISkinChanger::Get()->ReleaseGloves(); // on this thread: the unload thread would race the entity list
 				Interfaces::RestoreGameState(); // player hooks, glow, event listeners: the same race
+				players::Flush();
 				vintage::host::gameRestored = true;
 			}
 
@@ -652,6 +668,17 @@ namespace Hooked
 		if (g_Vars.globals.HackIsReady) {
 			if (stage == FRAME_NET_UPDATE_END && Interfaces::m_pEngine->IsConnected()) {
 
+				// the shot report's "origin:" line: where the server has us after a packet of ours, against our prediction.
+				// Before Start(): the report it prints can be for a shot this very snapshot answers
+				if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
+					if (auto* us = C_CSPlayer::GetLocalPlayer())
+						for (SentPacket& packet : g_sentPackets)
+							if (!packet.answered && packet.command && packet.command == Interfaces::m_pClientState->m_nLastCommandAck()) {
+								packet.answered = true;
+								packet.error = us->m_vecOrigin() - packet.origin;
+								packet.modifier = us->m_flVelocityModifier();
+							}
+				}
 				Engine::C_ShotInformation::Get()->Start();
 
 

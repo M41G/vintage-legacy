@@ -1,5 +1,6 @@
 #include "Resolver.hpp"
 #include "ResolverMath.hpp"
+#include "PlayerList.hpp"
 #include "../../SDK/CVariables.hpp"
 #include "../Visuals/CChams.hpp"
 #include "../Rage/AntiAim.hpp"
@@ -13,13 +14,23 @@ namespace Engine {
 	CResolver g_Resolver;
 	CResolverData g_ResolverData[65];
 
-	// resolver ported from supremacy autismware (p100).
+	// resolver ported from Supremacy.
 
 	void CResolver::ResolveAngles(C_CSPlayer* player, C_AnimationRecord* record)
 	{
 		bool fake = record->m_iChokeTicks > 1;
 
-		if (record->m_iResolverMode == EResolverModes::RESOLVE_WALK && fake)
+		// standing or fake walking on an LBY that came too early to be a flick: it's their real (LbyTimer)
+		if (fake && g_ResolverData[player->EntIndex()].m_LbyTimer.real
+			&& (record->m_iResolverMode == EResolverModes::RESOLVE_STAND || record->m_iResolverMode == EResolverModes::RESOLVE_FAKEWALK)) {
+			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
+			record->m_bEarlyLby = true;
+			record->m_resolver_mode = XorStr("early lby");
+			record->m_resolver_mode2 = XorStr("EARLY LBY");
+			record->m_angEyeAngles.y = record->m_flLowerBodyYawTarget;
+		}
+
+		else if (record->m_iResolverMode == EResolverModes::RESOLVE_WALK && fake)
 			ResolveWalk(player, record);
 
 		else if (record->m_iResolverMode == EResolverModes::RESOLVE_STAND && fake)
@@ -46,10 +57,56 @@ namespace Engine {
 		}
 	}
 
+	// how they stand, and the yaws their anti-aim can be built around: what a pattern is learned and matched by
+	void CResolver::NoteStance(C_CSPlayer* player, C_AnimationRecord* record) {
+		const bool moving = record->m_vecAnimationVelocity.Length2D() > 0.1f && !record->m_bFakeFlicking && !record->m_bInPlace;
+		record->m_Stance = record->m_bFakeWalking ? players::Stance::FakeWalking
+			: !(record->m_fFlags & FL_ONGROUND) ? players::Stance::InAir
+			: moving ? players::Stance::Moving // crouch-walking too: the walk resolver's, where the LBY is the real
+			: record->m_flDuckAmount > 0.5f ? players::Stance::Crouching : players::Stance::Standing;
+
+		auto& from = record->m_References;
+		from = {};
+		const auto note = [&](players::Reference reference, float yaw) {
+			from.yaw[int(reference)] = Math::AngleNormalize(yaw);
+			from.known[int(reference)] = true;
+		};
+		// in the air only when it is a yaw they had there: the ground's says nothing about their head
+		if ((record->m_fFlags & FL_ONGROUND) || g_ResolverData[player->EntIndex()].m_AirLby.frozen)
+			note(players::Reference::Lby, record->m_flLowerBodyYawTarget);
+		note(players::Reference::SentYaw, record->m_flNetworkedEyeYaw);
+		if (auto local = C_CSPlayer::GetLocalPlayer()) {
+			Vector away;
+			Math::VectorAngles(record->m_vecOrigin - local->m_vecOrigin(), away);
+			note(players::Reference::AwayFromUs, away.y);
+		}
+		// under this the direction is the last real move's, or noise
+		constexpr float DIRECTION_SPEED = 5.f;
+		if (record->m_bFakeWalking || (moving && record->m_vecAnimationVelocity.Length2D() > DIRECTION_SPEED))
+			note(players::Reference::Movement, record->m_flMoveYaw);
+	}
+
+	// a yaw we guessed, not one we saw: what a proven pattern may replace
+	bool CResolver::IsGuess(int mode) {
+		switch (mode) {
+		case EResolverModes::RESOLVE_WALK:
+		case EResolverModes::RESOLVE_STAND:
+		case EResolverModes::RESOLVE_FREESTAND:
+		case EResolverModes::RESOLVE_LAST_LBY:
+		case EResolverModes::RESOLVE_BRUTEFORCE:
+		case EResolverModes::RESOLVE_AIR:
+		case EResolverModes::RESOLVE_FAKEWALK:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	void CResolver::ResolveYaw(C_CSPlayer* player, C_AnimationRecord* record)
 	{
 		record->m_flNetworkedEyeYaw = record->m_angEyeAngles.y;
 		record->m_iResolverStep = -1; // set by the rotating modes below
+		NoteStance(player, record);
 
 		// they fired on the newest command they sent: the angles we got are the shot's aim, with no anti-aim
 		// on that tick, so the networked yaw is the real one. A shot on an earlier, choked command doesn't
@@ -77,6 +134,33 @@ namespace Engine {
 
 		// attempt to resolve the player.
 		ResolveAngles(player, record);
+
+		// Match pattern: the angle that has hit this player's head in this stance, instead of the guess above. An LBY
+		// update found after this still wins, and the override key leaves the normal guess to work from
+		float patternYaw;
+		if (IsGuess(record->m_iResolverMode) && !g_Vars.rage.override_reoslver.enabled
+			&& players::PatternYaw(player->EntIndex(), record->m_Stance, record->m_References, patternYaw)) {
+			const int mode = record->m_iResolverMode;
+			// the guess is that angle already: its mode and step stay, so a mover's head is still a safe point and a miss
+			// moves that rotation on. Not for the modes the ragebot calls unsure (standing, fake walking): there the
+			// pattern mode says the head is proven, and its misses rule yaws out of their rotation
+			const bool keepsMode = mode == EResolverModes::RESOLVE_WALK || mode == EResolverModes::RESOLVE_AIR
+				|| mode == EResolverModes::RESOLVE_LAST_LBY;
+			const bool guessAgrees = keepsMode && players::SameAngle(patternYaw, record->m_angEyeAngles.y);
+			if (!guessAgrees && mode == EResolverModes::RESOLVE_WALK && players::SameAngle(patternYaw, record->m_flLowerBodyYawTarget)) {
+				// a mover's LBY after one miss there: the walk rotation has moved on but the pattern still holds. The walk
+				// resolver's own first guess, not a pattern shot, or Force safe point would never fire at it again
+				record->m_angEyeAngles.y = record->m_flLowerBodyYawTarget;
+				record->m_iResolverStep = 0;
+			}
+			else if (!guessAgrees) {
+				record->m_angEyeAngles.y = patternYaw;
+				record->m_iResolverMode = EResolverModes::RESOLVE_PATTERN;
+				record->m_iResolverStep = -1; // no guess of the rotation: a hit here must not teach it one
+				record->m_resolver_mode = XorStr("pattern");
+				record->m_resolver_mode2 = XorStr("PATTERN");
+			}
+		}
 
 		// write potentially resolved angles.
 		player->m_angEyeAngles().y = Math::AngleNormalize(record->m_angEyeAngles.y);
@@ -332,15 +416,17 @@ namespace Engine {
 		// the LBY they stopped with, unless the server updated it since (0.22 s after the stop, or a 1.1 s update) and they
 		// aren't a breaker: then that newer LBY is their real, and the run's one stale
 		const bool lbyUpdatedSinceStop = data.m_flLbyChangeTime > data.m_sMoveData.m_flSimulationTime;
-		const float lastMoveYaw = lbyUpdatedSinceStop ? record->m_flLowerBodyYawTarget : data.m_sMoveData.m_flLowerBodyYawTarget;
-		if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
+		float lastMoveYaw;
+		const bool hasLastMoveYaw = data.m_LbyTimer.LastMoveYaw(data.m_sMoveData.m_flLowerBodyYawTarget, record->m_flLowerBodyYawTarget,
+			lbyUpdatedSinceStop, lastMoveYaw);
+		if (data.m_bCollectedValidMoveData && hasLastMoveYaw && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta < 1.1f) // expire last move after 1.1 secs.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 1");
 			record->m_resolver_mode2 = XorStr("LAST MOVE 1");
 			record->m_angEyeAngles.y = lastMoveYaw;
 		}
-		else if (data.m_bCollectedValidMoveData && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta > 1.1f && !ShouldUseFreestand(player, record)) // if in open.
+		else if (data.m_bCollectedValidMoveData && hasLastMoveYaw && !data.m_bBreaksLby && pLagData->m_iMissedShotsLastmove < 1 && delta > 1.1f && !ShouldUseFreestand(player, record)) // if in open.
 		{
 			record->m_iResolverMode = EResolverModes::RESOLVE_LAST_LBY;
 			record->m_resolver_mode = XorStr("last move 2");
@@ -373,16 +459,6 @@ namespace Engine {
 
 	// ACT_CSGO_IDLE_TURN_BALANCEADJUST, verified in the 1.36.2.9 client.dll activity registration
 	constexpr int ACT_BALANCE_ADJUST = 979;
-
-	// the server restarts layer 3 on balance adjust at weight 0 and cycle 0 on the tick it updates a
-	// standing LBY; any other layer-3 cycle reset (or a repeat of the same restart) is not an update
-	static bool FreshBalanceAdjust(C_CSPlayer* player, const C_AnimationRecord* record, const C_AnimationRecord* prev) {
-		const auto& layer = record->m_serverAnimOverlays[3];
-		const auto& before = prev->m_serverAnimOverlays[3];
-		if (player->GetSequenceActivity(layer.m_nSequence) != ACT_BALANCE_ADJUST || layer.m_flWeight != 0.f || layer.m_flCycle != 0.f)
-			return false;
-		return before.m_nSequence != layer.m_nSequence || before.m_flWeight != layer.m_flWeight || before.m_flCycle != layer.m_flCycle;
-	}
 
 	// The game's start cycle for a direction tag (1-8, N to NW) of a movement sequence: CBaseAnimating's
 	// GetFirstSequenceAnimTag at 0x101a1c20 in the 1.36.2.9 client.dll (thiscall on the player: sequence, tag, a third
@@ -442,6 +518,11 @@ namespace Engine {
 		}
 	}
 
+	// moving as the server animates it: every packet writes their LBY
+	static bool IsMoving(const C_AnimationRecord* record) {
+		return record->m_vecAnimationVelocity.Length() > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace;
+	}
+
 	void CResolver::DetectLbyBreaker(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev)
 	{
 		LearnMoveStart(player, record, prev);
@@ -449,12 +530,26 @@ namespace Engine {
 		auto& data = g_ResolverData[player->EntIndex()];
 
 		// moving refreshes LBY every tick, so whatever we learned while they stood no longer holds
-		const bool moving = record->m_vecAnimationVelocity.Length() > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace;
-		if (!(record->m_fFlags & FL_ONGROUND) || moving) {
+		const bool moving = IsMoving(record), onGround = record->m_fFlags & FL_ONGROUND;
+		// before ResolveYaw: it reads whether the LBY is their real
+		const bool seen = prev && !MissedPackets(record->m_flSimulationTime - prev->m_flSimulationTime, Interfaces::m_pGlobalVars->interval_per_tick);
+		data.m_AirLby.Update(seen, onGround, prev && record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget,
+			record->m_vecAnimationVelocity.Length2D(), prev ? prev->m_vecAnimationVelocity.Length2D() : 0.f);
+		record->m_LbyTiming = data.m_LbyTimer.Update(player->m_flAnimationTime(), onGround, moving, record->m_flLowerBodyYawTarget, seen,
+			// (the first record after dormancy has no velocity: a runner looks still there)
+			prev && !prev->m_bIsInvalid && (prev->m_fFlags & FL_ONGROUND) && !IsMoving(prev), prev ? prev->m_flLowerBodyYawTarget : 0.f);
+		// the last slowing packets of a stop, and nudges: in place or fake flicking to us, but the server still plays their
+		// movement layer, so it moved them. (Not on landing: that packet's first command was in the air, with no LBY write)
+		if (onGround && !moving && prev && (prev->m_fFlags & FL_ONGROUND) && record->m_serverAnimOverlays[6].m_flPlaybackRate != 0.f)
+			data.m_LbyTimer.Moved(player->m_flAnimationTime());
+
+		if (!onGround || moving) {
 			data.m_bBreaksLby = false;
 			data.m_iBalanceAdjusts = 0;
 			data.m_bFakeOnLby = false;
 			data.m_iFakeOnLbyRecords = 0;
+			data.m_iStillAdjusts = 0;
+			data.m_flAdjustYaw = data.NO_ADJUST_YAW;
 			data.m_bLbyHeld = false;
 			data.m_flLbyChangeTime = record->m_flSimulationTime;
 			return;
@@ -469,8 +564,9 @@ namespace Engine {
 			data.m_flLbyChangeTime = record->m_flSimulationTime;
 		data.m_bLbyHeld = record->m_flSimulationTime - data.m_flLbyChangeTime > LBY_HELD_AFTER;
 		// a new LBY while standing is a new stance (a side switch): the yaws ruled out for the old one no longer
-		// say anything, and kept, they excluded the angle that had just become the right one
-		if (lbyChanged) {
+		// say anything, and kept, they excluded the angle that had just become the right one. A breaker's flicks land a
+		// degree or two apart: the same stance, and clearing on those lost the list every 1.1 s
+		if (lbyChanged && std::abs(Math::AngleNormalize(record->m_flLowerBodyYawTarget - prev->m_flLowerBodyYawTarget)) > 35.f) {
 			Encrypted_t<Engine::C_EntityLagData> stanceData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 			if (stanceData.IsValid())
 				stanceData->m_RuledOut[RESOLVE_BRUTEFORCE].Clear();
@@ -478,7 +574,8 @@ namespace Engine {
 
 		// runs before ResolveYaw, so the eye yaw is still the one they sent
 		constexpr float FAKE_ON_LBY_TOLERANCE = 20.f;
-		const bool fakeOnLby = record->m_iChokeTicks > 1 && !record->m_bFakeWalking
+		// a player with no fake sends their LBY too: only once their body has flicked with the sent yaw held still
+		const bool fakeOnLby = record->m_iChokeTicks > 1 && !record->m_bFakeWalking && data.m_iStillAdjusts > 0
 			&& std::abs(Math::AngleNormalize(record->m_angEyeAngles.y - record->m_flLowerBodyYawTarget)) < FAKE_ON_LBY_TOLERANCE;
 		data.m_iFakeOnLbyRecords = fakeOnLby ? data.m_iFakeOnLbyRecords + 1 : 0;
 		// several in a row: a jitter or random fake lands within 20 of the LBY about one packet in nine (audit)
@@ -496,6 +593,8 @@ namespace Engine {
 		const bool adjusting = adjust.m_flWeight > 0.f && player->GetSequenceActivity(adjust.m_nSequence) == ACT_BALANCE_ADJUST;
 		const bool started = adjusting && (before.m_flWeight <= 0.f || adjust.m_nSequence != before.m_nSequence || adjust.m_flCycle < before.m_flCycle);
 		if (started) {
+			data.m_iStillAdjusts = SentYawHeld(data.m_flAdjustYaw, record->m_angEyeAngles.y) ? data.m_iStillAdjusts + 1 : 0;
+			data.m_flAdjustYaw = record->m_angEyeAngles.y;
 			// toward "breaker" only when the LBY lands 35+ off the yaw they sent: a player with no fake turning twice
 			// played two genuine updates and was marked a breaker, losing their plain LBY guess
 			if (std::abs(Math::AngleNormalize(record->m_flLowerBodyYawTarget - record->m_angEyeAngles.y)) > 35.f)
@@ -518,103 +617,38 @@ namespace Engine {
 
 	void CResolver::PredictBodyUpdates(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev) 
 	{
-		auto local = C_CSPlayer::GetLocalPlayer();
-		if (!local)
+		// the ESP bar counts down to a standing faker's next update; a run or a jump has none to wait for
+		g_ResolverData[player->EntIndex()].m_bPredictingUpdates = (record->m_fFlags & FL_ONGROUND) && !IsMoving(record)
+			&& record->m_iResolverMode != EResolverModes::RESOLVE_NONE;
+
+		const bool takeoffLby = prev && TakeoffLby(
+			!MissedPackets(record->m_flSimulationTime - prev->m_flSimulationTime, Interfaces::m_pGlobalVars->interval_per_tick),
+			record->m_fFlags & FL_ONGROUND, record->m_iChokeTicks, record->m_flLowerBodyYawTarget, prev->m_flLowerBodyYawTarget);
+		if (record->m_LbyTiming == LbyTiming::NoChange && !takeoffLby)
 			return;
 
-		// LBY only updates while the target is on the ground
-		if (!(player->m_fFlags() & FL_ONGROUND))
-			return;
-
-		// we have no reliable move data, we can't predict
-		if (!Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
+		if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_resolver) {
+			player_info_t info{};
+			Interfaces::m_pEngine->GetPlayerInfo(player->EntIndex(), &info);
+			char line[256];
+			snprintf(line, sizeof(line), "[resolver] %s: LBY %.0f to %.0f, %s, %s", info.szName, prev->m_flLowerBodyYawTarget,
+				record->m_flLowerBodyYawTarget, takeoffLby ? "in the air" : LbyTimingName(record->m_LbyTiming), players::StanceName(record->m_Stance));
+			PrintDebugLine(line, Color(160, 200, 255));
+			ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 		}
 
-		// a shot record already has the real angle; so does a player with no fake, whose sent yaw is real: a predicted
-		// flick would swap it for an LBY up to 35 degrees stale
-		if (record->m_iResolverMode == EResolverModes::RESOLVE_SHOT)
+		// a shot record already has the real angle; so does a player with no fake, whose sent yaw is real
+		if (record->m_iResolverMode == EResolverModes::RESOLVE_SHOT || record->m_iResolverMode == EResolverModes::RESOLVE_NONE)
 			return;
-		if (record->m_iResolverMode == EResolverModes::RESOLVE_NONE) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
-		}
 
-		// fake-walkers have their own resolver; their flicks aren't reliable
-		if (record->m_bFakeWalking) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
-		}
-
-		// lol
-		if (record->m_bFakeFlicking) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			Engine::g_ResolverData[player->EntIndex()].m_bCollectedValidMoveData = false;
-			return;
-		}
-
-		// get lag data about this player
-		Encrypted_t<Engine::C_EntityLagData> pLagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
-		if (!pLagData.IsValid()) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
-		}
-
-		// an LBY breaker turns the head away on the flick tick, so its LBY is never the real head;
-		// after two flick misses stop trusting flicks until they move again (the walk resolver resets this)
-		// a held LBY never updates, so a predicted flick would shoot an update that never comes
-		if (pLagData->m_iMissedShotsLBY >= 2 || Engine::g_ResolverData[player->EntIndex()].m_bBreaksLby
-			|| Engine::g_ResolverData[player->EntIndex()].m_bLbyHeld) {
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
-		}
-
-		// get records.
-		auto anim_data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
-
-		// inform esp that we're about to be the prediction process
-		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = true;
-
-		// check if the player is walking
-		if (record->m_vecVelocity.Length() > 0.1f && !record->m_bFakeWalking) {
-			// predict the first flick they have to do after they stop moving
-			Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
-			Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-			return;
-		}
-
-		// anim layer lby break detect thx nugsy.
-		if (anim_data->m_AnimationRecord.size() >= 2)
-		{
-			if (record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget && player->m_flAnimationTime() < Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate)
-			{
-				record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
-				record->m_resolver_mode = XorStr("distortion");
-				record->m_resolver_mode2 = XorStr("DISTORT");
-				record->m_angEyeAngles.y = record->m_angLastFlick.y = player->m_angEyeAngles().y = record->m_flLowerBodyYawTarget;
-				return;
-			}
-			
-			if (FreshBalanceAdjust(player, record, prev))
-			{
-				record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
-				record->m_resolver_mode = XorStr("flick");
-				record->m_resolver_mode2 = XorStr("FLICK");
-				// flick just happened, server realigns LBY again 1.1s later
-				Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 1.1f;
-				record->m_angEyeAngles.y = record->m_angLastFlick.y = player->m_angEyeAngles().y = record->m_flLowerBodyYawTarget;
-			}
-			else if (player->m_flAnimationTime() >= Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate)
-			{
-				record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
-				record->m_bFlickGuessed = true;
-				record->m_resolver_mode = XorStr("flick");
-				record->m_resolver_mode2 = XorStr("FLICK");
-				Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 1.1f;
-				record->m_angEyeAngles.y = record->m_angLastFlick.y = player->m_angEyeAngles().y = record->m_flLowerBodyYawTarget;
-			}
-		}
+		// The server writes LBY = eye yaw while animating a packet's first command, and lag compensation keeps that one
+		// pose for the whole packet. So on the record where the LBY changed their head is AT the LBY, a breaker's too: the
+		// flick itself is the pose we hit. Only on the records after it does a breaker's LBY point away from the head
+		record->m_iResolverMode = EResolverModes::RESOLVE_LBY_UPDATE;
+		record->m_iResolverStep = -1; // seen, no guess of a rotation
+		record->m_resolver_mode = XorStr("flick");
+		record->m_resolver_mode2 = XorStr("FLICK");
+		record->m_angEyeAngles.y = player->m_angEyeAngles().y = record->m_flLowerBodyYawTarget;
 	}
 
 	void CResolver::ResolveWalk(C_CSPlayer* player, C_AnimationRecord* record)
@@ -662,13 +696,10 @@ namespace Engine {
 		}
 		record->m_angEyeAngles.y = std::remainder(slots[slot], 360.f);
 		record->m_iResolverStep = slot;
-		Engine::g_ResolverData[player->EntIndex()].m_bPredictingUpdates = false;
-		Engine::g_ResolverData[player->EntIndex()].m_flNextBodyUpdate = player->m_flAnimationTime() + 0.22f;
 
 		// get lag data.
 		Encrypted_t<Engine::C_EntityLagData> pLagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 		if (pLagData.IsValid()) {
-			// predict the next time if they stop moving.
 			pLagData->m_iMissedShotsLBY = 0;
 			pLagData->m_iMissedShotsLastmove = 0;
 			pLagData->m_iMissedShotsFreestand = 0;
@@ -717,28 +748,22 @@ namespace Engine {
 		if (!local)
 			return;
 
-		// they have barely any speed. 
-		if (record->m_vecAnimationVelocity.Length2D() < 45.f)
-		{
-			record->m_iResolverMode = EResolverModes::RESOLVE_STAND;
-
-			// invoke our stand resolver.
-			ResolveStand(player, record);
-			return;
-		}
-		
 		record->m_iResolverMode = RESOLVE_AIR;
 		record->m_resolver_mode = XorStr("air");
 		record->m_resolver_mode2 = XorStr("AIR");
 
-		// guesses from their movement and from us (ResolverMath.hpp: AirYaw)
+		// guesses from their movement and from us (ResolverMath.hpp: NextAirYaw)
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int step = lagData.IsValid() ? lagData->m_iMissedShotsAir : 0;
+		const int missed = lagData.IsValid() && lagData->m_iMissedShotsAir > 0 ? lagData->m_iMissedAirGuess : -1;
+		// under this the direction is a strafe turning round or a jump on the spot, not where they are going. (Such a
+		// jumper went to the stand resolver, which starts on their LBY: nothing updates that in the air)
+		constexpr float DIRECTION_SPEED = 45.f;
+		const bool hasMove = record->m_vecAnimationVelocity.Length2D() >= DIRECTION_SPEED;
 		const float moveYaw = RAD2DEG(std::atan2(record->m_vecAnimationVelocity.y, record->m_vecAnimationVelocity.x));
 		Vector towardUs;
 		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
-		record->m_angEyeAngles.y = AirYaw(step, moveYaw, towardUs.y, record->m_flLowerBodyYawTarget, &record->m_iResolverStep,
-			lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] : -1);
+		record->m_angEyeAngles.y = NextAirYaw(missed, lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_AIR] : -1, towardUs.y,
+			hasMove, moveYaw, g_ResolverData[player->EntIndex()].m_AirLby.frozen, record->m_flLowerBodyYawTarget, &record->m_iResolverStep);
 	}
 
 	void CResolver::ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow)
@@ -847,6 +872,7 @@ namespace Engine {
 				record->m_angEyeAngles.y = angAway - 90.f;
 			else
 				record->m_angEyeAngles.y = angAway;
+			record->m_bEarlyLby = false; // our user's angle now: a miss there says nothing about that LBY
 			// the animation update right after this reads the player's angles, not the record's
 			player->m_angEyeAngles().y = record->m_angEyeAngles.y;
 		}

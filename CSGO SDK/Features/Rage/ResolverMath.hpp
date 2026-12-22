@@ -92,6 +92,12 @@ namespace Engine {
 		return std::remainder(picked[chosen], 360.f);
 	}
 
+	// two balance adjusts with the yaw they send unchanged between them: an LBY breaker's flicks. A player with no fake
+	// only plays one after turning, so their sent yaw moved
+	inline bool SentYawHeld(float lastAdjustYaw, float sentYaw) {
+		return std::fabs(lastAdjustYaw) <= 360.f && std::fabs(std::remainder(sentYaw - lastAdjustYaw, 360.f)) < 20.f;
+	}
+
 	// Standing brute-force yaw for the given miss count. Order: backwards from us (the usual 180 anti-aim
 	// facing us), their current LBY (no breaker), the common breaker deltas off it (+120, -120, +180;
 	// configs break by 115 to 130),
@@ -179,13 +185,176 @@ namespace Engine {
 		return PickYaw(misses, raw, ids, 9, ruled, index, learnedId);
 	}
 
-	// Air yaw: behind their movement, facing away from us (FamilyHook's default air yaw), either side of
-	// the movement, then the LBY frozen at takeoff (0 for 6 in logs).
-	// `index` gets the position picked after duplicates are dropped, for learning (not misses % 5: two guesses
-	// within 35 of each other merge, and the count is then under 5).
-	inline float AirYaw(int misses, float moveYaw, float towardUsYaw, float lby, int* index = nullptr, int learnedId = -1) {
-		const float raw[] = { moveYaw + 180.f, towardUsYaw + 180.f, moveYaw - 90.f, moveYaw + 90.f, lby };
-		static const int ids[] = { 0, 1, 2, 3, 4 };
-		return PickYaw(misses, raw, ids, 5, nullptr, index, learnedId);
+	// Air yaw: facing away from us, their LBY, behind their movement, then 50 degrees either side of away: three heads
+	// that far apart cover nearly every sideways head position.
+	// hasLby: the LBY is a yaw they had in the air (AirLby). Without that it is the ground's, and no guess here.
+	// hasMove: their sideways speed gives a real direction; without one (a jump on the spot) that guess is left out.
+	// The slot ids are by kind of guess, for learning, and 0 is the first: nothing learned yet reads as 0
+	constexpr int AIR_MOVE_GUESS = 1, AIR_LBY_GUESS = 4;
+	inline float AirYaw(int misses, float towardUsYaw, bool hasMove, float moveYaw, bool hasLby, float lby, int* index = nullptr, int learnedId = -1) {
+		constexpr float SIDE_STEP = 50.f;
+		const float away = towardUsYaw + 180.f;
+		float raw[5] = { away };
+		int ids[5] = { 0 };
+		int count = 1;
+		const auto add = [&](int id, float yaw) { ids[count] = id; raw[count++] = yaw; };
+		if (hasLby)
+			add(AIR_LBY_GUESS, lby);
+		if (hasMove)
+			add(AIR_MOVE_GUESS, moveYaw + 180.f);
+		add(2, away - SIDE_STEP);
+		add(3, away + SIDE_STEP);
+		return PickYaw(misses, raw, ids, count, nullptr, index, learnedId);
+	}
+
+	// The air guess for the next shot: the learned one, or after a miss (missedId, else -1) the one behind the guess that
+	// missed. Not a count of misses: the LBY and the movement come into the list and leave it from record to record, so the
+	// same count named another guess and an angle that had just missed was shot again
+	inline float NextAirYaw(int missedId, int learnedId, float towardUsYaw, bool hasMove, float moveYaw, bool hasLby, float lby, int* index = nullptr) {
+		if (missedId < 0)
+			return AirYaw(0, towardUsYaw, hasMove, moveYaw, hasLby, lby, index, learnedId);
+		if (missedId == AIR_MOVE_GUESS && !hasMove)
+			missedId = AIR_LBY_GUESS; // not in this list: on from the one before it (without an LBY, from the first)
+		return AirYaw(1, towardUsYaw, hasMove, moveYaw, hasLby, lby, index, missedId);
+	}
+
+	// A gap between two records longer than the most commands one packet can carry: they were dormant or packets were
+	// lost, and an LBY change across it may belong to a pose we never saw
+	constexpr int MAX_PACKET_TICKS = 16;
+	inline bool MissedPackets(float gap, float interval) { return gap > (float(MAX_PACKET_TICKS) + 0.5f) * interval; }
+
+	// The server only writes an LBY as the yaw of the pose it is making. Its ground test is the PREVIOUS update's flag
+	// (server.dll 0x10437EF2, refreshed later at 0x10435532), so a jump's first pose in the air writes one too: a changed
+	// LBY on a record that ends in the air is the yaw of that record's pose
+	inline bool TakeoffLby(bool seen, bool onGround, int ticks, float lby, float previousLby) {
+		return seen && !onGround && ticks > 1 && lby != previousLby;
+	}
+
+	// That LBY is one pose's: a record moved `ticks` ahead is their next packet's pose once it is nearer to that one (the
+	// server blends the two: LagCompMath.hpp, ServerRecordIndex)
+	inline bool NextPoseByThen(int ticks, int cycleTicks) { return 2 * ticks > cycleTicks; }
+
+	// Whether a jumper's LBY is a yaw they had in the air. Decided once per jump, at their second record there: moving at
+	// takeoff, it is the yaw of their first pose in the air. A jump on the spot writes none, also when they strafe later:
+	// that LBY is still the ground's
+	struct AirLby {
+		int records = 0; // in the air, this jump
+		bool frozen = false;
+
+		void Update(bool seen, bool onGround, bool lbyChanged, float speed, float previousSpeed) {
+			constexpr float MOVED_SPEED = 5.f;
+			if (onGround)
+				records = 0;
+			else if (seen)
+				++records;
+			else
+				records = 2; // the takeoff may be what we missed: not known until a new LBY, or until they land
+			if (records < 2 || !seen)
+				frozen = false;
+			else if (lbyChanged)
+				frozen = true; // written now (a hop inside one packet)
+			else if (records == 2)
+				frozen = speed >= MOVED_SPEED && previousSpeed >= MOVED_SPEED;
+		}
+	};
+
+	// when an LBY change came, against the server's own timer for a standing player
+	enum class LbyTiming { NoChange, Unknown, OnTime, Early };
+	inline const char* LbyTimingName(LbyTiming timing) {
+		static const char* const NAMES[] = { "no change", "unknown", "on time", "early" };
+		return NAMES[int(timing)];
+	}
+
+	// The server's LBY timer for one player, followed from the changes we see. It only ever writes LBY = eye yaw, on a
+	// packet's first command: 0.22 s after a moving update, 1.1 s after a standing one, or at once when they move. A
+	// breaker flicks when it runs out, so a change well before that is no flick: they nudged, or the flick changed nothing
+	// and the packet after it, their real, was written instead. Either way that LBY is their real
+	struct LbyTimer {
+		static constexpr float AFTER_MOVING = 0.22f;
+		static constexpr float EARLY_MARGIN = 0.035f; // two ticks of rounding: closer to the timer than this is on time
+
+		float due = 0.f;        // the next update; an estimate for the ESP bar while !known
+		bool known = false;     // due is when the server's timer really runs out: only then can a change be early
+		bool real = false;      // their LBY is their real yaw: their last change was early
+		int earlyChanges = 0;   // in this stop. Only the first is trusted: a breaker that nudges makes every flick look early
+		bool missed = false;    // an early LBY (missedLby) was shot at and wasn't their real. Kept until they run
+		float missedLby = 0.f;
+
+		// the server still moved them on this packet's first command: it wrote their LBY and restarted its short timer
+		void Moved(float now) {
+			due = now + AFTER_MOVING;
+			known = true;
+		}
+
+		void MissedEarly(float lby) {
+			real = false;
+			missed = true;
+			missedLby = lby;
+		}
+		bool HasMissed(float yaw) const { return missed && std::fabs(std::remainder(yaw - missedLby, 360.f)) < LBY_UPDATE_DELTA; }
+
+		// The last-move guess: an LBY written since the run is newer than the run's, unless it just missed as an early one.
+		// false: the run's is that same yaw, so there is no last-move guess left
+		bool LastMoveYaw(float runLby, float lby, bool updatedSinceRun, float& yaw) const {
+			yaw = updatedSinceRun && !HasMissed(lby) ? lby : runLby;
+			return !HasMissed(yaw);
+		}
+
+		// `yaw` and `previousYaw` are LBYs, `previousStill` whether we know the record before stood on the ground,
+		// `seen` false when there is no record before this one or packets were missed since
+		LbyTiming Update(float now, bool onGround, bool moving, float yaw, bool seen, bool previousStill, float previousYaw) {
+			if (!onGround || moving) {
+				real = false;
+				earlyChanges = 0;
+				// in the air the timer runs out unseen, and the first packet on the ground may still start in the air: no
+				// change there doesn't mean the flick came
+				known = false;
+				if (onGround) {
+					Moved(now);
+					missed = false;
+				}
+				return LbyTiming::NoChange;
+			}
+			if (!seen) {
+				real = known = false;
+				due = now + LBY_TIMER;
+				return LbyTiming::NoChange;
+			}
+			const float moved = std::fabs(std::remainder(yaw - previousYaw, 360.f));
+			if (moved == 0.f) {
+				// ran out with no change: the flick wrote the LBY they already had, so the next one is a whole timer on.
+				// (Not when nothing was written, which we can't see. Left unknown from here, no change ever counted as early
+				// and the simulated breakers lost 3 to 8 points)
+				if (now >= due)
+					due = now + LBY_TIMER;
+				return LbyTiming::NoChange;
+			}
+			if (!previousStill) {
+				// the change that ends a run: their last moving command, or a first flick. Under 35 degrees only moving
+				// does that; else the timer is a guess (called a flick, the real one 0.22 s on looked early).
+				// After a jump or dormancy it was unknown before and stays so
+				due = now + AFTER_MOVING;
+				known = known && moved < LBY_UPDATE_DELTA;
+				return LbyTiming::Unknown;
+			}
+			const LbyTiming timing = !known ? LbyTiming::Unknown : now < due - EARLY_MARGIN ? LbyTiming::Early : LbyTiming::OnTime;
+			if (timing == LbyTiming::Early)
+				++earlyChanges;
+			if (moved > LBY_UPDATE_DELTA)
+				real = timing == LbyTiming::Early;
+			if (earlyChanges > 1)
+				real = false;
+			due = now + LBY_TIMER;
+			known = true;
+			return timing;
+		}
+	};
+
+	// Trading the lag record we'd shoot for another, by the damage a probe of each does: for more damage, but a resolved
+	// one (its yaw seen, not guessed) goes for a guessed one only when that reaches `needed` and it doesn't itself
+	inline bool BetterRecord(bool resolved, float damage, bool otherResolved, float otherDamage, float needed) {
+		if (otherDamage <= damage)
+			return false;
+		return !resolved || otherResolved || (damage < needed && otherDamage >= needed);
 	}
 }

@@ -257,6 +257,8 @@ namespace Engine
 		record->m_flNetworkedEyeYaw = anim_record->m_flNetworkedEyeYaw;
 		record->m_flMoveYaw = anim_record->m_flMoveYaw;
 		record->m_iResolverStep = anim_record->m_iResolverStep;
+		record->m_Stance = anim_record->m_Stance;
+		record->m_References = anim_record->m_References;
 		record->m_flEyePitch = anim_record->m_angEyeAngles.pitch;
 		record->m_bIsShoting = anim_record->m_bIsShoting;
 		record->m_bIsValid = !anim_record->m_bIsInvalid;
@@ -267,7 +269,7 @@ namespace Engine
 		record->m_iLaggedTicks = TIME_TO_TICKS(anim_data->m_flSimulationTime - anim_data->m_flOldSimulationTime);
 		record->m_bResolved = anim_record->m_bResolved;
 		record->m_iResolverMode = anim_record->m_iResolverMode;
-		record->m_bFlickGuessed = anim_record->m_bFlickGuessed;
+		record->m_bEarlyLby = anim_record->m_bEarlyLby;
 		record->m_iChokeTicks = anim_record->m_iChokeTicks;
 		record->m_flLowerBodyYaw = anim_record->m_flLowerBodyYawTarget;
 

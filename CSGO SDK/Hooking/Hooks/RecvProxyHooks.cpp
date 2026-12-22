@@ -31,11 +31,6 @@ namespace Hooked
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (local && pStruct == local)
 			g_Vars.globals.m_flServerLby = pData->m_Value.m_Float;
-		const int index = static_cast<C_BaseEntity*>(pStruct)->EntIndex();
-		if (index > 0 && index < 65) {
-			g_Vars.globals.m_flReceivedLby[index] = pData->m_Value.m_Float;
-			g_Vars.globals.m_bReceivedLby[index] = true;
-		}
 	}
 
 	void RecvProxy_m_flAbsYaw(CRecvProxyData* pData, void* pStruct, void* pOut) {
@@ -62,19 +57,6 @@ namespace Hooked
 
 			Interfaces::m_pFlAbsYawSwap->GetOriginalFunction()(pData, pStruct, pOut);
 		}
-	}
-
-	void m_bClientSideAnimation(CRecvProxyData* pData, void* pStruct, void* pOut) {
-		auto local = C_CSPlayer::GetLocalPlayer();
-		if (!local || local->IsDead())
-			return Interfaces::m_bClientSideAnimationSwap->GetOriginalFunction()(pData, pStruct, pOut);
-
-		auto player = (C_CSPlayer*)pStruct;
-
-		if (player && player->IsPlayer() && !player->IsTeammate(local))
-			*(int*)pOut = (g_Vars.globals.m_bUpdatingAnimations ? 1 : 0);
-		else // teammates and every other animating entity get the server's value, or they can stop animating
-			Interfaces::m_bClientSideAnimationSwap->GetOriginalFunction()(pData, pStruct, pOut);
 	}
 
 	void RecvProxy_PlaybackRate(CRecvProxyData* pData, void* pStruct, void* pOut) {

@@ -16,6 +16,7 @@ namespace Engine {
 		RESOLVE_LBY_UPDATE,
 		RESOLVE_FAKEWALK,
 		RESOLVE_SHOT,      // fired on the tick they sent: the networked angles are their aim, nothing to resolve
+		RESOLVE_PATTERN,   // the angle our head hits proved for this player (the player list's Match pattern)
 	};
 
 	struct CResolverData {
@@ -36,7 +37,7 @@ namespace Engine {
 		float m_flBestYaw;
 		float m_flBestDistance;
 
-		float m_flNextBodyUpdate;
+		LbyTimer m_LbyTimer; // when the server next updates their standing LBY, and whether the one they have is their real
 		float m_flFinalResolverYaw;
 		float m_flOldLowerBodyYawTarget;
 		bool  m_bCollectedFreestandData;
@@ -48,8 +49,12 @@ namespace Engine {
 		int m_iBalanceAdjusts = 0;
 		bool m_bFakeOnLby = false; // standing with a choked fake sent on their LBY: Deatomizer's signature
 		int m_iFakeOnLbyRecords = 0; // standing choked records in a row with the fake on their LBY
+		int m_iStillAdjusts = 0;     // balance adjusts in a row with the yaw they send unchanged: LBY flicks, not a turning view
+		static constexpr float NO_ADJUST_YAW = 1000.f; // no adjust seen yet: never near a real yaw (SentYawHeld)
+		float m_flAdjustYaw = NO_ADJUST_YAW; // the yaw they sent at the last one
 		float m_flLbyChangeTime = 0.f; // simulation time their LBY last changed (or they last moved)
 		bool m_bLbyHeld = false;   // standing with no LBY update well past 1.1 s
+		AirLby m_AirLby;           // whether the LBY is a yaw they had in the air
 		int m_iMoveStartSide = 0;  // side of their standing LBY their feet were on at their last move start (MoveStartSide)
 	};
 
@@ -68,6 +73,8 @@ namespace Engine {
 		bool bFacingleft;
 	public:
 		void ResolveManual(C_CSPlayer* player, C_AnimationRecord* record, bool bDisallow = false);
+		void NoteStance(C_CSPlayer* player, C_AnimationRecord* record);
+		static bool IsGuess(int mode); // a yaw we guessed, not one we saw
 		void ResolveYaw(C_CSPlayer* player, C_AnimationRecord* record);
 		void PredictBodyUpdates(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev);
 		void DetectLbyBreaker(C_CSPlayer* player, C_AnimationRecord* record, C_AnimationRecord* prev);

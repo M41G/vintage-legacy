@@ -4,6 +4,7 @@
 #include <sstream>
 #include "Autowall.h"
 #include "Resolver.hpp"
+#include "PlayerList.hpp"
 #include "LagCompMath.hpp"
 #include <optional>
 #include "TickbaseShift.hpp"
@@ -18,8 +19,21 @@ namespace Engine
 	};
 
 	const char* ResolverModeName(int mode) {
-		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update", "fakewalk", "shot" };
-		return mode >= 0 && mode < 10 ? NAMES[mode] : "?";
+		static const char* const NAMES[] = { "none", "walk", "stand", "freestand", "last move", "bruteforce", "air", "lby update", "fakewalk", "shot", "pattern" };
+		return mode >= 0 && mode < int(std::size(NAMES)) ? NAMES[mode] : "?";
+	}
+
+	// what the yaw we shot at rested on, for the shot log
+	const char* ShotRule(const ShotSnapshot& shot) {
+		if (shot.ResolverType == EResolverModes::RESOLVE_LBY_UPDATE)
+			return (shot.resolve_record.m_iFlags & FL_ONGROUND) ? "seen flick" : "seen takeoff LBY";
+		if (shot.ResolverType == EResolverModes::RESOLVE_AIR && shot.resolve_record.m_iResolverStep == AIR_LBY_GUESS)
+			return "guess, LBY frozen in the air";
+		if (shot.ResolverType == EResolverModes::RESOLVE_AIR && shot.resolve_record.m_iResolverStep < 0)
+			return "guess, takeoff LBY for their next packet";
+		if (shot.resolve_record.m_bEarlyLby && shot.ResolverType == EResolverModes::RESOLVE_LAST_LBY)
+			return "early";
+		return shot.ResolverType == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(shot.ResolverType) ? "guess" : "sent angles";
 	}
 
 	bool CanHitPlayer(C_LagRecord* pRecord, int iSide, const Vector& vecEyePos, const Vector& vecEnd, int iHitboxIndex) {
@@ -56,19 +70,53 @@ namespace Engine
 	};
 
 	// which ruled-out list a mode's misses feed: every standing mode guesses into the bruteforce rotation
-	RuledOutYaws* RuledOutFor(C_EntityLagData* lagData, int mode) {
+	// (a pattern shot stood in for whichever of them their stance would have used)
+	RuledOutYaws* RuledOutFor(C_EntityLagData* lagData, int mode, players::Stance stance) {
+		if (mode == EResolverModes::RESOLVE_PATTERN)
+			mode = stance == players::Stance::FakeWalking ? EResolverModes::RESOLVE_FAKEWALK
+				: stance == players::Stance::Standing || stance == players::Stance::Crouching ? EResolverModes::RESOLVE_BRUTEFORCE
+				: EResolverModes::RESOLVE_NONE;
+		// not an LBY update: a flick's head sits on the LBY for that record only, so its misses rule out nothing for others
 		switch (mode) {
+		case EResolverModes::RESOLVE_LAST_LBY: // a fake walker's too, after an early LBY change
+			return &lagData->m_RuledOut[stance == players::Stance::FakeWalking ? EResolverModes::RESOLVE_FAKEWALK : EResolverModes::RESOLVE_BRUTEFORCE];
 		case EResolverModes::RESOLVE_STAND:
-		case EResolverModes::RESOLVE_LAST_LBY:
 		case EResolverModes::RESOLVE_FREESTAND:
 		case EResolverModes::RESOLVE_BRUTEFORCE:
-		case EResolverModes::RESOLVE_LBY_UPDATE:
 			return &lagData->m_RuledOut[EResolverModes::RESOLVE_BRUTEFORCE];
 		case EResolverModes::RESOLVE_FAKEWALK:
 			return &lagData->m_RuledOut[EResolverModes::RESOLVE_FAKEWALK];
 		default:
 			return nullptr;
 		}
+	}
+
+	// a judged shot for the player list's pattern: a hit on `hitgroup`, or a resolver miss (-1). Only a yaw we
+	// guessed, shot at the head, says something about their anti-aim: a body shot crosses most yaws, and an LBY flick, a
+	// player with no fake or one who was shooting showed us the yaw. Those count in the table only
+	void LearnPattern(int playerIndex, const C_LagRecord& record, int hitgroup, int aimedHitbox, bool sameRecord = true) {
+		const bool guessed = record.m_iResolverMode == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(record.m_iResolverMode);
+		players::Learn(playerIndex, record.m_Stance, { record.m_flEyeYaw, record.m_References }, hitgroup,
+			guessed && aimedHitbox == HITBOX_HEAD && sameRecord);
+	}
+
+	// the resolver log's line for a shot at a matched pattern, before that shot itself is learned
+	void LogPatternShot(const ShotSnapshot& shot) {
+		if (shot.ResolverType != EResolverModes::RESOLVE_PATTERN || !g_Vars.misc.resolver_debug || !g_Vars.misc.debug_resolver)
+			return;
+		const auto& record = shot.resolve_record;
+		const players::Match match = players::PatternMatch(shot.playerIdx, record.m_Stance);
+		if (!match.found)
+			return; // cleared or switched off since the shot
+		static const char* const REFERENCE_NAMES[players::REFERENCE_COUNT] = { "LBY", "away from us", "sent yaw", "movement" };
+		player_info_t info{ };
+		Interfaces::m_pEngine->GetPlayerInfo(shot.playerIdx, &info);
+		char line[256];
+		snprintf(line, sizeof(line), "[resolver] %s: pattern used, %s, %s %+.0f (%d head hits of %d agree, %d misses against)",
+			info.szName, players::StanceName(record.m_Stance), REFERENCE_NAMES[int(match.reference)], match.offset,
+			match.agree, match.proofs, match.against);
+		PrintDebugLine(line, Color(160, 200, 255));
+		ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 	}
 
 	// bullet-line elimination: turn the aimed hitbox about their origin through every yaw; wherever this
@@ -325,7 +373,7 @@ namespace Engine
 				// timing put the server on another moment, and only a miss on THAT record says the yaw guess was wrong
 				// (FamilyHook's miss check: an aimed-record miss alone was blamed on the resolver and ruled out yaws)
 				std::optional<C_LagRecord> serverRecord;
-				if (!targetDead && it->snapshot->serverEvalTime >= 0.f && !lag_data->m_History.empty()) {
+				if (it->snapshot->serverEvalTime >= 0.f && !lag_data->m_History.empty()) {
 					constexpr int MAX_HISTORY = 64;
 					float simTimes[MAX_HISTORY];
 					bool brokeFromOlder[MAX_HISTORY];
@@ -349,6 +397,7 @@ namespace Engine
 				}
 
 				g_Vars.globals.m_iFiredShots++;
+				LogPatternShot(*it->snapshot);
 
 				// one line per shot for tuning the resolver: console + log.resolver in the game folder
 				auto LogShotDebug = [&](const std::string& outcome) {
@@ -378,14 +427,14 @@ namespace Engine
 					const float speed = record.m_vecVelocity.Length2D();
 
 					// running per-mode tally for this session; spread and wall misses aren't the resolver's fault
-					static int modeHits[10] = { }, modeMisses[10] = { };
-					const size_t mode = std::min<size_t>(shot.ResolverType, 9);
+					static int modeHits[EResolverModes::RESOLVE_PATTERN + 1] = { }, modeMisses[std::size(modeHits)] = { };
+					const size_t mode = std::min<size_t>(shot.ResolverType, std::size(modeHits) - 1);
 					if (outcome.rfind("HIT", 0) == 0)
 						++modeHits[mode];
 					else if (outcome.rfind("MISS, resolver", 0) == 0)
 						++modeMisses[mode];
 					std::string session;
-					for (size_t m = 0; m < 10; ++m) {
+					for (size_t m = 0; m < std::size(modeHits); ++m) {
 						if (!modeHits[m] && !modeMisses[m])
 							continue;
 						session += std::string(session.empty() ? "" : ", ") + ResolverModeName(m)
@@ -409,34 +458,32 @@ namespace Engine
 					else
 						snprintf(backtrackNote, sizeof(backtrackNote), "%.0f ms inside the server's limits", shot.lagCompMargin * 1000.f);
 
-					// the entity's own LBY field beside the record's (the server's): they should match, and have not
+					// the entity's own LBY field beside the record's: the same value, unless they updated it since the record
 					C_CSPlayer* const logged = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
 					const float entityLby = logged ? logged->m_flLowerBodyYawTarget() : 0.f;
 
 					// the packet that carried the shot: the first sent at or after its command. Splits "server answered" into
 					// our side (choked) and the network and server
 					char sentNote[48] = "packet not found";
-					{
-						const SentPacket* carrier = nullptr;
-						for (const SentPacket& packet : g_sentPackets)
-							if (shot.command && packet.command >= shot.command && (!carrier || packet.command < carrier->command))
-								carrier = &packet;
-						if (carrier)
-							snprintf(sentNote, sizeof(sentNote), "packet left %.0f ms after the shot", (carrier->time - shot.time) * 1000.f);
-					}
+					const SentPacket* carrier = nullptr;
+					for (const SentPacket& packet : g_sentPackets)
+						if (shot.command && packet.command >= shot.command && (!carrier || packet.command < carrier->command))
+							carrier = &packet;
+					if (carrier)
+						snprintf(sentNote, sizeof(sentNote), "packet left %.0f ms after the shot", (carrier->time - shot.time) * 1000.f);
 
 					char line[1600];
 					snprintf(line, sizeof(line),
 						"[shot] %s%s: %s (aimed %s, expected %d)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s, choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
+						"   target: resolver %s (%s), choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
 						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height | %s, server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
 						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
 						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.viewHeight, shot.chokedAtShot, int(shot.landFlag), shot.animDuck, shot.groundTicks, shot.weaponMode, shot.penalty,
 						shot.hitchance, coneDeg, offDeg, offUnits, (last_impact - shot.eye_pos).Length(), toAim.Length(), verdict,
-						ResolverModeName(shot.ResolverType), record.m_iChokeTicks, shot.backtrackTicks,
+						ResolverModeName(shot.ResolverType), ShotRule(shot), record.m_iChokeTicks, shot.backtrackTicks,
 						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
 						(record.m_iFlags & FL_ONGROUND) ? "on ground" : "in air", record.m_flDuckAmount,
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw,
@@ -477,6 +524,46 @@ namespace Engine
 					}
 					PrintDebugLine(impactsLine, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", impactsLine);
+
+					// did the server have us where we aimed from: its origin against our prediction on the packet that carried
+					// the shot. Behind our movement with a modifier under 1 and a hit before the answer: slowed by that hit while
+					// the shot was in flight. Growing with repeats: the server ran our last command again (CommandCredit).
+					// Neither: commands lost, likelier with incoming loss (the client can't measure its own). About 0 with the bullet sideways: the angle, not the position
+					// (none of these count against the resolver: a bullet outside the cone never does, below)
+					{
+						// the first acknowledged packet from the carrier on: a snapshot can be lost, or cover two packets
+						const SentPacket* answer = nullptr;
+						for (const SentPacket& packet : g_sentPackets)
+							if (carrier && packet.answered && packet.command >= carrier->command && packet.command - carrier->command <= 3 * 16
+								&& (!answer || packet.command < answer->command))
+								answer = &packet;
+						char position[224] = "not measured (no snapshot answered its packet)";
+						if (answer) {
+							const FlatSplit off = SplitFlat(answer->error.x, answer->error.y, answer->velocity.x, answer->velocity.y);
+							snprintf(position, sizeof(position), "server minus predicted at cmd %d (shot %d): along %+.1f right %+.1f up %+.1f | velocity %.0f | modifier %.2f",
+								answer->command, shot.command, off.along, off.right, answer->error.z, answer->velocity.Length2D(), answer->modifier);
+						}
+						char packetNote[192] = "packet not found";
+						if (carrier)
+							snprintf(packetNote, sizeof(packetNote), "packet %d cmds, %.0f ms since the last send, credit %d left, repeats %d of move %.0f/%.0f",
+								carrier->commands, carrier->sinceLast * 1000.f, carrier->server.credit, carrier->server.repeats,
+								carrier->server.forward, carrier->server.side);
+						char hits[128] = " none";
+						int written = 0;
+						for (const HitOnUs& hit : g_hitsOnUs)
+							if (hit.time > shot.time - 1.f && hit.time <= Interfaces::m_pGlobalVars->realtime)
+								written += snprintf(hits + written, sizeof(hits) - written, " %+.0f ms (%d dmg)", (hit.time - shot.time) * 1000.f, hit.damage);
+						// the shot's own miss at the target's distance, as seen along the aim
+						const Vector landed = hitDir * toAim.Length();
+						const FlatSplit miss = SplitFlat(landed.x, landed.y, aimDir.x, aimDir.y);
+						const float missUp = landed.z * aimDir.Length2D() - miss.along * aimDir.z;
+						const auto* channel = Interfaces::m_pEngine->GetNetChannelInfo();
+						char originLine[768];
+						snprintf(originLine, sizeof(originLine), "   origin: %s | %s | incoming loss %.0f%% | hits on us:%s | bullet %+.1f right %+.1f up of the aim",
+							position, packetNote, channel ? channel->GetAvgLoss(FLOW_INCOMING) * 100.f : 0.f, hits, miss.right, missUp);
+						PrintDebugLine(originLine, Color(160, 200, 255));
+						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", originLine);
+					}
 
 					// Where the server really fired from: the bullet's own line, followed back to where we stood. Two impacts
 					// far enough apart give that line exactly (spread and all); one impact is followed back along the angle
@@ -635,14 +722,23 @@ namespace Engine
 
 						if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LBY_UPDATE)
 							++lag_data->m_iMissedShotsLBY;
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LAST_LBY && it->snapshot->resolve_record.m_bEarlyLby) {
+							// the early LBY wasn't their real after all: back to the ordinary guesses. Not counted as a
+							// last-move miss: that guess goes on to the LBY of their run, which was never shot (LastMoveYaw)
+							Engine::g_ResolverData[it->snapshot->playerIdx].m_LbyTimer.MissedEarly(it->snapshot->resolve_record.m_flLowerBodyYaw);
+							++lag_data->m_iMissedShots;
+						}
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LAST_LBY)
 							++lag_data->m_iMissedShotsLastmove;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_FREESTAND)
 							++lag_data->m_iMissedShotsFreestand;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_BRUTEFORCE)
 							++lag_data->m_iMissedShotsBrute;
-						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR)
+						// (not a takeoff's LBY aimed at their next packet, step -1: no guess of the rotation, so counted below)
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR && it->snapshot->resolve_record.m_iResolverStep >= 0) {
 							++lag_data->m_iMissedShotsAir;
+							lag_data->m_iMissedAirGuess = it->snapshot->resolve_record.m_iResolverStep;
+						}
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK) {
 							// the walk resolver skips slots that repeat an earlier one: count on from the slot actually shot,
 							// or a skip followed by a miss landed on the same guess again (audit)
@@ -662,9 +758,10 @@ namespace Engine
 							AddMissLog(XorStr("resolver"));
 						}
 						LogShotDebug(XorStr("MISS, resolver"));
+						LearnPattern(it->snapshot->playerIdx, *judgedRecord, -1, it->snapshot->Hitbox);
 
 						// the bullet line proves every yaw that would have put the aimed hitbox on it wrong
-						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType);
+						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType, it->snapshot->resolve_record.m_Stance);
 						if (ruled) {
 							const int added = RuleOutCrossedYaws(judgedRecord, it->snapshot->eye_pos, last_impact, it->snapshot->Hitbox, *ruled);
 							if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
@@ -729,12 +826,26 @@ namespace Engine
 					// only a head hit proves the yaw: a body box sits near their origin and crosses most yaws, so a body hit
 					// overwrote the learned guess and cleared the ruled-out yaws on evidence of nothing
 					const bool confirms = group == 1;
+					// the server on another moment with another pose: the hit says nothing about the yaw we aimed at
+					const bool sameRecord = !serverRecord || (serverRecord->m_Stance == rec.m_Stance
+						&& std::fabs(Math::AngleNormalize(serverRecord->m_flEyeYaw - rec.m_flEyeYaw)) < players::MATCH_RANGE * 0.5f);
+					LearnPattern(shot.playerIdx, rec, std::max(group, 0), shot.Hitbox, sameRecord);
+					if (confirms && mode == EResolverModes::RESOLVE_PATTERN) {
+						lag_data->m_iMissedShots = 0; // where a pattern's misses count
+						// and the mode that shot this same angle before it became the pattern's (ResolveYaw keepsMode): its miss
+						// kept "body aim after a miss" on for good
+						if (rec.m_Stance == players::Stance::InAir)
+							lag_data->m_iMissedShotsAir = 0;
+						else if (rec.m_Stance == players::Stance::Standing || rec.m_Stance == players::Stance::Crouching)
+							lag_data->m_iMissedShotsLastmove = 0;
+					}
 					const int missesBefore = misses ? *misses : 0;
 					const bool learned = confirms && misses && rec.m_iResolverStep >= 0;
 					if (learned) {
 						lag_data->m_iLearnedStep[mode] = rec.m_iResolverStep;
 						*misses = 0;
-						if (RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), int(mode)))
+						lag_data->m_iMissedShots = 0; // an early LBY's or a pattern's: it kept "body aim after a miss" on for good
+						if (RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), int(mode), rec.m_Stance))
 							ruled->Clear(); // found them: start fresh from the guess that hit
 					}
 
@@ -773,6 +884,7 @@ namespace Engine
 				Engine::g_ResolverData[i].m_sMoveData.m_flSimulationTime = 0.f;
 				Engine::g_ResolverData[i].m_bCollectedValidMoveData = false;
 				Engine::g_ResolverData[i].m_iMoveStartSide = 0;
+				Engine::g_ResolverData[i].m_LbyTimer = {};
 			}
 			g_Vars.globals.m_iFiredShots = 0;
 			this->m_Shapshots.clear();

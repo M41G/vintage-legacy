@@ -25,6 +25,7 @@ extern Vector AutoPeekPos;
 #include "../../Features/Visuals/Hitmarker.hpp"
 #include "../../Features/Rage/AntiAim.hpp"
 #include "../../Features/Visuals/NadeHelper.hpp"
+#include "../../Features/Visuals/ShownPose.hpp"
 #include "../../Features/Miscellaneous/AutoBuy.hpp"
 
 extern float fl_Override;
@@ -305,8 +306,8 @@ namespace Hooked
 
 
 		// pull the lower body direction towards the eye direction, but only when the player is moving
-		// we landed.
-		if (!g_Vars.globals.m_bGround && state->m_bOnGround) {
+		// we landed. (Anti-aim on: it keeps the body itself; landing without speed the server doesn't move the LBY)
+		if (!g_Vars.antiaim.enabled && !g_Vars.globals.m_bGround && state->m_bOnGround) {
 			g_Vars.globals.m_flBody = g_Vars.globals.RegularAngles.y;
 			g_Vars.globals.m_flBodyPred = g_Vars.globals.m_flAnimTime;
 		}
@@ -342,6 +343,8 @@ namespace Hooked
 			auto boneCount = local->m_CachedBoneData().Count();
 			std::memcpy(g_Vars.globals.m_RealBonesPositions, local->m_vecBonePos(), boneCount * sizeof(Vector));
 			std::memcpy(g_Vars.globals.m_RealBonesRotations, local->m_quatBoneRot(), boneCount * sizeof(Quaternion));
+
+			ShownPose::Build(local); // from what the real bones were just built from, the lean at 0 included
 
 			local->m_AnimOverlay().Element(12).m_flWeight = flWeight12Backup;
 			if (local->m_CachedBoneData().Base() != local->m_BoneAccessor().m_pBones) {
@@ -551,11 +554,13 @@ namespace Hooked
 			g_DoubleTap.lastWait = wait;
 		}
 		else if (g_DoubleTap.charged < DoubleTap_t::ChargeLimit() && g_DoubleTap.shiftAmount == 0
-			&& !(_cmd->buttons & IN_ATTACK)
+			// a weapon switch is on one command only: dropped, the key press was lost
+			&& !(_cmd->buttons & (IN_ATTACK | IN_RELOAD)) && _cmd->weaponselect == 0
 			&& Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime > 0.2f
 			// a charge starts on the tick after a send, never mid-choke: the choked commands carry the real, the
-			// charge commands after them are dropped, and the real then stayed networked for the whole 0.22 s charge
-			&& (g_DoubleTap.charged > 0 || Interfaces::m_pClientState->m_nChokedCommands() == 0)
+			// charge commands after them are dropped, and the real then stayed networked for the whole 0.22 s charge.
+			// The same for a charge going on after a switch or reload: that command may have been choked
+			&& Interfaces::m_pClientState->m_nChokedCommands() == 0
 			// the server doesn't move us on charge ticks: wait until auto peek has walked us back, and time it to
 			// finish as the gun is ready again (a slow gun's charge is no use before that)
 			// (start only: charge ticks don't advance our tickbase, so rechecking would stall every other tick)
@@ -584,6 +589,10 @@ namespace Hooked
 			_cmd->tick_count = INT_MAX;
 			_cmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_USE | IN_JUMP);
 			*bSendPacket = true;
+			g_lastSendTime = Interfaces::m_pGlobalVars->realtime;
+			g_DoubleTap.server.Tick(0, Engine::g_serverCommandLimit); // dropped, so it spends no credit
+			g_DoubleTap.server.forward = _cmd->forwardmove;
+			g_DoubleTap.server.side = _cmd->sidemove;
 
 			g_Vars.globals.m_bInCreateMove = false;
 			return false;
@@ -594,6 +603,7 @@ namespace Hooked
 			// not charging although not full: say why, once per reason
 			const char* wait = g_DoubleTap.shiftAmount ? "a shift is still waiting to be sent"
 				: (_cmd->buttons & IN_ATTACK) ? "attack is held"
+				: (_cmd->buttons & IN_RELOAD) || _cmd->weaponselect ? "a reload or weapon switch goes first"
 				: Interfaces::m_pGlobalVars->realtime - g_Vars.globals.m_flLastShotTime <= 0.2f ? "less than 0.2 s since the last shot"
 				: g_Vars.globals.WasShootingInPeek ? "auto peek is walking us back"
 				: nadeCharge ? "waiting for a send to start on"
@@ -698,6 +708,7 @@ namespace Hooked
 		// the aim). Hold it one command, choked, and fire on the next. Not a double tap shot, which isn't hidden
 		// Only a fresh press: holding a semi-auto, stripping attack for a command reads as a release to the server and
 		// putting it back as a new press, so it fired again every time the gun was ready
+		// Not the revolver: letting go of attack for a command restarts its cocking
 		const bool userAttack = cmd->buttons & IN_ATTACK;
 		const bool freshClick = weaponInfo.IsValid() && (weaponInfo->m_bFullAuto || !s_userAttackBefore);
 		s_userAttackBefore = userAttack;
@@ -707,6 +718,7 @@ namespace Hooked
 			s_heldClick = false;
 		}
 		else if (g_Vars.rage.hide_shots && userAttack && freshClick && g_Vars.globals.bCanWeaponFire
+			&& weapon->m_iItemDefinitionIndex() != WEAPON_REVOLVER
 			&& Interfaces::m_pClientState->m_nChokedCommands() == 0 && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
 			&& weaponInfo.IsValid() && weaponInfo->m_iWeaponType > WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType <= WEAPONTYPE_MACHINEGUN) {
 			cmd->buttons &= ~IN_ATTACK;
@@ -868,10 +880,11 @@ namespace Hooked
 
 			// retrack peek (FamilyHook): after an auto peek shot, keep choking while auto peek walks us back, so the packet
 			// that finally goes out already has us at the peek spot. 14 choked + the send stays inside the server's 16.
-			// Not with double tap: it times its own packets
+			// Not with double tap: it times its own packets, and right after its shift a choke moves us (JustReleased)
 			const bool retracking = g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
 				&& g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero() && g_DoubleTap.charged == 0
-				&& g_DoubleTap.shiftAmount == 0 && Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
+				&& g_DoubleTap.shiftAmount == 0 && !g_DoubleTap.JustReleased(cmd->command_number)
+				&& Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
 			if (retracking)
 				*bSendPacket = false;
 
@@ -958,9 +971,18 @@ namespace Hooked
 			pLocal->pl().v_angle = globals->PreviousViewangles;
 		}
 
+		const int carried = Interfaces::m_pClientState->m_nChokedCommands() + 1;
+		g_DoubleTap.server.Tick(*bSendPacket ? carried : 0, Engine::g_serverCommandLimit);
+
 		if (*bSendPacket) {
 			g_Vars.globals.WasShootingInChokeCycle = false;
-			g_sentPackets[g_sentPacketNext++ % 64] = { cmd->command_number, Interfaces::m_pGlobalVars->realtime };
+			const float now = Interfaces::m_pGlobalVars->realtime;
+			g_sentPackets[g_sentPacketNext++ % 64] = { cmd->command_number, now, carried, now - g_lastSendTime, g_DoubleTap.server,
+				pLocal->m_vecOrigin(), pLocal->m_vecVelocity() };
+			g_lastSendTime = now;
+			g_DoubleTap.server.repeats = 0;
+			g_DoubleTap.server.forward = cmd->forwardmove;
+			g_DoubleTap.server.side = cmd->sidemove;
 
 			g_Vars.globals.LastChokedCommands = Interfaces::m_pClientState->m_nChokedCommands();
 

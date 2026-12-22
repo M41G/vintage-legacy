@@ -2,6 +2,7 @@
 #include "../displacement.hpp"
 #include "../sdk.hpp"
 #include "../Valve/CBaseHandle.hpp"
+#include "../../Features/Visuals/ShownPose.hpp"
 
 void IHandleEntity::SetRefEHandle( const CBaseHandle& handle ) {
 	using Fn = void( __thiscall* )( void*, const CBaseHandle& );
@@ -499,6 +500,10 @@ Vector* C_BaseAnimating::m_vecBonePos( ) {
 }
 
 Vector C_BaseAnimating::GetBonePos( int bone ) {
+	// the eye height is worked out from this, also while drawing: never from the shown pose
+	if( const matrix3x4_t* real = ShownPose::RealBones( this ) )
+		return Vector( real[ bone ][ 0 ][ 3 ], real[ bone ][ 1 ][ 3 ], real[ bone ][ 2 ][ 3 ] );
+
 	matrix3x4_t matrix[ 128 ];
 	if( SetupBones( matrix, 128, 0x100, Interfaces::m_pGlobalVars->curtime ) ) {
 		return Vector( matrix[ bone ][ 0 ][ 3 ], matrix[ bone ][ 1 ][ 3 ], matrix[ bone ][ 2 ][ 3 ] );

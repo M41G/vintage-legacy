@@ -101,6 +101,16 @@ struct DoubleTap_t {
 	int traceShotCommand = 0;
 	int traceUntilCommand = 0;
 	bool followUp = false; // a fast gun's charged shot went out: its second shot is due inside the trace window
+
+	// The commands right after a release. Skipped extras spend none of the server's command credit, so it is still full:
+	// choke now and the server runs our last command again every tick, and the shot leaves 27 to 35 units from where we
+	// aimed (logs 2026-12-20, three second shots with retrack peek). So nothing chokes on purpose in here
+	// (after traceShotCommand too: a reconnect starts the command numbers over, and an old window must not hold for minutes)
+	// shortcut: the credit can stay full past the window, a later first long choke still repeats commands; gate on
+	// `server.credit` if the shot report's "origin:" line shows repeats there
+	bool JustReleased(int command) const { return command > traceShotCommand && command <= traceUntilCommand; }
+
+	Engine::CommandCredit server; // what the server can still run of ours, for the shot report; a new life starts it over
 };
 inline DoubleTap_t g_DoubleTap;
 
@@ -111,9 +121,26 @@ inline int g_chokedShotCommand = 0;
 
 // the last sent packets: their last command and when they went out (realtime), so the shot report can tell how long a
 // shot waited on our side before the server could see it
-struct SentPacket { int command = 0; float time = 0.f; };
+// The rest is the shot report's "origin:" line: what we predicted on that command and what the server had there
+struct SentPacket {
+	int command = 0;
+	float time = 0.f;
+	int commands = 0;      // it carried
+	float sinceLast = 0.f; // seconds after the packet before it
+	Engine::CommandCredit server; // the server's estimated credit as it went out, and the movement it held until then
+	Vector origin, velocity;
+	bool answered = false; // a snapshot acknowledged exactly this command (FrameStageNotify)
+	Vector error;          // the server's origin in it minus ours
+	float modifier = 1.f;  // and its velocity modifier: under 1, a hit is slowing us
+};
 inline SentPacket g_sentPackets[64];
 inline int g_sentPacketNext = 0;
+inline float g_lastSendTime = 0.f; // charge commands too, which g_sentPackets leaves out
+
+// the last hits on us, as they reached us (realtime)
+struct HitOnUs { float time = 0.f; int damage = 0; };
+inline HitOnUs g_hitsOnUs[4];
+inline int g_hitsOnUsNext = 0;
 
 // one [doubletap] trace line to the console and log.doubletap; only with Misc > Resolver debug log on
 void DoubleTapLog(const char* format, ...);

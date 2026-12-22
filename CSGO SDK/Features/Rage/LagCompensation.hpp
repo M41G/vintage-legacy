@@ -59,12 +59,14 @@ namespace Engine
 		int m_iFlags;
 		int m_iLaggedTicks = 0;
 		int m_iResolverMode;
-		bool m_bFlickGuessed = false;
+		bool m_bEarlyLby = false;
 		int m_iChokeTicks = 0;          // from the alive-loop layer (AnimationSystem)
 		float m_flLowerBodyYaw = 0.f;
 		float m_flNetworkedEyeYaw = 0.f; // what they sent; m_flEyeYaw is our resolved guess
 		float m_flMoveYaw = 0.f;         // direction their origin moved (air / fake-walk guesses hang off it)
 		int m_iResolverStep = -1;        // which guess of the mode's rotation this record used (-1: none)
+		players::Stance m_Stance = players::Stance::Standing; // when it was resolved, with the yaws a pattern can hang on
+		players::References m_References;
 
 		float m_flInterpolateTime = 0.f;
 
@@ -109,6 +111,7 @@ namespace Engine
 		int m_iMissedShotsFreestand = 0;
 		int m_iMissedShotsBrute = 0;
 		int m_iMissedShotsAir = 0;
+		int m_iMissedAirGuess = -1;   // which air guess missed last (while m_iMissedShotsAir > 0)
 		int m_iMissedShotsWalk = 0;   // kept while they move; cleared at round start
 		int m_iMissedShotsFakewalk = 0;
 		// per resolver mode, the guess step that last hit this player; rotations start there (kept across rounds)

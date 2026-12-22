@@ -14,6 +14,34 @@ namespace Engine {
 		return std::clamp(g_serverCommandLimit - 2, 1, 14);
 	}
 
+	// The server's side of our commands (server.dll 1.36.2.9, 0x102e8d94 and 0x102e9269): each server tick adds one credit,
+	// each command it runs spends one, and with more than the limit saved up it runs our last command once more, movement
+	// included. An estimate from what we send: loss and jitter are not in it
+	struct CommandCredit {
+		int credit = 0, repeats = 0;       // repeats: since our last packet
+		float forward = 0.f, side = 0.f;   // the last sent command's movement: what a repeat runs
+
+		// one tick: `run` of our commands go out that it will run (0 while choking or charging)
+		constexpr void Tick(int run, int limit) {
+			++credit;
+			Spend(run);
+			if (credit > limit) {
+				credit = limit;
+				++repeats;
+			}
+		}
+		constexpr void Spend(int commands) { credit = std::max(0, credit - commands); }
+	};
+	static_assert([] { // a 14 tick charge, the shot, then 14 choked: 12 repeats; sending every tick saves nothing up
+		CommandCredit charged, normal;
+		for (int i = 0; i < 14; ++i)
+			charged.Tick(0, 16), normal.Tick(1, 16);
+		charged.Tick(1, 16);
+		for (int i = 0; i < 14; ++i)
+			charged.Tick(0, 16);
+		return charged.repeats == 12 && charged.credit == 16 && normal.credit == 0 && normal.repeats == 0;
+	}());
+
 	// one packet's probe: its last command, the tickbase it ran at, and how many commands it carried
 	struct CommandProbe {
 		int command = 0, tickbase = 0, sent = 0;

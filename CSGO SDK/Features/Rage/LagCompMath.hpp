@@ -128,4 +128,13 @@ namespace Engine {
 		}
 		return 0;
 	}
+
+	// a flat offset split along a direction and to the right of it; as x and y when there is no direction
+	struct FlatSplit { float along, right; };
+	inline FlatSplit SplitFlat(float x, float y, float directionX, float directionY) {
+		const float length = std::hypot(directionX, directionY);
+		if (length < 0.001f)
+			return { x, y };
+		return { (x * directionX + y * directionY) / length, (x * directionY - y * directionX) / length };
+	}
 }

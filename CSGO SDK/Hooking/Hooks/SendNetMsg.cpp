@@ -33,8 +33,8 @@ void BypassChokeLimit(CCLCMsg_Move_t* CL_Move, INetChannel* pNetChan) {
 	if (CL_Move->m_nNewCommands != 15 || Interfaces::m_pClientState->m_nChokedCommands() <= 14)
 		return;
 
-	using assign_lol = std::string& (__thiscall*)(void*, uint8_t*, size_t);
-	auto assign_std_autistic_string = (assign_lol)Engine::Displacement.Function.m_StdStringAssign;
+	using assign_fn = std::string& (__thiscall*)(void*, uint8_t*, size_t);
+	auto assign_std_string = (assign_fn)Engine::Displacement.Function.m_StdStringAssign;
 
 	// rebuild CL_SendMove
 	uint8_t data[4000];
@@ -92,7 +92,7 @@ void BypassChokeLimit(CCLCMsg_Move_t* CL_Move, INetChannel* pNetChan) {
 		CL_Move->m_nBackupCommands = 0;
 
 		int curbit = (buf.m_iCurBit + 7) >> 3;
-		assign_std_autistic_string(CL_Move->m_data, buf.m_pData, curbit);
+		assign_std_string(CL_Move->m_data, buf.m_pData, curbit);
 	}
 }
 

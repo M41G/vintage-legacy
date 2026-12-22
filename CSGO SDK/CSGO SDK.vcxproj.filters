@@ -264,6 +264,8 @@
     <ClCompile Include="Features\Game\Prediction.cpp">
       <Filter>Features\Engine</Filter>
     </ClCompile>
+    <ClCompile Include="Features\Visuals\ShownPose.cpp" />
+    <ClCompile Include="Features\Visuals\ShownModel.cpp" />
     <ClCompile Include="Features\Game\SetupBones.cpp">
       <Filter>Features</Filter>
     </ClCompile>
@@ -339,6 +341,7 @@
       <Filter>Features\Engine</Filter>
     </ClCompile>
     <ClCompile Include="Features\Rage\Resolver.cpp" />
+    <ClCompile Include="Features\Rage\PlayerList.cpp" />
     <ClCompile Include="SDK\Classes\IInputSystem.cpp" />
     <ClCompile Include="Utils\Math.cpp" />
   </ItemGroup>
@@ -632,9 +635,6 @@
     <ClInclude Include="SDK\Displacement.hpp">
       <Filter>License</Filter>
     </ClInclude>
-    <ClInclude Include="Utils\defs.hpp">
-      <Filter>Utils</Filter>
-    </ClInclude>
     <ClInclude Include="SDK\Definitions.hpp">
       <Filter>SDK\Other Data</Filter>
     </ClInclude>
@@ -824,6 +824,12 @@
       <Filter>Features\Engine</Filter>
     </ClInclude>
     <ClInclude Include="Features\Rage\Resolver.hpp" />
+    <ClInclude Include="Features\Rage\PlayerList.hpp" />
+    <ClInclude Include="Features\Rage\PlayerPattern.hpp" />
+    <ClInclude Include="Features\Visuals\LooksMath.hpp" />
+    <ClInclude Include="Features\Visuals\ShownPose.hpp" />
+    <ClInclude Include="Features\Visuals\ShownModel.hpp" />
+    <ClInclude Include="Features\Visuals\ShownModelMath.hpp" />
     <ClInclude Include="SDK\Classes\INetworkStringTable.h" />
   </ItemGroup>
   <ItemGroup>

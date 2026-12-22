@@ -441,14 +441,10 @@ namespace Engine
 		record->m_vecOrigin = pThis->player->m_vecOrigin();
 		record->m_angEyeAngles = pThis->player->m_angEyeAngles();
 		record->m_flSimulationTime = pThis->m_flSimulationTime;
-		// The LBY as the server's update delivered it (the receive hook keeps it), not the entity's own field: since
-		// that hook went in the field has read 0 for every enemy (log.resolver, 93 shots in a row: "lby 0.0 (server
-		// sent 117.9)"), and the resolver's LBY, walk, bruteforce and breaker logic all ran on an LBY of 0. What
-		// zeroes the field is not found yet; the shot log prints both. Before the first update for a slot arrives
-		// (injected mid-round) the field is all there is.
-		const int slot = player->EntIndex();
-		record->m_flLowerBodyYawTarget = slot > 0 && slot < 65 && g_Vars.globals.m_bReceivedLby[slot]
-			? g_Vars.globals.m_flReceivedLby[slot] : pThis->player->m_flLowerBodyYawTarget();
+		// the entity's own field is the server's LBY: only the network and the constructor write it in client.dll, and we
+		// only write back a record's. (It read 0 while a hook meant for m_bClientSideAnimation sat on it by mistake.)
+		// Not a copy kept per slot: a new player's LBY of 0 may never be sent, and they would inherit the last one's
+		record->m_flLowerBodyYawTarget = pThis->player->m_flLowerBodyYawTarget();
 
 		auto weapon = (C_WeaponCSBaseGun*)(player->m_hActiveWeapon().Get());
 
@@ -745,6 +741,8 @@ namespace Engine
 				// if the enemy is resolved, why bother overriding?
 				g_Resolver.ResolveManual(player, current.Xor(), bResolved);
 			}
+			else if (resolve) // a bot: nothing to resolve, but the player list's table counts hits by stance
+				g_Resolver.NoteStance(player, current.Xor());
 
 			// a player with no fake (a bot, or the resolver found none): their sent yaw is real, so a stale LBY far
 			// from it puts the feet with the eyes, as the server has them

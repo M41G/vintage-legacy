@@ -197,6 +197,7 @@ namespace Interfaces
 		Engine::C_LagRecord* record = nullptr;
 		Engine::C_AnimationRecord* animrecord = nullptr;
 		C_CSPlayer* player = nullptr;
+		players::Settings own; // the player list's settings for them
 		bool overrideHitscan = false;
 		bool preferHead = false;
 		bool preferBody = false;
@@ -315,21 +316,25 @@ namespace Interfaces
 		// only sanity checks, etc.
 		virtual bool Run(Encrypted_t<CUserCmd> cmd, C_CSPlayer* local, bool* sendPacket);
 
-		virtual bool GetBoxOption(mstudiobbox_t* hitbox, mstudiohitboxset_t* hitboxSet, float& ps, bool override_hitscan) {
+		virtual bool GetBoxOption(mstudiobbox_t* hitbox, mstudiohitboxset_t* hitboxSet, float& ps, bool override_hitscan, const players::Settings& own) {
 			if (!hitbox)
 				return false;
 
 			if (!hitboxSet)
 				return false;
 
+			const auto wanted = [&](bool weapons, players::HitboxBit bit) {
+				return own.ownHitboxes ? (own.hitboxes & bit) != 0 : weapons;
+			};
+
 			if (hitboxSet->pHitbox(HITBOX_PELVIS) == hitbox) {
 				ps = m_rage_data->rbot->body_point_scale;
-				return m_rage_data->rbot->hitboxes_pelvis;
+				return wanted(m_rage_data->rbot->hitboxes_pelvis, players::HitPelvis);
 			}
 
 			if (hitboxSet->pHitbox(HITBOX_RIGHT_FOOT) == hitbox || hitboxSet->pHitbox(HITBOX_LEFT_FOOT) == hitbox) {
 				ps = m_rage_data->rbot->point_scale;
-				return m_rage_data->rbot->hitboxes_feets;
+				return wanted(m_rage_data->rbot->hitboxes_feets, players::HitFeet);
 			}
 
 			switch (hitbox->group) {
@@ -340,7 +345,7 @@ namespace Interfaces
 
 				ps = m_rage_data->rbot->point_scale;
 
-				return (m_rage_data->rbot->hitboxes_head);
+				return wanted(m_rage_data->rbot->hitboxes_head, players::HitHead);
 				break;
 			case Hitgroup_Neck: // just neck
 
@@ -348,28 +353,28 @@ namespace Interfaces
 					return false;
 
 				ps = m_rage_data->rbot->point_scale;
-				return  (m_rage_data->rbot->hitboxes_neck);
+				return wanted(m_rage_data->rbot->hitboxes_neck, players::HitHead);
 				break;
 			case Hitgroup_Chest:
 
 				ps = m_rage_data->rbot->point_scale;
-				return m_rage_data->rbot->hitboxes_chest;
+				return wanted(m_rage_data->rbot->hitboxes_chest, players::HitChest);
 				break;
 			case Hitgroup_Stomach:
 				ps = m_rage_data->rbot->body_point_scale;
-				return m_rage_data->rbot->hitboxes_stomach;
+				return wanted(m_rage_data->rbot->hitboxes_stomach, players::HitStomach);
 				break;
 			case Hitgroup_RightLeg:
 			case Hitgroup_LeftLeg:
 				if (hitboxSet->pHitbox(HITBOX_RIGHT_FOOT) != hitbox && hitboxSet->pHitbox(HITBOX_LEFT_FOOT) != hitbox) {
 					ps = m_rage_data->rbot->point_scale;
-					return m_rage_data->rbot->hitboxes_legs;
+					return wanted(m_rage_data->rbot->hitboxes_legs, players::HitLegs);
 				}
 				break;
 			case Hitgroup_RightArm:
 			case Hitgroup_LeftArm:
 				ps = m_rage_data->rbot->point_scale;
-				return m_rage_data->rbot->hitboxes_arms;
+				return wanted(m_rage_data->rbot->hitboxes_arms, players::HitArms);
 				break;
 			default:
 				return false;
@@ -408,18 +413,19 @@ namespace Interfaces
 
 		// sort records, choose best and calculate damage
 		// return true if target is valid
-		__forceinline int GeneratePoints(C_CSPlayer* player, std::vector<C_AimTarget>& aim_targets, std::vector<C_AimPoint>& aim_points);
+		__forceinline int GeneratePoints(C_CSPlayer* player, const players::Settings& own, std::vector<C_AimTarget>& aim_targets, std::vector<C_AimPoint>& aim_points);
 		// damage a shot needs on a target with this much health: the setting (or override), 100+ meaning HP + the
-		// rest, never more than it takes to kill. One rule for both the point filter and the final check
-		float MinDamage(int hp) {
+		// rest, never more than it takes to kill. One rule for both the point filter and the final check. The player
+		// list's own damage for them stands in for the weapon's; the override key still wins
+		float MinDamage(int hp, const players::Settings& own) {
 			// a weapon with no override amount set (0, the default) keeps its minimum damage: with the key alone
 			// switching it, 0 would have fired at any damage
 			const int setting = g_Vars.rage.key_dmg_override.enabled && m_rage_data->rbot->min_damage_override_amount > 0
-				? m_rage_data->rbot->min_damage_override_amount : m_rage_data->rbot->min_damage_visible;
+				? m_rage_data->rbot->min_damage_override_amount : own.ownDamage ? own.minDamage : m_rage_data->rbot->min_damage_visible;
 			const float needed = setting > 100 ? float(hp + setting - 100) : float(setting);
 			return std::min(needed, float(hp));
 		}
-		virtual Engine::C_LagRecord* GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup);
+		virtual Engine::C_LagRecord* GetBestLagRecord(C_CSPlayer* player, const players::Settings& own, Engine::C_BaseLagRecord* backup);
 
 		virtual bool IsRecordValid(C_CSPlayer* player, Engine::C_LagRecord* record);
 
@@ -483,14 +489,19 @@ namespace Interfaces
 
 	// the last command the gun wasn't ready on: a bolt sniper's spread is still settling for a few ticks after
 	static int s_gunNotReadyCommand = 0;
+	// the last command hide shots choked so that the shot isn't a packet's first (AimAtPoint)
+	static int s_hideShotChokeCommand = 0;
 
 	// a gun with a scope: the snipers, the AUG and the SG 553
 	static bool HasScope(int item) {
 		return item == WEAPON_AWP || item == WEAPON_SSG08 || item == WEAPON_SCAR20 || item == WEAPON_G3SG1
 			|| item == WEAPON_AUG || item == WEAPON_SG553;
 	}
-	// the hit chance a shot needs: the unscoped one on a scoped gun fired without the scope, when it is set
-	static float SettingHitchance(const CVariables::RAGE* rbot, C_WeaponCSBaseGun* weapon, bool scoped) {
+	// the hit chance a shot needs: the player list's own for that target, scoped or not, else the unscoped one on a
+	// scoped gun fired without the scope, when it is set
+	static float SettingHitchance(const CVariables::RAGE* rbot, C_WeaponCSBaseGun* weapon, bool scoped, const players::Settings& own) {
+		if (own.ownHitchance)
+			return float(own.hitchance);
 		return !scoped && rbot->hitchance_noscope > 0.f && weapon && HasScope(weapon->m_iItemDefinitionIndex())
 			? rbot->hitchance_noscope : rbot->hitchance;
 	}
@@ -884,11 +895,8 @@ namespace Interfaces
 		case Engine::RESOLVE_NONE:       // no fake: the sent angles are real
 		case Engine::RESOLVE_WALK:       // moving: LBY is the real yaw
 		case Engine::RESOLVE_SHOT:
+		case Engine::RESOLVE_LBY_UPDATE: // their LBY changed on this record: it is the real yaw
 			return true;
-		case Engine::RESOLVE_LBY_UPDATE: // a flick we saw: LBY is the real yaw; one guessed from the timer may not be
-			if (!record->m_bFlickGuessed)
-				return true;
-			break;
 		default:
 			break;
 		}
@@ -1065,7 +1073,7 @@ namespace Interfaces
 		const bool scopedOrScoping = local->m_bIsScoped() || WillAutoScope(m_rage_data->rbot, m_rage_data->m_pWeapon,
 			weaponInfo->m_iWeaponType, local->m_fFlags() & FL_ONGROUND, local->m_flDuckAmount(), local->m_vecVelocity().Length2D() > 5.f,
 			targetDistance);
-		const float settingHitchance = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scopedOrScoping);
+		const float settingHitchance = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scopedOrScoping, point->target->own);
 		const bool hitchanceOn = settingHitchance > 0.0f && m_rage_data->m_flSpread != 0.0f && m_rage_data->m_flInaccuracy != 0.0f;
 		const float accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
 		if (!hitchanceOn && m_rage_data->m_pLocal->m_vecVelocity().Length2D() >= accurateSpeed)
@@ -1087,7 +1095,7 @@ namespace Interfaces
 		// shot that went over the head (logs: eye 42.3 of 64.1, 5.1 units off aim, outside the cone)
 		const auto hitsFromEyeOffset = [&](float dz) {
 			const int health = point->target->player->m_iHealth();
-			const float need = (std::min)(MinDamage(health), float(health));
+			const float need = (std::min)(MinDamage(health, point->target->own), float(health));
 			if (point->damage < need)
 				return false;
 			const Vector ours = m_rage_data->m_vecEyePos;
@@ -1169,7 +1177,10 @@ namespace Interfaces
 			// our eye can read unpulled (64.0 of 64.1) while the server's landing pose pulls it down: shot 12.8 units low,
 			// chest instead of head (logs: landing flag 1, 16 ticks on ground, anim duck 0). So test that dip too
 			constexpr float LAND_DIP_PULL = 12.0f; // shortcut: from one log's 12.8 units, not measured; tune from more landing misses
-			if (!measuringLanding && choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || dipping)
+			// not on the command after hide shots' own choke: our pose was fresh when it chose to choke, and the send forced
+			// below made it choke again, so no shot went for the first half second of every landing
+			const bool hideShotChoke = choked == 1 && m_rage_data->m_pCmd->command_number == s_hideShotChokeCommand + 1;
+			if (!measuringLanding && !hideShotChoke && choked > 0 && onGround && (g_Vars.globals.m_iGroundTicks <= choked || dipping)
 				&& !(bothEyesHit() && hitsFromEyeOffset((unpulled - LAND_DIP_PULL) - m_rage_data->m_vecEyePos.z))) {
 				m_rage_data->m_bHeldForEye = true;
 				// don't sit out the rest of the choke: send now, so the next command starts a packet with our pose fresh
@@ -1468,8 +1479,12 @@ namespace Interfaces
 			if (!player || player == m_rage_data->m_pLocal || player->IsDead() || player->m_bGunGameImmunity() || player->IsTeammate(m_rage_data->m_pLocal))
 				continue;
 
+			const players::Settings own = players::For(idx);
+			if (own.friendly)
+				continue;
+
 			if (!player->IsDormant())
-				GeneratePoints(player, m_rage_data->m_targets, m_rage_data->m_aim_points);
+				GeneratePoints(player, own, m_rage_data->m_targets, m_rage_data->m_aim_points);
 		}
 
 		if (m_rage_data->m_targets.empty())
@@ -1562,6 +1577,9 @@ namespace Interfaces
 			if (!tempPoints.empty()) {
 				target.record->Apply(target.player);
 
+				// safe points only, for this player: with none of those they are no target, and don't hold up the others
+				const auto allowed = [&](const C_AimPoint& p) { return !target.own.forceSafe || p.safe; };
+
 				// scan all valid points
 				for (size_t i = 0u; i < tempPoints.size(); ++i)
 					ScanPoint(&tempPoints.at(i));
@@ -1570,15 +1588,15 @@ namespace Interfaces
 				// every other command: the latch below holds the brake 6 ticks, so this halves the probe cost for nothing
 				if (lookAhead && !m_rage_data->m_bEarlyStop && (m_rage_data->m_pCmd->command_number & 1) == 0) {
 					const int health = std::clamp(target.player->m_iHealth(), 0, 100);
-					const float need = MinDamage(health);
-					const auto worthIt = [&](const C_AimPoint& p) { return p.damage >= need || p.damage >= health; };
+					const float need = MinDamage(health, target.own);
+					const auto worthIt = [&](const C_AimPoint& p) { return allowed(p) && (p.damage >= need || p.damage >= health); };
 					// the look-ahead is a prediction: it brakes only for a clear shot, 5% over what is needed. One that just
 					// made it (100 on a lethal-only scout) read just under from the real spot and braked us for nothing
 					// edge points need more: they sit on the hitbox's rim, and from the spot we really stop at one that just
 					// cleared read under the need (logs: look-ahead 107 for a 100 need, no shot, hit while stopped)
 					const auto clearAhead = [&](const C_AimPoint& p) {
 						const float margin = p.center ? 1.05f : 1.15f;
-						return p.damage >= need * margin || p.damage >= health * margin;
+						return allowed(p) && (p.damage >= need * margin || p.damage >= health * margin);
 					};
 					// Braking early only pays when the shot it sets up can be taken. If the weapon's hit chance is out of
 					// reach from the look-ahead spot even standing still (too far for this gun, a sniper unscoped with
@@ -1599,7 +1617,7 @@ namespace Interfaces
 						const float stoppedInaccuracy = (stoppedDucked || duckThere > 0.5f)
 							? (scopedThere ? info->m_flInaccuracyCrouchAlt : info->m_flInaccuracyCrouch)
 							: (scopedThere ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand);
-						const float chance = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scopedThere);
+						const float chance = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scopedThere, target.own);
 						const float moving = m_rage_data->m_flInaccuracy;
 						if (chance <= 0.f || m_rage_data->m_flSpread == 0.f || moving == 0.f) // no hit chance set, or no spread
 							return true;
@@ -1656,7 +1674,7 @@ namespace Interfaces
 				int hp = target.player->m_iHealth();
 
 				for (auto& p : tempPoints) {
-					if (p.damage > 1.0f) {
+					if (p.damage > 1.0f && allowed(p)) {
 						if (!p.isHead) {
 							if (p.damage >= hp) {
 								p.isLethal = true;
@@ -1744,6 +1762,37 @@ namespace Interfaces
 		return false;
 	}
 
+	// A best point that failed its shot-time checks (the wall re-trace or the spread rays) sits out for 16 commands, that
+	// hitbox only: the same point used to win again every tick with nothing fired, while the target's other points (a
+	// clear head) were never tried, and the spread block stopped the whole target
+	static int s_failedHitbox[65] = {};
+	static int s_failedUntil[65] = {};
+	static bool FailedLately(int player, int hitbox, int command) {
+		return s_failedHitbox[player] == hitbox && command < s_failedUntil[player]
+			&& command > s_failedUntil[player] - 64; // a reconnect resets the command count
+	}
+
+	// A priority target whose hit chance kept failing for half a second steps back behind the others for a second: it
+	// outranks everyone, so out of reach for this gun it kept every other enemy from being shot for as long as it was in view
+	struct PriorityWait { int fails = 0, last = 0, steppedBackAt = 0; };
+	static PriorityWait s_priorityWait[65];
+	static void NotePriorityFail(int player, int command) {
+		constexpr int GIVE_UP_FAILS = 32, NEW_WAIT_GAP = 8;
+		auto& wait = s_priorityWait[player];
+		if (command - wait.last > NEW_WAIT_GAP || command < wait.last)
+			wait.fails = 0;
+		wait.last = command;
+		if (++wait.fails >= GIVE_UP_FAILS) {
+			wait.fails = 0;
+			wait.steppedBackAt = command;
+		}
+	}
+	static bool SteppedBack(int player, int command) {
+		constexpr int STEP_BACK_TICKS = 64;
+		const int at = s_priorityWait[player].steppedBackAt;
+		return at && command >= at && command - at <= STEP_BACK_TICKS;
+	}
+
 	void C_Ragebot::SelectBestTarget()
 	{
 		if (m_rage_data->m_aim_data.empty())
@@ -1790,16 +1839,33 @@ namespace Interfaces
 			return (a != nullptr || (a != nullptr && b != nullptr && a == b)) ? true : false;
 		};
 
+		// RunHitscan would skip every point of some: with anyone else to shoot, those don't hold up the rest
+		// (a stepped back priority target too: the last target or the closest, he would hold them up without his priority)
+		const auto shootable = [&](const C_AimTarget& data) {
+			if (data.own.priority && SteppedBack(data.player->EntIndex(), m_rage_data->m_pCmd->command_number))
+				return false;
+			return std::any_of(data.points.begin(), data.points.end(), [&](const C_AimPoint& p) {
+				return (p.safe || !g_Vars.rage.force_safe_point.enabled)
+					&& !FailedLately(data.player->EntIndex(), p.hitboxIndex, m_rage_data->m_pCmd->command_number);
+			});
+		};
+		const bool anyShootable = std::any_of(m_rage_data->m_aim_data.begin(), m_rage_data->m_aim_data.end(), shootable);
+
+		// a player with priority goes ahead of everyone without it, the last target included
+		const bool priorityHere = std::any_of(m_rage_data->m_aim_data.begin(), m_rage_data->m_aim_data.end(),
+			[&](const C_AimTarget& data) { return data.own.priority && (shootable(data) || !anyShootable); });
+		const auto outranked = [&](const C_AimTarget& data) { return (priorityHere && !data.own.priority) || (anyShootable && !shootable(data)); };
+
 		// we stay on the player we last shot only while he is still among those we can hit. Before, a last target
 		// who had gone behind cover made every other enemy get skipped until he died
 		int sticky = 0;
 		for (const auto& data : m_rage_data->m_aim_data)
-			if (!data.points.empty() && data.player->EntIndex() == m_rage_data->m_iLastTarget)
+			if (!data.points.empty() && !outranked(data) && data.player->EntIndex() == m_rage_data->m_iLastTarget)
 				sticky = m_rage_data->m_iLastTarget;
 
 		for (auto& data : m_rage_data->m_aim_data) {
 			// this should never happen, just to be extra safe.
-			if (data.points.empty())
+			if (data.points.empty() || outranked(data))
 				continue;
 
 			const bool isSticky = sticky && data.player->EntIndex() == sticky;
@@ -1812,12 +1878,6 @@ namespace Interfaces
 		}
 
 	}
-
-	// A best point that failed its shot-time checks (the wall re-trace or the spread rays) sits out for 16 commands, that
-	// hitbox only: the same point used to win again every tick with nothing fired, while the target's other points (a
-	// clear head) were never tried, and the spread block stopped the whole target
-	static int s_failedHitbox[65] = {};
-	static int s_failedUntil[65] = {};
 
 	std::pair<bool, C_AimPoint> C_Ragebot::RunHitscan() {
 		m_rage_data->m_vecEyePos = g_Vars.globals.m_vecFixedEyePosition;
@@ -1846,9 +1906,7 @@ namespace Interfaces
 		for (auto& p : m_rage_data->m_aim_points) {
 			if (p.damage < 1.f || (forceSafe && !p.safe))
 				continue;
-			const int pointTarget = p.target->player->EntIndex();
-			if (s_failedHitbox[pointTarget] == p.hitboxIndex && scanCommand < s_failedUntil[pointTarget]
-				&& scanCommand > s_failedUntil[pointTarget] - 64) // a reconnect resets the command count
+			if (FailedLately(p.target->player->EntIndex(), p.hitboxIndex, scanCommand))
 				continue;
 
 			// if we got no bestPoint yet, we should always take the first point
@@ -1869,7 +1927,7 @@ namespace Interfaces
 			if (p.target->bodyFirst && p.isBody != bestPoint->isBody) {
 				const int health = std::clamp(p.target->player->m_iHealth(), 0, 100);
 				const C_AimPoint& body = p.isBody ? p : *bestPoint;
-				if (body.damage >= MinDamage(health)) {
+				if (body.damage >= MinDamage(health, p.target->own)) {
 					if (p.isBody)
 						bestPoint = &p;
 					continue;
@@ -1920,7 +1978,7 @@ namespace Interfaces
 					// each point against its own target's health: the list mixes players (audit)
 					const auto usable = [&](const C_AimPoint& point) {
 						const int health = point.target->player->m_iHealth();
-						return point.damage >= health || point.damage >= MinDamage(health);
+						return point.damage >= health || point.damage >= MinDamage(health, point.target->own);
 					};
 					if (!usable(p) && usable(*bestPoint))
 						continue;
@@ -1983,7 +2041,7 @@ namespace Interfaces
 		int hp = bestPoint ? std::clamp(bestPoint->target->player->m_iHealth(), 0, 100) : 0;
 
 
-		const float mindmg = MinDamage(hp);
+		const float mindmg = bestPoint ? MinDamage(hp, bestPoint->target->own) : 0.f;
 
 		// wall shots: the bullet isn't the centre ray. Across the spread cone a wall can be thicker at an edge or a
 		// corner can block it outright (logs: 112 predicted, 62 dealt; shots stopped at the wall). The centre ray
@@ -2150,6 +2208,8 @@ namespace Interfaces
 					++m_rage_data->m_iWaitEye;
 				else
 					++m_rage_data->m_iWaitHitchance;
+				if (bestPoint->target->own.priority && m_rage_data->m_bFailedHitchance && m_rage_data->m_pLocal->CanShoot())
+					NotePriorityFail(targetIndex, command);
 
 				// a kill held for a third of a second: say why, once
 				const int waited = m_rage_data->m_iWaitGun + m_rage_data->m_iWaitSpeed + m_rage_data->m_iWaitEye + m_rage_data->m_iWaitHitchance;
@@ -2489,7 +2549,7 @@ namespace Interfaces
 		int hp = std::clamp(pPoint->target->player->m_iHealth(), 0, 100);
 
 
-		const float mindmg = MinDamage(hp);
+		const float mindmg = MinDamage(hp, pPoint->target->own);
 
 
 		// we did not hit head
@@ -2530,7 +2590,7 @@ namespace Interfaces
 		}
 	}
 
-	int C_Ragebot::GeneratePoints(C_CSPlayer* player, std::vector<C_AimTarget>& aim_targets, std::vector<C_AimPoint>& aim_points) {
+	int C_Ragebot::GeneratePoints(C_CSPlayer* player, const players::Settings& own, std::vector<C_AimTarget>& aim_targets, std::vector<C_AimPoint>& aim_points) {
 		auto lagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!lagData.IsValid() || lagData->m_History.empty() || !lagData->m_History.front().m_bIsValid)
 			return 0;
@@ -2559,7 +2619,7 @@ namespace Interfaces
 		Engine::C_BaseLagRecord backup;
 		backup.Setup(player);
 
-		auto record = GetBestLagRecord(player, &backup);
+		auto record = GetBestLagRecord(player, own, &backup);
 		if (!record || !IsRecordValid(player, record)) {
 			backup.Apply(player);
 			return 0;
@@ -2579,6 +2639,7 @@ namespace Interfaces
 		auto& aim_target = aim_targets.emplace_back();
 		aim_target.player = player;
 		aim_target.record = record;
+		aim_target.own = own;
 		//aim_target.animrecord = animrecord;
 		aim_target.backup = backup;
 		aim_target.preferBody = m_rage_data->rbot->prefer_body || g_Vars.rage.prefer_body.enabled; // + Force body aim
@@ -2587,16 +2648,18 @@ namespace Interfaces
 			const int mode = record->m_iResolverMode;
 			const bool unsure = mode == Engine::RESOLVE_STAND || mode == Engine::RESOLVE_FREESTAND
 				|| mode == Engine::RESOLVE_BRUTEFORCE || mode == Engine::RESOLVE_FAKEWALK;
-			const int misses = lagData->m_iMissedShots + lagData->m_iMissedShotsLBY + lagData->m_iMissedShotsLastmove
+			// not flick misses: those aimed at a yaw we saw, and say nothing about the guess on any other record
+			const int misses = lagData->m_iMissedShots + lagData->m_iMissedShotsLastmove
 				+ lagData->m_iMissedShotsFreestand + lagData->m_iMissedShotsBrute + lagData->m_iMissedShotsFakewalk + lagData->m_iMissedShotsAir;
 			aim_target.bodyFirst = g_Vars.rage.prefer_body.enabled
 				|| (m_rage_data->rbot->body_aim_air && !(record->m_iFlags & FL_ONGROUND))
 				|| (m_rage_data->rbot->body_aim_unsure && unsure)
 				|| (m_rage_data->rbot->body_aim_missed && misses > 0);
 		}
+		// a learned pattern was proven by head hits, so the head is worth it too
 		//									last move							 flick	
 		aim_target.preferHead = int(record->m_iResolverMode == 4) || int(record->m_iResolverMode == 7) || record->m_vecVelocity.Length() > 0.1f
-			|| record->m_iResolverMode == Engine::EResolverModes::RESOLVE_SHOT;
+			|| record->m_iResolverMode == Engine::EResolverModes::RESOLVE_SHOT || record->m_iResolverMode == Engine::EResolverModes::RESOLVE_PATTERN;
 
 		auto addedPoints = 0;
 		for (int i = 0; i < HITBOX_MAX; i++) {
@@ -2611,12 +2674,12 @@ namespace Interfaces
 			bool limb = i >= 12 && i <= 19;
 
 			// skip loop if running or neck
-			if (neck || (limb && m_rage_data->rbot->ignorelimbs_ifwalking && record->m_vecVelocity.Length() > 0.1f))
+			if (neck || (limb && !aim_target.own.ownHitboxes && m_rage_data->rbot->ignorelimbs_ifwalking && record->m_vecVelocity.Length() > 0.1f))
 				continue;
 
 
 
-			if (!GetBoxOption(hitbox, hitboxSet, ps, aim_target.overrideHitscan))
+			if (!GetBoxOption(hitbox, hitboxSet, ps, aim_target.overrideHitscan, own))
 				continue;
 
 			ps *= 0.01f;
@@ -2658,6 +2721,12 @@ namespace Interfaces
 		const Vector step(0.f, 0.f, 18.f); // ground moves trace this far up, so the floor under them isn't a wall
 		Vector origin = record.m_vecOrigin, velocity = record.m_vecVelocity;
 		bool onGround = record.m_iFlags & FL_ONGROUND;
+		// a takeoff's LBY was seen for that record's own pose: on their next one it is a guess, and gets a guess's checks. Its
+		// step stays -1: no guess of the air rotation, so a hit teaches that nothing
+		if (!onGround && record.m_iResolverMode == Engine::RESOLVE_LBY_UPDATE && Engine::NextPoseByThen(ticks, record.m_iLaggedTicks)) {
+			record.m_iResolverMode = Engine::RESOLVE_AIR;
+			record.m_bResolved = false;
+		}
 		if (!onGround) {
 			velocity.z = Engine::EndOfChokeVz(velocity.z, record.m_iChokeTicks, gravity, dt);
 			// the record's direction is the choke's average, about its middle: turned on to where the choke ended
@@ -2722,7 +2791,7 @@ namespace Interfaces
 			RAD2DEG(std::atan2(before.y, before.x)), ticks);
 	}
 
-	Engine::C_LagRecord* C_Ragebot::GetBestLagRecord(C_CSPlayer* player, Engine::C_BaseLagRecord* backup) {
+	Engine::C_LagRecord* C_Ragebot::GetBestLagRecord(C_CSPlayer* player, const players::Settings& own, Engine::C_BaseLagRecord* backup) {
 		auto lagData = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
 		if (!lagData.IsValid() || lagData->m_History.empty() || player->IsDormant())
 			return nullptr;
@@ -2854,34 +2923,56 @@ namespace Interfaces
 		// reaches the minimum damage. Only when it doesn't (they've pulled back) does a record up to 100 ms behind get a
 		// look, and the one that takes the most damage wins. Ties used to go to the older record, which shot backtrack
 		// even when the newest was just as easy. Not further back than 100 ms: near the 200 ms limit a wobble in our ping
-		// makes the server rewind to another moment. A resolved pick is never traded for an unresolved one
-		if (g_Vars.rage.prefer_backtrack) {
+		// makes the server rewind to another moment. A resolved pick is traded for an unresolved one only when it can't
+		// reach the minimum damage and the other can (BetterRecord)
+		// The probe also runs with the option off when the pick is an older, resolved one: a flick from behind a wall
+		// held us off the newest record until it expired, even with the player in the open since.
+		// shortcut: without the option only the newest record is tried, two probes at most per enemy and tick
+		const bool olderPick = pBestRecord != arrRecords[0];
+		if (g_Vars.rage.prefer_backtrack || olderPick) {
 			constexpr float PREFER_WINDOW = 0.1f;
 			auto* hdr = Interfaces::m_pModelInfo->GetStudiomodel(player->GetModel());
 			auto* hitboxSet = hdr ? hdr->pHitboxSet(player->m_nHitboxSet()) : nullptr;
 			if (hitboxSet) {
+				// only what the scan may shoot: a flick whose stomach showed held us there with only the head enabled. Neither
+				// enabled: both, as a rough look at the rest of the body
+				const auto enabled = [&](int index) {
+					float pointScale;
+					return GetBoxOption(hitboxSet->pHitbox(index), hitboxSet, pointScale, false, own);
+				};
+				// (the stomach's centre stands in for the pelvis and chest options too)
+				const bool head = enabled(HITBOX_HEAD);
+				const bool stomach = enabled(HITBOX_STOMACH) || enabled(HITBOX_PELVIS) || enabled(HITBOX_CHEST);
 				const auto probe = [&](Engine::C_LagRecord* candidate) {
 					candidate->Apply(player);
 					float damage = 0.0f;
-					for (const int index : { int(HITBOX_HEAD), int(HITBOX_STOMACH) })
+					for (const int index : { int(HITBOX_HEAD), int(HITBOX_STOMACH) }) {
+						if ((head || stomach) && !(index == HITBOX_HEAD ? head : stomach))
+							continue;
 						if (auto* hitbox = hitboxSet->pHitbox(index))
 							damage = std::max(damage, GetDamage(player, player->m_CachedBoneData().Base()[hitbox->bone].at(3), candidate, index));
+					}
 					return damage;
 				};
+				const float needed = std::min(MinDamage(player->m_iHealth(), own), float(player->m_iHealth()));
 				float bestDamage = probe(pBestRecord);
-				const float newest = arrRecords[0]->m_flSimulationTime;
-				const bool easy = bestDamage >= MinDamage(player->m_iHealth()) || bestDamage >= player->m_iHealth();
-				for (int i = 1; !easy && i < recordsCount; ++i) { // newest first: the window ends at the first one too old
-					Engine::C_LagRecord* candidate = arrRecords[i];
-					if (newest - candidate->m_flSimulationTime > PREFER_WINDOW)
-						break;
-					if (candidate == pBestRecord || (pBestRecord->m_bResolved && !candidate->m_bResolved))
-						continue;
+				const auto offer = [&](Engine::C_LagRecord* candidate) {
 					const float damage = probe(candidate);
-					if (damage > bestDamage) {
+					if (Engine::BetterRecord(pBestRecord->m_bResolved, bestDamage, candidate->m_bResolved, damage, needed)) {
 						pBestRecord = candidate;
 						bestDamage = damage;
 					}
+				};
+				if (olderPick && bestDamage < needed)
+					offer(arrRecords[0]);
+				const float newest = arrRecords[0]->m_flSimulationTime;
+				const bool easy = bestDamage >= needed;
+				for (int i = 1; g_Vars.rage.prefer_backtrack && !easy && i < recordsCount; ++i) { // newest first: the window ends at the first one too old
+					Engine::C_LagRecord* candidate = arrRecords[i];
+					if (newest - candidate->m_flSimulationTime > PREFER_WINDOW)
+						break;
+					if (candidate != pBestRecord)
+						offer(candidate);
 				}
 				backup->Apply(player);
 			}
@@ -2920,6 +3011,7 @@ namespace Interfaces
 		// shoot on the next: the packet runs real, shot, fake, and only the anti-aim is ever animated or networked
 		if (hideShot && Interfaces::m_pClientState->m_nChokedCommands() == 0) {
 			*m_rage_data->m_pSendPacket = false;
+			s_hideShotChokeCommand = m_rage_data->m_pCmd->command_number;
 			return false;
 		}
 

@@ -832,6 +832,11 @@ public:
 		Memory::VCall< void( __thiscall* )( void*, float, float, float ) >( this, 11 )( this, value1, value2, value3 );
 	}
 
+	// materialsystem.dll 1.36.2.9 vfunc 20: copies the matrix (a texture transform)
+	void SetMatrixValue( const VMatrix& value ) {
+		Memory::VCall< void( __thiscall* )( void*, const VMatrix& ) >( this, 20 )( this, value );
+	}
+
 	void SetVecComponent( const float value1, const int component ) {
 		Memory::VCall< void( __thiscall* )( void*, float, int ) >( this, 26 )( this, value1, component );
 	}

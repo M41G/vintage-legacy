@@ -23,15 +23,14 @@
 namespace
 {
 	// "hit taken" log: what our anti-aim showed the server around the hit, so we can see which condition
-	// and which setup gets resolved. The server ran the hit about one trip ago; we read our state from then.
+	// and which setup gets resolved. They aimed at us as
+	// they saw us then, a round trip of theirs before the server ran it: SnapshotForShot's estimate.
 	void LogHitTaken(C_CSPlayer* local, C_CSPlayer* attacker, const char* attackerName, int damage, const char* hitgroup)
 	{
-		auto netChannel = Interfaces::m_pEngine->GetNetChannelInfo();
-		const float latency = netChannel ? netChannel->GetLatency(FLOW_OUTGOING) + netChannel->GetLatency(FLOW_INCOMING) : 0.f;
-		const int ticksAgo = TIME_TO_TICKS(latency);
-		const Interfaces::AntiAimSnapshot* snap = Interfaces::AntiAimbot::Get()->SnapshotAt(local->m_nTickBase() - ticksAgo);
+		Interfaces::AntiAimSnapshot shot;
+		const Interfaces::AntiAimSnapshot* snap = Interfaces::AntiAimbot::Get()->SnapshotForShot(attacker, Interfaces::m_pGlobalVars->realtime, shot) ? &shot : nullptr;
 
-		char line[700];
+		char line[768];
 		if (!snap) {
 			snprintf(line, sizeof(line), "[aa] hit by %s in %s for %d | anti-aim was not running then", attackerName, hitgroup, damage);
 		}
@@ -44,12 +43,12 @@ namespace
 				snprintf(flick, sizeof(flick), "%.2f s ago", snap->sinceFlick);
 			snprintf(line, sizeof(line),
 				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, choked %d\n"
-				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real (server's %+.0f), last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s\n"
+				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real (server's %+.0f), last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s | head spot: %s\n"
 				"   shooter %+.0f from your real (0 = your face toward them, 180 = your back), %+.0f from your fake, %+.0f from your LBY",
-				attackerName, hitgroup, damage, latency * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "the Global settings",
+				attackerName, hitgroup, damage, (Interfaces::m_pGlobalVars->realtime - snap->time) * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "the Global settings",
 				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->choked,
 				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), rel(snap->serverLby, snap->real), flick, snap->stillFor, snap->untilUpdate,
-				snap->freestand ? "yes" : "no",
+				snap->freestand ? "yes" : "no", snap->spot,
 				rel(toShooter.y, snap->real), rel(toShooter.y, snap->fake), rel(toShooter.y, snap->lby));
 		}
 		PrintDebugLine(line, Color(255, 170, 120));
@@ -95,7 +94,7 @@ void C_GameEvent::Register() {
 	ADD_GAMEEVENT(grenade_thrown);
 	ADD_GAMEEVENT(buytime_ended);
 	ADD_GAMEEVENT(round_end);
-	ADD_GAMEEVENT(round_freeze_end); // handled below but never registered, so IsRoundFreeze never changed
+	ADD_GAMEEVENT(round_freeze_end);
 	ADD_GAMEEVENT(round_prestart);
 	ADD_GAMEEVENT(game_newmap);
 	ADD_GAMEEVENT(bomb_beep);
@@ -205,13 +204,11 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 	case hash_32_fnv1a_const("round_freeze_end"):
 	{
 		g_Vars.globals.BobmActivityIndex = -1;
-		g_Vars.globals.IsRoundFreeze = false;
 		break;
 	}
 	case hash_32_fnv1a_const("round_prestart"):
 	{
 		g_Vars.globals.BobmActivityIndex = -1;
-		g_Vars.globals.IsRoundFreeze = true;
 		break;
 	}
 	case hash_32_fnv1a_const("bomb_beep"):
@@ -265,7 +262,12 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					}
 
 					g_Vars.globals.m_bLocalPlayerHarmedThisTick = true;
-					Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0);
+					g_hitsOnUs[g_hitsOnUsNext++ % 4] = { Interfaces::m_pGlobalVars->realtime, dmg_to_health };
+					// a grenade or its fire says nothing about where they think our head is, and burns land several times a second
+					const char* weaponName = pEvent->GetString(XorStr("weapon"));
+					if (!strstr(weaponName, "grenade") && !strstr(weaponName, "inferno") && !strstr(weaponName, "molotov")
+						&& !strstr(weaponName, "flashbang") && !strstr(weaponName, "decoy"))
+						Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0);
 
 					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_antiaim)
 						LogHitTaken(local, pAttacker, attacker_info.szName, dmg_to_health, HitgroupToString(hitgroup).data());

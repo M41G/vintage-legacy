@@ -179,6 +179,14 @@ inline float RandomBreakDelta(float pick) {
 // to within maxYaw of the eye, then turn toward the LBY at 100 deg/s. A due LBY update moves the LBY onto the eye only
 // when the eye is then more than 35 from the feet
 
+// Whether a packet's first command puts the LBY and feet on its own yaw (and re-arms 0.22 s). The ground flag is the one
+// from the previous packet's pose: the server tests it (0x10437EF2) before it updates it (0x10435532). So a running
+// jump's first pose in the air still writes the LBY, which then stays frozen until landing, and a landing's first pose
+// writes nothing. A standing update (1.1 s) goes by the same flag
+inline bool LbyFollowsEyes(bool lastPoseOnGround, float speed) {
+	return lastPoseOnGround && speed > 0.1f;
+}
+
 constexpr float FEET_TURN_RATE = 100.f;
 constexpr float LBY_UPDATE_DELTA = 35.f;
 // shortcut: the standing max body yaw is taken as 58 (no duck, no speed); read the anim state's if crouched flicks fall short
@@ -238,31 +246,79 @@ inline float DistortYaw(int mode, float base, float range, float phase, Allowed 
 	return std::remainder(base, 360.f);
 }
 
-// ---- misdirection: the real away from every angle a resolver tries first ----
-// Standing, resolvers (ours: ResolverMath.hpp, StandBruteYaw) try backwards from the shooter first, then the side with
-// the most cover, the LBY, LBY +-120 and +180, the last moving LBY +-35, then facing the shooter. Backwards and the
-// covered side are exactly where a plain 180 and freestanding put the real. Among the allowed yaws (cover, not
-// sideways, clear of the LBY) within `searchRange` of `base`, the one whose nearest guess is furthest; a head is about
-// 30 degrees wide at its distance from the origin, so 30 clear of every guess is a miss. Nearer `base` wins near-ties
-// `previous`: last packet's pick, held unless another is clearly better (10 degrees clearer): two edges scoring the same
-// (never-sideways leaves +-45 off backwards) otherwise traded places with every jitter step and mouse twitch (audit)
+// ---- misdirection: the real drawn anew for every packet ----
+// Across a shooter's view the head has three places to be (HeadSide): out to our left, out to our right, or the middle,
+// facing them or away. The middle is where most guesses aim, so it gets the smallest share. Only spots that are
+// `allowed` (freestanding's cover) are drawn, sharing out what the others leave; none allowed: `coverYaw`.
+// `pick` (0..1) and `jitter` (degrees) are random; a jitter that would leave the cover is dropped
+enum HeadSpot { SPOT_NONE, SPOT_LEFT, SPOT_MIDDLE, SPOT_RIGHT, SPOT_COVER };
+struct SpotDraw { float yaw; HeadSpot spot; };
+constexpr float SPOT_JITTER = 8.f;
+struct HeadSpotShare { float offset, share; HeadSpot spot; };
+constexpr HeadSpotShare HEAD_SPOTS[] = { { 90.f, 0.425f, SPOT_LEFT }, { -90.f, 0.425f, SPOT_RIGHT },
+	{ 0.f, 0.075f, SPOT_MIDDLE }, { 180.f, 0.075f, SPOT_MIDDLE } };
+
 template <class Allowed>
-inline float MisdirectionYaw(float base, const float* guesses, int count, float searchRange, Allowed allowed, float previous = 1e9f) {
-	float best = std::remainder(base, 360.f), bestScore = -1.f;
-	for (float offset = -searchRange; offset <= searchRange + 0.01f; offset += 5.f) {
-		const float yaw = std::remainder(base + offset, 360.f);
-		if (!allowed(yaw))
+inline SpotDraw DrawHeadSpot(float enemyYaw, float coverYaw, float pick, float jitter, Allowed allowed) {
+	float total = 0.f;
+	for (const HeadSpotShare& spot : HEAD_SPOTS)
+		if (allowed(enemyYaw + spot.offset))
+			total += spot.share;
+
+	SpotDraw drawn = { std::remainder(coverYaw, 360.f), SPOT_COVER };
+	float at = pick * total;
+	for (const HeadSpotShare& spot : HEAD_SPOTS) {
+		const float centre = enemyYaw + spot.offset;
+		if (!allowed(centre))
 			continue;
-		float nearest = 180.f;
-		for (int i = 0; i < count; ++i)
-			nearest = std::min(nearest, YawDistance(yaw, guesses[i]));
-		float score = std::min(nearest, 45.f) - std::fabs(offset) * 0.02f; // past 45 clear, closer to base is better
-		// held only while still a head's width clear of every guess: a flick moving the LBY guesses next to it otherwise
-		// kept a pick they now cover (audit)
-		if (previous < 1e8f && YawDistance(yaw, previous) <= 5.f && nearest >= 30.f)
-			score += 10.f;
-		if (score > bestScore)
-			bestScore = score, best = yaw;
+		const float jittered = centre + std::clamp(jitter, -SPOT_JITTER, SPOT_JITTER);
+		drawn = { std::remainder(allowed(jittered) ? jittered : centre, 360.f), spot.spot };
+		if (at < spot.share)
+			break;
+		at -= spot.share;
 	}
-	return best;
+	return drawn;
+}
+
+// ---- takeoff: the real on the first air packet of a running jump, with misdirection ----
+// The server still writes the LBY from this packet's first command (LbyFollowsEyes) and then freezes it until we land:
+// this yaw is the LBY enemies read for the whole jump. The running yaw is what last-moving-LBY resolvers aim at for the
+// next 0.75 s or more, and a side spot is where the later air reals go (DrawHeadSpot), so neither. Instead:
+// - cover leaves out some of the spots and straight away from the enemy is covered: straight away, which shows no side
+// - else the head half way from the middle to a side spot, as they see it, facing them or away: of the four such yaws
+//   the `allowed` ones that put the head a head's width or more from where the running yaw had it. Of those, the ones
+//   whose head slides back to the middle as our movement turns their line to us (simulated: the others slide out onto
+//   a side spot, where the air reals are, and resolvers aiming at the LBY gained); `pick` (0..1, random) among them
+// - none of them: the running yaw
+constexpr float TAKEOFF_TURN = 30.f;    // off facing them or away: HeadSide is then half of HEAD_OUT
+constexpr float TAKEOFF_HEAD_GAP = 4.f; // a head's width across their view (FAKE_HEAD_GAP is two)
+
+template <class Allowed>
+inline float TakeoffYaw(float enemyYaw, float runYaw, float moveYaw, float pick, Allowed allowed) {
+	constexpr float TO_RADIANS = 0.0174532925f;
+	bool spotsLeftOut = false;
+	for (const HeadSpotShare& spot : HEAD_SPOTS)
+		spotsLeftOut |= !allowed(enemyYaw + spot.offset);
+	if (spotsLeftOut && allowed(enemyYaw + 180.f))
+		return std::remainder(enemyYaw + 180.f, 360.f);
+
+	float fitting[4], sliding[4]; // sliding: the fitting ones whose head moves toward the middle
+	int fittingCount = 0, slidingCount = 0;
+	const float runSide = HeadSide(runYaw, enemyYaw);
+	// the head's side goes as sin(turn) and their line turns against sin(moveYaw - enemyYaw): it shrinks when
+	// sin(turn) * cos(turn) * sin(moveYaw - enemyYaw) is negative
+	const float lineTurn = std::sin((moveYaw - enemyYaw) * TO_RADIANS);
+	for (const float turn : { TAKEOFF_TURN, -TAKEOFF_TURN, 180.f - TAKEOFF_TURN, TAKEOFF_TURN - 180.f }) {
+		const float yaw = enemyYaw + turn;
+		if (!allowed(yaw) || std::fabs(HeadSide(yaw, enemyYaw) - runSide) < TAKEOFF_HEAD_GAP)
+			continue;
+		fitting[fittingCount++] = yaw;
+		if (std::sin(2.f * turn * TO_RADIANS) * lineTurn < 0.f)
+			sliding[slidingCount++] = yaw;
+	}
+	const float* yaws = slidingCount > 0 ? sliding : fitting;
+	const int count = slidingCount > 0 ? slidingCount : fittingCount;
+	if (count == 0)
+		return std::remainder(runYaw, 360.f);
+	return std::remainder(yaws[std::min(int(pick * count), count - 1)], 360.f);
 }

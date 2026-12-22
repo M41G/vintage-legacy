@@ -417,6 +417,7 @@ namespace Interfaces
 					&& m_movement_data->m_pLocal->m_MoveType() == MOVETYPE_WALK && weaponInfo.IsValid()
 					&& weaponInfo->m_iWeaponType != WEAPONTYPE_KNIFE && weaponInfo->m_iWeaponType != WEAPONTYPE_GRENADE
 					&& g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
+					&& !g_DoubleTap.JustReleased(m_movement_data->m_pCmd->command_number)
 					&& !g_Vars.globals.WasShootingInPeek
 					// not while the aimbot brakes for a shot (NoteStop): autostop stands aside for fake walk
 					&& (realtime >= g_Vars.globals.RageStopUntil || g_Vars.globals.RageStopUntil - realtime > 1.f)
@@ -529,7 +530,8 @@ namespace Interfaces
 			if (head != -1 && animState->m_bLand && (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
 				&& m_movement_data->m_pLocal->m_flDuckAmount() == 0.f) {
 				g_Vars.globals.m_vecFixedEyePosition.z = originZ + LandingEyeHeight(unpulled, headNow, pose.head, g_Vars.globals.m_iGroundTicks);
-				g_Vars.globals.m_iLandingEyeCommand = m_movement_data->m_pCmd->command_number;
+				if (g_Vars.globals.m_iGroundTicks < LAND_PULL_OVER_TICKS) // past it the eye is known: no error band (Ragebot)
+					g_Vars.globals.m_iLandingEyeCommand = m_movement_data->m_pCmd->command_number;
 				IBulletBeamTracer::Get()->NoteLocalEye(g_Vars.globals.m_vecFixedEyePosition);
 			}
 		}
@@ -545,10 +547,12 @@ namespace Interfaces
 		// "shift tick-base and disable fakelag"): a long choke shows to everyone as lag (a player who saw ours called it
 		// out) and spends the ticks the shift needs. One tick is what the anti-aim needs to keep its real and fake apart,
 		// and what hide shots needs to choke the shot. Fake-walk chokes on its own and keeps its choke
-		const bool shifting = (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_Vars.rage.hide_shots;
+		const bool shifting = (g_Vars.rage.exploit && g_Vars.rage.double_tap_bind.enabled) || g_Vars.rage.hide_shots
+			|| g_DoubleTap.JustReleased(m_movement_data->m_pCmd->command_number); // also when the key goes off right after a shift
 		// ... except fake lag's on-peek choke with no charge held: the enemy's first look at us is then a stale position (as
-		// Fatality chokes on peek). With a charge held the choke would eat the shift's room, so the cap stays
-		const bool peekChoke = g_Vars.fakelag.enabled && g_Vars.globals.PeekChoking && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0;
+		// Fatality chokes on peek). With a charge held the choke would eat the shift's room, so the cap stays; so it does right after the shift (JustReleased)
+		const bool peekChoke = g_Vars.fakelag.enabled && g_Vars.globals.PeekChoking && g_DoubleTap.charged <= 0 && g_DoubleTap.shiftAmount <= 0
+			&& !g_DoubleTap.JustReleased(m_movement_data->m_pCmd->command_number);
 		if (shifting && !peekChoke && !g_Vars.globals.Fakewalking && Interfaces::m_pClientState->m_nChokedCommands() >= 1) {
 			*m_movement_data->m_pSendPacket = true;
 			// fake lag never sees this send as its own cycle ending: a peek choke flagged under the cap would start,

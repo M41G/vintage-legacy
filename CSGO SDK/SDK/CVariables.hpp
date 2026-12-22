@@ -408,7 +408,6 @@ public:
 		bool ResetWeapon = false;
 		float LastVelocityModifier = 0.0f;
 		float Realtime = 0.f;
-		bool IsRoundFreeze = false;
 		bool m_bInverted = false;
 		bool Fakewalking = false;
 		// dropping a weapon with anti-aim on, the bomb or any gun (SendNetMsg, CreateMove): 1 = the "drop" held back while
@@ -549,8 +548,6 @@ public:
 		bool m_bFakeLagChoking = false; // fake lag chose to choke this cycle; kept through the cycle's choked ticks
 		QAngle m_angLastReal{};          // the angles the anti-aim last gave a real (choked or fake-lag-off) tick
 		char esp_flag_names[11][16] = {}; // each ESP flag's nickname (EspFlags.hpp), set in the Players preview; saved by the menu
-		float m_flReceivedLby[65] = {};  // every player's LBY as it last arrived from the server: what the animation records use
-		bool m_bReceivedLby[65] = {};    // one has arrived for this slot since we were injected
 		float m_flBodyPred;
 		float m_flNextLbyUpdate = 0.f; // the anti-aim's per-tick copy of the server's LBY timer (tickbase time)
 		bool  m_bUpdate;
@@ -904,7 +901,7 @@ public:
 	config_option(bool, at_targets, false);       // base yaw from the nearest enemy, not our crosshair
 	config_option(bool, last_move_decoy, false);  // turn the real away while we slow to a stop
 	config_option(bool, random_break_delta, true); // a new LBY breaker delta each flick, off the brute-forced ones
-	config_option(bool, misdirection, true); // standing, the real kept off every angle resolvers try first
+	config_option(bool, misdirection, true); // standing and in air, the real drawn anew every packet: left, right or middle (AntiAimMath.hpp: DrawHeadSpot)
 	config_option(bool, never_sideways, true);     // the real never 45-135 off the nearest enemy
 	config_option(bool, freestand_invert, false);
 	config_option(bool, freestand_lock, false);
@@ -954,6 +951,26 @@ public:
 #pragma endregion
 
 #pragma region ESP group
+	// what one chams group (enemy, local, ghost, weapon, arms, attachments) draws beside its colour, material and inner glow
+	group_begin(CHAMS_LAYERS);
+	config_option(bool, wireframe, false);
+	// Shiny only. Enemy and local keep their older chams_*_shine and chams_*_pearlescence instead of these three
+	config_option(float, shine, 100.f);
+	config_option(float, reflections, 30.f);
+	config_option(FloatColor, reflections_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(float, rim_light, 0.f);
+
+	config_option(int, animated, 0); // 1 + ANIMATED_TEXTURES in CChams.cpp
+	config_option(FloatColor, animated_color, FloatColor(1.0f, 1.0f, 1.0f, 1.0f));
+	config_option(float, animated_scale, 1.f); // repeats
+	config_option(float, animated_angle, 0.f);
+	config_option(float, animated_direction, 0.f);
+	config_option(float, animated_speed, 0.5f); // repeats a second
+	config_option(bool, animated_wireframe, false);
+
+	config_option(float, glow_fill, 0.f);
+	group_end();
+
 	// TODO: separate visuals from esp
 	group_begin(ESP);
 	config_option(bool, esp_enable, false);
@@ -1056,6 +1073,16 @@ public:
 	config_option(bool, chams_history, false);
 
 	config_option(int, chams_local_mat, 0);
+	// our own model's pose on our own screen (Features/Visuals/ShownPose.cpp)
+	config_option(int, look_leg_slide, 0); // LooksMath::LegSlide
+	config_option(bool, look_static_slow_walk, false);
+	config_option(bool, look_static_air, false);
+	config_option(bool, look_lean_air, false);
+	config_option(bool, look_flat_landing, false);
+	// our own player drawn as another model on our own screen (Features/Visuals/ShownModel.cpp): places in ShownModelMath::MODELS
+	config_option(bool, agent_changer, false);
+	config_option(int, agent_t, 0);
+	config_option(int, agent_ct, 0);
 	config_option(int, chams_desync_mat, 0);
 	config_option(int, hands_chams_mat, 0);
 	config_option(int, weapon_chams_mat, 0);
@@ -1298,7 +1325,8 @@ public:
 	config_option(bool, draw_hitboxes, false);
 
 	config_option(bool, blur_in_scoped, false);
-	config_option(float, blur_in_scoped_value, 50.f);
+	config_option(bool, blur_with_grenade, false);
+	config_option(float, blur_in_scoped_value, 50.f); // how much of your own models is left, for both: 100 is solid
 
 	config_option(int, event_logger_type, 0);
 
@@ -1431,6 +1459,7 @@ public:
 	// can measure the server's eye early in a landing (some of those shots will miss)
 	config_option(bool, debug_landing_shots, false);
 	config_option(bool, debug_gloves, false); // [gloves]: what the first-person arms see of our glove, every 2 seconds
+	config_option(bool, debug_skins, true); // [skins]: each weapon of ours when first seen and when repainted
 	config_option(bool, debug_weather, false); // [weather]: every step of the rain and snow, and the game's volume test
 	config_option(int, menu_scale, 0); // 0 = 100%, 1 = 125%, 2 = 150%
 
@@ -1545,6 +1574,12 @@ public:
 	add_child_group_ex(LEGIT_GENERAL, legit);
 	add_child_group_ex(FAKELAG, fakelag);
 	add_child_group_ex(ESP, esp);
+	add_child_group_ex(CHAMS_LAYERS, chams_enemy_layers);
+	add_child_group_ex(CHAMS_LAYERS, chams_local_layers);
+	add_child_group_ex(CHAMS_LAYERS, chams_ghost_layers);
+	add_child_group_ex(CHAMS_LAYERS, chams_weapon_layers);
+	add_child_group_ex(CHAMS_LAYERS, chams_hands_layers);
+	add_child_group_ex(CHAMS_LAYERS, chams_attachments_layers);
 	add_child_group_ex(MISC, misc);
 	add_child_group_ex(skin_changer_global_data, m_global_skin_changer);
 	CArrayGroup<skin_changer_data> m_skin_changer;

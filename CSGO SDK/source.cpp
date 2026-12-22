@@ -477,7 +477,6 @@ namespace Interfaces
 	RecvPropHook::Shared m_pFlAbsYawSwap = nullptr;
 	RecvPropHook::Shared m_pLbySwap = nullptr;
 	RecvPropHook::Shared m_pPlaybackRateSwap = nullptr;
-	RecvPropHook::Shared m_bClientSideAnimationSwap = nullptr;
 
 	void m_bDidSmokeEffect( CRecvProxyData* pData, void* pStruct, void* pOut ) {
 		Interfaces::m_pDidSmokeEffectSwap->GetOriginalFunction( )( pData, pStruct, pOut );
@@ -783,18 +782,16 @@ namespace Interfaces
 		g_Vars.host_limitlocal->SetValueInt(1);
 
 
-		RecvProp* prop = nullptr;
-		pPropManager->GetProp( XorStr( "DT_SmokeGrenadeProjectile" ), XorStr( "m_bDidSmokeEffect" ), &prop );
-		m_pDidSmokeEffectSwap = std::make_shared<RecvPropHook>( prop, &Hooked::m_nSmokeEffectTickBegin );
-
-		pPropManager->GetProp( XorStr( "DT_CSRagdoll" ), XorStr( "m_flAbsYaw" ), &prop );
-		m_pFlAbsYawSwap = std::make_shared<RecvPropHook>( prop, &Hooked::RecvProxy_m_flAbsYaw );
-
-		pPropManager->GetProp( XorStr( "DT_CSPlayer" ), XorStr( "m_flLowerBodyYawTarget" ), &prop );
-		m_pLbySwap = std::make_shared<RecvPropHook>( prop, &Hooked::RecvProxy_m_flLowerBodyYawTarget );
-
-		pPropManager->GetProp( XorStr( "DT_BaseAnimating" ), XorStr( "bClientSideAnimation" ), &prop );
-		m_bClientSideAnimationSwap = std::make_shared<RecvPropHook>( prop, &Hooked::m_bClientSideAnimation );
+		// GetProp leaves its output alone when the name isn't found: a fresh pointer each time, so a miss installs nothing
+		// (a misspelled one landed on the LBY hooked just before it and zeroed every enemy's LBY)
+		const auto hookProp = [ & ]( const char* table, const char* name, RecvVarProxyFn proxy ) -> RecvPropHook::Shared {
+			RecvProp* prop = nullptr;
+			pPropManager->GetProp( table, name, &prop );
+			return prop ? std::make_shared<RecvPropHook>( prop, proxy ) : nullptr;
+		};
+		m_pDidSmokeEffectSwap = hookProp( XorStr( "DT_SmokeGrenadeProjectile" ), XorStr( "m_bDidSmokeEffect" ), &Hooked::m_nSmokeEffectTickBegin );
+		m_pFlAbsYawSwap = hookProp( XorStr( "DT_CSRagdoll" ), XorStr( "m_flAbsYaw" ), &Hooked::RecvProxy_m_flAbsYaw );
+		m_pLbySwap = hookProp( XorStr( "DT_CSPlayer" ), XorStr( "m_flLowerBodyYawTarget" ), &Hooked::RecvProxy_m_flLowerBodyYawTarget );
 
 		using namespace Hooked;
 
@@ -929,8 +926,9 @@ namespace Interfaces
 		Hooked::RunSimulationDetor.Restore( );
 		Hooked::PredictionUpdateDetor.Restore( );
 
-		// proxies: unhooked now, freed after the wait (a proxy already running still reads its original)
-		for( auto* proxy : { &m_pDidSmokeEffectSwap, &m_pFlAbsYawSwap, &m_pLbySwap, &m_pPlaybackRateSwap, &m_bClientSideAnimationSwap } )
+		// proxies: unhooked now, freed after the wait (a proxy already running still reads its original). Last installed
+		// first, so two on one value unwind to the game's own
+		for( auto* proxy : { &m_pPlaybackRateSwap, &m_pLbySwap, &m_pFlAbsYawSwap, &m_pDidSmokeEffectSwap } )
 			if( *proxy )
 				( *proxy )->Unhook( );
 
@@ -939,7 +937,7 @@ namespace Interfaces
 
 		Sleep( 500 );
 		Hooked::player_hooks.clear( );
-		for( auto* proxy : { &m_pDidSmokeEffectSwap, &m_pFlAbsYawSwap, &m_pLbySwap, &m_pPlaybackRateSwap, &m_bClientSideAnimationSwap } )
+		for( auto* proxy : { &m_pPlaybackRateSwap, &m_pLbySwap, &m_pFlAbsYawSwap, &m_pDidSmokeEffectSwap } )
 			proxy->reset( );
 		MH_Uninitialize( );
 

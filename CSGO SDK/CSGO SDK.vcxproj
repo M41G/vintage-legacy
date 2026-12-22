@@ -114,6 +114,7 @@
     <ClCompile Include="Features\Miscellaneous\AutoBuy.cpp" />
     <ClCompile Include="Features\Rage\Autowall.cpp" />
     <ClCompile Include="Features\Rage\Resolver.cpp" />
+    <ClCompile Include="Features\Rage\PlayerList.cpp" />
     <ClCompile Include="Features\Rage\ZeusBot.cpp" />
     <ClCompile Include="Hooking\Hooks\BeginFrame.cpp" />
     <ClCompile Include="Features\Miscellaneous\BulletBeamTracer.cpp" />
@@ -222,6 +223,8 @@
     <ClCompile Include="Hooking\Hooks\SendNetMsg.cpp" />
     <ClCompile Include="Hooking\Hooks\SetReservationCookie.cpp" />
     <ClCompile Include="Features\Game\SetupBones.cpp" />
+    <ClCompile Include="Features\Visuals\ShownPose.cpp" />
+    <ClCompile Include="Features\Visuals\ShownModel.cpp" />
     <ClCompile Include="Features\Game\SimulationContext.cpp" />
     <ClCompile Include="Features\Miscellaneous\SkinChanger.cpp" />
     <ClCompile Include="source.cpp" />
@@ -257,6 +260,12 @@
     <ClInclude Include="Features\Rage\AnimationSystem.hpp" />
     <ClInclude Include="Features\Rage\AntiAim.hpp" />
     <ClInclude Include="Features\Rage\Resolver.hpp" />
+    <ClInclude Include="Features\Rage\PlayerList.hpp" />
+    <ClInclude Include="Features\Rage\PlayerPattern.hpp" />
+    <ClInclude Include="Features\Visuals\LooksMath.hpp" />
+    <ClInclude Include="Features\Visuals\ShownPose.hpp" />
+    <ClInclude Include="Features\Visuals\ShownModel.hpp" />
+    <ClInclude Include="Features\Visuals\ShownModelMath.hpp" />
     <ClInclude Include="Features\Rage\ZeusBot.hpp" />
     <ClInclude Include="Renderer\Textures\weaponicons.h" />
     <ClInclude Include="Renderer\Wrapper\font\font.h" />
@@ -283,7 +292,6 @@
     <ClInclude Include="SDK\CVariables.hpp" />
     <ClInclude Include="SDK\Classes\DataMap.hpp" />
     <ClInclude Include="SDK\Definitions.hpp" />
-    <ClInclude Include="Utils\defs.hpp" />
     <ClInclude Include="SDK\Displacement.hpp" />
     <ClInclude Include="SDK\Classes\entity.hpp" />
     <ClInclude Include="Features\Visuals\ESP.hpp" />

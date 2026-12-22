@@ -4,6 +4,7 @@
 #include "../../SDK/Classes/weapon.hpp"
 #include "LagCompensation.hpp"
 #include "TickbaseShift.hpp"
+#include "PlayerList.hpp"
 
 // aimware knifebot
 namespace Interfaces
@@ -66,6 +67,7 @@ namespace Interfaces
 
 		knifeBotData->m_vecEyePos = knifeBotData->m_pLocalPlayer->GetEyePosition();
 
+		for (const bool priority : { true, false }) // players with priority first
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; i++) {
 			C_CSPlayer* Target = (C_CSPlayer*)Interfaces::m_pEntList->GetClientEntity(i);
 			if (!Target
@@ -74,6 +76,9 @@ namespace Interfaces
 				|| !Target->IsPlayer()
 				|| Target->m_iTeamNum() == knifeBotData->m_pLocalPlayer->m_iTeamNum()
 				|| Target->m_bGunGameImmunity())
+				continue;
+			const players::Settings own = players::For(i);
+			if (own.friendly || own.priority != priority)
 				continue;
 
 			auto lag_data = Engine::LagCompensation::Get()->GetLagData(Target->m_entIndex);
