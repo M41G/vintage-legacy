@@ -22,6 +22,7 @@
       <symbol id="i-aa" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="50" r="42"/><path d="M30 70L70 30"/></g><path d="M72 28L55 30L70 45Z" fill="currentColor"/></symbol>
       <symbol id="i-world" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="50" r="42"/><path d="M10 50H90M50 8C26 28 26 72 50 92M50 8C74 28 74 72 50 92"/></g></symbol>
       <symbol id="i-players" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="50" cy="26" r="20"/><path d="M12 94C16 58 84 58 88 94"/></g></symbol>
+      <symbol id="i-playerlist" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><circle cx="32" cy="30" r="16"/><path d="M2 88C6 56 58 56 62 88M64 18H98M64 42H98M76 66H98"/></g></symbol>
       <symbol id="i-skins" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><rect x="8" y="16" width="84" height="74" rx="10"/><path d="M8 40H92M42 40V90"/></g></symbol>
       <symbol id="i-misc" viewBox="-6 -6 112 112"><g fill="none" stroke="currentColor" stroke-width="9"><path d="M6 32H94M6 70H94"/></g><circle cx="68" cy="32" r="15" fill="currentColor"/><circle cx="34" cy="70" r="15" fill="currentColor"/></symbol>
       <symbol id="i-nades" viewBox="-6 -6 112 112"><circle cx="46" cy="60" r="32" fill="none" stroke="currentColor" stroke-width="9"/><g fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round"><path d="M46 28V16H66M62 16l18 14"/></g><circle cx="80" cy="34" r="7" fill="currentColor"/></symbol>
@@ -89,6 +90,7 @@
               <span class="tab"><svg><use href="#i-rage"/></svg>Rage</span>
               <span class="tab"><svg><use href="#i-weapons"/></svg>Weapons</span>
               <span class="tab active"><svg><use href="#i-aa"/></svg>Anti-aim</span>
+              <span class="tab"><svg><use href="#i-playerlist"/></svg>Player list</span>
               <span class="caption">VISUALS</span>
               <span class="tab"><svg><use href="#i-players"/></svg>Players</span>
               <span class="tab"><svg><use href="#i-world"/></svg>World</span>
@@ -134,7 +136,7 @@
                     <label class="toggle on"><span>Freestanding</span><i class="info" title="Turns your real head to the side enemies can't shoot: behind walls when there is cover, away from them in the open.">i</i></label>
                     <label class="toggle on"><span>Last-move decoy</span><i class="info" title="When you stop moving, most resolvers shoot your last moving LBY first. This turns your head away as you stop, so that first shot misses.">i</i></label>
                     <label class="toggle on"><span>Never sideways</span><i class="info" title="Your real head never turns sideways to the nearest enemy, the easiest head to hit.">i</i></label>
-                    <label class="toggle on"><span>Misdirection</span><i class="info" title="Standing, resolvers try a fixed list of angles first: facing away from them, the side with the most cover, your LBY and the usual deltas off it. This picks the angle, still in cover and never sideways, furthest from all of them.">i</i></label>
+                    <label class="toggle on"><span>Misdirection</span><i class="info" title="Standing, fake-walking and in the air, your real head jumps to a new random spot every packet: usually left or right of the enemy's line to you, sometimes the middle, and only behind cover when freestanding finds it. Your fake turns at random too. Takes over from Never sideways, Distortion and Jitter meanwhile.">i</i></label>
                     <label class="toggle on"><span>Random breaker delta</span><i class="info" title="Every LBY flick lands at a new delta, never on the 90, 120 or 180 resolvers try first.">i</i></label>
                   </div>
                   <div class="card-title">Distortion</div>

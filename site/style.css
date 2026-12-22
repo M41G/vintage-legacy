@@ -149,7 +149,7 @@ kbd { background: var(--slate); border: 1px solid var(--steel); border-bottom-wi
 .menu.live .menu-scroll::-webkit-scrollbar { display: none; }
 .menu.live .scrollbar { top: 0; transition: background 0.2s; }
 .menu.live .menu-scroll:hover .scrollbar { background: #343A46; }
-.menu.live .track { padding: 6px 0; margin: -6px 0; background-clip: content-box; }
+.menu.live .track { box-sizing: content-box; padding: 6px 0; margin: -6px 0; background-clip: content-box; }
 .toggle::after { transition: background 0.18s, background-position 0.18s; }
 .swatch { flex: none; width: 34px; height: 14px; border-radius: 4px; border: 1px solid #22262E; }
 .toggle .swatch { margin-right: 2px; }

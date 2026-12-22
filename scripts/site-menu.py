@@ -19,7 +19,7 @@ FACTORIES = ("MakePanel", "MakeToggle", "MakeSlider", "MakeDropdown", "MakeMulti
              "MakeText", "MakeAction")
 UNITS = {"DEGREES": "\u00b0"}  # named unit constants in defs.cpp
 LABELS = {"maps::label": "Use a look for this map"}  # labels the menu fills in at run time
-CATEGORY = {"Rage": "Aimbot", "Weapons": "Aimbot", "Players": "Visuals", "World": "Visuals", "Skins": "Visuals",
+CATEGORY = {"Rage": "Aimbot", "Weapons": "Aimbot", "Player list": "Aimbot", "Players": "Visuals", "World": "Visuals", "Skins": "Visuals",
             "Misc": "Miscellaneous", "Nades": "Miscellaneous", "Style": "Miscellaneous"}
 
 
@@ -100,6 +100,7 @@ def build(config):
     source = DEFS.read_text(encoding="utf-8")
     options = {m.group(1): re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(2))
                for m in re.finditer(r"const char\* const (\w+)\[\]\s*=\s*\{([^}]*)\}", source)}
+    options["NOBODY"] = ["Picked player"]  # the player list's names are filled in on a server
 
     def row(entry, prefix=None):
         """One control table entry as a row, or None for what the site leaves out."""
@@ -177,7 +178,7 @@ def build(config):
         return cards
 
     pages = {}
-    for tab in ("Rage", "Players", "World", "Skins", "Misc", "Nades", "Style"):
+    for tab in ("Rage", "Player list", "Players", "World", "Skins", "Misc", "Nades", "Style"):
         array = re.search(r'\{ "' + tab + r'",\s*(\w+),', block_after(source, source.index("static Tab tabs[]"))).group(1)
         cards = groups_of(array)
         page = {"category": CATEGORY[tab], "cards": cards}
