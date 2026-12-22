@@ -89,6 +89,8 @@ namespace menu
              * only operation left that is safe.
              */
             const void* owner = nullptr;
+            /** The last frame the open field was drawn. A row that stops being drawn never reports its text as done. */
+            int frame = 0;
             /**
              * What the user has typed so far, in a fixed 24-character buffer
              * rather than a growable string. Nothing in this file allocates, so
@@ -286,6 +288,16 @@ namespace menu
         bool ReadoutField(const void* id, const Row& row, const char* current,
                           const char** outText)
         {
+            // left open on a row that went away (its card hid, the menu closed): let go, or it came back later with the
+            // old text, on whatever that row edits by then
+            if (editingReadout.owner && ImGui::GetFrameCount() - editingReadout.frame > 1)
+            {
+                editingReadout.owner   = nullptr;
+                editingReadout.closing = false;
+            }
+            if (editingReadout.owner == id)
+                editingReadout.frame = ImGui::GetFrameCount();
+
             /*
              * The window-hovered term has to come first, because the readout is
              * the one control in the menu that is hit-tested by hand. Every
@@ -306,6 +318,7 @@ namespace menu
                 ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             {
                 editingReadout.owner   = id;
+                editingReadout.frame   = ImGui::GetFrameCount();
                 editingReadout.closing = false;
                 editingReadout.fade    = 0.0f;
                 std::snprintf(editingReadout.text, sizeof(editingReadout.text), "%s", current);

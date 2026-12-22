@@ -203,7 +203,8 @@ namespace menu
 			if ((FILTERS[filter].kind != nade::Kind::None && row.kind != FILTERS[filter].kind) || !ContainsNoCase(row.title, search))
 				continue;
 			if (Row(drawList, ImVec2(origin.x, y), width, rowHeight, i, fonts.weaponIcons, Glyph(row.kind), KindColor(row.kind),
-			        row.title.c_str(), row.style.c_str(), i == list.editing))
+			        row.title.c_str(), row.style.c_str(), i == list.editing)
+				&& !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) // its second press would let go of the row again
 				nade::Pick(i, list.generation);
 			y += rowHeight + Scaled(4.0f);
 		}

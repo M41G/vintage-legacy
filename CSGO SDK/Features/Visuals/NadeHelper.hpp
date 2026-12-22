@@ -11,8 +11,8 @@ class C_WeaponCSBaseGun;
 namespace nade {
 	enum class Kind; // NadeLineup.hpp
 
-	// the menu's editor for the lineup picked in the list, else the one you stand on and aim nearest to; changes
-	// write straight back
+	// the menu's editor for the lineup picked in the list (clicked again: let go), else the one you stand on and aim
+	// nearest to; changes write straight back
 	struct Editor {
 		char from[48] = "", to[48] = "", description[96] = "";
 		float pitch = 0.f, yaw = 0.f;
@@ -38,7 +38,7 @@ namespace nade {
 	void CreateMove(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon);
 	void Paint();
 
-	// walking, aiming or throwing for the player: anti-aim and auto strafe stay out of it
+	// walking, aiming, throwing or putting a grenade away for the player: anti-aim and auto strafe stay out of it
 	bool Busy();
 
 	// fast throw: extra commands auto throw asked for on this command (0 none); taking it clears it

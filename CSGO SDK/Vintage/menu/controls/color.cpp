@@ -166,6 +166,8 @@ namespace menu
             int   stop = 0;
             /** Which colour is under edit: 0 the row's own, then the Colors among its extras. */
             int   tab = 0;
+            /** The colour that tab edits: an extra that hides or shows moves the tabs along. */
+            const ColorValue* tabColor = nullptr;
             /** Height of the extras rows as measured on the last frame they were drawn. */
             float extrasHeight = 0.0f;
             /** How the readout is written: 0 hex, 1 rgb. */
@@ -180,6 +182,13 @@ namespace menu
             bool  dirty = false;
         };
         PickerState pickerState;
+
+        /** Hidden while it does nothing, as on a card (menu.cpp). */
+        bool Hidden(const Control& extra)
+        {
+            return (extra.hideWhenOn && *extra.hideWhenOn) || (extra.hideWhenOff && !*extra.hideWhenOff) ||
+                   (extra.hideWhenZero && *extra.hideWhenZero == 0);
+        }
 
         /**
          * The four floats of one stop.
@@ -617,14 +626,34 @@ namespace menu
         ColorValue* tabColors[MAX_TABS] = { value };
         const char* tabNames[MAX_TABS]  = { "Colour" };
         int         tabCount = 1;
-        for (int i = 0; i < extrasCount && tabCount < MAX_TABS; ++i)
-            if (extras[i].type == ControlType::Color)
+        int         extraRowCount = 0;
+        for (int i = 0; i < extrasCount; ++i)
+        {
+            if (Hidden(extras[i]))
+                continue;
+            if (extras[i].type != ControlType::Color)
+                ++extraRowCount;
+            else if (tabCount < MAX_TABS)
             {
                 tabColors[tabCount] = static_cast<ColorValue*>(extras[i].value);
                 tabNames[tabCount++] = extras[i].label;
             }
-        const int   extraRowCount = extrasCount - (tabCount - 1);
+        }
         const bool  open = pickerState.ownerId == popupId;
+        if (open && pickerState.tab > 0 &&
+            (pickerState.tab >= tabCount || tabColors[pickerState.tab] != pickerState.tabColor))
+        {
+            /* Stay on the same colour where it moved to, or on the row's own once it is hidden. */
+            pickerState.tab = tabCount - 1;
+            while (pickerState.tab > 0 && tabColors[pickerState.tab] != pickerState.tabColor)
+                --pickerState.tab;
+            if (pickerState.tab == 0)
+            {
+                pickerState.stop = 0;
+                pickerState.editing = false;
+                AdoptStop(color);
+            }
+        }
         ColorValue& edited = *tabColors[open && pickerState.tab < tabCount ? pickerState.tab : 0];
 
         /*
@@ -641,19 +670,22 @@ namespace menu
         const float panelWidth = Scaled(POPUP_WIDTH);
         const float innerWidth = panelWidth - Scaled(POPUP_PADDING) * 2.0f;
         const float row = Scaled(POPUP_ROW_HEIGHT), gap = Scaled(POPUP_GAP);
-        const float panelHeight =
+        const float pickerHeight =
             Scaled(POPUP_HEADER_HEIGHT) +
             (tabCount > 1 ? row + gap : 0.0f) + row + gap +                 /* colour tabs, mode */
             (stopCount > 1 ? row + gap : 0.0f) + (edited.mode == 3 ? row + gap : 0.0f) +
             Scaled(PICKER_FIELD_HEIGHT) + gap + Scaled(STRIP_HEIGHT) + gap + Scaled(STRIP_HEIGHT) + gap +
             row + gap + row + gap +                                         /* H S V, hex */
             Scaled(SWATCH_HEIGHT) + Scaled(POPUP_PADDING) +                 /* recent */
-            (extraRowCount == 0 ? 0.0f
-                 : gap * 2.0f +
-                       (open && pickerState.extrasHeight > 0.0f
+            (extraRowCount == 0 ? 0.0f : gap * 2.0f);
+        /* The extras get what the screen has left under that, and scroll in it when they need more. */
+        const float extrasHeight = extraRowCount == 0 ? 0.0f
+            : std::fmin(open && pickerState.extrasHeight > 0.0f
                             ? pickerState.extrasHeight
                             : extraRowCount * (Scaled(layout.rowHeight) + Scaled(layout.controlGap)) -
-                                  Scaled(layout.controlGap)));
+                                  Scaled(layout.controlGap),
+                        std::fmax(ImGui::GetIO().DisplaySize.y - Scaled(8.0f) - pickerHeight, Scaled(layout.rowHeight) * 3.0f));
+        const float panelHeight = pickerHeight + extrasHeight;
 
         /* Under the swatch, right edges level, but kept on screen: with extras the panel is tall. */
         ImVec2 panelPos(swatchMax.x - panelWidth, swatchMax.y + Scaled(4.0f));
@@ -726,6 +758,7 @@ namespace menu
                 {
                     /* An external write to PickerState, like a stop change: adopt the new colour. */
                     pickerState.tab = tab;
+                    pickerState.tabColor = tabColors[tab];
                     pickerState.stop = 0;
                     AdoptStop(*tabColors[tab]);
                 }
@@ -1027,13 +1060,19 @@ namespace menu
                 popupDrawList->AddLine(ImVec2(contentLeft, rowTop),
                                        ImVec2(contentLeft + innerWidth, rowTop), RULE);
                 rowTop += Scaled(POPUP_GAP);
+                /* As wide as the panel, or it would cut a slider's knob off at its end stops. */
+                ImGui::SetCursorScreenPos(ImVec2(windowTopLeft.x, rowTop));
+                ImGui::BeginChild("##extras", ImVec2(panelWidth, extrasHeight));
                 ImGui::PushItemWidth(innerWidth);
                 /* A dropdown down here opens its own popup, which wants the padding this one zeroed. */
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, cardPadding);
-                ImGui::SetCursorScreenPos(ImVec2(contentLeft, rowTop));
+                const float extrasTop = ImGui::GetCursorScreenPos().y;
+                ImGui::SetCursorScreenPos(ImVec2(contentLeft, extrasTop));
                 for (int i = 0; i < extrasCount; ++i)
                 {
                     const Control& extra = extras[i];
+                    if (Hidden(extra))
+                        continue;
                     switch (extra.type)
                     {
                     case ControlType::Toggle:
@@ -1065,7 +1104,9 @@ namespace menu
                 ImGui::PopStyleVar();
                 ImGui::PopItemWidth();
                 /* Less the gap under the last row: the panel's own padding follows it. */
-                pickerState.extrasHeight = ImGui::GetCursorScreenPos().y - rowTop - Scaled(layout.controlGap);
+                pickerState.extrasHeight = ImGui::GetCursorScreenPos().y - extrasTop - Scaled(layout.controlGap);
+                ImGui::SetCursorScreenPos(ImVec2(contentLeft, extrasTop + pickerState.extrasHeight));
+                ImGui::EndChild();
             }
 
             ImGui::EndPopup();

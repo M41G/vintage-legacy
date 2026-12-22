@@ -1,6 +1,5 @@
 #include "source.hpp"
 #include "Utils/InputSys.hpp"
-#include "Utils/defs.hpp"
 #include "Utils/InsecureGuard.hpp"
 
 #pragma disable(warning:4099)

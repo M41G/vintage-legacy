@@ -29,6 +29,47 @@ namespace nade {
 		return name;
 	}
 
+	// the engine's level name without its folders: a workshop map's is "workshop/<id>/de_x"
+	inline std::string FileMapName(const std::string& level) {
+		return level.substr(level.find_last_of("/\\") + 1);
+	}
+
+	// the longest run and jump-to-release a lineup holds: the editor's ranges
+	constexpr int MAX_RUN_TICKS = 64, MAX_JUMP_TICKS = 32;
+
+	// run ticks of a recorded throw: from the first tick moving (-1 never) to the release, coasting included, as the
+	// replay runs right up to its release. A run started on the release tick still counts as one
+	inline int RecordedRunTicks(int firstMoveTick, int releaseTick) {
+		return firstMoveTick < 0 ? 0 : std::max(releaseTick - firstMoveTick, 1);
+	}
+
+	// brackets nested deeper than any lineup file's: json's destructor recurses once per level, so a pasted wall of
+	// '[' would overflow the stack
+	inline bool NestedTooDeep(const std::string& text) {
+		constexpr int MAX_DEPTH = 16;
+		int depth = 0;
+		bool quoted = false;
+		for (size_t i = 0; i < text.size(); ++i) {
+			const char c = text[i];
+			if (quoted && c == '\\')
+				++i; // the escaped character ends nothing
+			else if (c == '"')
+				quoted = !quoted;
+			else if (!quoted && (c == '[' || c == '{') && ++depth > MAX_DEPTH)
+				return true;
+			else if (!quoted && (c == ']' || c == '}'))
+				--depth;
+		}
+		return false;
+	}
+
+	// text from a file or the clipboard; a discarded value when it isn't JSON or is nested too deep
+	inline nlohmann::json ParseJson(const std::string& text) {
+		if (NestedTooDeep(text))
+			return nlohmann::json(nlohmann::json::value_t::discarded);
+		return nlohmann::json::parse(text, nullptr, false);
+	}
+
 	struct Lineup {
 		std::string from, to; // where it's thrown from (a place) and what it does ("Xbox smoke"); either may be empty
 		std::string description;
@@ -157,10 +198,10 @@ namespace nade {
 		l.pitch = std::clamp(number(j.value("pitch", 0.f)), -89.f, 89.f);
 		l.yaw = number(j.value("yaw", 0.f));
 		l.strength = std::clamp(number(j.value("strength", 1.f)), 0.f, 1.f);
-		l.runTicks = std::clamp(j.value("runTicks", 0), 0, 64); // the editor's ranges
+		l.runTicks = std::clamp(j.value("runTicks", 0), 0, MAX_RUN_TICKS);
 		l.runDir = j.value("runDir", 0) & 3;
 		l.jump = j.value("jump", false);
-		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), 0, 32);
+		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), 0, MAX_JUMP_TICKS);
 		l.duck = j.value("duck", false);
 		const auto point = [&](const char* key, bool& has, float (&out)[3]) {
 			if (j.find(key) == j.end() || !j[key].is_array() || j[key].size() != 3)
@@ -234,7 +275,7 @@ namespace nade {
 		for (char& c : line)
 			if (c == '\'')
 				c = '"';
-		const auto j = nlohmann::json::parse(line, nullptr, false);
+		const auto j = ParseJson(line);
 		if (j.is_discarded() || !j.is_array() || j.size() < 7 || !j[0].is_string() || !j[1].is_array() || !j[2].is_array()
 			|| j[1].size() != 3 || j[2].size() < 2 || !j[3].is_string() || !j[4].is_string() || !j[5].is_string())
 			return std::nullopt;

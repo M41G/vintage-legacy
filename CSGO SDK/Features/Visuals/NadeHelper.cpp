@@ -29,16 +29,17 @@ namespace nade {
 		constexpr float SPOT_MERGE = 8.f;      // lineups this close share one stand spot
 		constexpr float SELECT_RANGE = 80.f;   // how near a spot counts as standing on it
 		constexpr float PROMPT_SECONDS = 6.f;  // how long a recorded throw's keep prompt stays up
+		constexpr float STEP_HEIGHT = 18.f;    // further above or below a spot than this is another floor
 		constexpr float BRAKE = 1400.f;        // walk-on braking curve: speed^2 = 2 * BRAKE * distance (friction + one tick's push back can do ~1700)
 
 		std::string mapName;   // the map being played: its own file is where lineups are saved
-		std::string levelName; // the map we are on
+		std::string levelName; // the map we are on, as the engine names it (a workshop map's has folders)
 		float worldBounds[6] = {}; // its world box, kept in its file so a renamed copy finds it (NadeBounds.hpp)
 		bool hasWorldBounds = false;
 		constexpr size_t CLIPBOARD_LIMIT = 1 << 20; // bytes of pasted text; more is not a list of lineups
 		std::vector<Lineup> lineups;
 		int selected = -1; // the lineup we stand on, nearest our aim
-		int menuPick = -1; // the lineup clicked in the menu's list (or NEW_LINEUP); the editor's while the menu is open
+		int menuPick = -1; // the lineup clicked in the menu's list (or NEW_LINEUP); the editor's until another pick
 		int generation = 0;
 
 		Editor editor, synced;
@@ -66,11 +67,14 @@ namespace nade {
 			Vector pos;
 		} marked; // a new lineup's spot (its aim goes into the editor's pitch and yaw)
 
-		enum class Stage { Idle, Approach, Throw, Done };
+		enum class Stage { Idle, Approach, Throw, Cancel, Done }; // Cancel: putting a grenade with its pin out away
 		Stage stage = Stage::Idle;
 		int target = -1;
+		Lineup throwLineup; // Stage::Throw's own copy of the target: an edit in the menu must not bend a throw under way
 		int testTarget = -1; // a lineup the menu asked to throw (or only walk to), held nade or key aside
+		bool teleportCrouch = false; // Teleport there put us on a crouch lineup: crouch held for us until we move
 		bool walkOnly = false;
+		C_WeaponCSBaseGun* cancelled = nullptr; // Cancel's grenade
 		int throwTick = 0;
 		int approachTicks = 0;
 		Vector throwStart, throwJump; // where the auto throw really began and left the ground
@@ -97,10 +101,11 @@ namespace nade {
 		struct {
 			Vector stand;
 			bool hasStand = false;
-			int moveTicks = 0;
+			int runTick = -1; // the first tick moving, -1 not yet
 			float forward = 0.f, side = 0.f;
-			int jumpTick = -1;
+			int jumpTick = -1; // the last jump
 			Vector jumpPos;
+			bool jumpHeld = false, airborne = false;
 			bool held = false;
 		} rec;
 
@@ -120,6 +125,7 @@ namespace nade {
 		struct {
 			bool active = false;
 			bool useHeld = true; // E already down when it came up doesn't count
+			bool answered = false; // the E press that kept a lineup, until it is let go
 			float until = 0.f;   // realtime
 			Lineup lineup;
 		} prompt; // "keep this lineup?" after a recorded throw lands
@@ -153,21 +159,24 @@ namespace nade {
 				all.push_back(ToJson(l));
 			// write a temp file and swap it in, so a crash mid-write can't leave a half file that loads empty
 			const std::wstring file = MapFile(mapName), temp = file + L".tmp";
+			const std::string failed = "couldn't write vintage\\nades\\" + mapName + ".json: this change is lost on the next map";
 			std::string text;
 			try {
 				text = all.dump(1, '\t');
 			}
 			catch (...) {
-				return; // a name that isn't valid UTF-8: dump throws, and uncaught here it took the game down
+				// a name that isn't valid UTF-8: dump throws, and uncaught here it took the game down
+				return Print("couldn't save " + mapName + ".json: a name isn't valid text");
 			}
 			{
 				std::ofstream out(temp);
 				out << text;
 				out.close(); // a full disk only shows when the data is flushed: checked after, not before
 				if (out.fail())
-					return;
+					return Print(failed);
 			}
-			MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+			if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING))
+				Print(failed);
 		}
 
 		// the world box a map file keeps, if it has one
@@ -241,6 +250,7 @@ namespace nade {
 			syncedIndex = -3; // never an editing index (-1 is "new"): the editor resyncs, not keeping the last map's lineup
 			marked = {};
 			flight.active = prompt.active = false;
+			pending = Action::None; // clicked on the last map
 			++generation;
 			listDirty = true;
 			stage = Stage::Idle;
@@ -249,7 +259,7 @@ namespace nade {
 			if (in) {
 				std::stringstream text;
 				text << in.rdbuf();
-				const auto all = nlohmann::json::parse(text.str(), nullptr, false);
+				const auto all = ParseJson(text.str());
 				if (!all.is_array()) {
 					// unreadable: set it aside so the next save can't overwrite the lineups in it
 					in.close();
@@ -294,7 +304,7 @@ namespace nade {
 						std::stringstream text;
 						text << in.rdbuf();
 						float bounds[6];
-						if (FileBounds(nlohmann::json::parse(text.str(), nullptr, false), bounds) && SameWorld(worldBounds, bounds)) {
+						if (FileBounds(ParseJson(text.str()), bounds) && SameWorld(worldBounds, bounds)) {
 							const std::string name = file.path().stem().string();
 							Print(map + " has no lineups of its own: using " + name + "'s (the same world bounds)");
 							return name;
@@ -549,7 +559,7 @@ namespace nade {
 			std::string text;
 			if (!ReadClipboard(text))
 				return Refuse("nothing pasted: no text on the clipboard, or over 1 MB of it");
-			const auto pasted = nlohmann::json::parse(text, nullptr, false);
+			const auto pasted = ParseJson(text);
 			if (!pasted.is_array() && !pasted.is_object())
 				return Refuse("nothing pasted: the clipboard holds no lineup JSON");
 			nlohmann::json all = nlohmann::json::array();
@@ -581,13 +591,58 @@ namespace nade {
 			Print("pasted " + std::to_string(added) + " of " + std::to_string(all.size()) + " lineups into " + mapName);
 		}
 
-		void RunPending(C_CSPlayer* local, Kind kind) {
+		// ends the auto throw. Its attack button can't just drop once the pin may be out: the server throws the moment
+		// it does, wherever the camera points
+		void StopThrow(C_WeaponCSBaseGun* weapon) {
+			if (stage == Stage::Approach && !walkOnly) {
+				stage = Stage::Cancel;
+				cancelled = weapon;
+			}
+			else if (stage != Stage::Cancel)
+				stage = Stage::Done;
+		}
+
+		// the best gun with a round in it, else the knife; null when there is neither
+		C_WeaponCSBaseGun* WeaponToDraw(C_CSPlayer* local) {
+			C_WeaponCSBaseGun* best = nullptr;
+			int bestType = -1;
+			for (int i = 0; i < 48; ++i) {
+				auto weapon = (C_WeaponCSBaseGun*)Interfaces::m_pEntList->GetClientEntityFromHandle(local->m_hMyWeapons()[i]);
+				if (!weapon)
+					continue;
+				auto data = weapon->GetCSWeaponData();
+				const int type = data.IsValid() ? data->m_iWeaponType : -1;
+				if (type > bestType && type <= WEAPONTYPE_MACHINEGUN && (type == WEAPONTYPE_KNIFE || weapon->m_iClip1() > 0)) {
+					best = weapon;
+					bestType = type;
+				}
+			}
+			return best;
+		}
+
+		// attack stays held until another weapon is out: holstering puts the pin back in (server.dll, CBaseCSGrenade's
+		// Holster clears m_bPinPulled). The player's own attack press takes the grenade over, his own switch goes first;
+		// with nothing to switch to, the grenade is held until he does either
+		void PutAway(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon) {
+			const bool ownAttack = !g_Vars.globals.menuOpen && (cmd->buttons & (IN_ATTACK | IN_ATTACK2));
+			if (weapon != cancelled || ownAttack) {
+				rec = {}; // it didn't see the walk: no lineup from this throw
+				stage = Stage::Done;
+				return;
+			}
+			cmd->buttons |= IN_ATTACK;
+			if (cmd->weaponselect == 0)
+				if (auto other = WeaponToDraw(local))
+					cmd->weaponselect = other->EntIndex();
+		}
+
+		void RunPending(C_CSPlayer* local, C_WeaponCSBaseGun* weapon, Kind kind) {
 			const Action action = pending.exchange(Action::None); // one step: a click landing between read and clear was lost
 			{
 				std::lock_guard<std::mutex> lock(listLock);
 				// a pick from a list drawn before a delete or a map change would land on another lineup
 				if (shared.pick != -1 && shared.pickGeneration == generation && shared.pick < int(lineups.size()))
-					menuPick = shared.pick;
+					menuPick = shared.pick == menuPick && menuPick >= 0 ? -1 : shared.pick; // the picked row again: let go of it
 				shared.pick = -1;
 			}
 			if (action == Action::Import) {
@@ -615,6 +670,8 @@ namespace nade {
 
 			// a new lineup: its spot is marked here, its aim and throw are the editor's
 			if (index < 0) {
+				if (action == Action::UseSpot || action == Action::UseAim)
+					menuPick = NEW_LINEUP; // or walking near a saved lineup would drop the draft for that one
 				if (action == Action::UseSpot) {
 					marked.spot = true;
 					marked.pos = origin;
@@ -666,6 +723,9 @@ namespace nade {
 			}
 			if (action == Action::None)
 				return;
+			// the grenade leaves a few ticks after the release, with that throw's aim: these would swap it
+			if (stage == Stage::Throw && (action == Action::Delete || action == Action::Walk || action == Action::Test))
+				return Refuse("a throw is under way: try again once it is out");
 			Lineup& l = lineups[index];
 			if (action == Action::Rename) {
 				std::lock_guard<std::mutex> lock(listLock);
@@ -682,7 +742,7 @@ namespace nade {
 				// indexes into the list are stale now: an auto throw would carry on with another lineup
 				selected = target = testTarget = menuPick = -1;
 				syncedIndex = -3; // as in Load: the editor drops the deleted lineup
-				stage = Stage::Idle; // or Assist reads lineups[-1] this tick
+				StopThrow(weapon); // or Assist reads lineups[-1] this tick
 				++generation;
 			}
 			else if (action == Action::UseSpot) {
@@ -698,11 +758,12 @@ namespace nade {
 			else if (action == Action::Teleport) {
 				if (!CheatsOn())
 					return Refuse("Teleport there needs sv_cheats 1 (local server)");
-				// the game's own cheat commands; +duck stays held until the crouch key is let go
+				// the game's own cheat commands. The crouch is ours (CreateMove): a console +duck stayed held forever
 				char command[192];
-				snprintf(command, sizeof(command), "setpos_exact %.3f %.3f %.3f; setang_exact %.4f %.4f 0; %s", l.pos[0], l.pos[1], l.pos[2],
-					l.pitch, l.yaw, l.duck ? "+duck" : "-duck");
+				snprintf(command, sizeof(command), "setpos_exact %.3f %.3f %.3f; setang_exact %.4f %.4f 0", l.pos[0], l.pos[1], l.pos[2],
+					l.pitch, l.yaw);
 				Interfaces::m_pEngine->ClientCmd_Unrestricted(command);
+				teleportCrouch = l.duck;
 				return;
 			}
 			else if (action == Action::SaveNew)
@@ -719,6 +780,10 @@ namespace nade {
 			else if (action == Action::Walk || action == Action::Test) {
 				if (l.kind != kind)
 					return Refuse(std::string("hold a ") + KindName(l.kind) + " to " + (action == Action::Walk ? "walk to " : "throw ") + Title(l));
+				if (stage == Stage::Cancel || (action == Action::Walk && stage == Stage::Approach && !walkOnly)) {
+					StopThrow(weapon);
+					return Refuse("the pin is out: putting the grenade away first");
+				}
 				// Assist takes it from here this tick, the same way the key starts it
 				testTarget = index;
 				walkOnly = action == Action::Walk;
@@ -771,19 +836,25 @@ namespace nade {
 			if (onGround && !moving && local->m_vecVelocity().Length2D() < 5.f) {
 				rec.stand = local->m_vecOrigin();
 				rec.hasStand = true;
-				rec.moveTicks = 0;
+				rec.runTick = -1;
 				rec.forward = rec.side = 0.f;
-				rec.jumpTick = -1;
+				if (tick - rec.jumpTick > SpotWalker::MAX_LAG) // a reading from before the jump still has us standing
+					rec.jumpTick = -1;
 			}
 			else if (moving && rec.hasStand) {
-				++rec.moveTicks;
+				if (rec.runTick < 0)
+					rec.runTick = tick;
 				rec.forward += cmd->forwardmove;
 				rec.side += cmd->sidemove;
 			}
-			if ((cmd->buttons & IN_JUMP) && onGround && rec.jumpTick < 0) {
+			// every jump, so an earlier hop doesn't stand in for the throw's: a new press, or a landing with auto jump held
+			const bool jumpKey = cmd->buttons & IN_JUMP;
+			if (jumpKey && onGround && (!rec.jumpHeld || (g_Vars.misc.autojump && rec.airborne))) {
 				rec.jumpTick = tick;
 				rec.jumpPos = local->m_vecOrigin();
 			}
+			rec.jumpHeld = jumpKey;
+			rec.airborne = !onGround;
 
 			const bool release = rec.held && !attack && weapon->m_bPinPulled();
 			rec.held = attack && weapon->m_bPinPulled();
@@ -796,9 +867,9 @@ namespace nade {
 			l.pitch = cmd->viewangles.x;
 			l.yaw = cmd->viewangles.y;
 			l.strength = std::round(weapon->m_flThrowStrength() * 2.f) / 2.f;
-			l.runTicks = rec.moveTicks;
+			l.runTicks = RecordedRunTicks(rec.runTick, tick);
 			l.runDir = RunDirFromInput(rec.forward, rec.side);
-			l.jump = rec.jumpTick >= 0 && tick - rec.jumpTick <= 40;
+			l.jump = rec.jumpTick >= 0;
 			l.jumpTicks = l.jump ? tick - rec.jumpTick : 0;
 			l.duck = cmd->buttons & IN_DUCK;
 			const Vector releasePos = local->m_vecOrigin();
@@ -816,7 +887,10 @@ namespace nade {
 			flight = {};
 			flight.active = true;
 			flight.releaseTick = tick;
-			if (g_Vars.misc.nade_record) {
+			if (g_Vars.misc.nade_record && (l.runTicks > MAX_RUN_TICKS || l.jumpTicks > MAX_JUMP_TICKS))
+				Refuse("throw not recorded: " + std::to_string(l.runTicks) + " ticks of run (at most " + std::to_string(MAX_RUN_TICKS) + "), "
+					+ std::to_string(l.jumpTicks) + " after the jump (at most " + std::to_string(MAX_JUMP_TICKS) + ")");
+			else if (g_Vars.misc.nade_record) {
 				// saved only if kept on the prompt once it lands
 				flight.recorded = true;
 				flight.lineup = l;
@@ -827,21 +901,22 @@ namespace nade {
 
 		// a recorded throw that landed: E keeps it, else it's dropped when the prompt runs out
 		void RunPrompt(CUserCmd* cmd) {
-			if (!prompt.active)
-				return;
 			const bool use = cmd->buttons & IN_USE;
-			cmd->buttons &= ~IN_USE; // E answers the prompt while it is up: no door or bomb takes it too
-			if (use && !prompt.useHeld) {
+			prompt.answered &= use;
+			if (prompt.active && use && !prompt.useHeld) {
 				lineups.push_back(prompt.lineup);
 				Save();
 				Print("kept " + Title(prompt.lineup));
 				prompt.active = false;
+				prompt.answered = true;
 			}
-			else if (Interfaces::m_pGlobalVars->realtime > prompt.until) {
+			else if (prompt.active && Interfaces::m_pGlobalVars->realtime > prompt.until) {
 				Print("dropped " + Title(prompt.lineup));
 				prompt.active = false;
 			}
 			prompt.useHeld = use;
+			if (prompt.answered)
+				cmd->buttons &= ~IN_USE; // the press that answered: no door or bomb takes it too. A hold from before (a defuse) goes on
 		}
 
 		// follow the nade just thrown until it lands: for the report, and the landing marker if it was recorded
@@ -922,7 +997,13 @@ namespace nade {
 
 		void Assist(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon, Kind kind) {
 			const bool testing = testTarget >= 0; // the menu's Walk there or Test throw
-			if ((!g_Vars.misc.nade_assist && !testing) || kind == Kind::None) {
+			// once it throws, letting go of the key changes nothing: the nade leaves after the release, with the command's aim
+			const bool wanted = g_Vars.misc.nade_assist || testing || stage == Stage::Throw;
+			if (!wanted)
+				StopThrow(weapon);
+			if (stage == Stage::Cancel)
+				return PutAway(cmd, local, weapon);
+			if (!wanted) {
 				stage = Stage::Idle;
 				target = -1;
 				return;
@@ -955,7 +1036,7 @@ namespace nade {
 				return;
 			}
 
-			const Lineup& l = lineups[target];
+			const Lineup& l = stage == Stage::Throw ? throwLineup : lineups[target];
 			const QAngle aim(l.pitch, l.yaw, 0.f);
 			const int click = l.strength > 0.75f ? IN_ATTACK : l.strength < 0.25f ? IN_ATTACK2 : (IN_ATTACK | IN_ATTACK2);
 			cmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_JUMP | IN_DUCK);
@@ -997,16 +1078,18 @@ namespace nade {
 				// a saved spot a hair inside a wall or prop can't be reached: 4 ticks pushing hard without moving,
 				// within 3 units, counts as there (logs: 165 ticks pushing 245 u/s at 0.81 units off)
 				// the raw reading's speed: the walker's lag-stepped one adds back the push a wall swallowed
+				const bool level = std::fabs(delta.z) <= STEP_HEIGHT; // the walker only knows x and y
 				blockedTicks = distance < 3.f && velocity.Length2D() < 1.f && std::hypot(wishX, wishY) > 50.f ? blockedTicks + 1 : 0;
 
 				// crouch lineups crouch once on the spot, so the walk in isn't slowed; the throw waits for a full crouch
-				const bool onSpot = (distance < 0.4f && speed < 3.f) || blockedTicks >= 4;
+				const bool onSpot = level && ((distance < 0.4f && speed < 3.f) || blockedTicks >= 4);
 				if (l.duck && onSpot)
 					cmd->buttons |= IN_DUCK;
 				const bool crouched = !l.duck || local->m_flDuckAmount() >= 1.f;
 
 				// on the spot and aimed; after 3 s something is in the way: throw if close, else give up
 				const bool stuck = ++approachTicks > 192;
+				const bool inReach = onSpot || (stuck && level && distance < 3.f);
 				const bool aimed = AimDistance(view, l) < 0.01f;
 
 				// fast throw's extras run in the server's past (it sets our tickbase back by the whole packet), and slide only
@@ -1021,16 +1104,17 @@ namespace nade {
 					&& !(g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) // fake walk hands any charge back this command
 					&& g_DoubleTap.shiftAmount == 0
 					&& Engine::FastThrowReady(fastTicks, fast.pinTicks, 2); // 2: the server's 30 ms clock correction at 64 tick
-				if ((onSpot || (stuck && distance < 3.f)) && crouched && aimed && walkOnly) {
+				if (inReach && crouched && aimed && walkOnly) {
 					Print("on " + Title(l) + "'s spot");
 					stage = Stage::Done;
 				}
 				// the game eases the throw strength toward the held buttons over a few ticks: throwing before it gets there
 				// threw a half-throw molly at full strength (logs: same lineup, 531 u/s after a long walk-in, 679 u/s when
 				// started on the spot, landing ~1100 units further)
-				else if ((onSpot || (stuck && distance < 3.f)) && crouched && aimed && weapon->m_bPinPulled()
+				else if (inReach && crouched && aimed && weapon->m_bPinPulled()
 					&& std::fabs(weapon->m_flThrowStrength() - l.strength) < 0.01f) {
 					stage = Stage::Throw;
+					throwLineup = l;
 					throwTick = 0;
 					timing.offBy = distance;
 					timing.speedLeft = speed;
@@ -1051,8 +1135,9 @@ namespace nade {
 					AppendLog(text);
 				}
 				else if (stuck) {
-					Print("couldn't reach " + Title(l) + ": " + std::to_string(int(distance)) + " units off, something is in the way");
-					stage = Stage::Done;
+					Print("couldn't reach " + Title(l) + ": " + std::to_string(int(std::hypot(distance, delta.z))) + " units off, "
+						+ (level ? "something is in the way" : "it is on another level"));
+					StopThrow(weapon);
 				}
 				// what this tick waited on, first reason only
 				else if (!onSpot)
@@ -1238,7 +1323,7 @@ namespace nade {
 	}
 
 	Editor& GetEditor() { return editor; }
-	bool Busy() { return stage == Stage::Approach || stage == Stage::Throw; }
+	bool Busy() { return stage == Stage::Approach || stage == Stage::Throw || stage == Stage::Cancel; }
 	int TakeFastThrow() { return std::exchange(fast.request, 0); }
 
 
@@ -1339,14 +1424,31 @@ namespace nade {
 		if (map && levelName != map) {
 			levelName = map;
 			hasWorldBounds = ReadWorldBounds(worldBounds);
-			Load(map, LineupMap(map));
+			const std::string name = FileMapName(map);
+			Load(name, LineupMap(name));
 		}
+
+		// we weren't run for a while (dead, or no weapon out): a button clicked meanwhile meant that moment, not this one,
+		// and a throw left half done isn't picked up again
+		static float lastRun = 0.f;
+		const float now = Interfaces::m_pGlobalVars->realtime;
+		if (now - lastRun > 1.f) {
+			// the ones that don't depend on where we were still run
+			const Action queued = pending;
+			if (queued != Action::Import && queued != Action::Copy && queued != Action::CopyAll && queued != Action::Paste && queued != Action::Rename)
+				pending = Action::None;
+			testTarget = -1;
+			teleportCrouch = false;
+			if (Busy()) {
+				stage = Stage::Cancel;
+				cancelled = weapon;
+			}
+		}
+		lastRun = now;
 
 		const Kind kind = HeldKind(weapon);
 		TrackFlight(local);
 		RunPrompt(cmd);
-		if (!g_Vars.globals.menuOpen)
-			menuPick = -1; // the list's pick is the editor's only while the menu is up
 		editor.cheats = CheatsOn();
 		if (kind == Kind::None) {
 			selected = testTarget = -1;
@@ -1356,7 +1458,12 @@ namespace nade {
 		else
 			Select(local, kind);
 		// the menu's buttons and editor work with any weapon in hand
-		RunPending(local, kind);
+		RunPending(local, weapon, kind);
+		// crouched on a lineup we teleported to, until we move, jump or press crouch, or a throw takes over
+		if (teleportCrouch && !Busy() && !(cmd->buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK)))
+			cmd->buttons |= IN_DUCK;
+		else
+			teleportCrouch = false;
 		SyncEditor();
 		Publish();
 		if (kind == Kind::None)

@@ -422,6 +422,18 @@ namespace menu
                 drawList->AddCircle(point(0.76f, 0.14f), size * 0.10f, color, 0, thickness);
                 break;
 
+            case TabIcon::Roster:
+                // a person, smaller than Person's, with the list's lines at their side
+                drawList->AddCircle(point(0.32f, 0.30f), size * 0.16f, color, 0, thickness);
+                drawList->PathLineTo(point(0.02f, 0.88f));
+                drawList->PathBezierCubicCurveTo(point(0.06f, 0.56f), point(0.58f, 0.56f),
+                                                 point(0.62f, 0.88f), 14);
+                drawList->PathStroke(color, 0, thickness);
+                drawList->AddLine(point(0.64f, 0.18f), point(0.98f, 0.18f), color, thickness);
+                drawList->AddLine(point(0.64f, 0.42f), point(0.98f, 0.42f), color, thickness);
+                drawList->AddLine(point(0.76f, 0.66f), point(0.98f, 0.66f), color, thickness);
+                break;
+
             case TabIcon::Sliders:
                 drawList->AddLine(point(0.06f, 0.32f), point(0.94f, 0.32f), color, thickness);
                 drawList->AddCircleFilled(point(0.68f, 0.32f), size * 0.15f, color);
@@ -563,6 +575,24 @@ namespace menu
                 if (std::strcmp(word, alias[0]) == 0)
                     return alias[1];
             return word;
+        }
+
+        // Can a click on a search result show `control`, whose card is hidden now? Yes when the card's selector switches
+        // between cards (the click sets it), or when it is a colour picker's row (the click lands on its swatch)
+        bool CanBeOpened(const Tab& tab, const Group& card, const Control& control)
+        {
+            for (int g = 0; g < tab.groupCount; ++g)
+            {
+                if (tab.groups[g].selector == card.selector && tab.groups[g].selectorValue != card.selectorValue)
+                    return true;
+                for (int c = 0; c < tab.groups[g].controlCount; ++c)
+                {
+                    const Control& owner = tab.groups[g].controls[c];
+                    if (owner.extras && &control >= owner.extras && &control < owner.extras + owner.extrasCount)
+                        return true;
+                }
+            }
+            return false;
         }
 
         int SearchScore(const char* query, const Control& control, const char* groupTitle,
@@ -1707,6 +1737,10 @@ namespace menu
                         // a hidden row isn't drawn, so a match on it opened its tab and highlighted nothing
                         if ((control.hideWhenOn && *control.hideWhenOn) || (control.hideWhenOff && !*control.hideWhenOff)
                     || (control.hideWhenZero && *control.hideWhenZero == 0))
+                            continue;
+                        // nor is one on a hidden card, unless the click can bring it up (CanBeOpened)
+                        const Group& card = tab.groups[groupIndex];
+                        if (card.selector && *card.selector != card.selectorValue && !CanBeOpened(tab, card, control))
                             continue;
                         const int score = SearchScore(searchText, control,
                                                       tab.groups[groupIndex].title, tab.name);
@@ -2986,6 +3020,7 @@ namespace menu
         if (DangerButton("REMOVE", ImVec2(Scaled(78.0f), Scaled(26.0f))))
         {
             hotkeys::Remove(&control);
+            OnChanged(control.id);
             const Hotkey* next = hotkeys::At(selectedRow > 0 ? selectedRow - 1 : 0);
             selectedHotkeyControl = next ? next->control : nullptr;
         }
@@ -3144,7 +3179,7 @@ namespace menu
         int categoryCount = 0;
         const Category* categories = Categories(categoryCount);
         const float inset      = Scaled(12.0f);
-        const float tileHeight = Scaled(34.0f);
+        const float tileHeight = Scaled(32.0f); // 11 tabs end above the footer
         const float tileGap    = Scaled(3.0f);
         const float iconSize   = Scaled(TAB_ICON_SIZE);
         const float pillRadius = Scaled(tabPillRadius);

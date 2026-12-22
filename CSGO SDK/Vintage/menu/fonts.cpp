@@ -45,10 +45,13 @@ namespace menu
          * @param fileName   file name only, such as "tahoma.ttf"
          * @param pixelSize  em size in device pixels
          * @param tracking   extra pixels between glyphs, in device pixels
+         * @param playerNames  true for a face that draws player names: Greek
+         *                     and Cyrillic too, about five times the glyphs
          * @return           the new face, or null if the file is missing, in
          *                   which case the caller picks a fallback
          */
-        ImFont* Load(ImFontAtlas* atlas, const char* fileName, float pixelSize, float tracking)
+        ImFont* Load(ImFontAtlas* atlas, const char* fileName, float pixelSize, float tracking,
+                     bool playerNames = false)
         {
             /*
              * A fixed-size buffer of MAX_PATH WIDE characters living on the
@@ -124,9 +127,11 @@ namespace menu
             config.OversampleH         = 2;
             config.OversampleV         = 1;
             config.PixelSnapH          = true;
-            // ImGui's default Latin-1, plus the arrow in nade lineup titles ("From \u2192 To")
-            static const ImWchar ranges[] = { 0x0020, 0x00FF, 0x2192, 0x2192, 0 };
-            config.GlyphRanges         = ranges;
+            // both with the arrow in nade lineup titles ("From \u2192 To"); names add Latin Extended, Greek and
+            // Cyrillic with their punctuation
+            static const ImWchar latin[] = { 0x0020, 0x00FF, 0x2192, 0x2192, 0 };
+            static const ImWchar names[] = { 0x0020, 0x024F, 0x0370, 0x052F, 0x2010, 0x205E, 0x2192, 0x2192, 0 };
+            config.GlyphRanges         = playerNames ? names : latin;
             return atlas->AddFontFromFileTTF(utf8Path, pixelSize, &config);
         }
     }
@@ -149,7 +154,8 @@ namespace menu
          */
         const float scale = dpiScale;
         Fonts fonts;
-        fonts.body        = Load(atlas, "segoeui.ttf",  15.0f * scale, 0.0f);
+        // names: the player list and the spectators (body), the event log and nade tags (indicatorValue)
+        fonts.body        = Load(atlas, "segoeui.ttf",  15.0f * scale, 0.0f, true);
         fonts.monospace   = Load(atlas, "segoeui.ttf",  14.0f * scale, 0.0f);
         fonts.groupHeader = Load(atlas, "segoeuib.ttf", 12.5f * scale, 2.0f * scale);
         fonts.tabLabel    = Load(atlas, "segoeui.ttf",  15.5f * scale, 0.0f);
@@ -161,7 +167,7 @@ namespace menu
         fonts.brand       = Load(atlas, "calibrib.ttf", 32.0f * screenScale, 0.0f);
         fonts.brandLine   = Load(atlas, "calibri.ttf",  16.0f * screenScale, 0.0f);
         fonts.indicator      = Load(atlas, "calibrib.ttf", 27.5f * screenScale, 0.0f);
-        fonts.indicatorValue = Load(atlas, "calibri.ttf",  16.5f * screenScale, 0.0f);
+        fonts.indicatorValue = Load(atlas, "calibri.ttf",  16.5f * screenScale, 0.0f, true);
 
         /*
          * A missing system font collapses onto body, and a missing body onto

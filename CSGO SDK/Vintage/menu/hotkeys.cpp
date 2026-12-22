@@ -870,7 +870,10 @@ namespace menu::hotkeys
                     if (IsBindableKey(keyCode))
                     {
                         if (Hotkey* edited = FindOrCreate(control))
+                        {
                             edited->key = keyCode;
+                            Panel::Changed(control->id); // here, not in FindOrCreate or Remove: a config load uses those
+                        }
                     }
                     armedControl = nullptr;
                     break;
@@ -1018,7 +1021,10 @@ namespace menu::hotkeys
             if (Chip("##mode", chipTopLeft, chipBottomRight, HOTKEY_MODE_NAMES[i],
                      hotkey && static_cast<int>(hotkey->mode) == i))
                 if (Hotkey* edited = FindOrCreate(control))
+                {
                     edited->mode = static_cast<HotkeyMode>(i);
+                    Panel::Changed(control->id);
+                }
             ImGui::PopID();
         }
     }
@@ -1141,7 +1147,10 @@ namespace menu::hotkeys
             if (typed < control->minValue) typed = control->minValue;
             if (typed > control->maxValue) typed = control->maxValue;
             if (Hotkey* edited = FindOrCreate(control))
+            {
                 edited->activeValue = typed;
+                Panel::Changed(control->id);
+            }
         }
 
         /* Display only, and never parsed back: the field holds the bare number. */
@@ -1180,7 +1189,10 @@ namespace menu::hotkeys
                 const bool selected = hotkey && (hotkey->activeValue >= 0.5f) == (i == 1);
                 if (Chip("##val", chipTopLeft, chipBottomRight, i == 1 ? "On" : "Off", selected))
                     if (Hotkey* edited = FindOrCreate(control))
+                    {
                         edited->activeValue = (i == 1) ? 1.0f : 0.0f;
+                        Panel::Changed(control->id);
+                    }
                 ImGui::PopID();
             }
             return;
@@ -1299,6 +1311,7 @@ namespace menu::hotkeys
                         int stepped = static_cast<int>(edited->activeValue) + direction * repeats;
                         edited->activeValue = static_cast<float>(stepped & mask);
                     }
+                    Panel::Changed(control->id);
                 }
             }
             ImGui::PopID();
@@ -1540,6 +1553,7 @@ namespace menu::hotkeys
             if (ImGui::IsItemClicked())
             {
                 Remove(&control);
+                Panel::Changed(control.id);
                 CancelCapture();
                 ImGui::CloseCurrentPopup();
             }

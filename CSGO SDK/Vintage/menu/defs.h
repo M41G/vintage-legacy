@@ -258,6 +258,7 @@ namespace menu
         Rifle,       /* weapons: the AK-47 glyph of the weapon icon font */
         Terminal,    /* debug: a prompt                */
         Grenade,     /* grenade lineups               */
+        Roster,      /* one player out of a list      */
     };
 
     struct Tab

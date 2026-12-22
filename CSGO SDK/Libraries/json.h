@@ -30,9 +30,7 @@ SOFTWARE.
 #ifndef NLOHMANN_JSON_HPP
 #define NLOHMANN_JSON_HPP
 
-#ifndef DEV
-#define JSON_NOEXCEPTION
-#endif
+// exceptions stay on (JSON_NOEXCEPTION ended the game on any bad value: a pasted lineup, a hand-edited file)
 
 #define NLOHMANN_JSON_VERSION_MAJOR 3
 #define NLOHMANN_JSON_VERSION_MINOR 3

@@ -15,10 +15,11 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_VM_READ, PROCESS_VM_WRITE, WaitForSingleObject,
 };
 
-// Whether the game already has Vintage loaded (as Vintage.dll or the launcher's Vintage.dll.live copy). A second
-// copy would hook everything twice and crash the game.
-fn already_loaded(pid: u32) -> Result<bool, String> {
-    has_module(pid, &["vintage.dll", "vintage.dll.live"])
+// Whether the game already has Vintage loaded: as Vintage.dll, as the picked file (Browse takes any name), or as any
+// .dll.live copy, which only the launcher makes. A second copy would hook everything twice and crash the game.
+fn already_loaded(pid: u32, dll: &Path) -> Result<bool, String> {
+    let picked = dll.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    has_module(pid, |name| name == "vintage.dll" || name == picked || name.ends_with(".dll.live"))
 }
 
 // Waits for a module the game loads late in its start: injecting before the client has built its HUD fails Vintage's
@@ -26,7 +27,7 @@ fn already_loaded(pid: u32) -> Result<bool, String> {
 pub fn wait_for_module(pid: u32, name: &str, timeout: std::time::Duration) -> Result<(), String> {
     let start = std::time::Instant::now();
     // a failed module list counts as not loaded yet: a starting process can refuse one
-    while !has_module(pid, &[name]).unwrap_or(false) {
+    while !has_module(pid, |module| module == name).unwrap_or(false) {
         if !crate::game::alive(pid) {
             return Err("The game closed before it finished starting.".to_owned());
         }
@@ -39,7 +40,7 @@ pub fn wait_for_module(pid: u32, name: &str, timeout: std::time::Duration) -> Re
 }
 
 // An error, not false, when the module list can't be read: "not loaded" then let Vintage be injected twice
-fn has_module(pid: u32, names: &[&str]) -> Result<bool, String> {
+fn has_module(pid: u32, matches: impl Fn(&str) -> bool) -> Result<bool, String> {
     unsafe {
         let mut snapshot = INVALID_HANDLE_VALUE;
         let mut error = 0;
@@ -65,7 +66,7 @@ fn has_module(pid: u32, names: &[&str]) -> Result<bool, String> {
         while more && !found {
             let length = entry.szModule.iter().position(|&c| c == 0).unwrap_or(entry.szModule.len());
             let name = String::from_utf16_lossy(&entry.szModule[..length]).to_ascii_lowercase();
-            found = names.contains(&name.as_str());
+            found = matches(&name);
             more = Module32NextW(snapshot, &mut entry) != 0;
         }
         CloseHandle(snapshot);
@@ -74,10 +75,10 @@ fn has_module(pid: u32, names: &[&str]) -> Result<bool, String> {
 }
 
 pub fn inject(pid: u32, dll: &Path) -> Result<(), String> {
-    if already_loaded(pid)? {
+    let dll = std::fs::canonicalize(dll).map_err(|e| format!("Vintage.dll: {e}"))?;
+    if already_loaded(pid, &dll)? {
         return Err("Vintage is already loaded in this game.".into());
     }
-    let dll = std::fs::canonicalize(dll).map_err(|e| format!("Vintage.dll: {e}"))?;
     // keep the map that matches the DLL being injected, to read log.crash offsets after later rebuilds
     let map = dll.with_extension("map");
     if map.is_file() {
