@@ -1,0 +1,25 @@
+name: Feature request
+description: An idea for something new or better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing
+      description: The situation in a match, or what annoys you now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it should work. If another released project does it, link it. No leaked source.
+    validations:
+      required: true
+  - type: checkboxes
+    id: limits
+    attributes:
+      label: Limits
+      options:
+        - label: It is for CS:GO 1.36.2.9 with `-insecure`, and has nothing to do with anti-cheat evasion, `sv_pure` bypasses, obfuscation, selling, or attacking players or servers.
+          required: true

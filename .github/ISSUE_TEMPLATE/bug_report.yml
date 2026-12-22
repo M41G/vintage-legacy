@@ -1,0 +1,71 @@
+name: Bug report
+description: Something crashes, misses or doesn't do what it says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Vintage only supports CS:GO 1.36.2.9 (March 2018), started with `-insecure`. Try the latest release first.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release you downloaded, or the commit you built.
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Also say what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: What to do to see it again, and how often it happens.
+      placeholder: |
+        1. Join a server
+        2. Turn on ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - HvH server with real players
+        - Online server with bots
+        - Offline with bots
+        - Not in a match (launcher, menu or loading)
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Config
+      description: Your config is a .cfg file in the game folder. GitHub doesn't accept .cfg files, so zip it and drag it in here.
+    validations:
+      required: false
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        For misses, the matching `[shot]` blocks from `log.resolver` (turn on "Debug logs" and set its output to log files). For crashes, the end of `log.crash`. Both are in the game folder.
+        **Logs hold player names, and issues are public.** Paste only the part that matters and rename the players first.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I started the game with `-insecure` and use build 1.36.2.9.
+          required: true
+        - label: I removed player names and other personal details from the logs and files.
+          required: true

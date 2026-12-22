@@ -6,12 +6,14 @@ LBY era), so 2019+ ideas need checking against it before we rely on them.
 
 ## Fake duck (2019–2021; nothing public before 2019)
 
+Vintage had one from 2026-12-17 to 2026-12-20, then dropped it. The notes stay for reference.
+
 - **How it works:** choke a full cycle (12–14 ticks) and hold `IN_DUCK` only for part of it, so the
   server simulates the crouch but the sent tick shows a standing head. Switch point = choke limit / 2,
   not a hardcoded 7 (threads 339021, May 2019; 395607, May 2020).
 - **`IN_BULLRUSH` is required:** setting it on every fake-duck command removes the duck-spam slowdown, so
   crouch and stand stay full speed every cycle. Without it fake duck degrades (395607). It also appears in
-  the Sep 2018 rapid-fire code (300162), so it likely exists on our build; confirm in game.
+  the Sep 2018 rapid-fire code (300162).
 - **Only fire from standing height:** don't shoot while `m_flDuckAmount` is still high, or the bullet
   leaves from crouch height and passes under the target. Better: shoot once the duck amount has fallen
   enough (371274, Jan 2020).
@@ -23,17 +25,18 @@ LBY era), so 2019+ ideas need checking against it before we rely on them.
 
 ## Hide shots (2022; nothing public before 2019)
 
+Vintage's own hide shots works differently: no shift, the shot is held back and sent behind the next tick's anti-aim angle.
+
 - Hide shots shifts tickbase about **-6** ticks on a shot, where double tap shifts about **+12**, so the
   shot tick's real angles aren't what enemies record (500433, May 2022).
 - They share the server's `sv_maxusrcmdprocessticks` budget: after a double tap, hide shots fails until
   that budget is recharged (500433).
 
-## Double tap / tickbase (on hold)
+## Double tap / tickbase (built, see `TickbaseShift.cpp`)
 
 - **Original public rapid fire, 19 Sep 2018 (300162):** alternates sending 1 tick and a batch of
   `shift + 2` ticks; shifting more than 13 ticks needs the client's max user-commands raised.
-- The onetap author's notes on how the server counts commands are in the doubletap memory / CLAUDE.md
-  history: fake commands only need to be counted, not run.
+- From the onetap author's notes on how the server counts commands: fake commands only need to be counted, not run.
 
 ## LBY resolver (in the target era)
 

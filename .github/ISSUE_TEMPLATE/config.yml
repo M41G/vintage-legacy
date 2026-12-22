@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/M41G/vintage-legacy/security/policy
+    about: Something that could harm a user's PC. Please don't post the details in a public issue.
+  - name: Setup and features
+    url: https://m41g.github.io/vintage-legacy/
+    about: How to build and start Vintage, and what it can do.
