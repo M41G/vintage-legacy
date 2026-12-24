@@ -291,9 +291,9 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
       GLOBAL {
         antiAimPitch         = 5                    # Pitch = Auto
         antiAimYawAddition   = 0                    # Yaw offset = 0°
-        antiAimJitterAmount  = 0                    # Jitter = 0°
-        antiAimFakeYaw       = 1                    # Fake = Opposite
-        antiAimDelta         = 120                  # LBY breaker = 120°
+        antiAimJitterAmount  = 30                   # Jitter = 30°
+        antiAimFakeYaw       = 2                    # Fake = Opposite, wobbling
+        antiAimDelta         = 125                  # LBY breaker = 125°
       }
       MOVING {
         antiAimMoveOverride  = true                 # Own settings
@@ -306,18 +306,18 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
       IN AIR {
         antiAimAirOverride   = true                 # Own settings
         antiAimAirPitch      = 5                    # Pitch = Auto
-        antiAimAirYawAddition = 8                    # Yaw offset = 8°
-        antiAimAirJitterAmount = 15                   # Jitter = 15°
+        antiAimAirYawAddition = 0                    # Yaw offset = 0°
+        antiAimAirJitterAmount = 0                    # Jitter = 0°
         antiAimAirFakeYaw    = 1                    # Fake = Opposite
         antiAimAirDelta      = 0                    # LBY breaker = 0°
       }
       FAKE-WALKING {
-        antiAimFakeWalkOverride = false                # Own settings
+        antiAimFakeWalkOverride = true                 # Own settings
         antiAimFakeWalkPitch = 5                    # Pitch = Auto
         antiAimFakeWalkYawAddition = 8                    # Yaw offset = 8°
-        antiAimFakeWalkJitterAmount = 15                   # Jitter = 15°
-        antiAimFakeWalkFakeYaw = 0                    # Fake = Off
-        antiAimFakeWalkDelta = 0                    # LBY breaker = 0°
+        antiAimFakeWalkJitterAmount = 57                   # Jitter = 57°
+        antiAimFakeWalkFakeYaw = 3                    # Fake = Freestand (exposed)
+        antiAimFakeWalkDelta = -69                  # LBY breaker = -69°
       }
       CROUCHING {
         antiAimCrouchOverride = true                 # Own settings
@@ -330,15 +330,15 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
       AIR CROUCH {
         antiAimAirCrouchOverride = true                 # Own settings
         antiAimAirCrouchPitch = 5                    # Pitch = Auto
-        antiAimAirCrouchYawAddition = 8                    # Yaw offset = 8°
-        antiAimAirCrouchJitterAmount = 15                   # Jitter = 15°
-        antiAimAirCrouchFakeYaw = 1                    # Fake = Opposite
+        antiAimAirCrouchYawAddition = 0                    # Yaw offset = 0°
+        antiAimAirCrouchJitterAmount = 0                    # Jitter = 0°
+        antiAimAirCrouchFakeYaw = 2                    # Fake = Opposite, wobbling
         antiAimAirCrouchDelta = 0                    # LBY breaker = 0°
       }
       FAKE LAG {
         fakeLagEnabled       = true                 # Enabled
         fakeLagConditions    = [Moving, In air, On peek, Break LC]  # Conditions
-        fakeLagType          = 1                    # Type = Dynamic
+        fakeLagType          = 0                    # Type = Maximum
         fakeLagLimit         = 14                   # Limit = 14 t
         fakeLagAlternateLimit = 14                   # Alternate limit = 14 t
         fakeLagVariance      = 15                   # Variance = 15%
@@ -354,6 +354,16 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         distortMode          = 3                    # Distortion = Dodge
         distortRange         = 30                   # Range = 30°
         distortSpeed         = 2.5                  # Sway speed = 2.5
+      }
+      DISTORTION {
+        antiAimFakeWalkDistortMode = 1                    # Distortion = Sway
+        antiAimFakeWalkDistortRange = 52                   # Range = 52°
+        antiAimFakeWalkDistortSpeed = 3.6                  # Sway speed = 3.6
+      }
+      DISTORTION {
+        antiAimCrouchDistortMode = 3                    # Distortion = Dodge
+        antiAimCrouchDistortRange = 30                   # Range = 30°
+        antiAimCrouchDistortSpeed = 2.5                  # Sway speed = 2.5
       }
       MANUAL {
         antiAimManual        = false                # Manual
@@ -409,7 +419,8 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         espScale             = 150                  # Text scale = 150%
         espBox               = false                # Box
         espBoxColor          = {                    # Box colour
-          mode                 = Solid                # how the stops combine
+)VCFG",
+R"VCFG(          mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
         }
         espName              = true                 # Name
@@ -421,8 +432,7 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
       }
       BARS AND LABELS {
         espHealth            = true                 # Health
-)VCFG",
-R"VCFG(        espHealthOverride    = false                # Custom health colour
+        espHealthOverride    = false                # Custom health colour
         espHealthColor       = {                    # Health colour
           mode                 = Solid                # how the stops combine
           primary              = #00FF00FF
@@ -632,7 +642,8 @@ R"VCFG(        espHealthOverride    = false                # Custom health colou
         ghostOutline         = false                # Inner glow
         ghostOutlineColor    = {                    # Inner glow
           mode                 = Solid                # how the stops combine
-          primary              = #FFFFFFFF
+)VCFG",
+R"VCFG(          primary              = #FFFFFFFF
         }
         ghostOutlineStrength = 47                   # Glow strength = 47
         ghostGlowFill        = 0                    # Glow fill = 0
@@ -642,8 +653,7 @@ R"VCFG(        espHealthOverride    = false                # Custom health colou
         weaponWireframe      = false                # Wireframe
         weaponShine          = 100                  # Shine = 100
         weaponPearlescence   = 30                   # Reflections = 30
-)VCFG",
-R"VCFG(        weaponPearlescenceColor = {                    # Reflect
+        weaponPearlescenceColor = {                    # Reflect
           mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
         }
@@ -860,7 +870,8 @@ R"VCFG(        weaponPearlescenceColor = {                    # Reflect
         }
       }
       SKY {
-        skyboxChanger        = 0                    # Skybox = Default
+)VCFG",
+R"VCFG(        skyboxChanger        = 0                    # Skybox = Default
         skyboxColorOn        = false                # Skybox colour
         skyboxColor          = {                    # Skybox colour
           mode                 = Solid                # how the stops combine
@@ -870,8 +881,7 @@ R"VCFG(        weaponPearlescenceColor = {                    # Reflect
       FOG {
         fogOverride          = true                 # Override fog
         fogStart             = 171                  # Start = 171 u
-)VCFG",
-R"VCFG(        fogEnd               = 1301                 # End = 1301 u
+        fogEnd               = 1301                 # End = 1301 u
         fogDensity           = 17                   # Thickness = 17%
         fogColor             = {                    # Fog colour
           mode                 = Solid                # how the stops combine
