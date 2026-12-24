@@ -179,6 +179,7 @@ namespace Render {
 		bool WorldToScreen(const Vector& world, Vector2D& screen);
 		void Line(Vector2D v0, Vector2D v1, Color color);
 		void Polygon(int count, Vertex_t* vertices, const Color& col);
+		void FadedQuad(const Vector2D& innerA, const Vector2D& outerA, const Vector2D& outerB, const Vector2D& innerB, float innerShare, float outerShare, const Color& col);
 		void FilledTriangle(const Vector2D& pos1, const Vector2D& pos2, const Vector2D& pos3, const Color& col);
 		void WorldCircle(Vector origin, float radius, Color color, Color colorFill = { });
 		void Line(int x0, int y0, int x1, int y1, Color color);

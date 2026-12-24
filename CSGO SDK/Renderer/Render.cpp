@@ -743,6 +743,29 @@ void Render::Engine::FilledTriangle(const Vector2D& pos1, const Vector2D& pos2, 
 	Polygon(3, triangle_vert, col);
 }
 
+// one piece of a filled area that fades from its edge (share 1, `col`) in to its middle (share 0, FADE_MIDDLE of it). The
+// surface has no colour per corner, so the fade is a texture one pixel high, its alpha growing along it
+void Render::Engine::FadedQuad(const Vector2D& innerA, const Vector2D& outerA, const Vector2D& outerB, const Vector2D& innerB, float innerShare, float outerShare, const Color& col) {
+	constexpr int WIDTH = 256;
+	constexpr float FADE_MIDDLE = 0.12f;
+	static const int texture = Interfaces::m_pSurface->CreateNewTextureID(true);
+	static int filledFrame = -1; // once a frame: a video change can empty it
+	if (std::exchange(filledFrame, Interfaces::m_pGlobalVars->framecount) != Interfaces::m_pGlobalVars->framecount) {
+		static unsigned char pixels[WIDTH * 4];
+		for (int i = 0; i < WIDTH; ++i) {
+			const float share = i / float(WIDTH - 1);
+			pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+			pixels[i * 4 + 3] = static_cast<unsigned char>(255.f * (FADE_MIDDLE + (1.f - FADE_MIDDLE) * share * share));
+		}
+		Interfaces::m_pSurface->DrawSetTextureRGBA(texture, pixels, WIDTH, 1);
+	}
+	const auto at = [](float share) { return Vector2D((0.5f + share * (WIDTH - 1)) / WIDTH, 0.5f); };
+	Vertex_t corners[4] = { { innerA, at(innerShare) }, { outerA, at(outerShare) }, { outerB, at(outerShare) }, { innerB, at(innerShare) } };
+	Interfaces::m_pSurface->DrawSetColor(Tone(col));
+	Interfaces::m_pSurface->DrawSetTexture(texture);
+	Interfaces::m_pSurface->DrawTexturedPolygon(4, corners);
+}
+
 void Render::Engine::WorldCircle(Vector origin, float radius, Color color, Color colorFill) {
 	std::vector<Vector> Points3D;
 	float step = static_cast<float>(M_PI) * 2.0f / 256;

@@ -58,6 +58,17 @@ inline std::vector<Point2> ConvexHull(std::vector<Point2> points) {
 	return hull;
 }
 
+// one value per direction all the way round, each eased toward its neighbours, `passes` times
+inline void SmoothRing(std::vector<float>& values, int passes) {
+	const int count = int(values.size());
+	for (int pass = 0; pass < passes; ++pass) {
+		std::vector<float> smoothed(count);
+		for (int i = 0; i < count; ++i)
+			smoothed[i] = values[(i + count - 1) % count] * 0.25f + values[i] * 0.5f + values[(i + 1) % count] * 0.25f;
+		values.swap(smoothed);
+	}
+}
+
 // The outline of a set of discs (a fire's flames, each reaching `radius`) as seen from `middle`: one distance per
 // direction, `directions` of them evenly round the circle, the first along +x, counter-clockwise. Each is how far
 // the furthest disc reaches that way, never under half a radius; the ring is then averaged with its neighbours
@@ -86,11 +97,6 @@ inline std::vector<float> BlobOutline(const std::vector<Point2>& discs, Point2 m
 			}
 		}
 	}
-	for (int pass = 0; pass < passes; ++pass) {
-		std::vector<float> smoothed(directions);
-		for (int i = 0; i < directions; ++i)
-			smoothed[i] = reach[(i + directions - 1) % directions] * 0.25f + reach[i] * 0.5f + reach[(i + 1) % directions] * 0.25f;
-		reach.swap(smoothed);
-	}
+	SmoothRing(reach, passes);
 	return reach;
 }

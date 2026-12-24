@@ -867,7 +867,7 @@ static void DrawTimerBadge(const Vector2D& at, int weaponId, float share, float 
 }
 
 // a burning molotov drawn from its real flames: one rounded outline around them all, standing a little wider than
-// the fire, a fill that brightens toward that edge, and a badge with the molotov icon, a ring that drains as it
+// the fire, a fill that fades from that edge in to the middle, and a badge with the molotov icon, a ring that drains as it
 // burns out, and the time
 static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, float timeLeft) {
 	static const auto fireCount = Engine::PropManager::Instance()->GetOffset(XorStr("DT_Inferno"), XorStr("m_fireCount"));
@@ -894,19 +894,11 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 		return;
 
 	Color theme = Render::Engine::Theme();
-	Color fill = harmful ? Color(theme.r(), theme.g(), theme.b(), 70) : Color(210, 210, 210, 40);
+	Color fill = harmful ? Color(theme.r(), theme.g(), theme.b(), 115) : Color(210, 210, 210, 60); // at the edge
 	Color edge = harmful ? Color(theme.r(), theme.g(), theme.b(), 235) : Color(220, 220, 220, 160);
-	Color hiddenEdge(edge.r(), edge.g(), edge.b(), 70);
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	const Vector eye = local ? local->GetEyePosition() : Vector();
-	// fire we can't see from here (round a corner, behind a wall) isn't painted over the wall
-	const auto visible = [&](const Vector& point) {
-		CTraceFilterWorldOnly filter;
-		CGameTrace trace;
-		Interfaces::m_pEngineTrace->TraceRay(Ray_t(eye, point + Vector(0.f, 0.f, 6.f)), MASK_SOLID_BRUSHONLY, &filter, &trace);
-		return trace.fraction > 0.97f;
-	};
 	// points right by the camera project far off the screen and streak across it
 	const auto project = [&](const Vector& world, Vector2D& screen) {
 		return (world - eye).Length() > 48.f && WorldToScreen(world, screen);
@@ -924,56 +916,50 @@ static void DrawInferno(C_BaseEntity* inferno, bool harmful, bool incendiary, fl
 	std::vector<int> owners;
 	const auto reach = BlobOutline(discs, { centre.x, centre.y }, FLAME_RADIUS, DIRECTIONS, SMOOTHING, &owners);
 	const Vector middleWorld = centre + Vector(0.f, 0.f, 2.f);
+	// flames up a step or a wall stand far above their neighbours: the height eases over, or the area broke off there
+	constexpr int HEIGHT_SMOOTHING = 12;
+	std::vector<float> heights;
+	for (const int owner : owners)
+		heights.push_back(owner >= 0 ? flames[owner].z : centre.z);
+	SmoothRing(heights, HEIGHT_SMOOTHING);
 	std::vector<Vector> corners;
 	for (int k = 0; k < DIRECTIONS; ++k) {
 		const float angle = DirectX::XM_2PI * k / DIRECTIONS;
 		corners.emplace_back(centre.x + std::cos(angle) * reach[k], centre.y + std::sin(angle) * reach[k],
-			(owners[k] >= 0 ? flames[owners[k]].z : centre.z) + 2.f);
+			heights[k] + 2.f);
 	}
 
-	// The fill, brighter toward the edge so it blends into the line: the whole area faint, then two bands inside
-	// the outline, each over the last. Filled only while the middle of the fire is in view: it has no per-part
-	// visibility
-	Vector2D middle;
-	if (visible(centre) && project(middleWorld, middle)) {
-		constexpr float BANDS[] = { 0.f, 0.72f, 0.88f }; // where each layer starts, as a share of the way out
-		const Color layer(fill.r(), fill.g(), fill.b(), fill.a() / 2);
-		for (const float start : BANDS) {
-			Vector2D innerA, outerA;
-			bool aOk = false;
-			for (int k = 0; k <= DIRECTIONS; ++k) {
-				const Vector& corner = corners[k % DIRECTIONS];
-				Vector2D innerB, outerB;
-				const bool bOk = project(corner, outerB) && (start == 0.f || project(middleWorld + (corner - middleWorld) * start, innerB));
-				if (aOk && bOk) {
-					if (start == 0.f)
-						Render::Engine::FilledTriangle(middle, outerA, outerB, layer);
-					else {
-						Render::Engine::FilledTriangle(innerA, outerA, outerB, layer);
-						Render::Engine::FilledTriangle(innerA, outerB, innerB, layer);
-					}
-				}
-				innerA = innerB, outerA = outerB, aOk = bOk;
-			}
+	// The fill, one smooth fade from the line in to the middle, through walls too. Rings, so a part too near the camera
+	// drops out alone and the fade follows the perspective
+	constexpr int RINGS = 8;
+	std::vector<std::pair<Vector2D, bool>> inner(DIRECTIONS), outer(DIRECTIONS);
+	for (int ring = 0; ring <= RINGS; ++ring) {
+		const float share = float(ring) / RINGS;
+		for (int k = 0; k < DIRECTIONS; ++k)
+			outer[k].second = project(middleWorld + (corners[k] - middleWorld) * share, outer[k].first);
+		for (int k = 0; ring > 0 && k < DIRECTIONS; ++k) {
+			const int next = (k + 1) % DIRECTIONS;
+			if (inner[k].second && inner[next].second && outer[k].second && outer[next].second)
+				Render::Engine::FadedQuad(inner[k].first, outer[k].first, outer[next].first, inner[next].first,
+					float(ring - 1) / RINGS, share, fill);
 		}
+		inner.swap(outer);
 	}
 
-	// the line, with a soft glow either side; faint where a wall hides it
+	// the line, with a soft glow either side
 	Vector2D previous;
-	bool previousOk = false, previousSeen = false;
+	bool previousOk = false;
 	for (int k = 0; k <= DIRECTIONS; ++k) {
-		const Vector& corner = corners[k % DIRECTIONS];
 		Vector2D current;
-		const bool currentOk = project(corner, current), currentSeen = currentOk && visible(corner);
+		const bool currentOk = project(corners[k % DIRECTIONS], current);
 		if (previousOk && currentOk) {
-			Color line = previousSeen && currentSeen ? edge : hiddenEdge;
 			for (const float offset : { -2.f, 2.f })
-				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(line.r(), line.g(), line.b(), line.a() / 6));
+				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(edge.r(), edge.g(), edge.b(), edge.a() / 6));
 			for (const float offset : { -1.f, 1.f })
-				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(line.r(), line.g(), line.b(), line.a() / 2));
-			Render::Engine::Line(previous, current, line);
+				Render::Engine::Line(previous + Vector2D(0.f, offset), current + Vector2D(0.f, offset), Color(edge.r(), edge.g(), edge.b(), edge.a() / 2));
+			Render::Engine::Line(previous, current, edge);
 		}
-		previous = current, previousOk = currentOk, previousSeen = currentSeen;
+		previous = current, previousOk = currentOk;
 	}
 
 	Vector2D badge;
