@@ -1,6 +1,6 @@
 # Vintage: plan
 
-What was planned from the released 2018 sources, and where it stands as of 1.2.0. The finished work is described day by day
+What was planned from the released 2018 sources, and where it stands as of 1.3.0. The finished work is described day by day
 in the [changelog](https://m41g.github.io/vintage-legacy/#changelog); credits are on the same site.
 
 Sources read: OneTap v1 (Panguins), Vader.tech, Mutiny, Haskihook, supremacy-reborn. Ideas only, written again for this
