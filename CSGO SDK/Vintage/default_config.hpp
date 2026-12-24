@@ -7,7 +7,7 @@ R"VCFG(# VINTAGE config
 # name      default
 # saved     shipped with Vintage 1.2.0
 # build     0.1.0
-# contents  610 settings, 6 keybinds, 7 scripts
+# contents  610 settings, 7 keybinds, 7 scripts
 
 settings {
 
@@ -64,7 +64,7 @@ settings {
         ragePistolsAutoScope = false                # Automatic scope
         ragePistolsAutoScopeWhen = [Standing, Moving, Crouching]  # Auto scope when
         ragePistolsAutoStop  = true                 # Auto stop
-        ragePistolsAutoStopModes = [Between shots, Early]      # Auto stop modes
+        ragePistolsAutoStopModes = [Between shots]      # Auto stop modes
         ragePistolsIgnoreLimbs = true                 # Ignore limbs when moving
       }
       OTHER {
@@ -149,30 +149,30 @@ settings {
         ragePistolsOverride  = true                 # Own settings
         ragePistolsTarget    = 0                    # Target selection = Highest damage
         ragePistolsHitboxes  = [Head, Chest, Stomach, Pelvis]  # Hitboxes
-        ragePistolsMultipoints = [Head, Chest, Stomach]  # Multipoints
+        ragePistolsMultipoints = [Chest, Stomach]     # Multipoints
         ragePistolsHeadScale = 45                   # Head scale (0 = auto) = 45%
-        ragePistolsBodyScale = 60                   # Body scale (0 = auto) = 60%
+        ragePistolsBodyScale = 57                   # Body scale (0 = auto) = 57%
         ragePistolsHitChance = 50                   # Hit chance = 50%
         ragePistolsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         ragePistolsMinDamage = 15                    # Minimum damage (100+ = HP+) = 15 hp
         ragePistolsDamageOverrideAmount = 1                    # Damage override = 1 hp
-        ragePistolsPreferBody = false                # Prefer body aim
+        ragePistolsPreferBody = true                 # Prefer body aim
         ragePistolsBodyAimWhen = []                   # Body aim first when
-        ragePistolsWaitForBody = true                 # Wait for a body kill
+        ragePistolsWaitForBody = false                # Wait for a body kill
       }
       AIMBOT {
         rageHeavyPistolsOverride = true                 # Own settings
         rageHeavyPistolsTarget = 0                    # Target selection = Highest damage
-        rageHeavyPistolsHitboxes = [Head, Chest, Stomach, Pelvis]  # Hitboxes
-        rageHeavyPistolsMultipoints = [Head, Chest, Stomach]  # Multipoints
+        rageHeavyPistolsHitboxes = [Chest, Stomach, Pelvis]  # Hitboxes
+        rageHeavyPistolsMultipoints = [Chest, Stomach]     # Multipoints
         rageHeavyPistolsHeadScale = 55                   # Head scale (0 = auto) = 55%
         rageHeavyPistolsBodyScale = 65                   # Body scale (0 = auto) = 65%
         rageHeavyPistolsHitChance = 60                   # Hit chance = 60%
         rageHeavyPistolsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
-        rageHeavyPistolsMinDamage = 35                   # Minimum damage (100+ = HP+) = 35 hp
+        rageHeavyPistolsMinDamage = 30                   # Minimum damage (100+ = HP+) = 30 hp
         rageHeavyPistolsDamageOverrideAmount = 10                   # Damage override = 10 hp
-        rageHeavyPistolsPreferBody = false                # Prefer body aim
-        rageHeavyPistolsBodyAimWhen = []                   # Body aim first when
+        rageHeavyPistolsPreferBody = true                 # Prefer body aim
+        rageHeavyPistolsBodyAimWhen = [In air]             # Body aim first when
         rageHeavyPistolsWaitForBody = true                 # Wait for a body kill
       }
       AIMBOT {
@@ -208,17 +208,17 @@ settings {
       AIMBOT {
         rageScoutOverride    = true                 # Own settings
 )VCFG",
-R"VCFG(        rageScoutTarget      = 0                    # Target selection = Highest damage
-        rageScoutHitboxes    = [Head, Chest, Stomach, Pelvis]  # Hitboxes
-        rageScoutMultipoints = [Head, Chest, Stomach]  # Multipoints
-        rageScoutHeadScale   = 55                   # Head scale (0 = auto) = 55%
-        rageScoutBodyScale   = 70                   # Body scale (0 = auto) = 70%
+R"VCFG(        rageScoutTarget      = 1                    # Target selection = Nearest to crosshair
+        rageScoutHitboxes    = [Head, Chest, Stomach, Pelvis, Arms, Legs, Feet]  # Hitboxes
+        rageScoutMultipoints = [Head, Chest, Stomach, Legs, Feet]  # Multipoints
+        rageScoutHeadScale   = 65                   # Head scale (0 = auto) = 65%
+        rageScoutBodyScale   = 60                   # Body scale (0 = auto) = 60%
         rageScoutHitChance   = 65                   # Hit chance = 65%
         rageScoutHitChanceNoScope = 40                   # Unscoped hit chance = 40%
         rageScoutMinDamage   = 101                  # Minimum damage (100+ = HP+) = 101 hp
-        rageScoutDamageOverrideAmount = 25                   # Damage override = 25 hp
+        rageScoutDamageOverrideAmount = 10                   # Damage override = 10 hp
         rageScoutPreferBody  = true                 # Prefer body aim
-        rageScoutBodyAimWhen = [In air, After a miss]       # Body aim first when
+        rageScoutBodyAimWhen = [In air, Yaw is a guess, After a miss]  # Body aim first when
         rageScoutWaitForBody = true                 # Wait for a body kill
       }
       AIMBOT {
@@ -226,7 +226,7 @@ R"VCFG(        rageScoutTarget      = 0                    # Target selection = 
         rageAutoSnipersTarget = 0                    # Target selection = Highest damage
         rageAutoSnipersHitboxes = [Head, Chest, Stomach, Pelvis, Legs]  # Hitboxes
         rageAutoSnipersMultipoints = [Head, Chest, Stomach]  # Multipoints
-        rageAutoSnipersHeadScale = 50                   # Head scale (0 = auto) = 50%
+        rageAutoSnipersHeadScale = 65                   # Head scale (0 = auto) = 65%
         rageAutoSnipersBodyScale = 65                   # Body scale (0 = auto) = 65%
         rageAutoSnipersHitChance = 62                   # Hit chance = 62%
         rageAutoSnipersHitChanceNoScope = 40                   # Unscoped hit chance = 40%
@@ -421,9 +421,9 @@ R"VCFG(        rageScoutTarget      = 0                    # Target selection = 
       }
       BARS AND LABELS {
         espHealth            = true                 # Health
-        espHealthOverride    = false                # Custom health colour
 )VCFG",
-R"VCFG(        espHealthColor       = {                    # Health colour
+R"VCFG(        espHealthOverride    = false                # Custom health colour
+        espHealthColor       = {                    # Health colour
           mode                 = Solid                # how the stops combine
           primary              = #00FF00FF
         }
@@ -475,7 +475,7 @@ R"VCFG(        espHealthColor       = {                    # Health colour
         historyChams         = true                 # Backtrack chams
         historyChamsColor    = {                    # Backtrack chams
           mode                 = Solid                # how the stops combine
-          primary              = #FFFFFFFF
+          primary              = #FFFFFF6E
         }
         historyChamsMaterial = 1                    # Material = Flat
         shotChams            = true                 # Shot chams
@@ -483,7 +483,7 @@ R"VCFG(        espHealthColor       = {                    # Health colour
           mode                 = Solid                # how the stops combine
           primary              = #7A7A7ADF
         }
-        shotChamsTime        = 3                    # Expire time = 3 s
+        shotChamsTime        = 5                    # Expire time = 5 s
         shotCapsules         = false                # Shot capsules
         shotCapsulesColor    = {                    # Shot capsules
           mode                 = Solid                # how the stops combine
@@ -498,10 +498,10 @@ R"VCFG(        espHealthColor       = {                    # Health colour
         hitsoundVolume       = 100                  # Sound volume = 100%
       }
       LOCAL MODEL {
-        localChams           = false                # Local chams
+        localChams           = true                 # Local chams
         localChamsColor      = {                    # Local chams
           mode                 = Solid                # how the stops combine
-          primary              = #F20000FF
+          primary              = #FFFFFFFF
         }
         localChamsMaterial   = 0                    # Material = Off
         localGlow            = false                # Glow outline
@@ -511,28 +511,28 @@ R"VCFG(        espHealthColor       = {                    # Health colour
         }
         scopeTransparency    = false                # Transparency in scope
         grenadeTransparency  = false                # Transparency with a grenade
-        scopeTransparencyValue = 100                  # Transparency = 100%
+        scopeTransparencyValue = 54                   # Transparency = 54%
       }
       AGENT {
-        agentChanger         = false                # Agent changer
-        agentCt              = 0                    # As CT = Default
-        agentT               = 0                    # As T = Default
+        agentChanger         = true                 # Agent changer
+        agentCt              = 67                   # As CT = Professional 2
+        agentT               = 63                   # As T = Pirate C
       }
       YOUR MODEL'S POSE {
-        lookLegSlide         = 0                    # Leg slide = Off
+        lookLegSlide         = 1                    # Leg slide = Forward
         lookStaticSlowWalk   = false                # Static legs on fake-walk
-        lookStaticAir        = false                # Static legs in air
-        lookLeanAir          = false                # Lean in air
-        lookFlatLanding      = false                # Look ahead on landing
+        lookStaticAir        = true                 # Static legs in air
+        lookLeanAir          = true                 # Lean in air
+        lookFlatLanding      = true                 # Look ahead on landing
       }
       FAKE GHOST {
-        ghostChams           = false                # Ghost chams
+        ghostChams           = true                 # Ghost chams
         ghostChamsColor      = {                    # Ghost chams
           mode                 = Solid                # how the stops combine
-          primary              = #000000FF
+          primary              = #00000076
         }
         ghostChamsMaterial   = 1                    # Material = Flat
-        ghostChamsMode       = 0                    # Ghost shows = Fake (sent yaw)
+        ghostChamsMode       = 1                    # Ghost shows = LBY
       }
       VIEWMODEL {
         weaponChams          = false                # Weapon chams
@@ -541,12 +541,12 @@ R"VCFG(        espHealthColor       = {                    # Health colour
           primary              = #000000FF
         }
         weaponChamsMaterial  = 0                    # Weapon material = Off
-        handChams            = false                # Hand chams
+        handChams            = false                # Arm chams
         handChamsColor       = {                    # Arm chams
           mode                 = Solid                # how the stops combine
           primary              = #000000FF
         }
-        handChamsMaterial    = 0                    # Hand material = Off
+        handChamsMaterial    = 1                    # Arm material = Flat
         attachmentChams      = false                # Attachment chams
         attachmentChamsColor = {                    # Attachment chams
           mode                 = Solid                # how the stops combine
@@ -591,24 +591,24 @@ R"VCFG(        espHealthColor       = {                    # Health colour
           primary              = #FFFFFFFF
         }
         localRimLight        = 0                    # Rim light = 0
-        localAnimated        = 0                    # Animated layer = Off
+        localAnimated        = 6                    # Animated layer = Ring wave
         localAnimatedColor   = {                    # Animated
           mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
         }
-        localAnimatedScale   = 1.0                  # Texture scale = 1.0x
-        localAnimatedAngle   = 0                    # Texture angle = 0°
-        localAnimatedDirection = 0                    # Scroll direction = 0°
-        localAnimatedSpeed   = 0.5                  # Scroll speed = 0.5
-        localAnimatedWireframe = false                # Animated wireframe
+        localAnimatedScale   = 0.1                  # Texture scale = 0.1x
+        localAnimatedAngle   = 34                   # Texture angle = 34°
+        localAnimatedDirection = 116                  # Scroll direction = 116°
+        localAnimatedSpeed   = 0.2                  # Scroll speed = 0.2
+        localAnimatedWireframe = true                 # Animated wireframe
         localOutline         = true                 # Inner glow
         localOutlineColor    = {                    # Inner glow
           mode                 = Solid                # how the stops combine
-          primary              = #3C477FFF
+          primary              = #FFFFFFFF
         }
-        localOutlineStrength = 62                   # Glow strength = 62
+        localOutlineStrength = 40                   # Glow strength = 40
         localGlowFill        = 0                    # Glow fill = 0
-        localOutlineWireframe = false                # Glow wireframe
+        localOutlineWireframe = true                 # Glow wireframe
       }
       GHOST CHAMS COLOUR {
         ghostWireframe       = false                # Wireframe
@@ -642,9 +642,9 @@ R"VCFG(        espHealthColor       = {                    # Health colour
         weaponWireframe      = false                # Wireframe
         weaponShine          = 100                  # Shine = 100
         weaponPearlescence   = 30                   # Reflections = 30
-        weaponPearlescenceColor = {                    # Reflect
 )VCFG",
-R"VCFG(          mode                 = Solid                # how the stops combine
+R"VCFG(        weaponPearlescenceColor = {                    # Reflect
+          mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
         }
         weaponRimLight       = 0                    # Rim light = 0
@@ -689,11 +689,11 @@ R"VCFG(          mode                 = Solid                # how the stops com
         handOutline          = true                 # Inner glow
         handOutlineColor     = {                    # Inner glow
           mode                 = Solid                # how the stops combine
-          primary              = #2C345EFF
+          primary              = #384DA0FF
         }
-        handOutlineStrength  = 76                   # Glow strength = 76
+        handOutlineStrength  = 63                   # Glow strength = 63
         handGlowFill         = 0                    # Glow fill = 0
-        handOutlineWireframe = true                 # Glow wireframe
+        handOutlineWireframe = false                # Glow wireframe
       }
       ATTACHMENT CHAMS COLOUR {
         attachmentWireframe  = false                # Wireframe
@@ -726,7 +726,7 @@ R"VCFG(          mode                 = Solid                # how the stops com
       ESP LAYOUT {
         espLayoutNameX       = 0                    # Name x = 0 px
         espLayoutNameY       = 0                    # Name y = 0 px
-        espLayoutNameSize    = 100                  # Size = 100%
+        espLayoutNameSize    = 90                   # Size = 90%
         espLayoutHealthX     = 0                    # Health x = 0 px
         espLayoutHealthY     = 0                    # Health y = 0 px
         espLayoutHealthSize  = 100                  # Size = 100%
@@ -735,7 +735,7 @@ R"VCFG(          mode                 = Solid                # how the stops com
         espLayoutAmmoSize    = 100                  # Size = 100%
         espLayoutLbyTimerX   = 0                    # LBY timer x = 0 px
         espLayoutLbyTimerY   = 0                    # LBY timer y = 0 px
-        espLayoutLbyTimerSize = 100                  # Size = 100%
+        espLayoutLbyTimerSize = 110                  # Size = 110%
         espLayoutWeaponX     = 0                    # Weapon x = 0 px
         espLayoutWeaponY     = 0                    # Weapon y = 0 px
         espLayoutWeaponSize  = 100                  # Size = 100%
@@ -816,17 +816,17 @@ R"VCFG(          mode                 = Solid                # how the stops com
         grenades             = true                 # Grenades
         grenadePrediction    = true                 # Grenade trajectory
         grenadeWarning       = true                 # Grenade warnings
-        taserRange           = false                # Taser range
+        taserRange           = true                 # Taser range
         taserRangeColor      = {                    # Taser range colour
           mode                 = Solid                # how the stops combine
-          primary              = #FFFFFFFF
+          primary              = #009B05FF
         }
       }
       LOOK {
       }
       EFFECTS {
         ragdollPhysics       = 0                    # Ragdoll physics = Normal
-        wireframeFire        = false                # Wireframe fire
+        wireframeFire        = true                 # Wireframe fire
       }
       VIEW {
       }
@@ -837,26 +837,26 @@ R"VCFG(          mode                 = Solid                # how the stops com
         netInfo              = false                # Net info bar
         netInfoColor         = {                    # Net info bar colour
           mode                 = Solid                # how the stops combine
-          primary              = #99CCFFFF
+          primary              = #FFFFFFFF
         }
       }
       LIGHTING {
         worldAdjustment      = [Nightmode]          # World adjustment
-        worldBrightness      = 60                   # World brightness = 60%
+        worldBrightness      = 80                   # World brightness = 80%
         propBrightness       = 100                  # Prop brightness = 100%
         worldColor           = {                    # World colour
           mode                 = Solid                # how the stops combine
-          primary              = #FFE1EAFF
+          primary              = #FFFFFFFF
         }
         propColor            = {                    # Prop colour
           mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
         }
         propTransparency     = 60                   # Prop transparency = 60%
-        ambientLighting      = false                # Ambient lighting
+        ambientLighting      = true                 # Ambient lighting
         ambientLightingColor = {                    # Ambient lighting colour
           mode                 = Solid                # how the stops combine
-          primary              = #FF0000FF
+          primary              = #070707FF
         }
       }
       SKY {
@@ -864,15 +864,15 @@ R"VCFG(          mode                 = Solid                # how the stops com
         skyboxColorOn        = false                # Skybox colour
         skyboxColor          = {                    # Skybox colour
           mode                 = Solid                # how the stops combine
-          primary              = #FF0000FF
+          primary              = #FFFFFFFF
         }
       }
       FOG {
-        fogOverride          = false                # Override fog
-        fogStart             = 0                    # Start = 0 u
-        fogEnd               = 0                    # End = 0 u
+        fogOverride          = true                 # Override fog
+        fogStart             = 171                  # Start = 171 u
 )VCFG",
-R"VCFG(        fogDensity           = 0                    # Thickness = 0%
+R"VCFG(        fogEnd               = 1301                 # End = 1301 u
+        fogDensity           = 17                   # Thickness = 17%
         fogColor             = {                    # Fog colour
           mode                 = Solid                # how the stops combine
           primary              = #FFFFFFFF
@@ -890,15 +890,15 @@ R"VCFG(        fogDensity           = 0                    # Thickness = 0%
       }
       FIELD OF VIEW {
         overrideFov          = 100                  # Field of view = 100°
-        viewModelFov         = 70                   # Viewmodel field of view = 70°
+        viewModelFov         = 60                   # Viewmodel field of view = 60°
       }
       ASPECT RATIO {
         aspectRatio          = true                 # Aspect ratio
-        aspectRatioValue     = 1.32                 # Ratio = 1.32
+        aspectRatioValue     = 1.11                 # Ratio = 1.11
       }
       THIRD PERSON {
         thirdPerson          = false                # Third person
-        thirdPersonGrenade   = false                # Off while holding a grenade
+        thirdPersonGrenade   = true                 # Off while holding a grenade
         thirdPersonDistance  = 100                  # Distance = 100
       }
       DROPPED WEAPONS {
@@ -909,7 +909,7 @@ R"VCFG(        fogDensity           = 0                    # Thickness = 0%
         }
       }
       BULLET TRACERS {
-        bulletTracers        = false                # Bullet tracers
+        bulletTracers        = true                 # Bullet tracers
         bulletTracersType    = 1                    # Type = Beam
         bulletTracersColor   = {                    # Bullet tracers colour
           mode                 = Solid                # how the stops combine
@@ -930,11 +930,11 @@ R"VCFG(        fogDensity           = 0                    # Thickness = 0%
       }
       REMOVALS {
         removals             = [Smoke, Flashbang, Scope, Scope zoom, Scope blur, Recoil shake, Recoil punch, View bob]  # Remove
-        scopeEffectType      = 0                    # Scope effect = Static
-        scopeLineLength      = 60                   # Line length = 60 px
-        scopeLineGap         = 10                   # Line gap = 10 px
+        scopeEffectType      = 1                    # Scope effect = Gradient lines
+        scopeLineLength      = 100                  # Line length = 100 px
+        scopeLineGap         = 36                   # Line gap = 36 px
         scopeLineThickness   = 1                    # Line thickness = 1 px
-        scopeLineSpeed       = 200                  # Animation speed = 200%
+        scopeLineSpeed       = 500                  # Animation speed = 500%
         scopeLineSpread      = false                # Spread with inaccuracy
         scopeLineInner       = {                    # Inner colour
           mode                 = Solid                # how the stops combine
@@ -942,11 +942,11 @@ R"VCFG(        fogDensity           = 0                    # Thickness = 0%
         }
         scopeLineOuter       = {                    # Outer colour
           mode                 = Solid                # how the stops combine
-          primary              = #FFFFFF00
+          primary              = #FFFFFF8A
         }
         sameScopeSensitivity = true                 # Same sensitivity in scope
         viewmodelInScope     = true                 # Viewmodel in scope
-        removeSleeves        = true                 # Remove sleeves
+        removeSleeves        = false                # Remove sleeves
         disablePostProcessing = true                 # Disable post processing
       }
       CROSSHAIRS {
@@ -1082,6 +1082,7 @@ R"VCFG(        fogDensity           = 0                    # Thickness = 0%
 }
 
 keybinds {
+  rageDamageOverrideKey = { key = MouseMiddle, mode = Toggle, set = on }  # Damage override
   thirdPerson          = { key = C, mode = Toggle, set = on }  # Third person
   autoPeek             = { key = LeftAlt, mode = Hold, set = on }  # Auto peek
   doubleTap            = { key = F, mode = Toggle, set = on }  # Double tap
