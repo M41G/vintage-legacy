@@ -76,9 +76,10 @@
         </ul>
       </div>
 
-      <!-- the real menu, rebuilt in HTML -->
-      <div class="menu-stage" aria-hidden="true">
-        <div class="menu">
+      <!-- the menu: a copy in HTML, which site/menu-real.js covers with the real one where that runs -->
+      <div class="menu-column">
+      <div class="menu-stage">
+        <div class="menu" aria-hidden="true">
           <div class="menu-title">
             <svg class="menu-mark"><use href="#mark"/></svg>
             <span class="menu-page">Anti-aim</span><span class="menu-group">Aimbot</span>
@@ -167,6 +168,14 @@
           <div class="menu-foot"><span class="configs"><svg class="gear"><use href="#i-gear"/></svg>Configs</span><span class="version">Vintage Legacy · 1.36.2.9</span><i class="exit"><svg><use href="#i-exit"/></svg></i></div>
         </div>
       </div>
+      <p class="menu-note"><span class="if-real">This is the real menu: the client's own C++ code, running in your browser. Click it, then scroll, drag and
+        turn things as in the game. The player, weapons and finishes are our own stand-ins, not the game's.</span><span class="if-copy">A simplified
+        copy of the menu to click through. The real one, with its 3D previews, needs a browser with WebGL 2.</span></p>
+      <button class="button primary menu-open" type="button" hidden>Open the real menu</button>
+      <dialog class="menu-sheet" aria-label="The real menu">
+        <form method="dialog" class="menu-sheet-bar"><button class="button small">Close</button><span>Slide this bar to see the other side, or turn your phone.</span></form>
+      </dialog>
+      </div>
     </section>
 
     <section id="features" class="section">
@@ -228,8 +237,8 @@
           <article class="fx-panel" id="fx-visuals" role="tabpanel">
             <div class="fx-head"><span class="fx-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><div><h3>Visuals</h3><p class="fx-pitch">A clean read on every player and the map.</p></div></div>
             <ul class="ticks">
-              <li>ESP you drag and resize on a live 3D player model</li>
-              <li>A full-menu skin editor: 3D weapon, wear bar, grades and per-weapon chams</li>
+              <li>ESP you drag and resize on a live 3D player model<span class="if-wide">: try it in the menu above, under Players</span></li>
+              <li>A full-menu skin editor: 3D weapon, wear bar, grades and per-weapon chams<span class="if-wide">: also above, under Skins</span></li>
               <li>Chams, glow, grey dormant players and dropped-item ESP</li>
               <li>Glass indicator pills and a watermark with ping and fps</li>
               <li>Colour-coded hit, miss and harm logs, on screen and in the console</li>
@@ -339,6 +348,9 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
           <li><b>Cortico</b>: the 3D model renderer (model, texture and rasteriser code) behind the weapon and player previews.</li>
           <li><a href="https://www.dafont.com/pixel-operator.font">Pixel Operator</a> by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
             Smallest Pixel-7 by Style-7 is supported but not shipped (personal-use licence).</li>
+          <li><a href="https://github.com/microsoft/Selawik">Selawik</a> by Microsoft and Carlito by tyPoland Lukasz Dziedzic, both under the
+            <a href="https://openfontlicense.org">SIL Open Font License 1.1</a>: the text of the menu on this page, cut down and renamed.
+            Built with <a href="https://emscripten.org">Emscripten</a>; the menu is drawn by <a href="https://github.com/ocornut/imgui">Dear ImGui</a>.</li>
         </ul>
       </details>
     </section>
@@ -350,6 +362,7 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
   </footer>
   <script src="site/menu-data.js"></script>
   <script src="site/menu.js"></script>
+  <script src="site/menu-real.js"></script>
   <script src="site/changelog-data.js"></script>
   <script src="site/changelog.js"></script>
   <script>
