@@ -2,7 +2,7 @@
 // A player's anti-aim pattern, learned from our own judged shots: pure logic, self-tested on its own.
 // A head hit proves where their head was. Anti-aim is built around something (their LBY, us, the yaw they send, the way
 // they move), so each proof is kept as its offset from all four, and the one that repeats is the one they use.
-// Body hits are counted for the table only: a body box crosses most yaws, so a hit there proves nothing about the head.
+// Other hits prove it only when the point the bullet entered leaves one yaw (HitPointMath.hpp); the rest just count in the table.
 #include "PlayerBacktrack.hpp"
 #include <cmath>
 
@@ -75,14 +75,15 @@ namespace players {
 		pattern.samples[pattern.sampleCount++] = sample;
 	}
 
-	// a judged shot: a hit on `hitgroup`, or a resolver miss (-1). `proves` false: counted for the table only
+	// a judged shot: a hit on `hitgroup`, or a resolver miss (-1). `proves`: `angles.resolved` is where their head was (a
+	// miss: was not); false: counted for the table only
 	inline void AddShot(StancePattern& pattern, const Angles& angles, int hitgroup, bool proves) {
 		const bool miss = hitgroup < 0;
 		if (miss)
 			++pattern.misses;
 		else
 			++pattern.hits[hitgroup < 8 ? hitgroup : 0];
-		if (!proves || (!miss && hitgroup != 1))
+		if (!proves)
 			return;
 		Sample sample;
 		sample.hit = !miss;

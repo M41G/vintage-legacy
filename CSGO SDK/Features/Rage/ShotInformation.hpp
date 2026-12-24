@@ -1,5 +1,6 @@
 #pragma once
 #include "LagCompensation.hpp"
+#include "HitPointMath.hpp"
 #include "../Miscellaneous/ServerPoseMath.hpp"
 #include <vector>
 #include <deque>
@@ -15,6 +16,8 @@ namespace Engine
 		C_CSPlayer* player;
 		Engine::C_LagRecord resolve_record;
 		Vector eye_pos;
+		TwistPoses poses; // the target's hitboxes per body twist, for the yaw a hit point proves; empty on a backtracked shot
+		bool feetAtLby = false; // their feet had settled toward the LBY of the record (YawFromHit)
 		float time;
 		bool doubleTap;
 

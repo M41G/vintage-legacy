@@ -11,6 +11,7 @@
 #include "TickbaseShift.hpp"
 #include "../../SDK/Classes/weapon.hpp"
 #include "../../Utils/LogSystem.hpp"
+#include "../Game/SetupBones.hpp"
 
 namespace Engine
 {
@@ -179,10 +180,101 @@ namespace Engine
 	// a judged shot for the player list's pattern: a hit on `hitgroup`, or a resolver miss (-1). Only a yaw we
 	// guessed, shot at the head, says something about their anti-aim: a body shot crosses most yaws, and an LBY flick, a
 	// player with no fake or one who was shooting showed us the yaw. Those count in the table only
-	void LearnPattern(int playerIndex, const C_LagRecord& record, int hitgroup, int aimedHitbox, bool sameRecord = true) {
+	// `provenYaw`: the one yaw the hit point left (null: none, or not clear), better than the guess and good for any part
+	void LearnPattern(int playerIndex, const C_LagRecord& record, int hitgroup, int aimedHitbox, bool sameRecord = true, const float* provenYaw = nullptr) {
 		const bool guessed = record.m_iResolverMode == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(record.m_iResolverMode);
-		players::Learn(playerIndex, record.m_Stance, { record.m_flEyeYaw, record.m_References }, hitgroup,
-			guessed && aimedHitbox == HITBOX_HEAD && sameRecord);
+		const bool atHead = aimedHitbox == HITBOX_HEAD && (hitgroup < 0 || hitgroup == Hitgroup_Head);
+		players::Learn(playerIndex, record.m_Stance, { provenYaw ? *provenYaw : record.m_flEyeYaw, record.m_References }, hitgroup,
+			guessed && sameRecord && (atHead || provenYaw));
+	}
+
+	// the target as it stands now, its hitboxes once per body twist: a dead one can't be posed any more when the hit comes in
+	TwistPoses PoseTwists(C_CSPlayer* player) {
+		constexpr int BODY_YAW = 11;           // pose parameter
+		constexpr float BODY_YAW_RANGE = 60.f; // it runs from -60 to 60
+		TwistPoses poses;
+		auto* const header = player->m_pStudioHdr() ? *(studiohdr_t**)player->m_pStudioHdr() : nullptr;
+		auto* const boxes = header ? header->pHitboxSet(player->m_nHitboxSet()) : nullptr;
+		if (!boxes)
+			return poses;
+
+		const Vector origin = player->m_vecOrigin();
+		const float feet = DEG2RAD(player->GetAbsAngles().yaw), c = std::cos(feet), s = std::sin(feet);
+		const auto turned = [&](const Vector& v) { return Point3{ v.x * c + v.y * s, v.y * c - v.x * s, v.z }; };
+
+		// only looking: what the drawn model's bones go by is put back after
+		float& bodyYaw = player->m_flPoseParameter()[BODY_YAW];
+		const float bodyYawBefore = bodyYaw, setupTime = player->m_flLastBoneSetupTime();
+		const auto counter = player->m_iMostRecentModelBoneCounter();
+		const auto previousMask = player->m_iPrevBoneMask(), mask = player->m_iAccumulatedBoneMask();
+		for (int i = 0; i < TWIST_POSES; ++i) {
+			alignas(16) static matrix3x4_t bones[128];
+			bodyYaw = (PoseTwist(i) + BODY_YAW_RANGE) / (2.f * BODY_YAW_RANGE);
+			if (!g_BoneSetup.SetupBonesRebuild(player, bones, 128, BONE_USED_BY_ANYTHING & ~BONE_USED_BY_BONE_MERGE, player->m_flSimulationTime(), BoneSetupFlags::UseCustomOutput))
+				break;
+			for (int k = 0; k < boxes->numhitboxes; ++k) {
+				mstudiobbox_t* const box = boxes->pHitbox(k);
+				const matrix3x4_t& bone = bones[box->bone];
+				HitShape& shape = poses.pose[i].emplace_back();
+				shape.group = box->group;
+				shape.radius = box->m_flRadius;
+				if (box->m_flRadius > 0.f) {
+					shape.a = turned(box->bbmin.Transform(bone) - origin);
+					shape.b = turned(box->bbmax.Transform(bone) - origin);
+					continue;
+				}
+				shape.radius = -1.f;
+				shape.a = { box->bbmin.x, box->bbmin.y, box->bbmin.z };
+				shape.b = { box->bbmax.x, box->bbmax.y, box->bbmax.z };
+				matrix3x4_t own;
+				own.AngleMatrix(box->m_angAngles, Vector(0.f, 0.f, 0.f));
+				const Vector at = Vector(0.f, 0.f, 0.f).Transform(bone);
+				const Vector units[3] = { Vector(1.f, 0.f, 0.f), Vector(0.f, 1.f, 0.f), Vector(0.f, 0.f, 1.f) };
+				for (int axis = 0; axis < 3; ++axis)
+					shape.axis[axis] = turned(units[axis].Transform(own).Transform(bone) - at);
+				shape.at = turned(at - origin);
+			}
+		}
+		bodyYaw = bodyYawBefore;
+		player->m_flLastBoneSetupTime() = setupTime;
+		player->m_iMostRecentModelBoneCounter() = counter;
+		player->m_iPrevBoneMask() = previousMask;
+		player->m_iAccumulatedBoneMask() = mask;
+		return poses;
+	}
+
+	// whether the server held their feet toward the record's LBY: standing it turns them there at 100 degrees a second, up to 58
+	// away, so not yet right after an LBY change (a flick's own packet has them on the old one), and not once that LBY is overdue
+	bool FeetAtLby(int playerIndex, const C_LagRecord& record) {
+		constexpr float SETTLED = 0.6f, OVERDUE = 1.5f;
+		if (!CResolver::IsGuess(record.m_iResolverMode) && record.m_iResolverMode != EResolverModes::RESOLVE_PATTERN)
+			return false; // bots and players with no fake: their LBY isn't timed
+		if (record.m_Stance != players::Stance::Standing && record.m_Stance != players::Stance::Crouching)
+			return false;
+		const float age = record.m_flSimulationTime - g_ResolverData[playerIndex].m_flLbyChangeTime;
+		return age >= SETTLED && age <= OVERDUE;
+	}
+
+	// the yaws a hit leaves, from the point where the bullet went into them. Nothing: a shotgun, no pose, no impact on them, or
+	// they weren't where our record had them
+	HitYaw YawFromHit(const ShotSnapshot& shot, const std::vector<Vector>& impacts, int hitgroup) {
+		constexpr float ON_THEM = 40.f; // flat, from their origin: an outstretched arm
+		constexpr float MOVED = 1.f;
+		const auto& record = shot.resolve_record;
+		const bool moved = shot.serverSim >= 0.f ? (record.m_bTeleportDistance || record.m_bExtrapolated) && (shot.serverOrigin - record.m_vecOrigin).Length() > MOVED
+			: record.m_iPredictedTicks > 0 || record.m_bExtrapolated;
+		if (shot.pellets || moved || hitgroup < Hitgroup_Head || hitgroup > Hitgroup_RightLeg)
+			return {};
+		const float* const lby = shot.feetAtLby ? &record.m_flLowerBodyYaw : nullptr;
+		const Vector eye = shot.eye_pos - record.m_vecOrigin;
+		for (const Vector& impact : impacts) { // walls on the way have impacts of their own
+			const Vector at = impact - record.m_vecOrigin;
+			if (at.Length2D() > ON_THEM)
+				continue;
+			if (const HitYaw hit = SolveHitYaw(shot.poses, { eye.x, eye.y, eye.z }, { at.x, at.y, at.z }, hitgroup, lby); hit.fits)
+				return hit;
+		}
+		return {};
 	}
 
 	// ... and for their best backtrack. Not where the yaw was seen (running, an LBY flick, their own shot): the ragebot keeps
@@ -208,7 +300,7 @@ namespace Engine
 		player_info_t info{ };
 		Interfaces::m_pEngine->GetPlayerInfo(shot.playerIdx, &info);
 		char line[256];
-		snprintf(line, sizeof(line), "[resolver] %s: pattern used, %s, %s %+.0f (%d head hits of %d agree, %d misses against)",
+		snprintf(line, sizeof(line), "[resolver] %s: pattern used, %s, %s %+.0f (%d proofs of %d agree, %d misses against)",
 			info.szName, players::StanceName(record.m_Stance), REFERENCE_NAMES[int(match.reference)], match.offset,
 			match.agree, match.proofs, match.against);
 		PrintDebugLine(line, Color(160, 200, 255));
@@ -982,7 +1074,26 @@ namespace Engine
 					// the server on another moment with another pose: the hit says nothing about the yaw we aimed at
 					const bool sameRecord = !serverRecord || (serverRecord->m_Stance == rec.m_Stance
 						&& std::fabs(Math::AngleNormalize(serverRecord->m_flEyeYaw - rec.m_flEyeYaw)) < players::MATCH_RANGE * 0.5f);
-					LearnPattern(shot.playerIdx, rec, std::max(group, 0), shot.Hitbox, sameRecord);
+					// what the point it went in at says, once that has proved right on players whose yaw we could see
+					static HitYawChecks hitYawChecks;
+					const HitYaw hitYaw = !serverRecord && !serverRecordGone ? YawFromHit(shot, it->impacts, group) : HitYaw{};
+					const bool guessedYaw = mode == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(mode);
+					if (hitYaw.found && !guessedYaw)
+						hitYawChecks.Add(hitYaw.yaw, rec.m_flEyeYaw);
+					const bool provenYaw = hitYaw.found && guessedYaw && hitYawChecks.Trusted();
+					LearnPattern(shot.playerIdx, rec, std::max(group, 0), shot.Hitbox, sameRecord, provenYaw ? &hitYaw.yaw : nullptr);
+					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
+						char answer[96] = "no clear answer";
+						if (hitYaw.found)
+							snprintf(answer, sizeof(answer), "their yaw was %.0f, %.0f from the one we shot at", hitYaw.yaw,
+								std::fabs(Math::AngleNormalize(hitYaw.yaw - rec.m_flEyeYaw)));
+						char line[256];
+						snprintf(line, sizeof(line), "   hit point: %d of %d yaws fit, %s | on yaws we could see: %d of %d right%s",
+							hitYaw.fits, HIT_YAWS, answer, hitYawChecks.right, hitYawChecks.checked,
+							provenYaw ? " | learned" : hitYawChecks.Trusted() ? "" : " (not used before 6)");
+						PrintDebugLine(line, Color(140, 230, 140));
+						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
+					}
 					LearnBacktrack(shot, true);
 					if (confirms && mode == EResolverModes::RESOLVE_PATTERN) {
 						lag_data->m_iMissedShots = 0; // where a pattern's misses count
@@ -1174,6 +1285,9 @@ namespace Engine
 		const float newest = history.IsValid() && !history->m_History.empty() ? history->m_History.front().m_flSimulationTime
 			: player->m_flSimulationTime();
 		snapshot.backtrackTicks = TIME_TO_TICKS(newest - record->m_flSimulationTime);
+		if (snapshot.backtrackTicks <= 0) // the entity only has the layers and poses of its newest record
+			snapshot.poses = PoseTwists(player);
+		snapshot.feetAtLby = FeetAtLby(player->m_entIndex, *record);
 		// the moment the server will rewind them to, worked out as IsRecordInBounds does: at a miss we find which record
 		// that is and trace it too, so a miss on a record the server didn't use isn't blamed on the yaw guess
 		if (auto* channel = Interfaces::m_pEngine->GetNetChannelInfo(); channel && C_CSPlayer::GetLocalPlayer()) {

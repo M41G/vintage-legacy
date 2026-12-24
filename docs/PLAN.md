@@ -19,10 +19,14 @@ client. Their evasion code is left out everywhere.
 
 ## Still open
 
-- **LBY pattern resolver** (idea from Mutiny). Record LBY against the eyes, and against the previous LBY, at each update.
-  When a difference repeats within 10 to 15 degrees, predict the next one from it, before the brute force guesses.
-- **Real yaw from blood** (idea from Mutiny). On a hit, rewind and turn the model until the reported hitgroup matches the
-  server's blood point. The strongest evidence there is, but about 270 bone setups per hit.
+- **Real yaw from a hit point** (idea from Mutiny, who used the blood). Built on 2026-12-24 from `bullet_impact`, which is the exact
+  point where the bullet entered them: five poses per shot instead of 270 (`HitPointMath.hpp`). Not tested in game. The shot
+  report's `hit point:` line shows how often it is right on yaws we could see; it teaches patterns only after 6 at 80%.
+
+Dropped:
+
+- **LBY pattern resolver** (idea from Mutiny). Tested on 2026-12-24. In the logs the predicted yaw agreed with misses more than
+  with hits (4 of 36 hits, 18 of 101 misses), and in the simulator it gained nothing and lost up to 19 of 65 against one anti-aim.
 
 Current focus: the resolver, from real match logs.
 

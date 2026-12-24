@@ -50,7 +50,8 @@ namespace players {
 	void Update();                                    // each frame in a game: who is on the server; saves what changed
 	Settings For(int entityIndex);                    // defaults for a player we don't know (or none)
 	// a judged shot: a hit on `hitgroup`, or a miss the resolver is to blame for (hitgroup -1)
-	// `proves`: the shot was a guessed yaw aimed at the head, so it says where the head was; else only the table counts it
+	// `proves`: it says where the head was (a guessed yaw that hit or missed the head, or a hit point that leaves one yaw);
+	// else only the table counts it
 	void Learn(int entityIndex, Stance stance, const Angles& angles, int hitgroup, bool proves);
 	// a judged shot at a guessed yaw, `ticks` behind their newest record
 	void LearnBacktrack(int entityIndex, int ticks, bool hit);

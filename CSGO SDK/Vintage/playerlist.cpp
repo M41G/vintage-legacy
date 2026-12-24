@@ -210,7 +210,8 @@ namespace menu::playerlist
 				        "\"4 of 5\": four of the last five head hits agree\n"
 				        "\"2 more head hits\": what this stance still needs, if they agree\n"
 				        "\"1 more matching\": one more where we hit their head before\n"
-				        "It only goes down when we aimed at the head and had to guess the angle:\n"
+				        "A body hit counts too when the spot it hit leaves only one angle\n"
+				        "It only goes down when we had to guess the angle:\n"
 				        "not on bots, players with no fake, or an LBY flick");
 		}
 
