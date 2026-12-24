@@ -1075,7 +1075,7 @@ R"VCFG(        fogEnd               = 1301                 # End = 1301 u
         debugGloves          = false                # Gloves
         debugSkins           = true                 # Skins
         debugWeather         = false                # Weather
-        debugLandingShots    = true                 # Landing shots (data)
+        debugLandingShots    = false                # Landing shots (data)
       }
     }
   }
