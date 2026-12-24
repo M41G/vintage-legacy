@@ -48,6 +48,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Vintage")
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../icon.png")).expect("icon.png is a png"))
             .with_inner_size([WINDOW[0] * SCALE, WINDOW[1] * SCALE])
             .with_decorations(false)
             .with_transparent(true) // the panel draws its own rounded corners

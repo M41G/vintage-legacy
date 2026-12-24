@@ -11,4 +11,7 @@ fn main() {
             println!("cargo::rustc-cfg={flag}");
         }
     }
+    // the exe's icon: icon.ico (drawn from assets/vintage-icon.svg) compiled by the Windows SDK's rc.exe: rc /fo icon.res icon.rc
+    println!("cargo::rerun-if-changed=icon.res");
+    println!("cargo::rustc-link-arg-bins={}/icon.res", std::env::var("CARGO_MANIFEST_DIR").unwrap());
 }
