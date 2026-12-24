@@ -25,13 +25,22 @@
   const share = (value, min, max) => (max > min ? ((value - min) / (max - min)) * 100 : 0);
   const pickedText = (options, picked) => picked.map((i) => options[i]).join(', ') || 'None';
 
+  // a slider over a full turn is a round dial: 0 at the top, right positive (Vintage/menu/controls/dialmath.h)
+  const DIRECTIONS = ['Forward', 'Right diagonal', 'Right side', 'Behind, right', 'Behind', 'Behind, left', 'Left side', 'Left diagonal'];
+  const directionName = (degrees) => DIRECTIONS[Math.round(degrees / 45) & 7];
+  const DIAL_TICKS = DIRECTIONS.map((_, i) => `<path d="M0-29V-32" transform="rotate(${i * 45})"/>`).join('');
+
   function rowHtml(row) {
-    const label = `<span>${esc(row.l)}</span>${row.info ? `<i class="info" title="${esc(row.info)}">i</i>` : ''}`;
+    const info = row.info ? `<i class="info" title="${esc(row.info)}">i</i>` : '';
+    const label = `<span>${esc(row.l)}</span>${info}`;
     const swatch = row.sw ? `<i class="swatch" style="background:${esc(row.sw)}"></i>` : '';
     switch (row.t) {
       case 'toggle':
         return `<label class="toggle${row.v ? ' on' : ''}">${label}${swatch}</label>`;
       case 'slider':
+        if (row.min === -180 && row.max === 180 && row.unit === '\u00b0')
+          return `<div class="dial"><div>${label}</div><svg viewBox="-42 -42 84 84"><circle r="36"/>${DIAL_TICKS}`
+            + `<g transform="rotate(${row.v})"><path d="M0 0V-36"/><circle cy="-36" r="5"/></g></svg><b>${directionName(row.v)}</b><em>${row.v}\u00b0</em></div>`;
         return `<div class="slider" data-min="${row.min}" data-max="${row.max}" data-dec="${row.dec}" data-unit="${esc(row.unit)}">${label}`
           + `<div class="track"><div style="width:${share(row.v, row.min, row.max)}%"></div></div><em>${esc(sliderText(row.v, row.dec, row.unit))}</em></div>`;
       case 'select':
@@ -45,7 +54,7 @@
       case 'panel': // a row that opens its own rows, here under it
         return `<div class="panel-row">${label}</div><div class="subpanel" hidden>${row.rows.map(rowHtml).join('')}</div>`;
       default: // an action: a button
-        return `<div class="action"><b>${esc(row.l)}</b></div>`;
+        return `<div class="action"><b>${esc(row.l)}${info}</b></div>`;
     }
   }
 
@@ -58,6 +67,19 @@
       heights[side] += card.rows.length + 1.5;
     }
     return columns.map((column) => `<div class="col">${column.join('')}</div>`).join('');
+  }
+
+  // the Nades card shows only the rows its Throw choice uses: jump is 1 and 3, run 2 and 3, recorded 4
+  const THROW_ROWS = {
+    'Run before throw': [2, 3], 'Run direction': [2, 3], 'Throw after jump': [1, 3],
+    Part: [4], Length: [4], Turn: [4], 'Crouch in this part': [4],
+  };
+  function showThrowRows() {
+    if (menu.dataset.page !== 'Nades') return;
+    const rows = [...cardsBox.querySelectorAll('.card > *')];
+    const name = (row) => row.querySelector('span, b').textContent;
+    const style = Number(rows.find((row) => name(row) === 'Throw').dataset.v);
+    rows.forEach((row) => { row.hidden = THROW_ROWS[name(row)]?.includes(style) === false; });
   }
 
   /* ---- pages ---- */
@@ -80,6 +102,7 @@
       cardsBox.innerHTML = cardsHtml(page.cards.filter((card) => !page.tabs || card.view === current));
     }
     menu.dataset.page = name;
+    showThrowRows();
     scroller.scrollTop = 0;
     placeThumb();
   }
@@ -127,6 +150,8 @@
       row.dataset.v = index;
       row.querySelector('b').textContent = options[index];
       closeList();
+      showThrowRows();
+      placeThumb();
     }
   }
 
@@ -156,13 +181,27 @@
     row.querySelector('em').textContent = sliderText(value, Number(dec), unit);
   }
 
+  // points the dial at the mouse in whole degrees, onto one of the 8 directions when near it (Shift: no snap)
+  function turn(face, event) {
+    const box = face.getBoundingClientRect();
+    const right = event.clientX - (box.left + box.width / 2), down = event.clientY - (box.top + box.height / 2);
+    let degrees = Math.round((Math.atan2(right, 0 - down) * 180) / Math.PI);
+    const nearest = Math.round(degrees / 45) * 45;
+    if (!event.shiftKey && Math.abs(degrees - nearest) <= 4) degrees = nearest;
+    if (degrees === -180) degrees = 180;
+    const row = face.closest('.dial');
+    row.querySelector('g').setAttribute('transform', `rotate(${degrees})`);
+    row.querySelector('b').textContent = directionName(degrees);
+    row.querySelector('em').textContent = `${degrees}\u00b0`;
+  }
+
   menu.addEventListener('pointerdown', (event) => {
-    const track = event.target.closest('.slider[data-min] .track');
+    const track = event.target.closest('.slider[data-min] .track, .dial svg');
     if (!track) return;
     event.preventDefault();
     track.setPointerCapture(event.pointerId);
-    drag(track, event.clientX);
-    const move = (e) => drag(track, e.clientX);
+    const move = (e) => (track.matches('.dial svg') ? turn(track, e) : drag(track, e.clientX));
+    move(event);
     track.addEventListener('pointermove', move);
     track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true });
   });

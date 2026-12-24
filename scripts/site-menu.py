@@ -1,6 +1,6 @@
 # Builds site/menu-data.js, the pages the website's menu preview switches between, from the menu's own control
 # tables (CSGO SDK/Vintage/defs.cpp) so the site shows the same rows, ranges and options. Values come from a
-# saved Vintage config when one is given, else every row shows its range's low end / first option / off.
+# saved Vintage config when one is given, else every row shows 0 or its range's low end / first option / off.
 #
 #   python scripts/site-menu.py ["path/to/config.cfg"]
 #
@@ -19,6 +19,7 @@ FACTORIES = ("MakePanel", "MakeToggle", "MakeSlider", "MakeDropdown", "MakeMulti
              "MakeText", "MakeAction")
 UNITS = {"DEGREES": "\u00b0"}  # named unit constants in defs.cpp
 LABELS = {"maps::label": "Use a look for this map"}  # labels the menu fills in at run time
+STARTS = {"Strength": 100.0}  # sliders the menu itself starts elsewhere than at 0 or their low end
 CATEGORY = {"Rage": "Aimbot", "Weapons": "Aimbot", "Player list": "Aimbot", "Players": "Visuals", "World": "Visuals", "Skins": "Visuals",
             "Misc": "Miscellaneous", "Nades": "Miscellaneous", "Style": "Miscellaneous"}
 
@@ -116,7 +117,7 @@ def build(config):
         out = {"l": label}
         if "Inline(" in entry and name in ("BindColor", "MakeColor"):
             out["inline"] = True
-        info = re.search(r'Info\(.*\),\s*\n?\s*("(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*)\s*\)\s*$', entry, re.S)
+        info = re.search(r'Info\(.*\),\s*\n?\s*("(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*)\s*\)', entry, re.S)
         if info:
             out["info"] = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', info.group(1)))
         if name == "MakePanel":  # a row that opens its own rows
@@ -130,7 +131,7 @@ def build(config):
             unit_arg = args[5] if len(args) > 5 and is_unit(args[5]) else (args[6] if len(args) > 6 else '""')
             decimals = int(number(args[5])) if len(args) > 5 and not is_unit(args[5]) else 0
             out.update(t="slider", min=low, max=high, dec=decimals, unit=UNITS.get(unit_arg.strip(), string(unit_arg) or ""),
-                       v=float(value) if value not in (None, "") else low)
+                       v=float(value) if value not in (None, "") else STARTS.get(label, max(low, 0.0)))
         elif name in ("MakeDropdown",):
             # a list filled at run time (the skin lists) has no options to show here
             out.update(t="select", o=options.get(args[3].strip().split("::")[-1], ["Default"]),
