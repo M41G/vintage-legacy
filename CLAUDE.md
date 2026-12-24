@@ -96,6 +96,9 @@ Command line:
 & "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe" "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32 /m /v:m /nologo
 ```
 
+Website menu: `powershell -ExecutionPolicy Bypass -File scripts\build-web-menu.ps1` compiles the menu's own sources to `site/menu/` (Emscripten 7.0.5;
+web-only code and our own models in `web/`, never game files). Rerun it after changing `Vintage/`, and commit `site/menu/` with it.
+
 ## Working rules
 
 - **Verify against the real client.** Offsets, vtable slots and netvars get checked against the

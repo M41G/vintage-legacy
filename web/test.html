@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Vintage menu</title>
+<style>html, body { margin: 0; height: 100%; background: #101216 } canvas { display: block; width: 100%; height: 100%; outline: none }</style>
+<canvas id="canvas"></canvas>
+<script src="../site/menu/vintage-menu.js"></script>
+<script>
+  // test.html?page=Skins opens that page
+  VintageMenu({ canvas: document.getElementById('canvas') }).then(menu => {
+    window.menu = menu;
+    const page = new URLSearchParams(location.search).get('page');
+    if (page) menu.setPage(page);
+  });
+</script>
