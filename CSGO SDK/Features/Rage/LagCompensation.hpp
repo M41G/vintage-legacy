@@ -65,6 +65,7 @@ namespace Engine
 		float m_flNetworkedEyeYaw = 0.f; // what they sent; m_flEyeYaw is our resolved guess
 		float m_flMoveYaw = 0.f;         // direction their origin moved (air / fake-walk guesses hang off it)
 		int m_iResolverStep = -1;        // which guess of the mode's rotation this record used (-1: none)
+		int m_iGuessMisses = 0;          // the mode's miss count it was picked with (CountGuessMiss)
 		players::Stance m_Stance = players::Stance::Standing; // when it was resolved, with the yaws a pattern can hang on
 		players::References m_References;
 

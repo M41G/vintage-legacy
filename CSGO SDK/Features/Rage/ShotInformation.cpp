@@ -884,9 +884,9 @@ namespace Engine
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LAST_LBY)
 							++lag_data->m_iMissedShotsLastmove;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_FREESTAND)
-							++lag_data->m_iMissedShotsFreestand;
+							CountGuessMiss(lag_data->m_iMissedShotsFreestand, it->snapshot->resolve_record.m_iGuessMisses);
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_BRUTEFORCE)
-							++lag_data->m_iMissedShotsBrute;
+							CountGuessMiss(lag_data->m_iMissedShotsBrute, it->snapshot->resolve_record.m_iGuessMisses);
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR) {
 							// step -1: a takeoff's LBY aimed at their next packet. It stands for the LBY guess only when that was the one
 							// due; else the rotation stays where it is (at -1 the learned guess is still next)
@@ -908,7 +908,7 @@ namespace Engine
 								++lag_data->m_iMissedShotsWalk;
 						}
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_FAKEWALK)
-							++lag_data->m_iMissedShotsFakewalk;
+							CountGuessMiss(lag_data->m_iMissedShotsFakewalk, it->snapshot->resolve_record.m_iGuessMisses);
 						else
 							++lag_data->m_iMissedShots;
 

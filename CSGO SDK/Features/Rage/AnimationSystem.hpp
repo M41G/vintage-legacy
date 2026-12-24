@@ -59,6 +59,7 @@ namespace Engine
 		float m_flNetworkedEyeYaw = 0.f; // what they sent, before the resolver replaces it
 		float m_flMoveYaw = 0.f;         // direction their origin moved since the last update (kept when they stand)
 		int m_iResolverStep = -1;        // which guess of the mode's rotation the resolver used
+		int m_iGuessMisses = 0;          // the mode's miss count it was picked with (CountGuessMiss)
 		players::Stance m_Stance = players::Stance::Standing; // when it was resolved, with the yaws a pattern can hang on
 		players::References m_References;
 

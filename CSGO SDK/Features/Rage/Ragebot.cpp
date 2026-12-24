@@ -2920,8 +2920,8 @@ namespace Interfaces
 		return addedPoints;
 	}
 
-	// Where a player's movement carries a record over `ticks`: straight on along the ground, falling in the air, stopped
-	// by walls, and a landing jumps again (a lag breaker in the air is bunny hopping). Moves the record and its bones
+	// Where a player's movement carries a record over `ticks`: straight on along the ground, falling in the air, sliding
+	// along walls, and a landing jumps again (a lag breaker in the air is bunny hopping). Moves the record and its bones
 	// shortcut: no friction, no strafing, no step-up onto ledges; good for the one packet ahead it is used for
 	// turnPerTick: in the air their velocity turns this much each tick, the way their strafe was curving
 	static void PredictMovement(Engine::C_LagRecord& record, int ticks, float turnPerTick = 0.f) {
@@ -2951,8 +2951,8 @@ namespace Interfaces
 				ray.Init(origin + step, next + step, record.m_vecMins, record.m_vecMaxs - step);
 				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
 				origin = trace.endpos - step;
-				if (trace.fraction < 1.f)
-					velocity.x = velocity.y = 0.f; // ran into a wall
+				if (trace.fraction < 1.f) // ran into a wall: only its flat direction counts, they stay on the ground
+					Engine::SlideAlong(velocity.x, velocity.y, velocity.z, trace.plane.normal.x, trace.plane.normal.y, 0.f);
 				// down slopes and stairs they stay on the ground (a step's height under them); off a real ledge they fall
 				// (from a step's height up: on a ramp or stairs up, their feet are already inside the floor)
 				ray.Init(origin + step, origin - step, record.m_vecMins, record.m_vecMaxs);
@@ -2976,8 +2976,16 @@ namespace Interfaces
 			if (trace.fraction < 1.f) {
 				if (trace.plane.normal.z > 0.7f)
 					velocity.z = Engine::JumpSpeed(record.m_flDuckAmount > 0.f, gravity, dt); // landed: jumps straight again
-				else
-					velocity.x = velocity.y = 0.f; // a wall
+				else {
+					Engine::SlideAlong(velocity.x, velocity.y, velocity.z, trace.plane.normal.x, trace.plane.normal.y, trace.plane.normal.z);
+					// the rest of the tick along the wall: a strafe curving into it hits again every tick, and hung in the air
+					Vector rest = next - trace.endpos;
+					Engine::SlideAlong(rest.x, rest.y, rest.z, trace.plane.normal.x, trace.plane.normal.y, trace.plane.normal.z);
+					ray.Init(origin, origin + rest, record.m_vecMins, record.m_vecMaxs);
+					Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+					if (!trace.startsolid)
+						origin = trace.endpos;
+				}
 			}
 		}
 		const Vector delta = origin - record.m_vecOrigin;

@@ -371,6 +371,7 @@ namespace Engine {
 
 		// set angles: the covered side first; after a miss the open side, as a player peeking with the real out keeps it
 		// there (they told us: "my whole real is peeking" while we shot the covered side), then the sides between
+		record->m_iGuessMisses = lag_data->m_iMissedShotsFreestand;
 		if (lag_data->m_iMissedShotsFreestand < 1)
 			record->m_angEyeAngles.y = bestYaw;
 		else if (lag_data->m_iMissedShotsFreestand == 1)
@@ -449,7 +450,7 @@ namespace Engine {
 				record->m_resolver_mode = XorStr("bruteforce");
 				record->m_resolver_mode2 = XorStr("BRUTE");
 				// the learned guess is a slot id (ResolverMath PickYaw): the rotation starts at it, misses move on from there
-				const int step = pLagData->m_iMissedShotsBrute;
+				const int step = record->m_iGuessMisses = pLagData->m_iMissedShotsBrute;
 				float coverYaw;
 				// the cover trace is ~2000 point checks: only where freestand would read cover anyway
 				const bool hasCover = ShouldUseFreestand(player, record) && CoverYaw(player, coverYaw);
@@ -752,7 +753,7 @@ namespace Engine {
 		Math::VectorAngles(local->m_vecOrigin() - record->m_vecOrigin, towardUs);
 
 		Encrypted_t<Engine::C_EntityLagData> lagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
-		const int step = lagData.IsValid() ? lagData->m_iMissedShotsFakewalk : 0;
+		const int step = record->m_iGuessMisses = lagData.IsValid() ? lagData->m_iMissedShotsFakewalk : 0;
 		record->m_angEyeAngles.y = FakewalkYaw(step, record->m_flMoveYaw, record->m_flNetworkedEyeYaw, towardUs.y,
 			lagData.IsValid() ? &lagData->m_RuledOut[RESOLVE_FAKEWALK] : nullptr, &record->m_iResolverStep,
 			lagData.IsValid() ? lagData->m_iLearnedStep[RESOLVE_FAKEWALK] : -1);

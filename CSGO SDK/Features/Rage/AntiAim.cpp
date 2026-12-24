@@ -709,9 +709,15 @@ namespace Interfaces
 		if (firstCommand) {
 			if (!misdirect || (onGround && move))
 				m_spot = { FLT_MAX, SPOT_NONE };
-			else if (m_spot.yaw == FLT_MAX || !(m_flickPending || m_preFlicked) || !SafeYaw(m_spot.yaw))
-				m_spot = DrawHeadSpot(enemyYaw, m_freestandReal, std::uniform_real_distribution<float>(0.f, 1.f)(generator),
-					std::uniform_real_distribution<float>(-SPOT_JITTER, SPOT_JITTER)(generator), [&](float yaw) { return SafeYaw(yaw); });
+			else if (m_spot.yaw == FLT_MAX || !(m_flickPending || m_preFlicked) || !SafeYaw(m_spot.yaw)) {
+				const auto draw = [&] {
+					return DrawHeadSpot(enemyYaw, m_freestandReal, std::uniform_real_distribution<float>(0.f, 1.f)(generator),
+						std::uniform_real_distribution<float>(-SPOT_JITTER, SPOT_JITTER)(generator), [&](float yaw) { return SafeYaw(yaw); });
+				};
+				const Vector velocity = LocalPlayer->m_vecVelocity();
+				const bool inAir = !onGround || !(LocalPlayer->m_fFlags() & FL_ONGROUND);
+				m_spot = inAir ? DrawAirSpot(g_Vars.globals.m_flBody, RAD2DEG(std::atan2(velocity.y, velocity.x)), velocity.Length2D(), draw) : draw();
+			}
 		}
 		if (misdirect && m_spot.yaw != FLT_MAX)
 			flYaw = m_spot.yaw;

@@ -55,6 +55,13 @@ namespace Engine {
 		void Clear() { count = 0; }
 	};
 
+	// A guess missed: on to the next one, once. Two shots can be out on the same guess before the first answer comes back,
+	// and counting both skipped a guess that was never shot. `missesWhenShot`: the count that guess was picked with
+	inline void CountGuessMiss(int& misses, int missesWhenShot) {
+		if (misses == missesWhenShot)
+			++misses;
+	}
+
 	// Picks guess number `misses` from a rotation, dropping any guess within `merge` degrees of an earlier one
 	// so no shot repeats an angle, then moving on past any ruled-out guess (all ruled out: ignore the list).
 	// `ids` gives each raw guess a fixed slot id (what kind of guess it is); `index` gets the picked guess's id, for
@@ -111,7 +118,7 @@ namespace Engine {
 	// facing us), their current LBY (no breaker), the common breaker deltas off it (+120, -120, +180;
 	// configs break by 115 to 130),
 	// last-move LBY +-35 when known, then facing us. On a known LBY breaker the raw LBY is the broken
-	// angle by definition, so it is left out. A fake sent on the LBY (Deatomizer) tries LBY +-55 first.
+	// angle by definition, so it is left out, and the LBY they last ran with (their real then) follows backwards. A fake sent on the LBY (Deatomizer) tries LBY +-55 first.
 	// A held LBY (no update well past 1.1 s: FamilyHook maintain / lock / lby twist) keeps the head
 	// within about 40 of it, so LBY and LBY +-40 go next. The side with the most cover (freestand) follows
 	// backwards when a trace found one, so it stays in the rotation after freestand mode gives up.
@@ -136,6 +143,8 @@ namespace Engine {
 			add(5, lby - LBY_HELD_RANGE);
 		}
 		add(6, awayYaw + 180.f);
+		if (lbyBroken && hasLastMove)
+			add(15, lastMoveLby);
 		if (hasCover)
 			add(7, coverYaw);
 		if (!lbyBroken)
@@ -144,8 +153,9 @@ namespace Engine {
 		add(10, lby - 120.f);
 		add(11, lby + 180.f);
 		if (hasLastMove) {
-			add(12, lastMoveLby + 35.f);
-			add(13, lastMoveLby - 35.f);
+			// (36: at 35 rounding decided whether they merged into the last-move LBY itself)
+			add(12, lastMoveLby + 36.f);
+			add(13, lastMoveLby - 36.f);
 		}
 		add(14, awayYaw);
 		return PickYaw(misses, raw, ids, rawCount, ruled, index, learnedId);

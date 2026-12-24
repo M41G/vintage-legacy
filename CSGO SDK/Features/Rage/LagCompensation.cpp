@@ -269,6 +269,7 @@ namespace Engine
 		record->m_flNetworkedEyeYaw = anim_record->m_flNetworkedEyeYaw;
 		record->m_flMoveYaw = anim_record->m_flMoveYaw;
 		record->m_iResolverStep = anim_record->m_iResolverStep;
+		record->m_iGuessMisses = anim_record->m_iGuessMisses;
 		record->m_Stance = anim_record->m_Stance;
 		record->m_References = anim_record->m_References;
 		record->m_flEyePitch = anim_record->m_angEyeAngles.pitch;

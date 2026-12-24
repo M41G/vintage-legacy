@@ -110,6 +110,19 @@ namespace Engine {
 		vx = x;
 	}
 
+	// moving into a plane, the game takes away the part of the velocity that goes into it and they slide along. `normal` is
+	// (0, 0, 0) when a trace started inside something: no plane, they stop
+	inline void SlideAlong(float& vx, float& vy, float& vz, float nx, float ny, float nz) {
+		const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
+		if (length < 0.1f) {
+			vx = vy = 0.f;
+			return;
+		}
+		nx /= length, ny /= length, nz /= length;
+		const float into = std::min(vx * nx + vy * ny + vz * nz, 0.f);
+		vx -= into * nx, vy -= into * ny, vz -= into * nz;
+	}
+
 	// the game's jump: sqrt(2 * sv_gravity 800 * 57 units)
 	constexpr float JUMP_IMPULSE = 301.993377f;
 

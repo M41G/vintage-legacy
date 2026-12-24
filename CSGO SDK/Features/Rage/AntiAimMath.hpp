@@ -313,6 +313,22 @@ inline SpotDraw DrawHeadSpot(float enemyYaw, float coverYaw, float pick, float j
 	return drawn;
 }
 
+// In the air enemies' first guesses are our LBY (frozen until we land) and straight behind our movement: a spot within a
+// head's width of either is drawn again (simulated over full jumps: about one head hit in 65 fewer on average). `draw`
+// makes one random spot. Nothing clear of both in that many tries (cover leaves one spot): the last one drawn
+constexpr float AIR_GUESS_CLEAR = 35.f;
+constexpr float AIR_MOVE_SPEED = 45.f; // under this our direction says nothing, and resolvers don't guess from it
+constexpr int AIR_SPOT_TRIES = 30;
+
+template <class Draw>
+inline SpotDraw DrawAirSpot(float lby, float moveYaw, float speed, Draw draw) {
+	SpotDraw spot = draw();
+	for (int i = 1; i < AIR_SPOT_TRIES && (YawDistance(spot.yaw, lby) < AIR_GUESS_CLEAR
+		|| (speed >= AIR_MOVE_SPEED && YawDistance(spot.yaw, moveYaw + 180.f) < AIR_GUESS_CLEAR)); ++i)
+		spot = draw();
+	return spot;
+}
+
 // ---- takeoff: the real on the first air packet of a running jump, with misdirection ----
 // The server still writes the LBY from this packet's first command (LbyFollowsEyes) and then freezes it until we land:
 // this yaw is the LBY enemies read for the whole jump. The running yaw is what last-moving-LBY resolvers aim at for the
