@@ -486,10 +486,9 @@ namespace nade {
 			snprintf(editor.partName, sizeof(editor.partName), "Part: %s to %s", name(part).c_str(), name(part + 1).c_str());
 		}
 
-		// Super toss: the longest throw the game allows. The rows as they were come back when it is switched off
+		// Super toss: the longest throw the game allows. The lineup keeps its own throw meanwhile, for when it is switched off
 		static constexpr int FULL_SPEED_TICKS = 40; // from standing still to running speed
-		Editor beforeToss;
-		int tossIndex = -3, tossGeneration = 0; // the lineup they are of (-3: none kept)
+		std::optional<ThrowSettings> draftBeforeToss; // the same for a new lineup, until it is saved
 
 		// the rows say it, also when they were set by hand or loaded; any direction, but forward goes furthest
 		static bool IsToss(const Editor& e) {
@@ -497,18 +496,24 @@ namespace nade {
 		}
 
 		void SwitchToss(int index) {
-			Editor rows; // a plain standing throw, for a lineup that came as a toss
-			rows.runTicks = 8;
+			auto& kept = index >= 0 ? lineups[index].beforeToss : draftBeforeToss;
+			ThrowSettings rows;
 			if (editor.superToss) {
-				beforeToss = synced, tossIndex = index, tossGeneration = generation;
-				rows.style = 3;
+				Lineup now = index >= 0 ? lineups[index] : Lineup();
+				ApplyThrow(now);
+				kept = static_cast<const ThrowSettings&>(now);
 				rows.runTicks = std::max(editor.runTicks, FULL_SPEED_TICKS);
+				rows.jump = true;
 				rows.jumpTicks = -MAX_LATE_JUMP;
 			}
-			else if (std::exchange(tossIndex, -3) == index && tossGeneration == generation)
-				rows = beforeToss;
-			editor.style = rows.style;
-			editor.strength = rows.strength;
+			else {
+				rows = kept.value_or(ThrowSettings()); // none kept (it came as a toss): a plain standing throw
+				kept.reset();
+				if (index >= 0) // also what the rows don't show: a recorded throw's plain run and jump
+					static_cast<ThrowSettings&>(lineups[index]) = rows;
+			}
+			editor.style = rows.useRoute ? STYLE_RECORDED : (rows.jump ? 1 : 0) | (rows.runTicks > 0 ? 2 : 0);
+			editor.strength = rows.strength * 100.f;
 			editor.runTicks = rows.runTicks;
 			editor.runYaw = rows.runYaw;
 			editor.jumpTicks = rows.jumpTicks;
@@ -542,6 +547,7 @@ namespace nade {
 					editor.runTicks = 8;
 					editor.run = editor.jump = editor.duck = false;
 					marked = {};
+					draftBeforeToss.reset();
 				}
 				editor.existing = index >= 0;
 				editor.superToss = IsToss(editor);
@@ -837,6 +843,7 @@ namespace nade {
 						l.to = std::string(KindName(kind)) + " lineup";
 					l.pos[0] = marked.pos.x; l.pos[1] = marked.pos.y; l.pos[2] = marked.pos.z;
 					ApplyThrow(l);
+					l.beforeToss = std::exchange(draftBeforeToss, std::nullopt);
 					lineups.push_back(l);
 					Save();
 					menuPick = int(lineups.size()) - 1; // picked: the editor and Test throw act on it next

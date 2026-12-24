@@ -100,8 +100,13 @@ namespace Engine {
 		for (int i = 0; i < HIT_YAWS; ++i) {
 			const float yaw = HitYawAt(i);
 			for (int k = 0; k < TWIST_POSES && !result.fit[i]; ++k) {
-				if (lby && std::fabs(std::clamp(std::remainder(yaw - *lby, 360.f), -MAX_TWIST, MAX_TWIST) - PoseTwist(k)) > TWIST_STEP * 0.5f + 0.01f)
-					continue;
+				if (lby) {
+					const float off = std::remainder(yaw - *lby, 360.f), twist = std::clamp(off, -MAX_TWIST, MAX_TWIST);
+					const auto fits = [&](float t) { return std::fabs(t - PoseTwist(k)) <= TWIST_STEP * 0.5f + 0.01f; };
+					// that far from the LBY the short way to it from either end of the twist is away from the eyes: feet stay at both
+					if (!fits(twist) && !(std::fabs(off) > 180.f - MAX_TWIST && fits(-twist)))
+						continue;
+				}
 				// the model turned one way is the shot turned the other
 				const float feet = (yaw - PoseTwist(k)) * 0.01745329252f, c = std::cos(feet), s = std::sin(feet);
 				const auto turned = [&](const Point3& v) { return Point3{ v.x * c + v.y * s, v.y * c - v.x * s, v.z }; };

@@ -70,28 +70,32 @@ namespace nade {
 		return nlohmann::json::parse(text, nullptr, false);
 	}
 
-	struct Lineup {
-		std::string from, to; // where it's thrown from (a place) and what it does ("Xbox smoke"); either may be empty
-		std::string description;
-		Kind kind = Kind::None;
-		float pos[3] = {};     // where to stand (feet)
-		float pitch = 0.f, yaw = 0.f;
+	// how it is thrown, without a recorded run-up
+	struct ThrowSettings {
 		float strength = 1.f;  // 1 left click, 0.5 both, 0 right click
 		int runTicks = 0;      // ticks running along runYaw before the release
 		float runYaw = 0.f;    // against the aim: 0 forward, 90 right, -90 left, 180 back
 		bool jump = false;
 		int jumpTicks = 0;     // ticks from the jump to the release; 0 = jump on the release tick, below 0 = that long after it
 		bool duck = false;
+		bool useRoute = false; // thrown with the lineup's recorded run-up, not with the run and jump above
+	};
+
+	struct Lineup : ThrowSettings {
+		std::string from, to; // where it's thrown from (a place) and what it does ("Xbox smoke"); either may be empty
+		std::string description;
+		Kind kind = Kind::None;
+		float pos[3] = {};     // where to stand (feet)
+		float pitch = 0.f, yaw = 0.f;
+		std::optional<ThrowSettings> beforeToss; // Super toss is on: the throw it goes back to when switched off
 		bool hasLanding = false;
 		float landing[3] = {};
 		// recorded throws only: where the jump left the ground and where we were at the release
 		bool hasJumpPos = false, hasReleasePos = false;
 		float jumpPos[3] = {}, releasePos[3] = {};
-		// a run-up recorded command for command (NadeRoute.hpp): hops, strafes and all. useRoute: thrown with it, not with
-		// the run and jump above
+		// a run-up recorded command for command (NadeRoute.hpp): hops, strafes and all
 		Route route;
 		int routeRelease = 0;     // the command that lets the nade go
-		bool useRoute = false;
 		bool routeEdited = false; // changed since it was last thrown: the drawn path and the landing are out of date
 		std::string rules;        // the server's movement settings it was recorded under ("sv_airaccelerate 12;...")
 	};
@@ -221,6 +225,9 @@ namespace nade {
 			j["routeEdited"] = l.routeEdited;
 			j["rules"] = l.rules;
 		}
+		if (const auto& b = l.beforeToss)
+			j["beforeToss"] = { { "strength", b->strength }, { "runTicks", b->runTicks }, { "runYaw", b->runYaw }, { "jump", b->jump },
+				{ "jumpTicks", b->jumpTicks }, { "duck", b->duck }, { "useRoute", b->useRoute } };
 		return j;
 	}
 
@@ -245,13 +252,16 @@ namespace nade {
 			l.pos[i] = number(j["pos"][i].get<float>());
 		l.pitch = std::clamp(number(j.value("pitch", 0.f)), -89.f, 89.f);
 		l.yaw = number(j.value("yaw", 0.f));
-		l.strength = std::clamp(number(j.value("strength", 1.f)), 0.f, 1.f);
-		l.runTicks = std::clamp(j.value("runTicks", 0), 0, MAX_RUN_TICKS);
-		static const float yaws[] = { 0.f, 180.f, -90.f, 90.f }; // RunDir
-		l.runYaw = WrapYaw(number(j.value("runYaw", yaws[j.value("runDir", 0) & 3])));
-		l.jump = j.value("jump", false);
-		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), -MAX_LATE_JUMP, MAX_JUMP_TICKS);
-		l.duck = j.value("duck", false);
+		const auto readThrow = [&](const nlohmann::json& from, ThrowSettings& to) {
+			to.strength = std::clamp(number(from.value("strength", 1.f)), 0.f, 1.f);
+			to.runTicks = std::clamp(from.value("runTicks", 0), 0, MAX_RUN_TICKS);
+			static const float yaws[] = { 0.f, 180.f, -90.f, 90.f }; // RunDir
+			to.runYaw = WrapYaw(number(from.value("runYaw", yaws[from.value("runDir", 0) & 3])));
+			to.jump = from.value("jump", false);
+			to.jumpTicks = std::clamp(from.value("jumpTicks", 0), -MAX_LATE_JUMP, MAX_JUMP_TICKS);
+			to.duck = from.value("duck", false);
+		};
+		readThrow(j, l);
 		const auto point = [&](const char* key, bool& has, float (&out)[3]) {
 			if (j.find(key) == j.end() || !j[key].is_array() || j[key].size() != 3)
 				return;
@@ -270,6 +280,10 @@ namespace nade {
 			l.useRoute = j.value("useRoute", true);
 			l.routeEdited = j.value("routeEdited", false);
 			l.rules = j.value("rules", std::string());
+		}
+		if (const auto before = j.find("beforeToss"); before != j.end() && before->is_object()) {
+			readThrow(*before, l.beforeToss.emplace());
+			l.beforeToss->useRoute = !l.route.empty() && before->value("useRoute", false);
 		}
 		if (!finite || std::fabs(l.yaw) > 360.f)
 			return std::nullopt; // NaN or garbage: a spot nobody can stand on, and NaN would spread into the aim
