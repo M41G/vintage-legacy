@@ -1086,7 +1086,7 @@ namespace menu
                     case ControlType::SliderFloat:
                         extrasChanged |= Slider(extra.label, static_cast<float*>(extra.value),
                                                 extra.minValue, extra.maxValue, extra.decimals,
-                                                extra.unit);
+                                                extra.unit, extra.dial);
                         break;
                     case ControlType::Dropdown:
                         extrasChanged |= Dropdown(extra.label, static_cast<int*>(extra.value),

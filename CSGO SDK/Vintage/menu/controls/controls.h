@@ -130,13 +130,17 @@ namespace menu
      * formats and is clamped to 0..3; `unit` is readout-only, as in the whole
      * number overload above.
      *
+     * `dial` draws it as a round dial instead of a bar (Control::dial): a
+     * click or drag points it at the mouse, in whole degrees, and Shift turns
+     * off the snap to the 8 directions.
+     *
      * Two functions may share the name Slider because C++ chooses between them
      * from the argument types, exactly as Java overloads resolve. The choice is
      * made once at compile time from the type of `value`, so there is no
      * runtime dispatch and no JavaScript equivalent.
      */
     bool Slider(const char* label, float* value, float minValue, float maxValue,
-                int decimals = 2, const char* unit = "");
+                int decimals = 2, const char* unit = "", bool dial = false);
 
     /**
      * Single-choice dropdown. `*selectedIndex` is always a valid slot in

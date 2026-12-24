@@ -36,7 +36,7 @@ namespace nade {
 		std::string levelName; // the map we are on, as the engine names it (a workshop map's has folders)
 		float worldBounds[6] = {}; // its world box, kept in its file so a renamed copy finds it (NadeBounds.hpp)
 		bool hasWorldBounds = false;
-		constexpr size_t CLIPBOARD_LIMIT = 1 << 20; // bytes of pasted text; more is not a list of lineups
+		constexpr size_t CLIPBOARD_LIMIT = 1 << 23; // bytes of pasted text (a recorded run-up is up to 60 KB); more is not a list of lineups
 		std::vector<Lineup> lineups;
 		int selected = -1; // the lineup we stand on, nearest our aim
 		int menuPick = -1; // the lineup clicked in the menu's list (or NEW_LINEUP); the editor's until another pick
@@ -45,7 +45,7 @@ namespace nade {
 		Editor editor, synced;
 		int syncedIndex = -1;
 
-		enum class Action { None, Rename, Delete, Import, Duplicate, Walk, Test, Teleport, UseSpot, UseAim, SaveNew, Copy, CopyAll, Paste };
+		enum class Action { None, Rename, Delete, Import, Duplicate, Walk, Test, Teleport, UseSpot, UseAim, SaveNew, SuperToss, Copy, CopyAll, Paste };
 		std::atomic<Action> pending{ Action::None }; // set on the menu thread, taken on the game thread
 
 		// between the game thread and the menu's: the list it shows, and what its buttons and text boxes hand over
@@ -60,6 +60,7 @@ namespace nade {
 			int renameSerial = -1; // and which lineup the box showed then
 		} shared;
 		bool listDirty = true;
+		bool unsaved = false; // a slider being dragged changed a lineup: written once the mouse lets go
 		int editorSerial = 0;
 
 		struct {
@@ -76,9 +77,11 @@ namespace nade {
 		bool walkOnly = false;
 		C_WeaponCSBaseGun* cancelled = nullptr; // Cancel's grenade
 		int throwTick = 0;
+		std::vector<Vector> throwPath; // where a recorded run-up really took us, command by command
 		int approachTicks = 0;
 		Vector throwStart, throwJump; // where the auto throw really began and left the ground
 		bool throwJumped = false;
+		Engine::StrengthSlide slide; // the throw strength, counted command by command
 		SpotWalker walker; // walks us onto the spot, minding how old the game's readings are
 		int blockedTicks = 0; // pushing hard yet standing still near the spot: a wall is in the way
 
@@ -107,6 +110,17 @@ namespace nade {
 			Vector jumpPos;
 			bool jumpHeld = false, airborne = false;
 			bool held = false;
+			// the run-up, command by command, from that standstill (Sent)
+			Route route;
+			RouteFrame frame;     // this command's view and place, waiting for its final input
+			bool capture = false; // frame is this command's
+			int lastInput = -1;   // the tick of the last movement, jump or crouch input
+			bool duck = false;    // stood there crouched
+			bool duckHeld = false; // crouch on the last command sent
+			float duckAmount = 0.f; // how far crouched we were on it
+			bool tired = false;   // stood there with stamina still spent: its first jump was a lower one
+			bool tooLong = false; // over MAX_ROUTE: no run-up kept
+			int tail = 0;         // commands still to add to the thrown lineup's route
 		} rec;
 
 		struct {
@@ -116,6 +130,8 @@ namespace nade {
 			Vector expected;     // auto throws: the lineup's saved landing, to say how far off it came down
 			bool recorded = false;
 			Lineup lineup;       // a recorded throw waiting for its landing point, then for the keep prompt
+			bool routeDuck = false; // its run-up started crouched
+			int redraw = -1, redrawGeneration = 0; // an edited run-up's test throw: the lineup whose path and landing it measures
 			int entityIndex = 0;
 			C_BaseEntity* entity = nullptr;
 			Vector last;
@@ -150,6 +166,7 @@ namespace nade {
 
 		void Save() {
 			listDirty = true;
+			unsaved = false;
 			CreateDirectoryW((Folder() + L"vintage").c_str(), nullptr);
 			CreateDirectoryW((Folder() + L"vintage\\nades").c_str(), nullptr);
 			nlohmann::json all = nlohmann::json::array();
@@ -361,7 +378,9 @@ namespace nade {
 			static const auto offset = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_szLastPlaceName"));
 			std::string place(reinterpret_cast<const char*>(uintptr_t(local) + offset), 0, 17);
 			place = place.c_str();
-			return place.empty() ? "here" : SpacePlaceName(place);
+			// a name that isn't UTF-8 (a map's own) threw out of the json dump, and that ended the game
+			const bool usable = !place.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, place.c_str(), -1, nullptr, 0) > 0;
+			return usable ? SpacePlaceName(place) : "here";
 		}
 
 		void Select(C_CSPlayer* local, Kind kind) {
@@ -409,12 +428,63 @@ namespace nade {
 		// the lineup the editor works on; -1 is a new one
 		int Editing() { return menuPick >= 0 ? menuPick : menuPick == NEW_LINEUP ? -1 : selected; }
 
+		void Refuse(const std::string& why) {
+			Print(why);
+			vintage::host::PushLog(why.c_str());
+		}
+
 		bool CheatsOn() {
 			static ConVar* sv_cheats = Interfaces::m_pCvar->FindVar(XorStr("sv_cheats"));
 			return sv_cheats && sv_cheats->GetInt(); // not GetBool: source.cpp hooks it to say yes for thirdperson
 		}
 
-		float Strength(int click) { return click == 0 ? 1.f : click == 1 ? 0.5f : 0.f; }
+		// what the editor's rows say about a throw, onto a lineup
+		void ApplyThrow(Lineup& l) {
+			l.pitch = editor.pitch;
+			l.yaw = editor.yaw;
+			l.strength = std::clamp(editor.strength / 100.f, 0.f, 1.f);
+			l.duck = editor.duck;
+			l.useRoute = editor.style == STYLE_RECORDED;
+			if (l.useRoute)
+				return; // the run and jump rows are hidden: kept as they were
+			l.runTicks = editor.run ? std::max(editor.runTicks, 1) : 0;
+			l.runYaw = editor.runYaw;
+			l.jump = editor.jump;
+			l.jumpTicks = editor.jump ? editor.jumpTicks : 0;
+		}
+
+		// the part of a recorded run-up the editor shows. Edits are worked out from the route as it was when the part was
+		// picked, so a slider dragged there and back changes nothing
+		struct {
+			Route route;
+			int release = 0;
+			bool duck = false;
+		} partBase;
+
+		void LoadPart(const Lineup& l) {
+			const auto marks = RouteMarks(l.route, l.routeRelease);
+			editor.parts = l.useRoute ? int(marks.size()) - 1 : 0;
+			editor.hasParts = editor.parts > 0;
+			editor.manyParts = editor.parts > 1;
+			editor.part = std::clamp(editor.part, 1, std::max(editor.parts, 1));
+			editor.partHasLength = false;
+			editor.partTurn = 0.f;
+			if (!editor.hasParts)
+				return;
+			const int part = editor.part - 1, begin = marks[part], length = marks[part + 1] - begin;
+			partBase.route = l.route;
+			partBase.release = l.routeRelease;
+			partBase.duck = l.route[begin + length / 2].buttons & ROUTE_DUCK;
+			editor.partDuck = partBase.duck;
+			editor.partTicks = length;
+			editor.partMaxTicks = length + 64;
+			editor.partHasLength = !PartLengthFixed(l.route, marks, part);
+			const int first = IsJump(l.route, 0) ? 1 : 0; // a run-up can begin with a jump
+			const auto name = [&](int mark) {
+				return mark == editor.parts ? std::string("throw") : mark + first == 0 ? std::string("start") : "jump " + std::to_string(mark + first);
+			};
+			snprintf(editor.partName, sizeof(editor.partName), "Part: %s to %s", name(part).c_str(), name(part + 1).c_str());
+		}
 
 		void SyncEditor() {
 			const int index = Editing();
@@ -423,18 +493,22 @@ namespace nade {
 					const Lineup& l = lineups[index];
 					editor.pitch = l.pitch;
 					editor.yaw = l.yaw;
-					editor.click = l.strength > 0.75f ? 0 : l.strength > 0.25f ? 1 : 2;
-					editor.run = l.runTicks > 0;
-					editor.jump = l.jump;
-					editor.style = (editor.jump ? 1 : 0) | (editor.run ? 2 : 0);
+					editor.strength = l.strength * 100.f;
+					editor.run = l.runTicks > 0 && !l.useRoute;
+					editor.jump = l.jump && !l.useRoute;
+					editor.style = l.useRoute ? STYLE_RECORDED : (editor.jump ? 1 : 0) | (editor.run ? 2 : 0);
 					editor.runTicks = l.runTicks;
-					editor.runDir = l.runDir;
+					editor.runYaw = l.runYaw;
+					editor.part = 1;
+					LoadPart(l);
 					editor.jumpTicks = l.jumpTicks;
 					editor.duck = l.duck;
 				}
 				else { // a new lineup starts plain; the name boxes are emptied with the serial below
-					editor.pitch = editor.yaw = 0.f;
-					editor.click = editor.style = editor.runDir = editor.jumpTicks = 0;
+					editor.pitch = editor.yaw = editor.runYaw = 0.f;
+					editor.strength = 100.f;
+					editor.style = editor.jumpTicks = 0;
+					editor.hasParts = editor.manyParts = editor.partHasLength = false;
 					editor.runTicks = 8;
 					editor.run = editor.jump = editor.duck = false;
 					marked = {};
@@ -450,35 +524,58 @@ namespace nade {
 			if (!g_Vars.globals.menuOpen)
 				return;
 
+			// another part of the run-up picked: its own rows
+			if (index >= 0 && editor.part != synced.part) {
+				// first what the same click committed: a number typed in another row, for the part it was typed for
+				const int picked = std::exchange(editor.part, synced.part);
+				SyncEditor();
+				editor.part = picked;
+				LoadPart(lineups[index]);
+				synced = editor;
+				return;
+			}
+			if (editor.style == STYLE_RECORDED && (index < 0 || lineups[index].route.empty())) {
+				editor.style = synced.style;
+				Refuse("no recorded movement here: turn on Record throws, then throw it yourself");
+			}
 			// the Throw dropdown switched: the rows the new style needs, with their defaults
-			if (editor.style != synced.style) {
+			const bool styleChanged = editor.style != synced.style;
+			if (styleChanged) {
 				editor.run = editor.style & 2;
 				editor.jump = editor.style & 1;
-				if (editor.run && !synced.run) {
+				// a recorded throw brings its own run and jump along
+				const bool recorded = synced.style == STYLE_RECORDED;
+				if (editor.run && !synced.run && !(recorded && editor.runTicks)) {
 					editor.runTicks = 8;
-					editor.runDir = RunForward;
+					editor.runYaw = 0.f;
 				}
-				if (editor.jump && !synced.jump)
+				if (editor.jump && !synced.jump && !recorded)
 					editor.jumpTicks = 0;
 			}
-			const bool changed = editor.pitch != synced.pitch || editor.yaw != synced.yaw || editor.click != synced.click
-				|| editor.style != synced.style || editor.runTicks != synced.runTicks || editor.runDir != synced.runDir
-				|| editor.jumpTicks != synced.jumpTicks || editor.duck != synced.duck;
+			const bool partChanged = editor.hasParts && (editor.partTicks != synced.partTicks || editor.partTurn != synced.partTurn
+				|| editor.partDuck != synced.partDuck);
+			const bool changed = editor.pitch != synced.pitch || editor.yaw != synced.yaw || editor.strength != synced.strength
+				|| styleChanged || editor.runTicks != synced.runTicks || editor.runYaw != synced.runYaw
+				|| editor.jumpTicks != synced.jumpTicks || editor.duck != synced.duck || partChanged;
 			if (!changed)
 				return;
 			synced = editor;
 			if (index < 0)
 				return; // a new lineup: read when it's saved
 			Lineup& l = lineups[index];
-			l.pitch = editor.pitch;
-			l.yaw = editor.yaw;
-			l.strength = Strength(editor.click);
-			l.runTicks = editor.run ? std::max(editor.runTicks, 1) : 0;
-			l.runDir = editor.runDir & 3;
-			l.jump = editor.jump;
-			l.jumpTicks = editor.jump ? editor.jumpTicks : 0;
-			l.duck = editor.duck;
-			Save();
+			ApplyThrow(l);
+			if (partChanged) {
+				int release = partBase.release;
+				l.route = EditPart(partBase.route, release, editor.part - 1, editor.partTicks, editor.partTurn,
+					editor.partDuck == partBase.duck ? -1 : int(editor.partDuck));
+				l.routeRelease = release;
+				l.routeEdited = true;
+			}
+			if (styleChanged) {
+				LoadPart(l);
+				synced = editor;
+			}
+			listDirty = unsaved = true;
 		}
 
 		// the list as the menu shows it, copied when something in it changed
@@ -494,11 +591,6 @@ namespace nade {
 			std::lock_guard<std::mutex> lock(listLock);
 			shared.list = std::move(list);
 			shared.editorSerial = editorSerial;
-		}
-
-		void Refuse(const std::string& why) {
-			Print(why);
-			vintage::host::PushLog(why.c_str());
 		}
 
 		bool WriteClipboard(const std::string& utf8) {
@@ -558,7 +650,7 @@ namespace nade {
 		void Paste() {
 			std::string text;
 			if (!ReadClipboard(text))
-				return Refuse("nothing pasted: no text on the clipboard, or over 1 MB of it");
+				return Refuse("nothing pasted: no text on the clipboard, or over 8 MB of it");
 			const auto pasted = ParseJson(text);
 			if (!pasted.is_array() && !pasted.is_object())
 				return Refuse("nothing pasted: the clipboard holds no lineup JSON");
@@ -591,10 +683,13 @@ namespace nade {
 			Print("pasted " + std::to_string(added) + " of " + std::to_string(all.size()) + " lineups into " + mapName);
 		}
 
+		// playing back a recorded run-up that hasn't let the nade go yet: it can still be stopped
+		bool InRunUp() { return stage == Stage::Throw && throwLineup.useRoute && throwTick <= throwLineup.routeRelease; }
+
 		// ends the auto throw. Its attack button can't just drop once the pin may be out: the server throws the moment
 		// it does, wherever the camera points
 		void StopThrow(C_WeaponCSBaseGun* weapon) {
-			if (stage == Stage::Approach && !walkOnly) {
+			if ((stage == Stage::Approach && !walkOnly) || InRunUp()) {
 				stage = Stage::Cancel;
 				cancelled = weapon;
 			}
@@ -637,6 +732,7 @@ namespace nade {
 		}
 
 		void RunPending(C_CSPlayer* local, C_WeaponCSBaseGun* weapon, Kind kind) {
+			SyncEditor(); // first what the same click committed: a typed number belongs to the lineup picked until now
 			const Action action = pending.exchange(Action::None); // one step: a click landing between read and clear was lost
 			{
 				std::lock_guard<std::mutex> lock(listLock);
@@ -663,6 +759,18 @@ namespace nade {
 			const int index = Editing();
 			if (index >= int(lineups.size()))
 				return;
+			if (action == Action::SuperToss) {
+				// into the editor's rows: SyncEditor writes them to the lineup this same tick
+				editor.strength = 100.f;
+				editor.style = 3;
+				editor.run = editor.jump = synced.run = synced.jump = true; // or its defaults for a switched style go over these
+				constexpr int FULL_SPEED_TICKS = 40; // from standing still to running speed
+				editor.runTicks = std::max(editor.runTicks, FULL_SPEED_TICKS);
+				editor.jumpTicks = -MAX_LATE_JUMP;
+				editor.runYaw = 0.f;
+				editor.duck = false; // a crouched run is a slow one
+				return;
+			}
 			QAngle view;
 			Interfaces::m_pEngine->GetViewAngles(view);
 			const Vector origin = local->m_vecOrigin();
@@ -706,14 +814,7 @@ namespace nade {
 					if (l.from.empty() && l.to.empty())
 						l.to = std::string(KindName(kind)) + " lineup";
 					l.pos[0] = marked.pos.x; l.pos[1] = marked.pos.y; l.pos[2] = marked.pos.z;
-					l.pitch = editor.pitch;
-					l.yaw = editor.yaw;
-					l.duck = editor.duck;
-					l.strength = Strength(editor.click);
-					l.runTicks = editor.run ? std::max(editor.runTicks, 1) : 0;
-					l.runDir = editor.runDir & 3;
-					l.jump = editor.jump;
-					l.jumpTicks = editor.jump ? editor.jumpTicks : 0;
+					ApplyThrow(l);
 					lineups.push_back(l);
 					Save();
 					menuPick = int(lineups.size()) - 1; // picked: the editor and Test throw act on it next
@@ -746,6 +847,10 @@ namespace nade {
 				++generation;
 			}
 			else if (action == Action::UseSpot) {
+				for (RouteFrame& frame : l.route)
+					for (int k = 0; k < 3; ++k)
+						frame.pos[k] += origin[k] - l.pos[k];
+				l.routeEdited = !l.route.empty();
 				l.pos[0] = origin.x; l.pos[1] = origin.y; l.pos[2] = origin.z;
 				l.duck = crouched;
 				syncedIndex = -1; // reload the editor from it
@@ -793,12 +898,47 @@ namespace nade {
 			Save();
 		}
 
+		// spent by a jump and its landing: until it is back, the next jump is lower
+		float Stamina(C_CSPlayer* local) {
+			static const auto offset = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_flStamina"));
+			return *(float*)(uintptr_t(local) + offset);
+		}
+
+		// the server's movement settings: a run-up recorded under others goes somewhere else
+		std::vector<std::string> ServerRules() {
+			static const char* const names[] = { "sv_airaccelerate", "sv_accelerate", "sv_friction", "sv_stopspeed", "sv_gravity",
+				"sv_enablebunnyhopping", "sv_autobunnyhopping", "sv_staminajumpcost", "sv_staminalandcost" };
+			std::vector<std::string> rules;
+			for (const char* name : names)
+				if (ConVar* var = Interfaces::m_pCvar->FindVar(name)) {
+					char text[64];
+					snprintf(text, sizeof(text), "%s %g;", name, var->GetFloat());
+					rules.push_back(text);
+				}
+			return rules;
+		}
+
+		std::string RulesText() {
+			std::string text;
+			for (const auto& rule : ServerRules())
+				text += rule;
+			return text;
+		}
+
+		void WarnOtherRules(const Lineup& l) {
+			std::string different;
+			for (const auto& rule : ServerRules())
+				if (l.rules.find(rule) == std::string::npos)
+					different += " " + rule;
+			if (!l.rules.empty() && !different.empty())
+				Refuse("recorded on a server with other movement settings (here" + different + "): this run-up may land elsewhere");
+		}
+
 		// on ground, vertical speed and stamina (a jump soon after another one is lower): what makes jump-throws differ
 		std::string BodyState(C_CSPlayer* local) {
-			static const auto stamina = Engine::PropManager::Instance()->GetOffset(XorStr("DT_CSPlayer"), XorStr("m_flStamina"));
 			char text[96];
 			snprintf(text, sizeof(text), "on ground %d, vertical %.1f u/s, stamina %.1f", int((local->m_fFlags() & FL_ONGROUND) != 0),
-				local->m_vecVelocity().z, *(float*)(uintptr_t(local) + stamina));
+				local->m_vecVelocity().z, Stamina(local));
 			return text;
 		}
 
@@ -826,11 +966,25 @@ namespace nade {
 			AppendLog("  lineup: " + ToJson(l).dump());
 		}
 
+		// the server lets a held jump hop again on every landing
+		bool AutoHopServer() {
+			static ConVar* hop = Interfaces::m_pCvar->FindVar("sv_autobunnyhopping");
+			return hop && hop->GetInt();
+		}
+
 		void Record(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon, Kind kind) {
 			const bool onGround = local->m_fFlags() & FL_ONGROUND;
 			const bool moving = cmd->forwardmove != 0.f || cmd->sidemove != 0.f;
 			const bool attack = cmd->buttons & (IN_ATTACK | IN_ATTACK2);
 			const int tick = Interfaces::m_pGlobalVars->tickcount;
+			const Vector origin = local->m_vecOrigin();
+			rec.capture = true;
+			rec.frame = {};
+			rec.frame.pitch = cmd->viewangles.x;
+			rec.frame.yaw = cmd->viewangles.y;
+			for (int k = 0; k < 3; ++k)
+				rec.frame.pos[k] = origin[k];
+			rec.frame.ground = onGround;
 
 			// where we last stood still is where the lineup starts; running and jumping count from there
 			if (onGround && !moving && local->m_vecVelocity().Length2D() < 5.f) {
@@ -838,6 +992,13 @@ namespace nade {
 				rec.hasStand = true;
 				rec.runTick = -1;
 				rec.forward = rec.side = 0.f;
+				// the same for the run-up's first commands; a crouch on its way down or up is no rest yet
+				if (tick - rec.lastInput > SpotWalker::MAX_LAG && local->m_flDuckAmount() == rec.duckAmount) {
+					rec.route.clear();
+					rec.tooLong = false;
+					rec.duck = rec.duckHeld;
+					rec.tired = Stamina(local) > 0.f;
+				}
 				if (tick - rec.jumpTick > SpotWalker::MAX_LAG) // a reading from before the jump still has us standing
 					rec.jumpTick = -1;
 			}
@@ -848,8 +1009,9 @@ namespace nade {
 				rec.side += cmd->sidemove;
 			}
 			// every jump, so an earlier hop doesn't stand in for the throw's: a new press, or a landing with auto jump held
+			rec.duckAmount = local->m_flDuckAmount();
 			const bool jumpKey = cmd->buttons & IN_JUMP;
-			if (jumpKey && onGround && (!rec.jumpHeld || (g_Vars.misc.autojump && rec.airborne))) {
+			if (jumpKey && onGround && (!rec.jumpHeld || ((g_Vars.misc.autojump || AutoHopServer()) && rec.airborne))) {
 				rec.jumpTick = tick;
 				rec.jumpPos = local->m_vecOrigin();
 			}
@@ -866,9 +1028,12 @@ namespace nade {
 			l.pos[0] = rec.stand.x; l.pos[1] = rec.stand.y; l.pos[2] = rec.stand.z;
 			l.pitch = cmd->viewangles.x;
 			l.yaw = cmd->viewangles.y;
-			l.strength = std::round(weapon->m_flThrowStrength() * 2.f) / 2.f;
+			// one of the three the buttons hold, or let go on the way between them
+			const float strength = std::clamp(weapon->m_flThrowStrength(), 0.f, 1.f);
+			const float held = std::round(strength * 2.f) / 2.f;
+			l.strength = std::fabs(strength - held) < 0.01f ? held : strength;
 			l.runTicks = RecordedRunTicks(rec.runTick, tick);
-			l.runDir = RunDirFromInput(rec.forward, rec.side);
+			l.runYaw = RunYawFromInput(rec.forward, rec.side);
 			l.jump = rec.jumpTick >= 0;
 			l.jumpTicks = l.jump ? tick - rec.jumpTick : 0;
 			l.duck = cmd->buttons & IN_DUCK;
@@ -887,16 +1052,75 @@ namespace nade {
 			flight = {};
 			flight.active = true;
 			flight.releaseTick = tick;
-			if (g_Vars.misc.nade_record && (l.runTicks > MAX_RUN_TICKS || l.jumpTicks > MAX_JUMP_TICKS))
-				Refuse("throw not recorded: " + std::to_string(l.runTicks) + " ticks of run (at most " + std::to_string(MAX_RUN_TICKS) + "), "
-					+ std::to_string(l.jumpTicks) + " after the jump (at most " + std::to_string(MAX_JUMP_TICKS) + ")");
+			if (g_Vars.misc.nade_record && rec.tooLong)
+				Refuse("throw not recorded: more than " + std::to_string(MAX_ROUTE / 64) + " s of movement. Stand still for a moment, then start the run-up");
 			else if (g_Vars.misc.nade_record) {
+				// the movement that led here; the commands from this one on are added as they go out (Sent)
+				l.route = rec.route;
+				l.routeRelease = int(l.route.size());
+				l.rules = RulesText();
+				l.useRoute = !PlainThrow(l.route, l.routeRelease, l.duck);
+				rec.tail = ROUTE_TAIL + 1;
+				l.runTicks = std::min(l.runTicks, MAX_RUN_TICKS); // what the plain run and jump rows would start from
+				l.jumpTicks = std::min(l.jumpTicks, MAX_JUMP_TICKS);
 				// saved only if kept on the prompt once it lands
 				flight.recorded = true;
 				flight.lineup = l;
+				flight.routeDuck = rec.duck;
+				if (l.useRoute && rec.tired)
+					Print("this run-up began right after a landing: stand still a moment longer first, or its first jump differs on playback");
 				Print("recorded " + std::string(KindName(kind)) + " from " + l.from + " (" + Describe(l) + "): press E when it lands to keep it");
 			}
 			rec.hasStand = false;
+			rec.route.clear();
+		}
+
+		// a recorded throw's movement, complete once the nade has landed: kept only when the plain settings can't say it
+		void FinishRoute(Lineup& l) {
+			rec.tail = 0;
+			l.useRoute = int(l.route.size()) > l.routeRelease && !PlainThrow(l.route, l.routeRelease, l.duck);
+			if (l.useRoute) {
+				l.duck = flight.routeDuck; // how to stand on the spot; the route crouches by itself from there
+				for (int k = 0; k < 3; ++k)
+					l.pos[k] = l.route[0].pos[k]; // where it began: a short stop on the way moved the last standstill
+				l.route.resize(l.routeRelease + ROUTE_TAIL + 1, RouteFrame(l.route.back())); // the grenade can be gone before the tail is full
+			}
+			else {
+				// the nade left with the aim of the command it left on, not the release's: a hand still turning made the two differ
+				if (int(l.route.size()) > l.routeRelease + MAX_LATE_JUMP) {
+					l.pitch = l.route[l.routeRelease + MAX_LATE_JUMP].pitch;
+					l.yaw = l.route[l.routeRelease + MAX_LATE_JUMP].yaw;
+				}
+				l.route.clear();
+				l.routeRelease = 0;
+			}
+		}
+
+		// an edited run-up was thrown: the drawn path and the landing are what really happened now
+		void Redraw(bool landed) {
+			if (flight.redraw < 0 || flight.redrawGeneration != generation || flight.redraw >= int(lineups.size()))
+				return;
+			Lineup& l = lineups[flight.redraw];
+			// edited again meanwhile, or not thrown to its end: nothing measured this one
+			const auto same = [](const float* a, const float* b) { return std::equal(a, a + 3, b); };
+			if (int(throwPath.size()) <= l.routeRelease || RouteText(l.route) != RouteText(throwLineup.route) || !same(l.pos, throwLineup.pos)
+				|| l.pitch != throwLineup.pitch || l.yaw != throwLineup.yaw || l.strength != throwLineup.strength)
+				return;
+			for (size_t i = 0; i < std::min(throwPath.size(), l.route.size()); ++i)
+				for (int k = 0; k < 3; ++k)
+					l.route[i].pos[k] = throwPath[i][k];
+			for (int k = 0; k < 3; ++k) {
+				l.releasePos[k] = l.route[l.routeRelease].pos[k];
+				l.landing[k] = flight.last[k];
+			}
+			l.hasReleasePos = true;
+			l.hasLanding = landed;
+			l.routeEdited = false;
+			Save();
+			if (Editing() == flight.redraw) {
+				LoadPart(l);
+				synced = editor;
+			}
 		}
 
 		// a recorded throw that landed: E keeps it, else it's dropped when the prompt runs out
@@ -932,8 +1156,10 @@ namespace nade {
 					Print(text + 2);
 					AppendLog(text);
 				}
+				Redraw(landed);
 				if (flight.recorded) {
 					Lineup& l = flight.lineup;
+					FinishRoute(l);
 					l.hasLanding = landed;
 					l.landing[0] = flight.last.x; l.landing[1] = flight.last.y; l.landing[2] = flight.last.z;
 					prompt.lineup = l;
@@ -996,9 +1222,10 @@ namespace nade {
 		}
 
 		void Assist(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon, Kind kind) {
-			const bool testing = testTarget >= 0; // the menu's Walk there or Test throw
+			// the menu's Walk there or Test throw; E stops a run-up it started
+			const bool testing = testTarget >= 0 && !(InRunUp() && (cmd->buttons & IN_USE));
 			// once it throws, letting go of the key changes nothing: the nade leaves after the release, with the command's aim
-			const bool wanted = g_Vars.misc.nade_assist || testing || stage == Stage::Throw;
+			const bool wanted = g_Vars.misc.nade_assist || testing || (stage == Stage::Throw && !InRunUp());
 			if (!wanted)
 				StopThrow(weapon);
 			if (stage == Stage::Cancel)
@@ -1022,6 +1249,7 @@ namespace nade {
 				approachTicks = 0;
 				timing = {};
 				walker = {};
+				slide = {};
 				blockedTicks = 0;
 				fast = {};
 			}
@@ -1038,13 +1266,18 @@ namespace nade {
 
 			const Lineup& l = stage == Stage::Throw ? throwLineup : lineups[target];
 			const QAngle aim(l.pitch, l.yaw, 0.f);
-			const int click = l.strength > 0.75f ? IN_ATTACK : l.strength < 0.25f ? IN_ATTACK2 : (IN_ATTACK | IN_ATTACK2);
+			const int release = l.useRoute ? l.routeRelease : std::max(l.runTicks, l.jump ? l.jumpTicks : 0);
+			slide.Aim(l.strength, Interfaces::m_pGlobalVars->interval_per_tick * 1.3f);
+			slide.Read(weapon->m_bPinPulled(), weapon->m_flThrowStrength());
+			const int click = slide.Next() == slide.Left ? IN_ATTACK : slide.Next() == slide.Right ? IN_ATTACK2 : (IN_ATTACK | IN_ATTACK2);
 			cmd->buttons &= ~(IN_ATTACK | IN_ATTACK2 | IN_JUMP | IN_DUCK);
 
 			if (stage == Stage::Approach) {
 				if (!walkOnly)
 					cmd->buttons |= click; // the pin comes out on the way
 				if (approachTicks == 0) {
+					if (l.useRoute && !walkOnly)
+						WarnOtherRules(l);
 					char text[320];
 					const Vector start = local->m_vecOrigin();
 					snprintf(text, sizeof(text), "auto throw %s on %s, %s: lineup stand (%.3f, %.3f, %.3f), aim pitch %.4f yaw %.4f, %s | starting %.2f units away at (%.3f, %.3f, %.3f)",
@@ -1082,10 +1315,13 @@ namespace nade {
 				blockedTicks = distance < 3.f && velocity.Length2D() < 1.f && std::hypot(wishX, wishY) > 50.f ? blockedTicks + 1 : 0;
 
 				// crouch lineups crouch once on the spot, so the walk in isn't slowed; the throw waits for a full crouch
-				const bool onSpot = level && ((distance < 0.4f && speed < 3.f) || blockedTicks >= 4);
+				// a recorded run-up starts from a full rest: with stamina still spent its first jump would be lower
+				const bool rested = !l.useRoute || walkOnly || Stamina(local) <= 0.f;
+				const bool onSpot = level && rested && ((distance < 0.4f && speed < 3.f) || blockedTicks >= 4);
 				if (l.duck && onSpot)
 					cmd->buttons |= IN_DUCK;
-				const bool crouched = !l.duck || local->m_flDuckAmount() >= 1.f;
+				// a recorded run-up started standing waits to be up again; half a second at most (a low ceiling)
+				const bool crouched = l.duck ? local->m_flDuckAmount() >= 1.f : !l.useRoute || local->m_flDuckAmount() <= 0.f || approachTicks > 32;
 
 				// on the spot and aimed; after 3 s something is in the way: throw if close, else give up
 				const bool stuck = ++approachTicks > 192;
@@ -1096,10 +1332,12 @@ namespace nade {
 				// where the pin was already out there: wait until it has been out as many ticks as they reach back (logs: 4
 				// extras with the pin 1 tick out slid nothing, 14 with it 4 ticks out slid 3)
 				fast.pinTicks = weapon->m_bPinPulled() ? fast.pinTicks + 1 : 0;
-				const float step = Interfaces::m_pGlobalVars->interval_per_tick * 1.3f; // server: frametime * 1.3 per command
+				const float step = slide.step;
 				const float strength = weapon->m_flThrowStrength();
-				const int fastTicks = Engine::FastThrowTicks(g_DoubleTap.charged,
-					Engine::g_serverCommandLimit - (Interfaces::m_pClientState->m_nChokedCommands() + 1), strength, l.strength, step);
+				// only to a strength the buttons hold: nothing stops the slide at one between them, and the server doesn't always
+				// run every extra
+				const int fastTicks = !slide.settles ? 0 : Engine::FastThrowTicks(g_DoubleTap.charged,
+					Engine::g_serverCommandLimit - (Interfaces::m_pClientState->m_nChokedCommands() + 1), strength, slide.goal, step);
 				const bool fastReady = g_Vars.misc.nade_fast && !fast.used && onSpot && crouched && aimed && weapon->m_bPinPulled()
 					&& !(g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) // fake walk hands any charge back this command
 					&& g_DoubleTap.shiftAmount == 0
@@ -1111,8 +1349,9 @@ namespace nade {
 				// the game eases the throw strength toward the held buttons over a few ticks: throwing before it gets there
 				// threw a half-throw molly at full strength (logs: same lineup, 531 u/s after a long walk-in, 679 u/s when
 				// started on the spot, landing ~1100 units further)
+				// (this command holds the buttons too, and so does each one up to the release)
 				else if (inReach && crouched && aimed && weapon->m_bPinPulled()
-					&& std::fabs(weapon->m_flThrowStrength() - l.strength) < 0.01f) {
+					&& (slide.settles ? std::fabs(weapon->m_flThrowStrength() - slide.goal) < 0.01f : slide.ReadyAfter(1 + release))) {
 					stage = Stage::Throw;
 					throwLineup = l;
 					throwTick = 0;
@@ -1127,7 +1366,7 @@ namespace nade {
 					fast.request = fastTicks;
 					fast.pending = true;
 					fast.command = cmd->command_number;
-					fast.expected = strength + std::clamp(l.strength - strength, -step * (fastTicks + 1), step * (fastTicks + 1)); // this command's step too
+					fast.expected = strength + std::clamp(slide.goal - strength, -step * (fastTicks + 1), step * (fastTicks + 1)); // this command's step too
 					++timing.strength;
 					char text[200];
 					snprintf(text, sizeof(text), "  fast throw: %d extra ticks of %d charged on cmd %d, pin out %d ticks: strength %.2f -> %.2f expected",
@@ -1159,43 +1398,67 @@ namespace nade {
 					throwStart = local->m_vecOrigin();
 					throwJumped = false;
 				}
+				if (!walkOnly)
+					slide.Sent();
 				return;
 			}
 
 			// the throw: run, jump and release on the lineup's ticks with the aim held still; the run keeps going
 			// past the release, as the nade leaves 0.1 s later with whatever speed we have then
-			SetAim(cmd, aim);
-			if (l.duck)
-				cmd->buttons |= IN_DUCK;
-			const int release = std::max(l.runTicks, l.jump ? l.jumpTicks : 0);
-			const int jumpAt = l.jump ? release - l.jumpTicks : -1;
 			const int t = throwTick++;
-			if (l.runTicks > 0) {
-				cmd->forwardmove = l.runDir == RunForward ? 450.f : l.runDir == RunBack ? -450.f : 0.f;
-				cmd->sidemove = l.runDir == RunRight ? 450.f : l.runDir == RunLeft ? -450.f : 0.f;
+			bool jumps = false;
+			cmd->forwardmove = cmd->sidemove = 0.f;
+			if (l.useRoute) {
+				if (t == 0)
+					throwPath.clear();
+				throwPath.push_back(local->m_vecOrigin());
+				// its own view up to the release; from there the lineup's aim, with whatever turn the hand still made
+				const RouteFrame& frame = l.route[std::min(t, int(l.route.size()) - 1)];
+				QAngle view(frame.pitch, frame.yaw, 0.f);
+				if (t >= release) {
+					view.x = std::clamp(frame.pitch + l.pitch - l.route[release].pitch, -89.f, 89.f);
+					view.y = WrapYaw(frame.yaw + l.yaw - l.route[release].yaw);
+				}
+				SetAim(cmd, view);
+				float forward = frame.forward, side = frame.side;
+				TurnMove(frame.yaw, view.y, forward, side);
+				cmd->forwardmove = forward;
+				cmd->sidemove = side;
+				cmd->buttons = (cmd->buttons & ~ROUTE_BUTTONS) | (frame.buttons & ~IN_JUMP) | (HoldJump(l.route, t) ? IN_JUMP : 0);
+				jumps = IsJump(l.route, t);
 			}
 			else {
-				cmd->forwardmove = cmd->sidemove = 0.f;
+				SetAim(cmd, aim);
+				if (l.duck)
+					cmd->buttons |= IN_DUCK;
+				if (l.runTicks > 0) {
+					cmd->forwardmove = 450.f * std::cos(DEG2RAD(l.runYaw));
+					cmd->sidemove = 450.f * std::sin(DEG2RAD(l.runYaw));
+				}
+				jumps = l.jump && t == release - l.jumpTicks;
+				if (jumps)
+					cmd->buttons |= IN_JUMP;
 			}
-			if (t == jumpAt) {
-				cmd->buttons |= IN_JUMP;
+			if (jumps) {
 				throwJump = local->m_vecOrigin();
 				throwJumped = true;
-				if (l.hasJumpPos)
+				if (l.hasJumpPos && !l.useRoute)
 					timing.jumpOff = (throwJump - ToVector(l.jumpPos)).Length2D();
 				char text[128];
 				snprintf(text, sizeof(text), "  jump on tick %d at (%.3f, %.3f, %.3f), ", t, throwJump.x, throwJump.y, throwJump.z);
 				AppendLog(text + BodyState(local));
 			}
-			if (t < release)
+			if (t < release) {
 				cmd->buttons |= click;
+				slide.Sent();
+			}
 			if (t == release) {
 				const auto ms = [](int ticks) { return std::to_string(int(ticks * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f + 0.5f)) + " ms"; };
 				char spot[64];
 				snprintf(spot, sizeof(spot), " | on the spot %.2f units off at %.1f u/s, readings %d ticks old", timing.offBy, timing.speedLeft, walker.lag);
 				// the recorded route: how close this throw's jump and release came to it
 				char route[96] = "";
-				if (l.hasReleasePos) {
+				if (l.hasReleasePos && !l.routeEdited) {
 					const float releaseOff = (local->m_vecOrigin() - ToVector(l.releasePos)).Length2D();
 					if (timing.jumpOff >= 0.f)
 						snprintf(route, sizeof(route), " | jumped %.2f, released %.2f units from the recording", timing.jumpOff, releaseOff);
@@ -1222,16 +1485,21 @@ namespace nade {
 				thrown.hasJumpPos = throwJumped;
 				thrown.jumpPos[0] = throwJump.x; thrown.jumpPos[1] = throwJump.y; thrown.jumpPos[2] = throwJump.z;
 				thrown.hasLanding = false;
+				thrown.route.clear(); // a log line, not 60 KB of one
 				AppendLog("  as thrown: " + ToJson(thrown).dump());
 
 				// follow it down, against the lineup's saved landing
 				flight = {};
 				flight.active = true;
-				flight.hasExpected = l.hasLanding;
+				flight.hasExpected = l.hasLanding && !l.routeEdited;
+				if (l.useRoute && l.routeEdited) {
+					flight.redraw = target;
+					flight.redrawGeneration = generation;
+				}
 				flight.expected = ToVector(l.landing);
 				flight.releaseTick = Interfaces::m_pGlobalVars->tickcount;
 			}
-			if (t > release + 10)
+			if (l.useRoute ? t + 1 >= int(l.route.size()) : t > release + 10)
 				stage = Stage::Done;
 		}
 
@@ -1323,9 +1591,15 @@ namespace nade {
 	}
 
 	Editor& GetEditor() { return editor; }
+	bool Replaying() { return stage == Stage::Throw && throwLineup.useRoute; }
 	bool Busy() { return stage == Stage::Approach || stage == Stage::Throw || stage == Stage::Cancel; }
 	int TakeFastThrow() { return std::exchange(fast.request, 0); }
 
+	void Flush(bool now) {
+		SyncEditor(); // CreateMove doesn't get to it while dead
+		if (unsaved && (now || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)))
+			Save();
+	}
 
 	// the draw is the view model's first sequence once it shows the new grenade; from its next sequence (pin pull, idle)
 	// it is left alone. Set before every render, so the game's own frame advance never pulls it back
@@ -1414,15 +1688,58 @@ namespace nade {
 	void DuplicateSelected() { pending = Action::Duplicate; }
 	void WalkToSelected() { pending = Action::Walk; }
 	void TestSelected() { pending = Action::Test; }
+	void SuperToss() { pending = Action::SuperToss; }
 	void ImportHelper() { pending = Action::Import; }
 	void CopySelected() { pending = Action::Copy; }
 	void CopyAll() { pending = Action::CopyAll; }
 	void PasteLineups() { pending = Action::Paste; }
 
+	void Sent(const CUserCmd* cmd) {
+		if (!std::exchange(rec.capture, false))
+			return;
+		RouteFrame frame = rec.frame;
+		frame.forward = cmd->forwardmove;
+		frame.side = cmd->sidemove;
+		TurnMove(cmd->viewangles.y, frame.yaw, frame.forward, frame.side); // the anti-aim's view is not ours
+		frame.buttons = cmd->buttons & ROUTE_BUTTONS;
+		// the anti-aim's 1 u/s steps standing still are no movement: counted, we would never be standing
+		if (std::hypot(frame.forward, frame.side) < 5.f)
+			frame.forward = frame.side = 0.f;
+		if (AutoHopServer() && !frame.ground)
+			frame.buttons &= ~ROUTE_JUMP; // held through the air there: it only counts on the command that lands (IsJump)
+		if (rec.tail > 0) {
+			--rec.tail;
+			flight.lineup.route.push_back(frame); // and on: a run-up for the next grenade may start in here
+		}
+		// a crouch pressed or let go is input, one held is not: we stand still crouched too
+		const bool duck = frame.buttons & ROUTE_DUCK, wasDuck = std::exchange(rec.duckHeld, duck);
+		const bool input = frame.forward != 0.f || frame.side != 0.f || (frame.buttons & ROUTE_JUMP) || duck != wasDuck;
+		if (input)
+			rec.lastInput = Interfaces::m_pGlobalVars->tickcount;
+		// a double tap shift runs commands that never come through here: this run-up has a hole in it
+		if (g_DoubleTap.shiftAmount > 0 && !rec.route.empty()) {
+			rec.hasStand = false;
+			rec.route.clear();
+			if (g_Vars.misc.nade_record)
+				Refuse("run-up not recorded: double tap ticks went out in the middle of it. Stand still for a moment, then start again");
+		}
+		if (!rec.hasStand || rec.tooLong || (rec.route.empty() && !input))
+			return;
+		if (int(rec.route.size()) >= MAX_ROUTE) {
+			rec.tooLong = true;
+			rec.route.clear();
+			return;
+		}
+		rec.route.push_back(frame);
+	}
+
 	void CreateMove(CUserCmd* cmd, C_CSPlayer* local, C_WeaponCSBaseGun* weapon) {
+		rec.capture = false;
 		const char* map = Interfaces::m_pEngine->GetLevelNameShort();
 		if (map && levelName != map) {
 			levelName = map;
+			if (unsaved)
+				Save(); // still the old map's name and box
 			hasWorldBounds = ReadWorldBounds(worldBounds);
 			const std::string name = FileMapName(map);
 			Load(name, LineupMap(name));
@@ -1439,7 +1756,10 @@ namespace nade {
 				pending = Action::None;
 			testTarget = -1;
 			teleportCrouch = false;
-			if (Busy()) {
+			flight.redraw = -1; // we lost sight of it: where it was last isn't where it landed
+			if (Busy() && walkOnly && stage == Stage::Approach)
+				stage = Stage::Done; // Walk there never touched the grenade, so there is none to put away
+			else if (Busy()) {
 				stage = Stage::Cancel;
 				cancelled = weapon;
 			}
@@ -1468,9 +1788,40 @@ namespace nade {
 		Publish();
 		if (kind == Kind::None)
 			return;
-		if ((g_Vars.misc.nade_helper || g_Vars.misc.nade_record) && !Busy())
+		if (Busy())
+			rec = {}; // it doesn't see the auto throw's commands: a run-up with a hole in it is none
+		else if (g_Vars.misc.nade_helper || g_Vars.misc.nade_record)
 			Record(cmd, local, weapon, kind);
 		Assist(cmd, local, weapon, kind);
+	}
+
+	// a recorded run-up on the ground: its path, a ring at every jump and the throw, and the part the menu edits in the
+	// theme's colour
+	void DrawRoute(const Lineup& l, int part) {
+		const auto marks = RouteMarks(l.route, l.routeRelease);
+		const Color line = KindColor(l.kind, 200);
+		const auto at = [&](int i) { return ToVector(l.route[i].pos) + Vector(0.f, 0.f, 2.f); };
+		int segment = 0;
+		for (int i = 0; i < l.routeRelease;) {
+			while (segment + 2 < int(marks.size()) && i >= marks[segment + 1])
+				++segment;
+			// every third command is smooth enough; never past the part's end
+			const int next = std::min(i + 3, marks[std::min(segment + 1, int(marks.size()) - 1)]);
+			Vector2D a, b;
+			if (ProjectAway(at(i), a) && ProjectAway(at(next), b)) {
+				Render::Engine::Line(a + Vector2D(1, 1), b + Vector2D(1, 1), Color(0, 0, 0, 120));
+				Render::Engine::Line(a, b, segment == part ? Render::Engine::Theme(255) : line);
+			}
+			i = next;
+		}
+		const int first = IsJump(l.route, 0) ? 1 : 0;
+		for (int m = 1 - first; m < int(marks.size()); ++m) {
+			const bool release = marks[m] == l.routeRelease;
+			GroundRing(ToVector(l.route[marks[m]].pos), 5.f, line, 16);
+			Vector2D label;
+			if (ProjectAway(ToVector(l.route[marks[m]].pos) + Vector(0.f, 0.f, 8.f), label))
+				Label(label.x, label.y - 18.f, release ? "throw" : "jump " + std::to_string(m + first), Color(235, 235, 235, 210));
+		}
 	}
 
 	void PaintHelper() {
@@ -1535,6 +1886,12 @@ namespace nade {
 			SpotTag(at, l.kind, names, alpha);
 		}
 
+		// the run-up of the lineup we stand on, or with the menu open the one being edited
+		const int editing = g_Vars.globals.menuOpen ? Editing() : -1;
+		const Lineup* shown = editing >= 0 && editing < int(lineups.size()) ? &lineups[editing] : standing;
+		if (shown && shown->useRoute)
+			DrawRoute(*shown, editing >= 0 ? editor.part - 1 : -1);
+
 		if (!standing)
 			return;
 
@@ -1565,7 +1922,7 @@ namespace nade {
 		}
 
 		// the recorded route: stand spot, where the jump left the ground, where it was thrown
-		if (standing->hasReleasePos) {
+		if (standing->hasReleasePos && !standing->useRoute) {
 			std::vector<std::pair<Vector, const char*>> route = { { ToVector(standing->pos), nullptr } };
 			if (standing->hasJumpPos)
 				route.emplace_back(ToVector(standing->jumpPos), "jump");

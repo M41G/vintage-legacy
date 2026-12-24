@@ -3442,7 +3442,7 @@ namespace menu
                 case ControlType::SliderFloat:
                     changed = Slider(control.label, static_cast<float*>(control.value),
                                               control.minValue, control.maxValue, control.decimals,
-                                              control.unit);
+                                              control.unit, control.dial);
                     break;
                 case ControlType::Dropdown:
                     if (std::strcmp(control.id, "weaponType") == 0)

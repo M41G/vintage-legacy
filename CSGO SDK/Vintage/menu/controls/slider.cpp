@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "dialmath.h"
 #include "../style.h"
 #include <cmath>
 #include "../menu.h"
@@ -23,7 +24,10 @@
  * one readout field that may be open anywhere in the application. Owns the
  * open/retract animation, which is one ramp run in either direction.
  *
- * Not here: no fine-adjust modifier, no logarithmic mapping, no tick marks, and
+ * The float overload can also be drawn as a round dial (GrabDial and DrawDial in
+ * place of Grab and DrawRow); its angle maths is in dialmath.h.
+ *
+ * Not here: no fine-adjust modifier, no logarithmic mapping, and
  * no per-slider stored state at all. The Row is rebuilt every frame and the
  * fade lives in one global, which is what makes "one field at a time" a
  * structural fact rather than a rule anything has to enforce.
@@ -53,9 +57,9 @@ namespace menu
         {
             /** Top-left corner of the label line. */
             ImVec2 origin;
-            /** Top-left corner of the track. */
+            /** Top-left corner of the track, or of the square around a dial. */
             ImVec2 barMin;
-            /** Bottom-right corner of the track. */
+            /** Bottom-right corner of the same. */
             ImVec2 barMax;
             /**
              * Top-left corner of the numeric readout, which doubles as a button.
@@ -127,6 +131,10 @@ namespace menu
         /** The extra height a row takes for its track line, under the label. */
         constexpr float STACK_EXTRA = 16.0f;
 
+        /** A dial's diameter and the radius of the handle on its rim, design pixels. */
+        constexpr float DIAL_SIZE   = 72.0f;
+        constexpr float DIAL_HANDLE = 5.0f;
+
         /** Clamps to the 0..1 range every fraction in this file is measured in. */
         float Saturate(float value)
         {
@@ -150,7 +158,7 @@ namespace menu
          * @param fraction  written only while the track is actually held
          * @return          true while the user is dragging the track
          */
-        bool Grab(const char* label, Row& row, float& fraction)
+        bool Grab(const void* id, Row& row, float& fraction)
         {
             // label and value on the first line, the track the full width of the row under them. (A one-line layout
             // with the track beside the label was tried: no menu column is wide enough to give it a usable track)
@@ -167,7 +175,9 @@ namespace menu
             // pushes the next row down
             const float grabHeight = Scaled(STACK_EXTRA) + Scaled(layout.trackHeight);
             ImGui::SetCursorScreenPos(ImVec2(row.barMin.x - Scaled(4.0f), (row.barMin.y + row.barMax.y - grabHeight) * 0.5f));
-            ImGui::InvisibleButton(label, ImVec2(barRight - barLeft + Scaled(8.0f), grabHeight));
+            ImGui::PushID(id); // the value's address, not the label: a label may change mid-drag
+            ImGui::InvisibleButton("##track", ImVec2(barRight - barLeft + Scaled(8.0f), grabHeight));
+            ImGui::PopID();
             if (!ImGui::IsItemActive())
                 return false;
 
@@ -177,38 +187,52 @@ namespace menu
         }
 
         /**
-         * Draws label, readout, track, fill and knob.
-         *
-         * `fraction` is derived from the value being shown, so the knob always
-         * sits on the number beside it.
-         *
-         * The readout is skipped while its field is open, and its rectangle is
-         * written back into `row` so the caller can put the field exactly there.
-         *
-         * @param row      read for its geometry, and written where the readout
-         *                 was measured
-         * @param editing  true while this row's field is open
+         * Grab for a dial: reserves the row and, while the circle is held,
+         * points `degrees` at the mouse.
          */
-        void DrawRow(Row& row, const char* label, const char* valueText, float fraction,
-                     bool editing)
+        bool GrabDial(const void* id, Row& row, float& degrees)
+        {
+            row.width  = ImGui::CalcItemWidth();
+            row.origin = ImGui::GetCursorScreenPos();
+            const float size = std::floor(Scaled(DIAL_SIZE));
+            row.barMin = ImVec2(std::floor(row.origin.x + (row.width - size) * 0.5f),
+                                std::floor(row.origin.y + Scaled(layout.rowHeight)));
+            row.barMax = ImVec2(row.barMin.x + size, row.barMin.y + size);
+
+            // reaches past the rim by the handle's radius, so all of the handle can be grabbed
+            const float reach = Scaled(DIAL_HANDLE);
+            ImGui::SetCursorScreenPos(ImVec2(row.barMin.x - reach, row.barMin.y - reach));
+            ImGui::PushID(id);
+            ImGui::InvisibleButton("##dial", ImVec2(size + reach * 2.0f, size + reach * 2.0f));
+            ImGui::PopID();
+            if (!ImGui::IsItemActive())
+                return false;
+
+            const ImGuiIO& io = ImGui::GetIO();
+            degrees = DialAngle(io.MousePos.x - (row.barMin.x + row.barMax.x) * 0.5f,
+                                io.MousePos.y - (row.barMin.y + row.barMax.y) * 0.5f, !io.KeyShift);
+            return true;
+        }
+
+        /**
+         * Draws the number in the box row.valueMin..valueMax, against its right
+         * edge or centred in it. Nothing while its field is open.
+         */
+        void DrawReadout(const Row& row, const char* valueText, bool centred, bool editing)
         {
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             ImFont*     monoFont = Panel::GetFonts().monospace;
 
-            const float rowHeight = Scaled(layout.rowHeight);
-            const float textTop   = std::floor(row.origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f);
-            drawList->AddText(ImVec2(row.origin.x, textTop), TEXT_LABEL, label);
-
             const float valueWidth =
                 monoFont->CalcTextSizeA(monoFont->FontSize, FLT_MAX, 0.0f, valueText).x;
-            row.valueMin = ImVec2(row.origin.x + row.width - Scaled(VALUE_BOX), textTop);
-            row.valueMax = ImVec2(row.origin.x + row.width, textTop + ImGui::GetFontSize());
+            const float spare      = row.valueMax.x - row.valueMin.x - valueWidth;
+            const float valueRight = row.valueMax.x - (centred ? std::floor(spare * 0.5f) : 0.0f);
 
             /*
              * The readout is a bare rectangle tested against the mouse, not a
              * submitted ImGui item, so it has no id of its own to key a ramp
              * on. The most recently submitted item is the track InvisibleButton
-             * that Grab put down, nothing between there and here submits
+             * that Grab or GrabDial put down, nothing between there and here submits
              * another, and no other ramp claims that id, so it serves as this
              * row's. Submit an ImGui item anywhere between the two and the ramp
              * is filed under that item instead, which two rows can then share:
@@ -239,9 +263,8 @@ namespace menu
 
             if (!editing)
             {
-    drawList->AddText(monoFont, monoFont->FontSize,
-                                  ImVec2(row.origin.x + row.width - valueWidth,
-                                         textTop + ImGui::GetFontSize() - monoFont->FontSize),
+                drawList->AddText(monoFont, monoFont->FontSize,
+                                  ImVec2(valueRight - valueWidth, row.valueMax.y - monoFont->FontSize),
                                   Mix(TEXT_STRONG, TEXT_TITLE, hoverAmount), valueText);
 
                 /*
@@ -253,10 +276,37 @@ namespace menu
                  * still fading. AddLine discards a fully transparent colour, so
                  * an untouched row still costs nothing.
                  */
-                drawList->AddLine(ImVec2(row.valueMax.x - valueWidth, row.valueMax.y),
-                                  ImVec2(row.valueMax.x, row.valueMax.y),
+                drawList->AddLine(ImVec2(valueRight - valueWidth, row.valueMax.y),
+                                  ImVec2(valueRight, row.valueMax.y),
                                   Mix(TEXT_DIM & 0x00FFFFFFu, TEXT_DIM, hoverAmount));
             }
+        }
+
+        /**
+         * Draws label, readout, track, fill and knob.
+         *
+         * `fraction` is derived from the value being shown, so the knob always
+         * sits on the number beside it.
+         *
+         * The readout is skipped while its field is open, and its rectangle is
+         * written back into `row` so the caller can put the field exactly there.
+         *
+         * @param row      read for its geometry, and written where the readout
+         *                 was measured
+         * @param editing  true while this row's field is open
+         */
+        void DrawRow(Row& row, const char* label, const char* valueText, float fraction,
+                     bool editing)
+        {
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+            const float rowHeight = Scaled(layout.rowHeight);
+            const float textTop   = std::floor(row.origin.y + (rowHeight - ImGui::GetFontSize()) * 0.5f);
+            drawList->AddText(ImVec2(row.origin.x, textTop), TEXT_LABEL, label);
+
+            row.valueMin = ImVec2(row.origin.x + row.width - Scaled(VALUE_BOX), textTop);
+            row.valueMax = ImVec2(row.origin.x + row.width, textTop + ImGui::GetFontSize());
+            DrawReadout(row, valueText, false, editing);
 
             const float trackRadius = (row.barMax.y - row.barMin.y) * 0.5f;
             drawList->AddRectFilled(row.barMin, row.barMax, Hex(0x272C37), trackRadius);
@@ -270,6 +320,42 @@ namespace menu
             drawList->AddCircleFilled(knobCentre, knobRadius + Scaled(3.0f), (accent & 0x00FFFFFFu) | 0x5A000000u);
             drawList->AddCircleFilled(knobCentre, knobRadius, KNOB);
             ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.origin.y + rowHeight + Scaled(STACK_EXTRA)));
+        }
+
+        /** DrawRow for a dial: label, circle, and under it the direction in words and the readout. */
+        void DrawDial(Row& row, const char* label, const char* valueText, float degrees, bool editing)
+        {
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
+            const float fontSize = ImGui::GetFontSize();
+            drawList->AddText(ImVec2(row.origin.x, std::floor(row.origin.y + (Scaled(layout.rowHeight) - fontSize) * 0.5f)),
+                              TEXT_LABEL, label);
+
+            const ImVec2 centre((row.barMin.x + row.barMax.x) * 0.5f, (row.barMin.y + row.barMax.y) * 0.5f);
+            const float  radius = (row.barMax.x - row.barMin.x) * 0.5f;
+            const auto   at = [&](float angle, float distance) {
+                const float radians = angle / DEGREES_PER_RADIAN;
+                return ImVec2(centre.x + std::sin(radians) * distance, centre.y - std::cos(radians) * distance);
+            };
+            drawList->AddCircleFilled(centre, radius, SUNKEN_BG);
+            drawList->AddCircle(centre, radius, Hex(0x272C37), 0, Scaled(1.5f));
+            for (int direction = 0; direction < DIRECTION_COUNT; ++direction)
+                drawList->AddLine(at(direction * DIRECTION_STEP, radius * 0.80f),
+                                  at(direction * DIRECTION_STEP, radius * 0.90f), TEXT_FAINT, Scaled(1.0f));
+
+            const ImVec2 handle = at(degrees, radius);
+            drawList->AddLine(centre, handle, accent, Scaled(1.5f));
+            drawList->AddCircleFilled(handle, Scaled(DIAL_HANDLE), accent);
+
+            const char* direction = DirectionName(degrees);
+            const float wordsTop  = std::floor(row.barMax.y + Scaled(8.0f));
+            drawList->AddText(ImVec2(std::floor(centre.x - ImGui::CalcTextSize(direction).x * 0.5f), wordsTop),
+                              TEXT_LABEL, direction);
+
+            const float valueTop = std::floor(wordsTop + fontSize + Scaled(3.0f));
+            row.valueMin = ImVec2(std::floor(centre.x - Scaled(VALUE_BOX) * 0.5f), valueTop);
+            row.valueMax = ImVec2(row.valueMin.x + Scaled(VALUE_BOX), valueTop + fontSize);
+            DrawReadout(row, valueText, true, editing);
+            ImGui::SetCursorScreenPos(ImVec2(row.origin.x, row.valueMax.y + Scaled(4.0f)));
         }
 
         /**
@@ -480,7 +566,7 @@ namespace menu
         float fraction = 0.0f;
         bool  changed  = false;
 
-        if (Grab(label, row, fraction))
+        if (Grab(value, row, fraction))
         {
             const int grabbed = minValue + static_cast<int>(fraction * span + 0.5f);
             changed = (grabbed != *value);
@@ -524,7 +610,7 @@ namespace menu
     }
 
     bool Slider(const char* label, float* value, float minValue, float maxValue, int decimals,
-                const char* unit)
+                const char* unit, bool dial)
     {
         /*
          * Indexed rather than built with a second snprintf every frame.
@@ -543,9 +629,11 @@ namespace menu
         float fraction = span > 0.0f ? (*value - minValue) / span : 0.0f;
         bool  changed  = false;
 
-        if (Grab(label, row, fraction))
+        float grabbed = *value;
+        if (dial ? GrabDial(value, row, grabbed) : Grab(value, row, fraction))
         {
-            const float grabbed = minValue + fraction * span;
+            if (!dial)
+                grabbed = minValue + fraction * span;
             changed = (grabbed != *value);
             *value  = grabbed;
         }
@@ -557,9 +645,12 @@ namespace menu
         char readoutText[32];
         std::snprintf(readoutText, sizeof(readoutText), UNIT_FORMATS[places],
                       static_cast<double>(*value), unit);
-        /* See the same call in the int overload for why `closing` is folded in. */
-        DrawRow(row, label, readoutText, fraction,
-                editingReadout.owner == value && !editingReadout.closing);
+        /* See the same test in the int overload for why `closing` is folded in. */
+        const bool editing = editingReadout.owner == value && !editingReadout.closing;
+        if (dial)
+            DrawDial(row, label, readoutText, *value, editing);
+        else
+            DrawRow(row, label, readoutText, fraction, editing);
 
         /*
          * PLAIN_FORMATS rather than UNIT_FORMATS, for the same reason as in the

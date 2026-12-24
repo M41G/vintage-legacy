@@ -207,6 +207,8 @@ namespace menu
         const int*         hideWhenZero = nullptr;
         // an Action drawn greyed out and not clickable while *disabledWhenOff is false (Teleport without sv_cheats)
         const bool*        disabledWhenOff = nullptr;
+        // a SliderFloat drawn as a round dial: an angle in degrees against straight ahead, -180..180, 0 at the top, right positive
+        bool               dial = false;
     };
 
     /**

@@ -44,7 +44,7 @@ namespace menu
                               static_cast<int>(control.maxValue), control.unit);
             case ControlType::SliderFloat:
                 return Slider(control.label, static_cast<float*>(control.value), control.minValue, control.maxValue,
-                              control.decimals, control.unit);
+                              control.decimals, control.unit, control.dial);
             case ControlType::Dropdown:
                 return Dropdown(control.label, static_cast<int*>(control.value), control.options, control.optionCount);
             case ControlType::MultiSelect:

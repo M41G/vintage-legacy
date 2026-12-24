@@ -6,12 +6,13 @@
 #include <string>
 #include <utility>
 #include "../../Libraries/json.h"
+#include "NadeRoute.hpp"
 
 // Grenade lineups: what one holds, its JSON form (one file per map), v1pix's nade helper's
 // community file converted to it, and the short text that describes a throw.
 namespace nade {
 	enum class Kind { None, HE, Smoke, Fire, Flash, Decoy }; // Fire: molotov and incendiary fly alike
-	enum RunDir { RunForward, RunBack, RunLeft, RunRight };
+	enum RunDir { RunForward, RunBack, RunLeft, RunRight }; // a file's runDir, from before runs went any way (runYaw)
 
 	// The next shorter name to look for a renamed map's lineups under, "" when there is none: a number off the last
 	// part ("de_dust2_old2" -> "de_dust2_old"), else the last part off ("de_cbble_xmas26y" -> "de_cbble"). Never
@@ -35,7 +36,6 @@ namespace nade {
 	}
 
 	// the longest run and jump-to-release a lineup holds: the editor's ranges
-	constexpr int MAX_RUN_TICKS = 64, MAX_JUMP_TICKS = 32;
 
 	// run ticks of a recorded throw: from the first tick moving (-1 never) to the release, coasting included, as the
 	// replay runs right up to its release. A run started on the release tick still counts as one
@@ -77,17 +77,50 @@ namespace nade {
 		float pos[3] = {};     // where to stand (feet)
 		float pitch = 0.f, yaw = 0.f;
 		float strength = 1.f;  // 1 left click, 0.5 both, 0 right click
-		int runTicks = 0;      // ticks running in runDir (relative to the aim) before the release
-		int runDir = RunForward;
+		int runTicks = 0;      // ticks running along runYaw before the release
+		float runYaw = 0.f;    // against the aim: 0 forward, 90 right, -90 left, 180 back
 		bool jump = false;
-		int jumpTicks = 0;     // ticks from the jump to the release; 0 = jump on the release tick
+		int jumpTicks = 0;     // ticks from the jump to the release; 0 = jump on the release tick, below 0 = that long after it
 		bool duck = false;
 		bool hasLanding = false;
 		float landing[3] = {};
 		// recorded throws only: where the jump left the ground and where we were at the release
 		bool hasJumpPos = false, hasReleasePos = false;
 		float jumpPos[3] = {}, releasePos[3] = {};
+		// a run-up recorded command for command (NadeRoute.hpp): hops, strafes and all. useRoute: thrown with it, not with
+		// the run and jump above
+		Route route;
+		int routeRelease = 0;     // the command that lets the nade go
+		bool useRoute = false;
+		bool routeEdited = false; // changed since it was last thrown: the drawn path and the landing are out of date
+		std::string rules;        // the server's movement settings it was recorded under ("sv_airaccelerate 12;...")
 	};
+
+	inline int RouteJumps(const Lineup& l) {
+		int jumps = 0;
+		for (int i = 0; i < int(l.route.size()); ++i)
+			jumps += IsJump(l.route, i);
+		return jumps;
+	}
+
+	constexpr int MAX_RUN_TICKS = 64, MAX_JUMP_TICKS = 32;
+	// a jump after the release: the nade leaves on the 7th command after it, once that command has moved us (server.dll:
+	// 0.1 s, strictly), so a jump on that very command gives it all of its lift, 1.25 x 283 u/s, and a later one nothing
+	constexpr int MAX_LATE_JUMP = 7;
+
+	// a recorded throw the plain settings describe in full: stood there, at most one jump shortly before the release,
+	// crouch unchanged, up to the command the nade leaves on. Its movement isn't worth keeping
+	inline bool PlainThrow(const Route& route, int release, bool duck) {
+		int jumps = 0;
+		for (int i = 0; i < int(route.size()) && i <= release + MAX_LATE_JUMP; ++i) {
+			const RouteFrame& frame = route[i];
+			if (frame.forward != 0.f || frame.side != 0.f || bool(frame.buttons & ROUTE_DUCK) != duck)
+				return false;
+			if (IsJump(route, i) && (++jumps > 1 || i > release || release - i > MAX_JUMP_TICKS))
+				return false;
+		}
+		return true;
+	}
 
 	inline const char* KindName(Kind kind) {
 		switch (kind) {
@@ -116,30 +149,38 @@ namespace nade {
 
 	// "Jumpthrow", "Run 15 + jump", "Strafe left 10, half throw, crouch", ...
 	inline std::string Describe(const Lineup& l) {
-		static const char* dirs[] = { "Run", "Run back", "Strafe left", "Strafe right" };
+		static const char* dirs[] = { "Run", "Run right diagonal", "Strafe right", "Run back right", "Run back", "Run back left", "Strafe left", "Run left diagonal" };
 		std::string text;
-		if (l.runTicks > 0)
-			text = std::string(dirs[l.runDir & 3]) + " " + std::to_string(l.runTicks);
-		if (l.jump) {
-			const std::string jump = l.jumpTicks > 0 ? "jump, throw " + std::to_string(l.jumpTicks) + " ticks later" : "jumpthrow";
+		if (l.useRoute) {
+			char recorded[64];
+			const int jumps = RouteJumps(l);
+			std::snprintf(recorded, sizeof(recorded), "Recorded %.1f s, %d jump%s", l.routeRelease / 64.f, jumps, jumps == 1 ? "" : "s");
+			text = recorded;
+		}
+		else if (l.runTicks > 0)
+			text = std::string(dirs[int(std::lround(l.runYaw / 45.f)) & 7]) + " " + std::to_string(l.runTicks);
+		if (l.jump && !l.useRoute) {
+			const std::string jump = l.jumpTicks > 0 ? "jump, throw " + std::to_string(l.jumpTicks) + " ticks later"
+				: l.jumpTicks < 0 ? "throw, jump " + std::to_string(-l.jumpTicks) + " ticks later" : "jumpthrow";
 			text += text.empty() ? std::string(1, char(std::toupper(jump[0]))) + jump.substr(1) : " + " + jump;
 		}
 		if (text.empty())
 			text = "Throw";
-		if (l.strength < 0.25f)
-			text += ", right click";
-		else if (l.strength < 0.75f)
-			text += ", half throw";
+		if (l.strength < 0.995f)
+			text += ", " + std::to_string(int(std::lround(l.strength * 100.f))) + "% strength";
 		if (l.duck)
 			text += ", crouch";
 		return text;
 	}
 
-	// the dominant direction of movement input (forwardmove, sidemove; sidemove > 0 is right)
-	inline int RunDirFromInput(float forward, float side) {
-		if (std::fabs(forward) >= std::fabs(side))
-			return forward >= 0.f ? RunForward : RunBack;
-		return side >= 0.f ? RunRight : RunLeft;
+	// the direction of movement input (forwardmove, sidemove; sidemove > 0 is right) as a runYaw
+	inline float RunYawFromInput(float forward, float side) {
+		return std::atan2(side, forward) * 57.2957795f;
+	}
+	// the nearest of the four directions older builds read
+	inline int NearestRunDir(float runYaw) {
+		static const int dirs[] = { RunForward, RunRight, RunBack, RunLeft };
+		return dirs[int(std::lround(runYaw / 90.f)) & 3];
 	}
 
 	// the game's place names are joined words ("BombsiteA", "CTSpawn"): "Bombsite A", "CT Spawn"
@@ -162,7 +203,7 @@ namespace nade {
 		nlohmann::json j = {
 			{ "name", Title(l) }, { "from", l.from }, { "to", l.to }, { "kind", KindName(l.kind) },
 			{ "pos", { l.pos[0], l.pos[1], l.pos[2] } }, { "pitch", l.pitch }, { "yaw", l.yaw },
-			{ "strength", l.strength }, { "runTicks", l.runTicks }, { "runDir", l.runDir },
+			{ "strength", l.strength }, { "runTicks", l.runTicks }, { "runDir", NearestRunDir(l.runYaw) }, { "runYaw", l.runYaw },
 			{ "jump", l.jump }, { "jumpTicks", l.jumpTicks }, { "duck", l.duck },
 		};
 		if (!l.description.empty())
@@ -173,6 +214,13 @@ namespace nade {
 			j["jumpPos"] = { l.jumpPos[0], l.jumpPos[1], l.jumpPos[2] };
 		if (l.hasReleasePos)
 			j["releasePos"] = { l.releasePos[0], l.releasePos[1], l.releasePos[2] };
+		if (!l.route.empty()) {
+			j["route"] = RouteText(l.route);
+			j["routeRelease"] = l.routeRelease;
+			j["useRoute"] = l.useRoute;
+			j["routeEdited"] = l.routeEdited;
+			j["rules"] = l.rules;
+		}
 		return j;
 	}
 
@@ -199,9 +247,10 @@ namespace nade {
 		l.yaw = number(j.value("yaw", 0.f));
 		l.strength = std::clamp(number(j.value("strength", 1.f)), 0.f, 1.f);
 		l.runTicks = std::clamp(j.value("runTicks", 0), 0, MAX_RUN_TICKS);
-		l.runDir = j.value("runDir", 0) & 3;
+		static const float yaws[] = { 0.f, 180.f, -90.f, 90.f }; // RunDir
+		l.runYaw = WrapYaw(number(j.value("runYaw", yaws[j.value("runDir", 0) & 3])));
 		l.jump = j.value("jump", false);
-		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), 0, MAX_JUMP_TICKS);
+		l.jumpTicks = std::clamp(j.value("jumpTicks", 0), -MAX_LATE_JUMP, MAX_JUMP_TICKS);
 		l.duck = j.value("duck", false);
 		const auto point = [&](const char* key, bool& has, float (&out)[3]) {
 			if (j.find(key) == j.end() || !j[key].is_array() || j[key].size() != 3)
@@ -213,6 +262,15 @@ namespace nade {
 		point("landing", l.hasLanding, l.landing);
 		point("jumpPos", l.hasJumpPos, l.jumpPos);
 		point("releasePos", l.hasReleasePos, l.releasePos);
+		if (j.find("route") != j.end()) {
+			l.route = ParseRoute(j["route"].get<std::string>());
+			l.routeRelease = j.value("routeRelease", 0);
+			if (l.routeRelease < 0 || l.routeRelease + MAX_LATE_JUMP >= int(l.route.size()) || l.routeRelease > MAX_ROUTE)
+				return std::nullopt; // its movement is what makes it land: without it, another throw
+			l.useRoute = j.value("useRoute", true);
+			l.routeEdited = j.value("routeEdited", false);
+			l.rules = j.value("rules", std::string());
+		}
 		if (!finite || std::fabs(l.yaw) > 360.f)
 			return std::nullopt; // NaN or garbage: a spot nobody can stand on, and NaN would spread into the aim
 		return l;
@@ -253,9 +311,7 @@ namespace nade {
 			const nlohmann::json& g = *grenade;
 			ours["jump"] = g.value("jump", false);
 			ours["runTicks"] = g.value("run", 0);
-			// the run's direction against the aim, to the nearest of forward, left, back and right
-			const int quarter = int(std::lround(std::remainder(g.value("run_yaw", 0.f), 360.f) / 90.f)) & 3;
-			ours["runDir"] = quarter == 0 ? RunForward : quarter == 1 ? RunLeft : quarter == 2 ? RunBack : RunRight;
+			ours["runYaw"] = -g.value("run_yaw", 0.f); // theirs grows to the left
 			ours["strength"] = g.value("strength", 1.f);
 			for (auto it = g.begin(); it != g.end(); ++it)
 				if (it.key() != "jump" && it.key() != "run" && it.key() != "run_yaw" && it.key() != "strength")
@@ -302,7 +358,7 @@ namespace nade {
 
 		const bool runs = move.rfind("Run", 0) == 0;
 		l.runTicks = runs ? run : 0;
-		l.runDir = move.rfind("Runleft", 0) == 0 ? RunLeft : move.rfind("Runright", 0) == 0 ? RunRight : RunForward;
+		l.runYaw = move.rfind("Runleft", 0) == 0 ? -90.f : move.rfind("Runright", 0) == 0 ? 90.f : 0.f;
 		l.jump = move.find("Jump") != std::string::npos || move.find("jump") != std::string::npos;
 		l.jumpTicks = move == "Jumpthrow" ? jumpDelay : 0;
 		l.strength = move.find("Half") != std::string::npos ? 0.5f : 1.f;
