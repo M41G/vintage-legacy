@@ -169,7 +169,7 @@
         </div>
       </div>
       <p class="menu-note"><span class="if-real">This is the real menu: the client's own C++ code, running in your browser. Click it, then scroll, drag and
-        turn things as in the game. The player, weapons and finishes are our own stand-ins, not the game's.</span><span class="if-copy">A simplified
+        turn things as in the game. The player, weapons and finishes are stand-ins, not the game's.</span><span class="if-copy">A simplified
         copy of the menu to click through. The real one, with its 3D previews, needs a browser with WebGL 2.</span></p>
       <button class="button primary menu-open" type="button" hidden>Open the real menu</button>
       <dialog class="menu-sheet" aria-label="The real menu">
@@ -346,6 +346,8 @@ msbuild "CSGO SDK\CSGO SDK.vcxproj" /p:Configuration=stable /p:Platform=Win32</c
           <li><b>v1pix</b>: his nade helper, whose lineup format the importer reads. The data itself isn't included.</li>
           <li><b>M41G</b>'s primordial indicator script: the style of the indicator panels.</li>
           <li><b>Cortico</b>: the 3D model renderer (model, texture and rasteriser code) behind the weapon and player previews.</li>
+          <li>SWAT officer in this page's player previews: <a href="https://github.com/microsoft/Microsoft-Rocketbox">Microsoft Rocketbox</a>,
+            Copyright (c) 2020 Microsoft, <a href="web/assets/LICENSE-rocketbox.txt">MIT License</a>; posed and re-textured here, holding our own rifle.</li>
           <li><a href="https://www.dafont.com/pixel-operator.font">Pixel Operator</a> by Jayvee Enaguas, CC0 1.0: the ESP's scaled pixel text.
             Smallest Pixel-7 by Style-7 is supported but not shipped (personal-use licence).</li>
           <li><a href="https://github.com/microsoft/Selawik">Selawik</a> by Microsoft and Carlito by tyPoland Lukasz Dziedzic, both under the

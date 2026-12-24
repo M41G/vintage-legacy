@@ -1,510 +1,574 @@
-"""Blender half of player.py: the low mesh of the character and what its textures are made from.
+"""Blender half of player.py: poses the officer with his own joints and skin weights, puts our AWP in his hands and bakes
+his maps onto four sheets.
 
-blender -b --python player_model.py -- <rifleman_mob.glb> <work folder>
+blender -b --factory-startup --python player_model.py -- <Rocketbox folder> <web/assets> <work folder> [--pose-only]
 
-Writes mesh.npz (the low mesh) and, per material, bake_<m>_<k>.f32: seven RGB maps with what the
-character's own shader reads at each texel of the high mesh, and ao_<m>.f32, its occlusion.
+Writes mesh.npz and, per material, colour_<m>, relief_<m>, plain_<m> (normals with and without his normal map) and
+ao_<m>.f32 for player.py.
+Blender's axes here: x to his left, -y forward, z up, metres.
 """
-import heapq
 import math
+import struct
 import sys
-from functools import partial
+from pathlib import Path
 
-import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
-SOURCE, WORK = sys.argv[sys.argv.index("--") + 1:]
-SIZE = 2048            # four texels a side for each one of the finished 512
-BODY_TRIANGLES = 21600
-MATERIALS = ["mob_head", "mob_torso", "mob_legs", "mob_hands_rifle"]
+SOURCE, ASSETS, WORK = (Path(p).resolve() for p in sys.argv[sys.argv.index("--") + 1:][:3])
+POSE_ONLY = "--pose-only" in sys.argv
+INCH = 0.0254
+SIZE = 2048
+MATERIALS = ["swat_head", "swat_torso", "swat_legs", "swat_hands_rifle"]
 HEAD, TORSO, LEGS, HANDS = range(4)
-GLOVE, NECKLINE, WAIST = 11, 62.5, 37.0
-POLYMER, STEEL, BLACK = -2.0, -3.0, -4.0   # what the rifle's faces are made of, for player.py
-RANGE = 256.0          # values are baked as v / RANGE + 0.5: a colour cannot be negative
-
-scene = bpy.context.scene
-print = partial(print, flush=True)
+SPLITS = 9000   # triangles spent on rounding the outline
+FORWARD, UP, LEFT = Vector((0, -1, 0)), Vector((0, 0, 1)), Vector((1, 0, 0))
 
 
-def active(o, *also):
-    bpy.ops.object.select_all(action="DESELECT")
-    for x in (o, *also):
-        x.select_set(True)
-    bpy.context.view_layer.objects.active = o
+def unit(v):
+    return v / max(np.linalg.norm(v), 1e-12)
 
 
-def corners(mesh, name):
-    a = np.empty(len(mesh.loops) * 2, np.float32)
-    mesh.uv_layers[name].data.foreach_get("uv", a)
-    a = a.reshape(-1, 2)
-    a[:, 1] = 1 - a[:, 1]   # the importer turned v over
-    return a
-
-
-def join(objects, name):
-    active(objects[0], *objects[1:])
-    if len(objects) > 1:
-        bpy.ops.object.join()
-    objects[0].name = name
-    return objects[0]
-
-
-def attributes(o, values):
-    """The seven baked maps as corner attributes, from an array of loops x 7 x 3."""
-    for k in range(7):
-        a = o.data.attributes.new(f"a{k}", "FLOAT_VECTOR", "CORNER")
-        a.data.foreach_set("vector", (values[:, k] / RANGE + 0.5).astype(np.float32).ravel())
-
-
-# --- the rifle, in its own frame: along the barrel, up, and to its right ------------------------
-
-F = Vector((0.7686, 0.3584, -0.5299)).normalized()
-U = Vector((0.307, 0.52, 0.797))
-U = (U - F * U.dot(F)).normalized()
-R = F.cross(U)
-# Where the hands hold it: the frame of the plain rifle the character comes with.
-HOLD = Matrix((F, U, R)).transposed().to_4x4()
-HOLD.translation = Vector((11.86, -1, 53)) + R * 1.27
-
-
-def part(name, kind, verts, faces, bevel=0.06, segments=1):
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(verts, [], faces)
-    o = bpy.data.objects.new(name, mesh)
-    scene.collection.objects.link(o)
-    active(o)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.normals_make_consistent(inside=False)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    if bevel:
-        m = o.modifiers.new("b", "BEVEL")
-        m.width, m.segments, m.limit_method, m.angle_limit = bevel, segments, "ANGLE", math.radians(35)
-        o.data.materials.append(bpy.data.materials.new("face"))
-        o.data.materials.append(bpy.data.materials.new("edge"))
-        m.material = 1
-        bpy.ops.object.modifier_apply(modifier="b")
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.quads_convert_to_tris()
-    bpy.ops.object.mode_set(mode="OBJECT")
-    m = o.data
-    values = np.zeros((len(m.loops), 7, 3), np.float32)
-    values[:, 0, 0] = kind
-    edge = np.array([p.material_index for p in m.polygons], np.float32)
-    values[:, 0, 1] = np.repeat(edge, 3)
-    at = np.array([v.co for v in m.vertices], np.float32)
-    values[:, 4] = at[[l.vertex_index for l in m.loops]]
-    attributes(o, values)
-    m.materials.clear()
-    m.transform(HOLD)
-    return o
-
-
-def plate(name, kind, outline, half, at=0.0, **more):
-    n = len(outline)
-    verts = [(a, u, at + s * half) for s in (-1, 1) for a, u in outline]
-    faces = [tuple(range(n)), tuple(range(n, 2 * n))] + [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
-    return part(name, kind, verts, faces, **more)
-
-
-def tube(name, kind, a0, a1, u, r0, r1=None, at=0.0, sides=12, **more):
-    r1 = r1 or r0
-    ring = [(math.cos(t), math.sin(t)) for t in (2 * math.pi * (i + 0.5) / sides for i in range(sides))]
-    verts = [(a, u + r * c, at + r * s) for a, r in ((a0, r0), (a1, r1)) for c, s in ring]
-    faces = [tuple(range(sides)), tuple(range(sides, 2 * sides))]
-    faces += [(i, (i + 1) % sides, sides + (i + 1) % sides, sides + i) for i in range(sides)]
-    more.setdefault("bevel", 0.03)
-    return part(name, kind, verts, faces, **more)
-
-
-def loft(name, kind, sections, sides=12, **more):
-    """A rounded bar through sections (along, bottom, top, half width)."""
-    ring = [2 * math.pi * (i + 0.5) / sides for i in range(sides)]
-    soft = lambda x: math.copysign(abs(x) ** 0.6, x)
-    verts = [(a, (lo + hi) / 2 + (hi - lo) / 2 * soft(math.sin(t)), w * soft(math.cos(t)))
-             for a, lo, hi, w in sections for t in ring]
-    n = len(sections)
-    faces = [tuple(range(sides)), tuple(range((n - 1) * sides, n * sides))]
-    faces += [(k * sides + i, k * sides + (i + 1) % sides, (k + 1) * sides + (i + 1) % sides, (k + 1) * sides + i)
-              for k in range(n - 1) for i in range(sides)]
-    return part(name, kind, verts, faces, **more)
-
-
-def rifle():
-    """Our own AWP: the ESP preview names one under the enemy. Its grip and fore-end are where the hands are."""
-    parts = [
-        # The green stock: grip, fore-end, and a butt that sweeps down behind a thumb cut.
-        plate("body", POLYMER, [(-1.2, 1.5), (8.4, 1.45), (8.4, 3.5), (-1.2, 3.5)], 0.72, bevel=0.14, segments=2),
-        loft("foreEnd", POLYMER, [(8.0, 1.5, 3.55, 0.78), (11.0, 1.55, 3.55, 0.8), (15.4, 1.7, 3.55, 0.8), (17.4, 2.3, 3.55, 0.6)], sides=14, bevel=0),
-        plate("grip", POLYMER, [(0.2, 1.6), (1.75, 1.6), (1.55, 0.6), (1.0, -0.9), (0.8, -2.5), (-0.7, -2.6), (-0.65, -1.9), (-0.1, 0.4)], 0.48, bevel=0.17, segments=2),
-        plate("butt", POLYMER, [(-0.9, 1.6), (-2.4, 1.3), (-4.6, -0.7), (-5.9, -1.8), (-7.7, -1.8), (-7.7, 2.9), (-4.4, 2.9), (-2.4, 3.5), (-0.9, 3.5)], 0.6, bevel=0.17, segments=2),
-        plate("cheek", POLYMER, [(-6.9, 2.8), (-3.4, 2.8), (-3.7, 3.5), (-6.7, 3.5)], 0.42, bevel=0.12),
-        plate("buttPad", STEEL, [(-8.1, -1.85), (-7.6, -1.85), (-7.6, 2.95), (-8.1, 2.95)], 0.62, bevel=0.1),
-        # Action, bolt, and the long heavy barrel with its brake.
-        tube("action", STEEL, -0.8, 9.6, 3.95, 0.62, sides=16),
-        plate("port", BLACK, [(3.6, 3.85), (6.8, 3.85), (6.8, 4.4), (3.6, 4.4)], 0.05, 0.6, bevel=0),
-        plate("bolt", STEEL, [(0.5, 3.5), (1.0, 3.5), (1.0, 4.0), (0.5, 4.0)], 0.5, 0.95),
-        plate("boltKnob", BLACK, [(0.35, 3.1), (1.15, 3.1), (1.15, 3.8), (0.35, 3.8)], 0.3, 1.5, bevel=0.14),
-        tube("barrel", STEEL, 9.4, 29.6, 3.95, 0.46, 0.36, sides=14),
-        plate("brake", BLACK, [(29.4, 3.55), (30.0, 3.3), (32.2, 3.3), (32.2, 4.6), (30.0, 4.6), (29.4, 4.35)], 0.34, bevel=0.08),
-        *[plate(f"brakePort{i}", STEEL, [(a, 3.55), (a + 0.4, 3.55), (a + 0.55, 4.35), (a + 0.15, 4.35)], 0.36, bevel=0) for i, a in enumerate((30.3, 31.2))],
-        # Scope: tube, bell, eyepiece, two turrets and its rings.
-        tube("scopeTube", BLACK, -0.6, 8.2, 5.75, 0.5, sides=16),
-        tube("scopeBell", BLACK, 7.4, 9.0, 5.75, 0.5, 0.98, sides=18),
-        tube("scopeFront", BLACK, 8.95, 10.8, 5.75, 0.98, sides=18),
-        tube("scopeEye", BLACK, -2.6, -0.5, 5.75, 0.8, 0.72, sides=18),
-        tube("lensFront", STEEL, 10.75, 10.85, 5.75, 0.8, sides=18, bevel=0),
-        plate("turretTop", BLACK, [(3.3, 6.1), (4.4, 6.1), (4.4, 6.9), (3.3, 6.9)], 0.45, bevel=0.12),
-        plate("turretSide", BLACK, [(3.3, 5.3), (4.4, 5.3), (4.4, 6.2), (3.3, 6.2)], 0.4, 0.75, bevel=0.12),
-        *[plate(f"ring{i}", STEEL, [(a, 4.4), (a + 0.8, 4.4), (a + 0.8, 6.3), (a, 6.3)], 0.6, bevel=0.12) for i, a in enumerate((1.4, 5.9))],
-        # Magazine, trigger and guard.
-        plate("magazine", BLACK, [(4.5, 1.6), (7.7, 1.6), (7.6, -0.2), (4.8, -0.5)], 0.5, bevel=0.08),
-        plate("guard", BLACK, [(1.35, 1.55), (1.6, 0.15), (4.0, 0.15), (4.35, 1.55), (4.15, 1.55), (3.85, 0.3), (1.75, 0.3), (1.55, 1.55)], 0.24, bevel=0.02),
-        plate("trigger", STEEL, [(2.5, 1.55), (2.75, 0.6), (3.0, 0.55), (2.85, 1.55)], 0.1, bevel=0.02),
-    ]
-    return join(parts, "rifle")
-
-
-# --- the high mesh --------------------------------------------------------------------------------
+# --- the officer as the file has him ---------------------------------------------------------------
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-bpy.ops.import_scene.gltf(filepath=SOURCE, merge_vertices=False)
-hold = bpy.data.objects["RifleHoldInner"]
-meshes = []
-for o in [o for o in bpy.data.objects if o.type == "MESH"]:
-    if o.parent == hold or o.name.startswith("Icosphere"):
-        bpy.data.objects.remove(o)   # the plain rifle, and the importer's bone marker
-        continue
-    world = o.matrix_world.copy()
-    o.modifiers.clear()
-    o.parent = None
-    o.data = o.data.copy()
-    o.data.transform(world)
-    o.matrix_world = Matrix()
-    meshes.append(o)
-
-skin, fittings, eyes = [], [], []
-for o in meshes:
-    m, n = o.data, len(o.data.loops)
-    values = np.zeros((n, 7, 3), np.float32)
-    if "UVMap.007" in m.uv_layers:
-        uv = [corners(m, "UVMap" + (f".{k:03}" if k else "")) for k in range(8)]
-        last = np.repeat(np.arange(2, n, 3), 3)   # a triangle's region is its last corner's
-        values[:, 0] = np.stack([uv[0][last, 0], uv[0][last, 1], np.full(n, o.name == "Gear")], 1)
-        values[:, 1] = np.stack([uv[1][:, 0], uv[1][:, 1], uv[7][:, 0]], 1)
-        values[:, 2] = np.stack([uv[2][:, 0], uv[2][:, 1], uv[3][:, 0]], 1)
-        values[:, 3] = np.stack([uv[3][:, 1], uv[7][:, 1], np.zeros(n)], 1)
-        values[:, 4] = np.stack([uv[4][:, 0], uv[4][:, 1], uv[5][:, 0]], 1)
-        values[:, 5] = np.stack([uv[5][:, 1], uv[6][:, 0], uv[6][:, 1]], 1)
-        colour = np.empty(n * 4, np.float32)
-        m.color_attributes[0].data.foreach_get("color", colour)
-        values[:, 6] = colour.reshape(-1, 4)[:, :3]
-        skin.append(o)
-    else:
-        shader = m.materials[0].node_tree.nodes["Principled BSDF"]
-        values[:, 0, 0] = -1
-        values[:, 6] = shader.inputs["Base Color"].default_value[:3]
-        if o.name.startswith("Eye"):
-            eyes.append(o)
-        elif min(v.co.z for v in m.vertices) > 10:   # the boots' laces are texture alone
-            fittings.append(o)
-    for layer in list(m.uv_layers):
-        m.uv_layers.remove(layer)
-    m.materials.clear()
-    attributes(o, values)
-print("high", sum(len(o.data.polygons) for o in meshes))
+bpy.ops.import_scene.fbx(filepath=str(SOURCE / "Police_Male_02.fbx"))
+rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+body = next(o for o in bpy.data.objects if o.type == "MESH")
+JOINTS = {b.name.removeprefix("Bip01 "): rig.matrix_world @ b.head_local for b in rig.data.bones}
+PARENT = {b.name.removeprefix("Bip01 "): b.parent.name.removeprefix("Bip01 ") if b.parent else None for b in rig.data.bones}
+BONES = list(JOINTS)
 
 
-def copy(objects, name, ratio=1.0):
-    copies = []
-    for o in objects:
-        c = o.copy()
-        c.data = o.data.copy()
-        for k in range(7):   # merging a million points is slow enough without these
-            c.data.attributes.remove(c.data.attributes[f"a{k}"])
-        if "custom_normal" in c.data.attributes:
-            c.data.attributes.remove(c.data.attributes["custom_normal"])
-        scene.collection.objects.link(c)
-        copies.append(c)
-    o = join(copies, name)
-    active(o)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.remove_doubles(threshold=0.0005)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    if ratio < 1:
-        decimate(o, ratio)
+def read_body():
+    """Corner soup welded by place, normal, uv and material, so no seam is lost: points, normals, uvs, weights, triangles, materials."""
+    mesh = body.data
+    mesh.calc_loop_triangles()
+    names = [m.name.removeprefix("m158_") for m in mesh.materials]
+    count = len(mesh.vertices)
+    points, weights = np.empty((count, 3)), np.zeros((count, len(BONES)))
+    groups = {g.index: BONES.index(g.name.removeprefix("Bip01 ")) for g in body.vertex_groups}
+    for v in mesh.vertices:
+        points[v.index] = body.matrix_world @ v.co
+        for g in v.groups:
+            weights[v.index, groups[g.group]] += g.weight
+    weights /= weights.sum(1, keepdims=True)
+    turn = np.array(body.matrix_world.to_3x3().normalized())
+    loops = np.array([t.loops for t in mesh.loop_triangles])
+    material = np.array([t.material_index for t in mesh.loop_triangles])
+    keep = np.array([names[m] != "opacity" for m in material])   # the goggles' see-through glass; the helmet shows through the frame
+    loops, material = loops[keep], material[keep]
+    vertex = np.array([l.vertex_index for l in mesh.loops])
+    normal = np.array([n.vector for n in mesh.corner_normals]) @ turn.T
+    uv = np.array([d.uv for d in mesh.uv_layers[0].data])
+    flat = loops.ravel()
+    key = np.column_stack([vertex[flat], np.round(normal[flat], 3), np.round(uv[flat], 5), np.repeat(material, 3)])
+    _, first, index = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    chosen = flat[first]
+    return points[vertex[chosen]], normal[chosen], uv[chosen], weights[vertex[chosen]], index.reshape(-1, 3), material, names
+
+
+def round_outline(points, normals, uvs, weights, triangles, material):
+    """Splits the edges that stray furthest from the surface their normals describe, and lifts the new points onto it."""
+    _, place = np.unique(np.round(points, 5), axis=0, return_inverse=True)
+    place = place.ravel()
+    edges = np.sort(triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
+    a, b = edges.T
+    along = points[b] - points[a]
+    lift = ((np.einsum("ij,ij->i", along, normals[a])[:, None] * normals[a] - np.einsum("ij,ij->i", along, normals[b])[:, None] * normals[b]) / -8)
+    spots = np.sort(place[edges], axis=1)
+    _, spot = np.unique(spots, axis=0, return_inverse=True)
+    spot = spot.ravel()
+    # both sides of a uv seam or a hard edge have to move alike
+    total = np.zeros((spot.max() + 1, 3))
+    np.add.at(total, spot, lift)
+    lift = total / np.bincount(spot)[:, None]
+    limit = 0.12 * np.bincount(spot, np.linalg.norm(along, axis=1)) / np.bincount(spot)
+    size = np.linalg.norm(lift, axis=1)
+    lift *= np.minimum(1, limit / np.maximum(size, 1e-9))[:, None]
+    chosen = np.zeros(len(size), bool)
+    chosen[np.argsort(-size)[:SPLITS // 2]] = True
+    chosen &= size > 2e-4
+    middle, new = {}, [[], [], [], []]
+    for i in np.flatnonzero(chosen[spot]):
+        pair = tuple(edges[i])
+        if pair in middle:
+            continue
+        middle[pair] = len(points) + len(new[0])
+        p, q = pair
+        for store, value in zip(new, ((points[p] + points[q]) / 2 + lift[spot[i]], unit(normals[p] + normals[q]), (uvs[p] + uvs[q]) / 2, (weights[p] + weights[q]) / 2)):
+            store.append(value)
+    result, kind = [], []
+    for (i, j, k), m in zip(triangles, material):
+        ij, jk, ki = (middle.get((min(p, q), max(p, q))) for p, q in ((i, j), (j, k), (k, i)))
+        # turned so that the split edges come first
+        while (ij is None and (jk or ki)) or (jk is None and ij and ki):
+            i, j, k, ij, jk, ki = j, k, i, jk, ki, ij
+        if ij and jk and ki:
+            parts = [(i, ij, ki), (ij, j, jk), (ki, jk, k), (ij, jk, ki)]
+        elif ij and jk:
+            parts = [(ij, j, jk), (i, ij, jk), (i, jk, k)]
+        elif ij:
+            parts = [(i, ij, k), (ij, j, k)]
+        else:
+            parts = [(i, j, k)]
+        result += parts
+        kind += [m] * len(parts)
+    return *(np.concatenate([old, np.array(added)]) for old, added in zip((points, normals, uvs, weights), new)), np.array(result), np.array(kind)
+
+
+# --- the pose --------------------------------------------------------------------------------------
+
+at = dict(JOINTS)
+turned = {b: Quaternion() for b in BONES}
+twist = {}   # bone: (axis, angle at its start, angle at its end), about its own length, spread over the skin
+
+
+def below(bone):
+    found = {bone}
+    for b in BONES:   # parents come first
+        if PARENT[b] in found:
+            found.add(b)
+    return found
+
+
+def rotate(bone, q):
+    pivot = at[bone].copy()
+    for b in below(bone):
+        at[b] = pivot + q @ (at[b] - pivot)
+        turned[b] = q @ turned[b]
+
+
+def rotate_about(bone, axis, degrees):
+    rotate(bone, Quaternion(axis, math.radians(degrees)))
+
+
+def move(bone, place):
+    shift = place - at[bone]
+    for b in below(bone):
+        at[b] = at[b] + shift
+
+
+def frame(first, second):
+    """The rotation with x along `first` and z as near `second` as it gets."""
+    x = first.normalized()
+    y = second.cross(x).normalized()
+    return Matrix((x, y, x.cross(y))).transposed()
+
+
+def reach(upper, lower, end, target, pole, rest_hinge):
+    """Bends a limb so `end` lands on `target` with the middle joint towards `pole`; the roll it takes is spread along it."""
+    start = at[upper]
+    a, b = (JOINTS[lower] - JOINTS[upper]).length, (JOINTS[end] - JOINTS[lower]).length
+    line = target - start
+    length = min(line.length, (a + b) * 0.998)
+    line.normalize()
+    out = (pole - line * pole.dot(line)).normalized()
+    along = (a * a - b * b + length * length) / (2 * length)
+    middle = start + line * along + out * math.sqrt(max(a * a - along * along, 0))
+    target = start + line * length
+    # `out` is where the joint points; the hinge is across the plane of the limb, on the side the rest pose has it
+    hinge = line.cross(out).normalized()
+    parent = turned[upper]
+    for bone, p, q, rest_q in ((upper, start, middle, lower), (lower, middle, target, end)):
+        rest_along = JOINTS[rest_q] - JOINTS[bone]
+        full = (frame(q - p, hinge) @ frame(rest_along, rest_hinge).transposed()).to_quaternion()
+        if bone == upper:
+            carried = parent @ rest_along
+            swing = carried.rotation_difference(q - p) @ parent
+            axis = (q - p).normalized()
+            twist[upper] = (axis, about(swing @ full.inverted(), axis), 0.0)
+        rotate(bone, full @ turned[bone].inverted())
+    at[end] = target.copy()
+
+
+def about(q, axis):
+    """The part of a rotation that is about `axis`, as an angle."""
+    angle = 2 * math.atan2(Vector((q.x, q.y, q.z)).dot(axis), q.w)
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def set_turn(bone, q):
+    rotate(bone, q @ turned[bone].inverted())
+
+
+def hand_axes(side):
+    """At rest: wrist to knuckles, little finger to index, and out of the palm."""
+    along = JOINTS[f"{side} Finger2"] - JOINTS[f"{side} Hand"]
+    across = JOINTS[f"{side} Finger1"] - JOINTS[f"{side} Finger4"]
+    palm = along.cross(across) if side == "L" else across.cross(along)
+    return along, palm
+
+
+# --- the rifle -------------------------------------------------------------------------------------
+
+def read_model(path):
+    raw = path.read_bytes()
+    vertices, indices, materials, _ = struct.unpack_from("<4I", raw, 4)
+    v = np.frombuffer(raw, "<f4", vertices * 8, 20).reshape(-1, 8).astype(float)
+    index = np.frombuffer(raw, "<u4", indices, 20 + vertices * 32).reshape(-1, 3).astype(int)
+    return v, index, np.frombuffer(raw, "<u2", indices // 3, 20 + vertices * 32 + indices * 4).astype(int)
+
+
+class Rifle:
+    """Our AWP, its bipod folded forward. Its own axes: x out of the muzzle, y up, z to its right, inches."""
+
+    def __init__(self, butt, yaw, pitch, cant):
+        self.vertices, self.triangles, self.material = read_model(ASSETS / "awp.vwm")
+        v = self.vertices
+        place = np.unique(np.round(v[:, :3], 3), axis=0, return_inverse=True)[1].ravel()
+        piece = np.empty(len(v), int)
+        piece[self.triangles] = connected(place[self.triangles])[:, None]
+        leg = np.isin(piece, piece[(v[:, 0] > 11.6) & (v[:, 1] < -2.6)])   # not the block they hang from
+        pivot, fold = np.array([12.3, -2.0]), math.radians(72)
+        turn = np.array([[math.cos(fold), -math.sin(fold)], [math.sin(fold), math.cos(fold)]])
+        v[leg, :2] = (v[leg, :2] - pivot) @ turn.T + pivot
+        v[leg, 3:5] = v[leg, 3:5] @ turn.T
+        look = Quaternion(UP, math.radians(yaw)) @ Quaternion(LEFT, math.radians(pitch)) @ Quaternion(FORWARD, math.radians(cant))
+        self.ahead, self.up, self.right = look @ FORWARD, look @ UP, look @ -LEFT
+        self.turn = np.array([self.ahead, self.up, self.right])
+        self.origin = butt - (self.ahead * -17.2 + self.up * -2.2) * INCH
+        self.points = v[:, :3] @ self.turn * INCH + np.array(self.origin)
+        self.normals = v[:, 3:6] @ self.turn
+        self.tree = BVHTree.FromPolygons([Vector(p) for p in self.points], self.triangles.tolist())
+
+    def spot(self, x, y, z):
+        return self.origin + (self.ahead * x + self.up * y + self.right * z) * INCH
+
+    def way(self, x, y, z):
+        return (self.ahead * x + self.up * y + self.right * z).normalized()
+
+
+def close_finger(side, finger, rifle, limits, radius):
+    """Bends each joint in turn until the finger touches the rifle or the joint is at its limit."""
+    joints = [f"{side} Finger{finger}{k}" for k in ("", "1", "2")]
+    for k, (joint, limit) in enumerate(zip(joints, limits)):
+        along, palm = (turned[f"{side} Hand"] @ v for v in hand_axes(side))
+        hinge = along.cross(palm).normalized()
+        for _ in range(int(limit / 3)):
+            chain = [at[j] for j in joints]
+            chain.append(chain[2] + (chain[2] - chain[1]) * 0.95)
+            samples = [chain[i].lerp(chain[i + 1], t) for i in range(k, 3) for t in (0.35, 0.7, 1.0)]
+            # the segments past this joint follow it stiffly, so only the next one decides
+            if min(rifle.tree.find_nearest(p)[3] for p in samples[:3]) < radius:
+                break
+            rotate_about(joint, hinge, 3)
+
+
+def pose():
+    # legs and hips: left foot ahead, right foot back and turned out, weight between them
+    move("Pelvis", Vector((-0.005, 0.0, 0.852)))
+    rotate_about("Pelvis", UP, -18)
+    for bone, yaw, lean in (("Spine", -4, 3), ("Spine1", -5, 4), ("Spine2", -5, 4)):
+        rotate_about(bone, UP, yaw)
+        rotate_about(bone, turned[bone] @ LEFT, lean)
+    feet = {"L": (Vector((0.135, -0.17, 0.102)), 4), "R": (Vector((-0.165, 0.15, 0.102)), -38)}
+    for side, (ankle, yaw) in feet.items():
+        toe = Quaternion(UP, math.radians(yaw)) @ FORWARD
+        reach(f"{side} Thigh", f"{side} Calf", f"{side} Foot", ankle, toe + FORWARD * 0.35, -LEFT)
+        set_turn(f"{side} Foot", Quaternion(UP, math.radians(yaw)))
+    # the head stays on the target
+    set_turn("Neck", turned["Spine2"].slerp(Quaternion(), 0.5))
+    set_turn("Head", Quaternion(UP, math.radians(3)) @ Quaternion(LEFT, math.radians(4)) @ Quaternion(FORWARD, math.radians(-3)))
+    for side, degrees in (("L", -20), ("R", 9)):
+        set_turn(f"{side} Clavicle", turned["Spine2"])
+        rotate_about(f"{side} Clavicle", UP, degrees)
+
+    chest = lambda x, y, z: at["Spine2"] + turned["Spine2"] @ (Vector((x, y, z)) - JOINTS["Spine2"])
+    rifle = Rifle(chest(-0.152, -0.150, 1.305), yaw=22, pitch=11, cant=-4)
+
+    # right hand on the grip, the thumb through the stock
+    hold("R", rifle, rifle.spot(-5.6, -3.3, 1.05), rifle.way(0.93, -0.18, -0.33), rifle.way(-0.33, 0.0, -0.93), Vector((-0.75, 0.35, -0.75)))
+    # left hand under the fore-end
+    hold("L", rifle, rifle.spot(6.3, -3.0, 0.1), rifle.way(0.70, 0.05, 0.68), rifle.way(0.0, 1, -0.12), Vector((0.55, 0.1, -1)))
+    # the index finger lies along the stock, beside the trigger
+    knuckle, bend = at["R Finger11"] - at["R Finger1"], rifle.way(-0.2, 1, 0)
+    rotate("R Finger1", knuckle.rotation_difference(rifle.way(0.97, 0.12, 0.1)))
+    rotate_about("R Finger11", bend, 14)
+    rotate_about("R Finger12", bend, 12)
+    tip = at["R Finger12"] + (at["R Finger12"] - at["R Finger11"]) * 0.95 - rifle.origin
+    print("trigger finger tip at", [round(tip.dot(a) / INCH, 1) for a in (rifle.ahead, rifle.up, rifle.right)])
+    for finger in (2, 3, 4):
+        close_finger("R", finger, rifle, (84, 99, 66), 0.0085)
+    for finger in (1, 2, 3, 4):
+        close_finger("L", finger, rifle, (75, 80, 55), 0.0085)
+    return rifle
+
+
+def hold(side, rifle, palm_place, along, palm, elbow):
+    """Puts the middle of a hand at a place on the rifle and bends the arm to it."""
+    rest_along, rest_palm = hand_axes(side)
+    q = (frame(along, palm) @ frame(rest_along, rest_palm).transposed()).to_quaternion()
+    middle = JOINTS[f"{side} Hand"].lerp(JOINTS[f"{side} Finger2"], 0.75)
+    wrist = palm_place - q @ (middle - JOINTS[f"{side} Hand"])
+    hinge = (JOINTS[f"{side} Forearm"] - JOINTS[f"{side} UpperArm"]).cross(JOINTS[f"{side} Hand"] - JOINTS[f"{side} Forearm"])
+    out = JOINTS[f"{side} Forearm"] - JOINTS[f"{side} UpperArm"].lerp(JOINTS[f"{side} Hand"], 0.5)
+    line = JOINTS[f"{side} Hand"] - JOINTS[f"{side} UpperArm"]
+    if line.cross(out).dot(hinge) < 0:
+        hinge = -hinge
+    reach(f"{side} UpperArm", f"{side} Forearm", f"{side} Hand", wrist, elbow, hinge)
+    short = (at[f"{side} Hand"] - wrist).length
+    axis = (at[f"{side} Hand"] - at[f"{side} Forearm"]).normalized()
+    roll = about(q @ turned[f"{side} Forearm"].inverted(), axis)
+    twist[f"{side} Forearm"] = (axis, 0.0, roll)
+    set_turn(f"{side} Hand", q)
+    print(f"{side} hand: {short * 1000:.0f} mm short, forearm roll {math.degrees(roll):.0f}, upper arm roll {math.degrees(twist[side + ' UpperArm'][1]):.0f}")
+
+
+def product(a, b):
+    """Quaternion products, w first, row by row."""
+    aw, ax, ay, az = np.moveaxis(a, -1, 0)
+    bw, bx, by, bz = np.moveaxis(b, -1, 0)
+    return np.stack([aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
+                     aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw], -1)
+
+
+def skin(points, normals, weights):
+    """Dual quaternion skinning: joints keep their girth. A bone's roll grows along it instead of at one joint."""
+    real, dual = np.zeros((len(points), 4)), np.zeros((len(points), 4))
+    first = None
+    for i in np.argsort(-weights.sum(0)):
+        name, w = BONES[i], weights[:, i]
+        if not w.any():
+            continue
+        q = np.tile(np.array(turned[name]), (len(points), 1))
+        if name in twist:
+            axis, start, end = twist[name]
+            child = {"UpperArm": "Forearm", "Forearm": "Hand", "Thigh": "Calf"}.get(name[2:])
+            if child:
+                line = np.array(JOINTS[f"{name[0]} {child}"] - JOINTS[name])
+                t = np.clip((points - np.array(JOINTS[name])) @ line / (line @ line), 0, 1)
+                half = (start + (end - start) * t) / 2
+                q = product(np.column_stack([np.cos(half), np.sin(half)[:, None] * np.array(axis)]), q)
+        shift = np.array(at[name]) - spin(q, np.array(JOINTS[name])[None])
+        d = 0.5 * product(np.column_stack([np.zeros(len(points)), shift]), q)
+        first = q if first is None else first
+        sign = np.where(np.einsum("ij,ij->i", real if real.any() else first, q) < 0, -1, 1) * w
+        real += q * sign[:, None]
+        dual += d * sign[:, None]
+    size = np.linalg.norm(real, axis=1, keepdims=True)
+    real, dual = real / size, dual / size
+    shift = 2 * product(dual, real * [1, -1, -1, -1])[:, 1:]
+    return spin(real, points) + shift, spin(real, normals)
+
+
+def spin(q, v):
+    v = np.broadcast_to(v, (len(q), 3))
+    across = 2 * np.cross(q[:, 1:], v)
+    return v + q[:, :1] * across + np.cross(q[:, 1:], across)
+
+
+# --- the sheets ------------------------------------------------------------------------------------
+
+def mesh_object(name, corners, material, materials):
+    """An object from triangle corners (place, normal, uv), welded by place alone so that uv islands hold together."""
+    places, index = np.unique(np.round(corners[..., :3].reshape(-1, 3), 6), axis=0, return_inverse=True)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(places.tolist(), [], index.reshape(-1, 3).tolist())
+    mesh.uv_layers.new(name="source").data.foreach_set("uv", corners[..., 6:8].astype(np.float32).ravel())
+    for m in materials:
+        mesh.materials.append(m)
+    mesh.polygons.foreach_set("material_index", material.astype(np.int32))
+    mesh.polygons.foreach_set("use_smooth", np.ones(len(material), bool))
+    mesh.normals_split_custom_set(corners[..., 3:6].reshape(-1, 3).tolist())
+    o = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(o)
     return o
 
 
-def decimate(o, ratio, group=None):
-    active(o)
-    m = o.modifiers.new("d", "DECIMATE")
-    m.ratio, m.use_collapse_triangulate = ratio, True
-    if group:
-        m.vertex_group, m.vertex_group_factor = group, 1.0
-    bpy.ops.object.modifier_apply(modifier="d")
+def dull_seam(image):
+    """Darkens the white stitches along the balaclava's seam, which show as a bright line at the back and over the nose."""
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(height, width, 4)
+    v, u = np.mgrid[height:0:-1, 0:width] / np.array([height, width]).reshape(2, 1, 1)
+    aside = abs(u - 0.5)
+    face = (aside < 0.16) & (v < 0.23) & ~((v < 0.045) & (aside > 0.08))
+    pixels[..., :3] = np.where(face[..., None], pixels[..., :3], np.minimum(pixels[..., :3], 0.17))
+    image.pixels.foreach_set(pixels.ravel())
 
 
-def neighbours(mesh):
-    """The faces across each face's edges, and the faces at each edge."""
-    edges, near = {}, [[] for _ in mesh.polygons]
-    for p in mesh.polygons:
-        for e in p.edge_keys:
-            edges.setdefault(e, []).append(p.index)
-    for pair in edges.values():
-        if len(pair) == 2:
-            near[pair[0]].append(pair[1])
-            near[pair[1]].append(pair[0])
-    return near, edges
+def source_material(name, colour, normal=None):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nodes, links = m.node_tree.nodes, m.node_tree.links
+    nodes.clear()
+    uv = nodes.new("ShaderNodeUVMap")
+    uv.uv_map = "source"
+    picture = nodes.new("ShaderNodeTexImage")
+    picture.image = bpy.data.images.load(str(colour))
+    if name == "head":
+        dull_seam(picture.image)
+    shader = nodes.new("ShaderNodeBsdfPrincipled")
+    shader.inputs["Roughness"].default_value = 0.8
+    out = nodes.new("ShaderNodeOutputMaterial")
+    links.new(uv.outputs[0], picture.inputs[0])
+    links.new(picture.outputs[0], shader.inputs["Base Color"])
+    links.new(shader.outputs[0], out.inputs[0])
+    if normal:
+        bumps = nodes.new("ShaderNodeTexImage")
+        bumps.image = bpy.data.images.load(str(normal))
+        bumps.image.colorspace_settings.name = "Non-Color"
+        relief = nodes.new("ShaderNodeNormalMap")
+        relief.uv_map = "source"
+        links.new(uv.outputs[0], bumps.inputs[0])
+        links.new(bumps.outputs[0], relief.inputs["Color"])
+        links.new(relief.outputs[0], shader.inputs["Normal"])
+        relief.name = "relief"
+    return m
 
 
-def drop_crumbs(o, smallest=0.6):
-    """Loose scraps the decimation left, by their area in square inches."""
-    near, _ = neighbours(o.data)
-    left, scrap = set(range(len(near))), []
-    while left:
-        piece, todo = [], [left.pop()]
-        while todo:
-            piece.append(todo.pop())
-            todo += [j for j in near[piece[-1]] if j in left]
-            left.difference_update(near[piece[-1]])
-        if sum(o.data.polygons[i].area for i in piece) < smallest:
-            scrap += piece
-    edit = bmesh.new()
-    edit.from_mesh(o.data)
-    edit.faces.ensure_lookup_table()
-    bmesh.ops.delete(edit, geom=[edit.faces[i] for i in scrap], context="FACES")
-    edit.to_mesh(o.data)
-    edit.free()
-    print("crumbs", len(scrap))
+def islands(triangles_uv, places):
+    """The uv island of each triangle: the ones that share a corner in place and in the picture."""
+    _, corner = np.unique(np.round(np.concatenate([triangles_uv, places], -1).reshape(-1, 5), 5), axis=0, return_inverse=True)
+    return connected(corner.reshape(-1, 3))
 
 
-def charts(mesh, bend=math.radians(72)):
-    """Cuts the surface into few pieces, each bent less than `bend` from its middle direction.
-    (Smart UV Project makes thousands of a decimated mesh, and the gaps between them eat the texture.)"""
-    faces = mesh.polygons
-    near, edges = neighbours(mesh)
-    # No piece spans two textures, nor both legs.
-    side = [(p.material_index, p.material_index == LEGS and p.center.y > 0) for p in faces]
-    near = [[j for j in js if side[j] == side[i]] for i, js in enumerate(near)]
-    area = [p.area for p in faces]
-    smooth = [p.normal.copy() for p in faces]
-    for _ in range(4):
-        smooth = [(smooth[i] * area[i] + sum((smooth[j] * area[j] for j in near[i]), Vector())).normalized() for i in range(len(faces))]
-    chart, count = [-1] * len(faces), 0
-    for seed in sorted(range(len(faces)), key=lambda i: -area[i]):
-        if chart[seed] >= 0:
-            continue
-        total, heap = Vector(), [(0, seed)]
-        while heap:
-            _, i = heapq.heappop(heap)
-            if chart[i] >= 0 or total.length and total.normalized().dot(smooth[i]) < math.cos(bend):
-                continue
-            chart[i] = count
-            total += smooth[i] * area[i]
-            for j in near[i]:
-                if chart[j] < 0:
-                    heapq.heappush(heap, (1 - total.normalized().dot(smooth[j]), j))
-        count += 1
-    size = np.bincount(chart).tolist()
-    for _ in range(6):   # a few stray faces join the piece beside them
-        for i in range(len(faces)):
-            others = [chart[j] for j in near[i] if chart[j] != chart[i]]
-            if size[chart[i]] < 12 and others:
-                best = max(others, key=lambda k: size[k])
-                if size[best] >= size[chart[i]]:
-                    size[chart[i]] -= 1
-                    size[best] += 1
-                    chart[i] = best
-    for e in mesh.edges:
-        pair = edges.get(e.key, ())
-        e.use_seam = len(pair) != 2 or chart[pair[0]] != chart[pair[1]]
-    return chart
+def connected(corner):
+    """A number for each triangle, the same for all that hang together, from the numbers of their corners."""
+    label = np.arange(corner.max() + 1)
+    while True:
+        low = label[corner].min(1)
+        new = label.copy()
+        np.minimum.at(new, corner.ravel(), np.repeat(low, 3))
+        if (new == label).all():
+            return label[corner[:, 0]]
+        label = new
 
 
-def unwrap(o):
+def importance(name, uv):
+    """How many more texels than its size asks for an island gets, by its picture and its middle there (v from the top)."""
+    u, v = uv[0], 1 - uv[1]
+    if name == "head":
+        return 1.7
+    if name == "body" and 0.32 < u < 0.68 and v < 0.66:   # the vest, with both patches
+        return 1.35
+    if name.startswith("awp"):
+        return 0.8
+    return 1.0
+
+
+def lay_out(o, names):
+    """A sheet of its own for the object: every island at one density times its importance, packed."""
     mesh = o.data
-    chart = charts(mesh)
-    layer = mesh.uv_layers.new(name="UVMap")
-    scene.tool_settings.use_uv_select_sync = False   # or packing takes the whole mesh each time
-
-    def edit(slot, work):
-        active(o)
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="DESELECT")
-        o.active_material_index = slot
-        bpy.ops.object.material_slot_select()
-        bpy.ops.uv.select_all(action="SELECT")
-        work()
-        bpy.ops.object.mode_set(mode="OBJECT")
-
-    for slot in range(4):
-        edit(slot, lambda: bpy.ops.uv.unwrap(method="ANGLE_BASED", margin=0))
-    # Where that came out as a long sliver, the piece is laid flat along its own direction.
-    layer = mesh.uv_layers["UVMap"].data
-    pieces = {}
-    for p in mesh.polygons:
-        pieces.setdefault(chart[p.index], []).append(p)
-    flat = 0
-    for faces in pieces.values():
-        loops = [l for p in faces for l in p.loop_indices]
-        at = np.array([mesh.vertices[mesh.loops[l].vertex_index].co for l in loops])
-        uv = np.array([layer[l].uv for l in loops])
-        t = uv.reshape(-1, 3, 2)
-        a, b = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
-        covered = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2
-        solid = sum(p.area for p in faces)
-        if not np.isfinite(uv).all() or np.ptp(uv, axis=0).max() / math.sqrt(covered + 1e-12) > 1.6 * np.ptp(at, axis=0).max() / math.sqrt(solid + 1e-12):
-            normal = sum((p.normal * p.area for p in faces), Vector())
-            turn = np.array((normal if normal.length > 1e-6 else Vector((0, 0, 1))).to_track_quat("Z", "Y").to_matrix())
-            for l, place in zip(loops, at @ turn):
-                layer[l].uv = place[:2]
-            flat += 1
-    for slot in range(4):
-        def pack():
-            bpy.ops.uv.average_islands_scale()
-            bpy.ops.uv.pack_islands(rotate=True, margin_method="ADD", margin=0.002, shape_method="CONCAVE")
-        edit(slot, pack)
-    print("pieces", len(pieces), "laid flat", flat)
+    sheet = mesh.uv_layers.new(name="sheet")
+    mesh.uv_layers.active = sheet
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    everything = lambda: (bpy.ops.mesh.select_all(action="SELECT"), bpy.ops.uv.select_all(action="SELECT"))
+    bpy.ops.object.mode_set(mode="EDIT")
+    everything()
+    bpy.ops.uv.average_islands_scale()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    read = lambda layer: np.array([d.uv for d in mesh.uv_layers[layer].data]).reshape(-1, 3, 2)
+    places = np.array([mesh.vertices[l.vertex_index].co for l in mesh.loops]).reshape(-1, 3, 3)
+    source, uv = read("source"), read("sheet")
+    island = islands(source, places)
+    for i in np.unique(island):
+        own = island == i
+        middle = uv[own].mean((0, 1))
+        name = names[mesh.polygons[np.flatnonzero(own)[0]].material_index]
+        uv[own] = middle + (uv[own] - middle) * importance(name, source[own].mean((0, 1)))
+    mesh.uv_layers["sheet"].data.foreach_set("uv", uv.astype(np.float32).ravel())
+    bpy.ops.object.mode_set(mode="EDIT")
+    everything()
+    bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=0.004, shape_method="CONCAVE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = read("sheet")
+    assert uv.min() >= 0 and uv.max() <= 1
+    return uv
 
 
-# --- the low mesh ---------------------------------------------------------------------------------
-
-body = copy(skin, "body", 0.11)
-# What the vest and the clothes cover for good is cut away: every ray from there hits something.
-bpy.ops.object.mode_set(mode="OBJECT")
-tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
-golden = [(math.sqrt(1 - z * z) * math.cos(2.4 * i), math.sqrt(1 - z * z) * math.sin(2.4 * i), z)
-          for i, z in ((i, 1 - 2 * (i + 0.5) / 64) for i in range(64))]
-rays = [Vector(d) for d in golden]
-seen = set()
-for p in body.data.polygons:
-    from_ = p.center + p.normal * 0.02
-    if any(d.dot(p.normal) > 0.05 and tree.ray_cast(from_, d)[0] is None for d in rays):
-        seen.update(p.vertices)
-for p in body.data.polygons:
-    p.select = not any(v in seen for v in p.vertices)
-for e in body.data.edges:
-    e.select = False
-for v in body.data.vertices:
-    v.select = False
-hidden = sum(p.select for p in body.data.polygons)
-bpy.ops.object.mode_set(mode="EDIT")
-bpy.ops.mesh.select_mode(type="FACE")
-bpy.ops.mesh.delete(type="FACE")
-bpy.ops.object.mode_set(mode="OBJECT")
-print("body", len(body.data.polygons), "after dropping", hidden)
-# The head, the hands and the round of the shoulders keep more of their shape than the cloth does.
-wrists = [Vector((11.2, -3.56, 53.21)), Vector((19.22, 2.73, 49.66))]
-group = body.vertex_groups.new(name="keep")
-for v in body.data.vertices:
-    near = min((v.co - w).length for w in wrists) < 6 and v.co.x > 9.5
-    head = v.co.z > 63
-    shoulder = v.co.z > 52 and abs(v.co.y) > 6
-    group.add([v.index], 0.25 if near else (0.3 if v.co.x > 4 else 0.45) if head else 0.6 if shoulder else 1.0, "REPLACE")
-decimate(body, BODY_TRIANGLES / len(body.data.polygons), "keep")
-body.vertex_groups.clear()
-drop_crumbs(body)
-print("low body", len(body.data.polygons))
-
-gun = rifle()
-low_eyes = copy([o for o in eyes if o.name in ("Eye", "Eye.004")], "eyes", 0.2)
-low_fittings = copy(fittings, "fittings", 0.6)
-# The rifle is its own high mesh; only its copy in the low one is joined.
-gun_low = gun.copy()
-gun_low.data = gun.data.copy()
-scene.collection.objects.link(gun_low)
-for k in range(7):
-    gun_low.data.attributes.remove(gun_low.data.attributes[f"a{k}"])
-
-regions = BVHTree.FromPolygons(*(lambda o: ([v.co for v in o.data.vertices], [p.vertices for p in o.data.polygons]))(
-    next(o for o in skin if o.name == "Gear")))
-gear = next(o for o in skin if o.name == "Gear").data
-code = np.empty(len(gear.loops) * 3, np.float32)
-gear.attributes["a0"].data.foreach_get("vector", code)
-code = (code.reshape(-1, 3)[::3, 0] - 0.5) * RANGE
-
-low_parts = [(body, None), (low_eyes, HEAD), (low_fittings, None), (gun_low, HANDS)]
-for o, fixed in low_parts:
-    o.data.materials.clear()
-    for name in MATERIALS:
-        o.data.materials.append(bpy.data.materials.get(name) or bpy.data.materials.new(name))
-    for p in o.data.polygons:
-        c = p.center
-        slot = fixed
-        if slot is None:
-            _, _, index, far = regions.find_nearest(c)
-            slot = (HANDS if index is not None and far < 0.3 and round(code[index]) == GLOVE
-                    else HEAD if c.z > NECKLINE and (c.x - 2.6) ** 2 + c.y ** 2 < 36 else LEGS if c.z < WAIST else TORSO)
-        p.material_index = slot
-        p.use_smooth = True
-low = join([o for o, _ in low_parts], "low")
-low.data.name = "low"
-
-# Shading: a corner sharper than this stays an edge, the rest is smooth, big faces leading.
-active(low)
-bpy.ops.object.shade_smooth_by_angle(angle=math.radians(48), keep_sharp_edges=False)
-m = low.modifiers.new("n", "WEIGHTED_NORMAL")
-m.keep_sharp, m.weight = True, 60
-bpy.ops.object.modifier_apply(modifier="n")
-
-unwrap(low)
-print("low", len(low.data.polygons), [sum(p.material_index == k for p in low.data.polygons) for k in range(4)])
-
-# --- the bake -------------------------------------------------------------------------------------
-
-scene.render.engine = "CYCLES"
-scene.cycles.device = "CPU"
-scene.render.threads_mode, scene.render.threads = "FIXED", 16
-scene.world = bpy.data.worlds.new("w")
-scene.world.light_settings.distance = 9.0
-source = bpy.data.materials.new("source")
-nodes, links = source.node_tree.nodes, source.node_tree.links
-nodes.clear()
-reader, glow, out = (nodes.new(f"ShaderNode{t}") for t in ("Attribute", "Emission", "OutputMaterial"))
-links.new(reader.outputs["Vector"], glow.inputs["Color"])
-links.new(glow.outputs[0], out.inputs[0])
-high = join(meshes + [gun], "high")   # one object: the bake casts every ray at each it is given
-high.data.materials.clear()
-high.data.materials.append(source)
-targets = []
-for name in MATERIALS:
-    tree = bpy.data.materials[name].node_tree
-    node = tree.nodes.new("ShaderNodeTexImage")
-    node.image = bpy.data.images.new(name, SIZE, SIZE, float_buffer=True, is_data=True)
-    tree.nodes.active = node
-    targets.append(node.image)
-
-
-def bake(kind, stem, samples):
-    scene.cycles.samples = samples
-    for image in targets:
+def bake(o, m):
+    scene = bpy.context.scene
+    image = bpy.data.images.new(f"sheet_{m}", SIZE, SIZE, alpha=True, float_buffer=True)
+    targets = []
+    for material in o.data.materials:
+        node = material.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = image
+        material.node_tree.nodes.active = node
+        targets.append((material, node))
+    reliefs = [material.node_tree.nodes["relief"] for material, _ in targets if "relief" in material.node_tree.nodes]
+    for name, kind, samples, strength in (("colour", "DIFFUSE", 4, 1), ("relief", "NORMAL", 4, 1), ("plain", "NORMAL", 4, 0), ("ao", "AO", 12, 0)):
+        for relief in reliefs:
+            relief.inputs["Strength"].default_value = strength
+        scene.cycles.samples = samples
         image.pixels.foreach_set(np.zeros(SIZE * SIZE * 4, np.float32))
-    active(low, high)
-    bpy.ops.object.bake(type=kind, use_selected_to_active=True, cage_extrusion=0.3, max_ray_distance=0.9, margin=0)
-    for k, image in enumerate(targets):
+        more = {"pass_filter": {"COLOR"}} if kind == "DIFFUSE" else {"normal_space": "OBJECT"} if kind == "NORMAL" else {}
+        bpy.ops.object.bake(type=kind, margin=0, use_clear=True, **more)
         pixels = np.empty(SIZE * SIZE * 4, np.float32)
         image.pixels.foreach_get(pixels)
-        pixels.reshape(-1, 4)[:, :3].tofile(f"{WORK}/{stem.format(k)}.f32")
-    print("baked", stem)
+        pixels.tofile(WORK / f"{name}_{m}.f32")
+    for material, node in targets:
+        material.node_tree.nodes.remove(node)
 
 
-for k in range(7):
-    reader.attribute_name = f"a{k}"
-    bake("EMIT", "bake_{}_" + str(k), 1)
-bake("AO", "ao_{}", 24)
+# --- everything ------------------------------------------------------------------------------------
 
-mesh = low.data
-mesh.calc_loop_triangles()
-loops = np.array([t.loops for t in mesh.loop_triangles])
-uv = np.array([d.uv for d in mesh.uv_layers[0].data], np.float32)
-normal = np.array([n.vector for n in mesh.corner_normals], np.float32)
-place = np.array([v.co for v in mesh.vertices], np.float32)[[l.vertex_index for l in mesh.loops]]
-np.savez(f"{WORK}/mesh.npz", corner=np.hstack([place, normal, uv]), loops=loops,
-         material=np.array([t.material_index for t in mesh.loop_triangles]), names=MATERIALS)
+def sheets_of(triangles, weights, material, names):
+    """Which of the four sheets each triangle goes on, by what it is and by the bone that moves it most."""
+    leading = np.array(BONES)[weights[triangles].sum(1).argmax(1)]
+    low = np.isin(leading, [b for b in BONES if any(k in b for k in ("Pelvis", "Thigh", "Calf", "Foot", "Toe"))] + ["Spine"])
+    hand = np.array(["Hand" in b or "Finger" in b for b in leading])
+    kind = np.array(names)[material]
+    return np.where(np.isin(kind, ["head", "helmet"]), HEAD, np.where(hand, HANDS, np.where(low, LEGS, TORSO)))
+
+
+def menu_bones():
+    """The joints the menu's skeleton looks for: name, parent and place."""
+    above = Vector((0, -0.01, 0.075))
+    bones = [("pelvis", -1, at["Pelvis"]), ("spine_0", 0, at["Spine"]), ("spine_1", 1, at["Spine1"]), ("spine_2", 2, at["Spine2"]),
+             ("spine_3", 3, at["Spine2"].lerp(at["Neck"], 0.55)), ("neck_0", 4, at["Neck"]), ("head_0", 5, at["Head"] + turned["Head"] @ above)]
+    for side in "LR":
+        for parent, chain in ((4, (("clavicle", "Clavicle"), ("arm_upper", "UpperArm"), ("arm_lower", "Forearm"), ("hand", "Hand"))),
+                              (0, (("leg_upper", "Thigh"), ("leg_lower", "Calf"), ("ankle", "Foot"), ("ball", "Toe0")))):
+            for name, joint in chain:
+                bones.append((f"{name}_{side}", parent, at[f"{side} {joint}"]))
+                parent = len(bones) - 1
+    return bones
+
+
+points, normals, uvs, weights, triangles, material, names = read_body()
+points, normals, uvs, weights, triangles, material = round_outline(points, normals, uvs, weights, triangles, material)
+rifle = pose()
+posed, posed_normals = skin(points, normals, weights)
+bpy.data.objects.remove(body)
+
+sources = [source_material(n, SOURCE / f"m158_{n}_color.tga", SOURCE / f"m158_{n}_normal.tga") for n in names]
+sources += [source_material(f"awp_{k}", ASSETS / f"awp_{k}.png") for k in range(3)]
+corners = np.concatenate([np.column_stack([posed, posed_normals, uvs])[triangles],
+                          np.column_stack([rifle.points, rifle.normals, rifle.vertices[:, 6], 1 - rifle.vertices[:, 7]])[rifle.triangles]])
+kinds = np.concatenate([material, rifle.material + len(names)])
+sheets = np.concatenate([sheets_of(triangles, weights, material, names), np.full(len(rifle.triangles), HANDS)])
+names += [f"awp_{k}" for k in range(3)]
+solid = np.linalg.norm(np.cross(corners[:, 1, :3] - corners[:, 0, :3], corners[:, 2, :3] - corners[:, 0, :3]), axis=1) > 1e-10
+solid[-len(rifle.triangles):] = True   # pack.py finds the rifle as the last triangles, in the order of awp.vwm
+corners, kinds, sheets = corners[solid], kinds[solid], sheets[solid]
+print("triangles:", dict(zip(MATERIALS, np.bincount(sheets).tolist())))
+
+if POSE_ONLY:
+    mesh_object("officer", corners, kinds, sources)
+    np.savez(WORK / "pose.npz", names=BONES, at=np.array([at[b] for b in BONES]))
+    bpy.ops.wm.save_as_mainfile(filepath=str(WORK / "pose.blend"))
+    sys.exit()
+
+scene = bpy.context.scene
+scene.render.engine = "CYCLES"
+scene.world = bpy.data.worlds.new("world")
+scene.world.light_settings.distance = 0.3
+parts = [mesh_object(name, corners[sheets == m], kinds[sheets == m], sources) for m, name in enumerate(MATERIALS)]
+sheet_uv = [lay_out(o, names) for o in parts]
+for m, o in enumerate(parts):
+    bpy.ops.object.select_all(action="DESELECT")
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+    bake(o, m)
+    print("baked", MATERIALS[m], flush=True)
+corner = np.concatenate([np.concatenate([corners[sheets == m][..., :6], uv], -1) for m, uv in enumerate(sheet_uv)])
+bones = menu_bones()
+np.savez(WORK / "mesh.npz", corner=corner.reshape(-1, 8), material=np.sort(sheets), names=MATERIALS, bone_names=[b[0] for b in bones],
+         bone_parents=[b[1] for b in bones], bone_places=np.array([b[2] for b in bones]))

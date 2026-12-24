@@ -97,7 +97,7 @@ Command line:
 ```
 
 Website menu: `powershell -ExecutionPolicy Bypass -File scripts\build-web-menu.ps1` compiles the menu's own sources to `site/menu/` (Emscripten 7.0.5;
-web-only code and our own models in `web/`, never game files). Rerun it after changing `Vintage/`, and commit `site/menu/` with it.
+web-only code and our own models in `web/`, plus Microsoft Rocketbox's SWAT officer (MIT), never game files). Rerun it after changing `Vintage/`, and commit `site/menu/` with it.
 
 ## Working rules
 

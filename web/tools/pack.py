@@ -1,5 +1,5 @@
 # Packs web/assets into the file the web menu downloads: a pak laid out as the game's (vpk.hpp reads it unchanged) holding
-# only our own models, textures and finishes under the paths the menu asks for.
+# only our own models, textures and finishes, and the Rocketbox officer, under the paths the menu asks for.
 #   python web/tools/pack.py <assets folder> <out.pak>
 import gzip, io, json, os, re, struct, sys, zlib
 import numpy as np
@@ -237,57 +237,47 @@ if os.path.exists(os.path.join(ASSETS, 'glove_0.png')):  # its light and dark is
     files['materials/web/dirt.vtf'] = vtf(Image.fromarray(dirt).resize((256, 256)), alpha=True)
 
 def soup(name):
-    """A model's triangles: corners (n 3 8), material of each, and the loose piece each belongs to."""
+    """A model's triangles: corners (n 3 8) and the material of each."""
     data = open(os.path.join(ASSETS, name + '.vwm'), 'rb').read()
     vertices, indices = struct.unpack_from('<2I', data, 4)
     corners = np.frombuffer(data, '<f4', vertices * 8, 20).reshape(-1, 8)
     index = np.frombuffer(data, '<u4', indices, 20 + vertices * 32).reshape(-1, 3)
     material = np.frombuffer(data, '<u2', indices // 3, 20 + vertices * 32 + indices * 4)
-    welded = np.unique(corners[:, :3].round(2), axis=0, return_inverse=True)[1].ravel()[index]
-    parent = list(range(welded.max() + 1))
+    return corners[index].astype(float), material
 
-    def root(i):
-        while parent[i] != i:
-            parent[i] = i = parent[parent[i]]
-        return i
-    for first, second, third in welded:
-        parent[root(second)] = root(first)
-        parent[root(third)] = root(first)
-    return corners[index].astype(float), material, np.array([root(first) for first in welded[:, 0]])
+
+def bones(name):
+    """Where a model's joints are, by name."""
+    data = open(os.path.join(ASSETS, name + '.vwm'), 'rb').read()
+    count = struct.unpack_from('<I', data, 16)[0]
+    return {bone.rstrip(b'\0').decode(): np.array(place) for bone, _, *place in struct.iter_unpack('<32si3f', data[-48 * count:])}
 
 
 def viewmodel(width=692, height=280, fine=3):
-    """The Players page's Viewmodel picture, a part each: our character's rifle, its hands and arms, and a scope of ours."""
-    body, material, piece = soup('player')
-    middle = body[..., :3].mean(1)
-    held = material == 3
-    pieces, sizes = np.unique(piece[held], return_counts=True)
-    hands = held & np.isin(piece, pieces[sizes.argsort()[-2:]])  # the two biggest pieces beside the rifle's many small ones
-    forearms = [((9.34, 51.27, 10.45), (2.73, 49.66, 19.22)), ((-11.14, 49.66, 3.91), (-3.56, 53.21, 11.2)), ((-11.14, 49.66, 3.91), (-9.7, 53.4, 2.5))]
+    """The Players page's Viewmodel picture, a part each: our character's rifle, its scope, and his hands and arms."""
+    body, material = soup('player')
+    gun, kind = soup('awp')
+    # his rifle is our AWP: the last triangles of the model, in the same order
+    man, man_material, rifle = body[:-len(gun)], material[:-len(gun)], body[-len(gun):]
+    lengths = lambda triangles: np.linalg.norm(triangles[:, 0, :3] - triangles[:, 1, :3], axis=1)
+    assert np.allclose(lengths(rifle), lengths(gun), atol=.01), 'player.vwm holds another awp.vwm: rebuild it'
+    scope = (kind > 0) & (gun[..., 1].min(1) > .9) & (gun[..., 1].max(1) > 1.45) & (abs(gun[..., 0].mean(1)) < 10)
+    joints = bones('player')
+    # of the left one only the cuff: its elbow would show over the rifle
+    forearms = [(joints['arm_lower_R'], joints['hand_R']), (joints['arm_lower_L'] * .25 + joints['hand_L'] * .75, joints['hand_L'])]
 
     def on_arm(points, reach):
-        """Within reach of an arm, so the torso the sleeves are one mesh with stays out of the picture."""
+        """Within reach of a forearm, so the torso the sleeves share a material with stays out of the picture."""
         near = np.zeros(len(points), bool)
         for start, end in forearms:
-            along = np.subtract(end, start)
+            along = end - start
             t = np.clip((points - start) @ along / (along @ along), 0, 1)
             near |= np.linalg.norm(points - start - t[:, None] * along, axis=1) < reach
         return near
-    arms = (material == 1) & on_arm(middle, 6)
-    rifle = body[held & ~hands]
-    points = rifle[..., :3].reshape(-1, 3)
-    barrel = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][0]
-    barrel *= np.sign(barrel[2])
-    side = np.cross(barrel, (0, 1, 0))
-    side /= np.linalg.norm(side)
-    up = np.cross(side, barrel)
-    scope, kind, _ = soup('awp')
-    keep = (kind > 0) & (scope[..., 1].min(1) > 1.7) & (abs(scope[..., 0].mean(1)) < 9)
-    scope, kind = scope[keep].copy(), kind[keep]
-    frame = np.stack([barrel, up, side])
-    top = np.quantile((points - points.mean(0)) @ up, .97)
-    scope[..., :3] = (scope[..., :3] - (scope[..., 0].mean(), 1.7, 0)) @ frame + points.mean(0) + up * top - barrel * 2
-    scope[..., 3:6] = scope[..., 3:6] @ frame
+    hands, arms = man_material == 3, (man_material == 1) & on_arm(man[..., :3].mean(1), 6)
+    # the rifle's own axes, from where its corners went
+    fit = np.linalg.lstsq(np.c_[gun[..., :3].reshape(-1, 3), np.ones(gun[..., 0].size)], rifle[..., :3].reshape(-1, 3), rcond=None)[0]
+    barrel, up, side = fit[:3]
     # seen from its right, turned a little towards the muzzle, the barrel falling gently to the right
     view = side * .93 + barrel * .3 + up * .2
     view /= np.linalg.norm(view)
@@ -297,7 +287,7 @@ def viewmodel(width=692, height=280, fine=3):
     right, over = right * .985 - over * .17, over * .985 + right * .17
     light = view * .6 + over * .7 - right * .35
     light /= np.linalg.norm(light)
-    drawn = [(0, 'player', 3, rifle), (1, 'player', 3, body[hands]), (1, 'player', 1, body[arms]), *((2, 'awp', i, scope[kind == i]) for i in np.unique(kind))]
+    drawn = [(0, 'player', 3, rifle[~scope]), (1, 'player', 3, man[hands]), (1, 'player', 1, man[arms]), (2, 'player', 3, rifle[scope])]
     everything = np.concatenate([triangles[..., :3].reshape(-1, 3) for *_, triangles in drawn])
     flat = np.stack([everything @ right, everything @ -over], 1)
     low, high = flat.min(0), flat.max(0)

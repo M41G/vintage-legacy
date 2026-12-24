@@ -31,22 +31,27 @@ files involved. Rebuild with `blender -b --factory-startup --python web/tools/gu
 
 ## Player
 
-`player.vwm`, `player_0.png` to `player_3.png`: the owner's own Mob rifleman (hvh-arena), cut down for the web, holding a
-sniper rifle made for it here, as the ESP preview names an AWP. 24 216 triangles. No game files involved.
+`player.vwm`, `player_0.png` to `player_3.png`: "Police_Male_02" from
+[Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), Copyright (c) 2020 Microsoft, MIT License
+(`LICENSE-rocketbox.txt`, which has to stay with these files). Posed here by his own joints and skin weights, his outline
+rounded, his maps baked onto four sheets, our `awp` in his hands, as the ESP preview names an AWP. 29 573 triangles, 9 714
+of them the rifle's. No game files involved.
 
 - +Y up, facing +Z, his left hand at +X, inches, feet at y = 0. Triangles are counter-clockwise from outside.
 - V = 0 is the top row of the PNG. Every UV lies in 0..1; nothing tiles.
-- Materials: 0 `mob_head`, 1 `mob_torso` (with the arms), 2 `mob_legs` (with the boots), 3 `mob_hands_rifle`.
+- Materials: 0 `swat_head` (with the helmet), 1 `swat_torso` (with the arms), 2 `swat_legs` (with belt, pouches and boots),
+  3 `swat_hands_rifle`.
 - The colours are stored at 0.52 of what they should look like, as the preview lights a texture 1.2 to 2.25 times brighter
-  (`shade` in player_model.cpp). A renderer without that boost has to brighten them itself.
+  (`shade` in player_model.cpp). A renderer without that boost has to brighten them itself. His black gear is lifted to a
+  dark grey, as black vanishes on the menu.
 - The 23 bones are the joints `studio_skeleton` looks for, at this pose. The pose is fixed: there are no skin weights.
-- The rifle is part of the mesh, so it counts in the bounds: seen from the side the model reaches 39 inches forward.
-- Sources: model, maps and cloth photos are the owner's; the shader also reads some CC0 Poly Haven cloths. Its face photo is left
-  out: the skin in the mask's openings is generated.
+- The rifle's triangles come last, in the order of `awp.vwm`: `pack.py` cuts the viewmodel picture by that, so rebuild the
+  player after changing the AWP.
+- Left out: the see-through glass of his goggles (the renderer has no transparency; the helmet shows through the frame).
 
-Rebuild (Python with numpy and Pillow, Blender 5.2, Godot 4.7; about 4 minutes) and look at the result:
+Rebuild (Python with numpy and Pillow, Blender 5.2; about 5 minutes) and look at the result:
 
-    python web/tools/player.py build --arena <hvh-arena> --blender <blender> --godot <godot> --work <scratch folder>
+    python web/tools/player.py build --source <folder with Police_Male_02.fbx and the m158_*.tga> --blender <blender> --work <scratch folder>
     python web/tools/player.py check --work <scratch folder>
 
 `check` validates the file and draws it with the preview's own light into the scratch folder.

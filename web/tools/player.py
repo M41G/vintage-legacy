@@ -1,12 +1,10 @@
-"""Builds web/assets/player.vwm and its textures from the owner's own Mob rifleman (hvh-arena).
+"""Builds web/assets/player.vwm and its textures from Microsoft Rocketbox's Police_Male_02 (MIT, see LICENSE-rocketbox.txt).
 
-python player.py build --arena <hvh-arena> --blender <blender.exe> --godot <godot console exe> --work <empty folder>
+python player.py build --source <folder with Police_Male_02.fbx and the m158_*.tga> --blender <blender.exe> --work <scratch folder>
 python player.py check --work <folder>     reads the asset back, checks it and draws it as the menu does
-Needs Python with numpy and Pillow, Blender 5.2 and Godot 4.7.
+Needs Python with numpy and Pillow, and Blender 5.2.
 """
 import argparse
-import re
-import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -17,100 +15,12 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent / "assets"
 BAKED, SIZE = 2048, 512
-RANGE = 256.0
+INCH = 0.0254
 # The preview lights a texture 1.2 to 2.25 times brighter than it is stored (shade() in player_model.cpp).
 UNLIT = 0.52
-POLYMER, STEEL, BLACK = -2, -3, -4
-
-# The game's joints on the character's own rig (rig_mob.json): x forward, y up, z to his right.
-LEGS = {"R": [(-0.5, 38.4, 4.5), (1.4, 21, 5.3), (-3.2, 3.4, 6)], "L": [(0.5, 38.4, -4.5), (4.2, 21, -5.3), (2, 3.4, -6)]}
-ARMS = {"R": [(0.42, 59, 7.54), (3.91, 49.66, 11.14), (11.2, 53.21, 3.56)], "L": [(3.54, 59, -7.13), (10.45, 51.27, -9.34), (19.22, 49.66, -2.73)]}
-SPINE = [("pelvis", (0, 38.4, 0)), ("spine_0", (0, 42.5, 0)), ("spine_1", (0.2, 47, 0)), ("spine_2", (0.7, 52, 0)),
-         ("spine_3", (1.3, 57, 0)), ("neck_0", (2, 62, 0)), ("head_0", (2.84, 68.98, 0))]
-
-
-def skeleton():
-    bones = []
-    index = lambda name: next(i for i, b in enumerate(bones) if b[0] == name)
-    for i, (name, at) in enumerate(SPINE):
-        bones.append((name, i - 1, at))
-    for side in "LR":
-        shoulder, sign = ARMS[side][0], 1 if side == "R" else -1
-        chain = [("clavicle", (1.6, 59.6, 1.6 * sign)), *zip(("arm_upper", "arm_lower", "hand"), ARMS[side])]
-        hip, knee, ankle = LEGS[side]
-        for start, links in (("spine_3", chain), ("pelvis", [("leg_upper", hip), ("leg_lower", knee), ("ankle", ankle), ("ball", (ankle[0] + 5.2, 1, ankle[2]))])):
-            parent = index(start)
-            for name, at in links:
-                bones.append((f"{name}_{side}", parent, at))
-                parent = len(bones) - 1
-    return [(name, parent, (-z, y, x)) for name, parent, (x, y, z) in bones]
 
 
 # --- build ----------------------------------------------------------------------------------------
-
-def shader_project(arena, work):
-    """The character's shader as a canvas shader that reads each input from a baked map."""
-    models, project = arena / "client/models/rifleman", work / "shade"
-    shutil.rmtree(project, ignore_errors=True)
-    (project / "textures").mkdir(parents=True)
-    for texture in (models / "textures").glob("*.*"):
-        if texture.suffix in (".jpg", ".png") and texture.stem != "face":
-            shutil.copy(texture, project / "textures")
-    shutil.copy(models / "palette_mob.gdshaderinc", project)
-    detail = (models / "rifleman_detail.gdshaderinc").read_text("utf-8")
-    detail = re.sub(r"^varying .*$", "", detail, flags=re.M)
-    # The face map is the owner's own photographed face, which stays out of the public asset: plain skin instead.
-    detail, swapped = re.subn(r"vec3 fm = faceMap\(p\);", "vec3 fm = SKIN;", detail)
-    assert swapped == 1
-    inputs = {"vRegion": "MAP(0).x", "vLimb": "MAP(0).y", "vLimbPlace": "MAP(1).xy", "vTexUv": "vec2(MAP(1).z, MAP(3).y)",
-              "vDetail": "vec4(MAP(2), MAP(3).x)", "vRest": "MAP(4)", "vRestNormal": "MAP(5)"}
-    head = "shader_type canvas_item;\nrender_mode unshaded, blend_disabled;\nvarying vec2 vPix;\n"
-    head += "".join(f"uniform sampler2D map{k} : filter_nearest;\n" for k in range(7))
-    head += f"#define MAP(k) ((texelFetch(map##k, ivec2(vPix), 0).rgb - 0.5) * {RANGE})\n"
-    head += "".join(f"#define {name} ({value})\n" for name, value in inputs.items())
-    (project / "detail.gdshaderinc").write_text(detail, "utf-8")
-    for kind, define in (("body", ""), ("gear", "#define GEAR\n")):
-        (project / f"{kind}.gdshader").write_text(head + "#define MOB\n" + define + f"""
-#include "palette_mob.gdshaderinc"
-#include "detail.gdshaderinc"
-void vertex() {{ vPix = UV * {BAKED}.0; }}
-void fragment() {{
-  SurfaceState state;
-  COLOR = vec4(surfaceDetail(MAP(6), state), 1.0);
-}}
-""", "utf-8")
-    (project / "project.godot").write_text('config_version=5\n[application]\nconfig/name="shade"\n[display]\nwindow/size/viewport_width=64\nwindow/size/viewport_height=64\n'
-                                           'window/size/initial_position_type=0\nwindow/size/initial_position=Vector2i(-4000, -4000)\nwindow/size/no_focus=true\n', "utf-8")
-    return project
-
-
-def noise(p, seed):
-    """Smooth value noise at points p (n x 3), 0 to 1."""
-    lattice = np.random.default_rng(seed).random((32, 32, 32), np.float32)
-    whole = np.floor(p).astype(int)
-    t = p - whole
-    t = t * t * (3 - 2 * t)
-    total = 0
-    for corner in np.ndindex(2, 2, 2):
-        weight = np.prod(np.where(corner, t, 1 - t), axis=1)
-        total = total + weight * lattice[tuple(((whole + corner) % 32).T)]
-    return total
-
-
-def rifle_colour(kind, edge, p):
-    """Green stock, blued steel and black fittings, by the place on the rifle (inches along, up, right)."""
-    colour = np.empty((len(p), 3), np.float32)
-    wear = noise(p * 2.2, 4)
-    green = np.array([0.245, 0.285, 0.185]) * (0.86 + 0.18 * noise(p * 1.7, 7) + 0.1 * noise(p * 14, 3))[:, None]
-    green += (edge * wear * 0.07)[:, None]
-    steel = np.array([0.155, 0.157, 0.163]) * (0.8 + 0.4 * noise(p * 1.3, 5))[:, None]
-    steel += np.clip(edge - 0.35 + 0.5 * wear - 0.35, 0, 1)[:, None] * [0.34, 0.34, 0.35]
-    steel += (np.clip(noise(p * [9, 3, 9], 6) - 0.78, 0, 1) * 0.5)[:, None]
-    black = np.array([0.095, 0.097, 0.102]) * (0.85 + 0.3 * noise(p * 3, 2))[:, None] + (edge * wear * 0.09)[:, None]
-    for code, value in ((POLYMER, green), (STEEL, steel), (BLACK, black)):
-        colour[kind == code] = value[kind == code]
-    return colour
-
 
 def shrink(image, weight):
     """Averages the covered texels of each block; also returns how much of it was covered."""
@@ -135,21 +45,32 @@ def bleed(image, covered):
     return image
 
 
+def display(linear):
+    return np.where(linear < 0.0031308, linear * 12.92, 1.055 * np.maximum(linear, 0.0031308) ** (1 / 2.4) - 0.055)
+
+
+def lift(colour):
+    """His black gear, raised to a cool dark grey that stands off the dark menu; skin and patches keep their colour."""
+    level = colour.max(-1, keepdims=True)
+    tint = colour / np.maximum(level, 1e-3)
+    vivid = np.clip((1 - tint.min(-1, keepdims=True)) * 2.2 - 0.6, 0, 1) * np.clip(level * 4 - 0.8, 0, 1)
+    tint = 1 + (tint - 1) * np.clip(level * 4 - 0.1, 0.25, 1)   # the darker, the less its cast shows
+    cloth = tint * 1.42 * np.clip(level, 0, 1) ** 0.72 * [0.97, 1.0, 1.06]
+    return cloth * (1 - vivid) + 1.25 * colour * vivid
+
+
 def textures(work):
-    read = lambda path: np.fromfile(path, np.float32).reshape(BAKED, BAKED, 3)
+    read = lambda name, m: np.fromfile(work / f"{name}_{m}.f32", np.float32).reshape(BAKED, BAKED, 4)
+    direction = lambda a: a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-6)
     for m in range(4):
-        maps = [(read(work / f"bake_{m}_{k}.f32") - 0.5) * RANGE for k in (0, 4, 6)]
-        code, place, plain = maps
-        covered = code[..., 0] > -100
-        shaded = {kind: np.asarray(Image.open(work / f"shade_{m}_{kind}.png").convert("RGB")) / 255.0 for kind in ("body", "gear")}
-        colour = np.where(code[..., 2:] > 0.5, shaded["gear"], shaded["body"])
-        colour = np.where(code[..., :1] < -0.5, plain, colour)
-        kind = np.round(code[..., 0]).astype(int)
-        gun = covered & (kind <= POLYMER)
-        if gun.any():
-            colour[gun] = rifle_colour(kind[gun], code[gun][:, 1], place[gun])
-        ao = read(work / f"ao_{m}.f32")[..., :1]
-        colour = colour * (0.42 + 0.58 * np.clip(ao, 0, 1) ** 0.8)
+        colour = read("colour", m)
+        covered = colour[..., 3] > 0.5
+        relief, plain = (direction(read(name, m)[..., :3] * 2 - 1) for name in ("relief", "plain"))
+        light = direction(plain + [0, 0, 0.8])
+        # what his normal map does to light that falls on the surface from a little above
+        detail = np.clip((relief * light).sum(-1) / np.maximum((plain * light).sum(-1), 0.2), 0.55, 1.5)[..., None]
+        occlusion = 0.45 + 0.55 * np.clip(read("ao", m)[..., :1], 0, 1) ** 0.8
+        colour = lift(display(colour[..., :3])) * (1 + 0.9 * (detail - 1)) * occlusion
         small, cover = shrink(np.clip(colour, 0, 1), covered.astype(np.float32))
         small = bleed(small, cover > 0.05) * UNLIT
         Image.fromarray((np.clip(small[::-1], 0, 1) * 255 + 0.5).astype(np.uint8)).save(ASSETS / f"player_{m}.png", optimize=True)
@@ -158,32 +79,26 @@ def textures(work):
 def write_mesh(work):
     data = np.load(work / "mesh.npz")
     c = data["corner"].astype(np.float32)
-    # Blender: x forward, y to his left, z up. The menu: x to his left, y up, z forward; v runs down.
-    c = np.column_stack([c[:, 1], c[:, 2], c[:, 0], c[:, 4], c[:, 5], c[:, 3], c[:, 6], 1 - c[:, 7]])
-    c[:, 1] -= c[:, 1].min()
-    c[:, 3:6] = np.round(c[:, 3:6], 3)
-    order = np.argsort(data["material"], kind="stable")
-    vertices, index = np.unique(np.round(c, 5), axis=0, return_inverse=True)
-    index = index.reshape(-1)[data["loops"][order]]
-    material = data["material"][order].astype("<u2")
-    names, bones = list(data["names"]), skeleton()
+    # Blender: x to his left, -y forward, z up, metres. The menu: x to his left, y up, z forward, inches; v runs down.
+    place = lambda p: np.column_stack([p[:, 0], p[:, 2], -p[:, 1]])
+    floor = c[:, 2].min()
+    c = np.column_stack([(place(c[:, :3]) - [0, floor, 0]) / INCH, np.round(place(c[:, 3:6]), 3), c[:, 6], 1 - c[:, 7]])
+    vertices, index = np.unique(np.round(c, 4), axis=0, return_inverse=True)
+    vertices[:, 1] -= vertices[:, 1].min()
+    material, names = data["material"].astype("<u2"), list(data["names"])
     with open(ASSETS / "player.vwm", "wb") as f:
-        f.write(b"VWM1" + struct.pack("<4I", len(vertices), index.size, len(names), len(bones)))
+        f.write(b"VWM1" + struct.pack("<4I", len(vertices), index.size, len(names), len(data["bone_names"])))
         f.write(vertices.astype("<f4").tobytes() + index.astype("<u4").tobytes())
         f.write(material.tobytes() + bytes(-material.nbytes % 4))
         f.write(b"".join(name.encode().ljust(32, b"\0") for name in names))
-        for name, parent, at in bones:
+        for name, parent, at in zip(data["bone_names"], data["bone_parents"], (place(data["bone_places"]) - [0, floor, 0]) / INCH):
             f.write(name.encode().ljust(32, b"\0") + struct.pack("<i3f", parent, *at))
 
 
 def build(a):
     a.work.mkdir(parents=True, exist_ok=True)
-    source = a.arena / "client/models/rifleman/rifleman_mob.glb"
     if not a.pack_only:
-        subprocess.run([a.blender, "-b", "--python-exit-code", "1", "--python", HERE / "player_model.py", "--", source, a.work], check=True)
-    project = shader_project(a.arena, a.work)
-    subprocess.run([a.godot, "--audio-driver", "Dummy", "--path", project, "--script", HERE / "player_shade.gd", "--", a.work.resolve()], check=True)
-    ASSETS.mkdir(exist_ok=True)
+        subprocess.run([a.blender, "-b", "--factory-startup", "--python-exit-code", "1", "--python", HERE / "player_model.py", "--", a.source, ASSETS, a.work], check=True)
     write_mesh(a.work)
     textures(a.work)
 
@@ -289,7 +204,7 @@ def check(a):
 parser = argparse.ArgumentParser()
 parser.add_argument("job", choices=["build", "check"])
 parser.add_argument("--work", type=Path, required=True)
-for name in ("--arena", "--blender", "--godot"):
+for name in ("--source", "--blender"):
     parser.add_argument(name, type=Path)
 parser.add_argument("--pack-only", action="store_true", help="keep the last bake, redo colour and files")
 a = parser.parse_args()
