@@ -21,6 +21,7 @@ namespace nade {
 		int runTicks = 0, jumpTicks = 0;
 		float runYaw = 0.f; // Lineup::runYaw
 		bool run = false, jump = false, duck = false;
+		bool superToss = false; // full-speed run-up, full strength and a jump timed to leave with the nade
 		bool existing = false; // false: a new lineup (the list's "+ New lineup", or nothing picked or stood on)
 		bool cheats = false;   // sv_cheats is on: Teleport there works
 		// a recorded run-up, one part of it at a time: start to jump, jump to jump, jump to throw
@@ -73,7 +74,6 @@ namespace nade {
 	void WalkToSelected();
 	void TestSelected();
 	void SaveNew();
-	void SuperToss(); // run-up, full strength and a jump timed to leave with the nade
 	void ImportHelper();
 	void CopySelected();  // the clipboard, as JSON
 	void CopyAll();

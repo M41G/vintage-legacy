@@ -45,7 +45,7 @@ namespace nade {
 		Editor editor, synced;
 		int syncedIndex = -1;
 
-		enum class Action { None, Rename, Delete, Import, Duplicate, Walk, Test, Teleport, UseSpot, UseAim, SaveNew, SuperToss, Copy, CopyAll, Paste };
+		enum class Action { None, Rename, Delete, Import, Duplicate, Walk, Test, Teleport, UseSpot, UseAim, SaveNew, Copy, CopyAll, Paste };
 		std::atomic<Action> pending{ Action::None }; // set on the menu thread, taken on the game thread
 
 		// between the game thread and the menu's: the list it shows, and what its buttons and text boxes hand over
@@ -486,6 +486,36 @@ namespace nade {
 			snprintf(editor.partName, sizeof(editor.partName), "Part: %s to %s", name(part).c_str(), name(part + 1).c_str());
 		}
 
+		// Super toss: the longest throw the game allows. The rows as they were come back when it is switched off
+		static constexpr int FULL_SPEED_TICKS = 40; // from standing still to running speed
+		Editor beforeToss;
+		int tossIndex = -3, tossGeneration = 0; // the lineup they are of (-3: none kept)
+
+		// the rows say it, also when they were set by hand or loaded; any direction, but forward goes furthest
+		static bool IsToss(const Editor& e) {
+			return e.style == 3 && e.strength >= 99.5f && e.runTicks >= FULL_SPEED_TICKS && e.jumpTicks == -MAX_LATE_JUMP && !e.duck;
+		}
+
+		void SwitchToss(int index) {
+			Editor rows; // a plain standing throw, for a lineup that came as a toss
+			rows.runTicks = 8;
+			if (editor.superToss) {
+				beforeToss = synced, tossIndex = index, tossGeneration = generation;
+				rows.style = 3;
+				rows.runTicks = std::max(editor.runTicks, FULL_SPEED_TICKS);
+				rows.jumpTicks = -MAX_LATE_JUMP;
+			}
+			else if (std::exchange(tossIndex, -3) == index && tossGeneration == generation)
+				rows = beforeToss;
+			editor.style = rows.style;
+			editor.strength = rows.strength;
+			editor.runTicks = rows.runTicks;
+			editor.runYaw = rows.runYaw;
+			editor.jumpTicks = rows.jumpTicks;
+			editor.duck = rows.duck;
+			synced.run = synced.jump = true; // or the defaults for a switched style go over these
+		}
+
 		void SyncEditor() {
 			const int index = Editing();
 			if (index != syncedIndex) {
@@ -514,6 +544,7 @@ namespace nade {
 					marked = {};
 				}
 				editor.existing = index >= 0;
+				editor.superToss = IsToss(editor);
 				synced = editor;
 				syncedIndex = index;
 				// its name goes into the box on the menu's thread (GetList), which edits that buffer
@@ -538,6 +569,8 @@ namespace nade {
 				editor.style = synced.style;
 				Refuse("no recorded movement here: turn on Record throws, then throw it yourself");
 			}
+			if (editor.superToss != synced.superToss)
+				SwitchToss(index);
 			// the Throw dropdown switched: the rows the new style needs, with their defaults
 			const bool styleChanged = editor.style != synced.style;
 			if (styleChanged) {
@@ -559,6 +592,7 @@ namespace nade {
 				|| editor.jumpTicks != synced.jumpTicks || editor.duck != synced.duck || partChanged;
 			if (!changed)
 				return;
+			editor.superToss = IsToss(editor);
 			synced = editor;
 			if (index < 0)
 				return; // a new lineup: read when it's saved
@@ -759,18 +793,6 @@ namespace nade {
 			const int index = Editing();
 			if (index >= int(lineups.size()))
 				return;
-			if (action == Action::SuperToss) {
-				// into the editor's rows: SyncEditor writes them to the lineup this same tick
-				editor.strength = 100.f;
-				editor.style = 3;
-				editor.run = editor.jump = synced.run = synced.jump = true; // or its defaults for a switched style go over these
-				constexpr int FULL_SPEED_TICKS = 40; // from standing still to running speed
-				editor.runTicks = std::max(editor.runTicks, FULL_SPEED_TICKS);
-				editor.jumpTicks = -MAX_LATE_JUMP;
-				editor.runYaw = 0.f;
-				editor.duck = false; // a crouched run is a slow one
-				return;
-			}
 			QAngle view;
 			Interfaces::m_pEngine->GetViewAngles(view);
 			const Vector origin = local->m_vecOrigin();
@@ -1688,7 +1710,6 @@ namespace nade {
 	void DuplicateSelected() { pending = Action::Duplicate; }
 	void WalkToSelected() { pending = Action::Walk; }
 	void TestSelected() { pending = Action::Test; }
-	void SuperToss() { pending = Action::SuperToss; }
 	void ImportHelper() { pending = Action::Import; }
 	void CopySelected() { pending = Action::Copy; }
 	void CopyAll() { pending = Action::CopyAll; }

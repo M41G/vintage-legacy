@@ -1482,9 +1482,9 @@ namespace menu
 			Info(Transient(MakeSlider("nadeStrength", "Strength", nadeEditor.strength, 0.0f, 100.0f, 0, "%")),
 				"100% is a left click, 50% both buttons, 0% a right click. Anything between is reached by holding the buttons for "
 				"just long enough, so it comes out the same every time."),
-			Info(MakeAction("nadeSuperToss", "Super toss", nade::SuperToss),
-				"Sets up the longest throw the game allows: a run at full speed, 100% strength, and a jump timed so the nade leaves "
-				"with all of its lift. A recorded bunny hop run-up goes further still."),
+			Info(Transient(MakeToggle("nadeSuperToss", "Super toss", nadeEditor.superToss)),
+				"The longest throw the game allows: a run at full speed, 100% strength, and a jump timed so the nade leaves with "
+				"all of its lift. Off puts your own throw settings back. A recorded bunny hop run-up goes further still."),
 			ShownWith(Transient(MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 1, 64, " ticks")), &nadeEditor.run),
 			ShownWith(Dial(Transient(MakeSlider("nadeRunDir", "Run direction", nadeEditor.runYaw, -180.0f, 180.0f, 0, DEGREES))), &nadeEditor.run),
 			ShownWith(Info(Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, -7, 32, " ticks")),

@@ -49,7 +49,7 @@ Nade lineups (Nades tab, standing on flat ground with a grenade out):
 
 - [ ] Strength at 0, 25, 50, 75 and 100%: Test throw goes further at each step, and twice at the same value lands in the
       same place.
-- [ ] Super toss sets Run + jump, Strength 100% and Throw after jump -7. Test throw jumps just after letting go and flies further
+- [ ] Super toss on sets Run + jump, Strength 100% and Throw after jump -7; off puts the old settings back. Test throw jumps just after letting go and flies further
       than the same run without the jump.
 - [ ] Run direction: drag the dial to Left side, then type 30 in its readout. Test throw runs that way, aim unchanged.
 - [ ] Record throws on: stand still, bunny hop, throw, press E when it lands. The lineup says Recorded movement, its path is
