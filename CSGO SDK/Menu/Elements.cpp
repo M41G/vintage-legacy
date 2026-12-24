@@ -212,8 +212,8 @@ namespace Menu {
 						if (g_Vars.antiaim.manual)
 							GUI::Controls::Checkbox(("Manual override"), &g_Vars.antiaim.distort_manual_aa);
 						GUI::Controls::Checkbox(("Spin"), &g_Vars.antiaim.distort_spin);
-						GUI::Controls::Slider(("Speed"), &g_Vars.antiaim.distort_speed, 1.f, 10.f, ("%.1f"));
-						GUI::Controls::Slider(("Range"), &g_Vars.antiaim.distort_range, 0.f, 360.f);
+						GUI::Controls::Slider(("Speed"), &g_Vars.antiaim_stand.distort_speed, 1.f, 10.f, ("%.1f"));
+						GUI::Controls::Slider(("Range"), &g_Vars.antiaim_stand.distort_range, 0.f, 360.f);
 
 						std::vector<MultiItem_t> distort_disablers = {
 							{ ("Fakewalking"), &g_Vars.antiaim.distort_disable_fakewalk },

@@ -657,7 +657,7 @@ namespace Interfaces
 		else if (air && !g_Vars.fakelag.when_air)
 			return false;
 		// moving
-		else if (moving && !g_Vars.fakelag.when_moving)
+		else if (!air && moving && !g_Vars.fakelag.when_moving)
 			return false;
 
 		fakelagData->m_iMaxChoke = !moving ? 1 : (int)g_Vars.fakelag.choke;

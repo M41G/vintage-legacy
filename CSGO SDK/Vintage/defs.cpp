@@ -378,6 +378,24 @@ namespace menu
 			return cards;
 		}
 
+		/* One condition's distortion. Global's prefix is the old shared card's, so old configs load. */
+		std::array<Control, 3> DistortionControls(const char* prefix, CVariables::ANTIAIM_STATE& state)
+		{
+			const auto id = [prefix](const char* name) { return GeneratedId(prefix, name); };
+			return { {
+				Info(MakeDropdown(id("Mode"), "Distortion", state.distort_mode, DISTORT_MODE_OPTIONS),
+					"Standing, moves your real around so resolvers can't pin it down, but only to angles where your head stays "
+					"behind cover, isn't sideways to an enemy and keeps clear of your LBY. Sway: smoothly back and forth. Hop: a "
+					"new random angle every packet, nothing for a resolver to learn. Dodge: hops, but keeps your head on the side "
+					"away from where an enemy last shot. Each tab has its own; with Own settings off it uses Global's."),
+				HiddenWhen(Info(MakeSlider(id("Range"), "Range", state.distort_range, 0.0f, 90.0f, 0, DEGREES),
+					"How far either side of your real it may go. Less where cover is tight: it never leaves it."),
+					nullptr, &state.distort_mode),
+				HiddenWhen(Info(MakeSlider(id("Speed"), "Sway speed", state.distort_speed, 1.0f, 10.0f, 1),
+					"Sway only: 1 swings once every 2 seconds, 10 five times a second."), nullptr, &state.distort_mode),
+			} };
+		}
+
 		/* ---- per-weapon rage settings: one card per group ---- */
 
 		constexpr int WEAPON_AIMBOT_COUNT = 13;
@@ -923,18 +941,10 @@ namespace menu
 			MakeToggle("antiAimManualBack", "Back", manualBack),
 			MakeToggle("antiAimManualRight", "Right", manualRight),
 		};
-		static Control antiAimDistortion[] = {
-			Info(MakeDropdown("distortMode", "Distortion", g_Vars.antiaim.distort_mode, DISTORT_MODE_OPTIONS),
-				"Standing, moves your real around so resolvers can't pin it down, but only to angles where your head stays "
-				"behind cover, isn't sideways to an enemy and keeps clear of your LBY. Sway: smoothly back and forth. Hop: a "
-				"new random angle every packet, nothing for a resolver to learn. Dodge: hops, but keeps your head on the side "
-				"away from where an enemy last shot. Moving, the game copies your real into the LBY, so it waits."),
-			HiddenWhen(Info(MakeSlider("distortRange", "Range", g_Vars.antiaim.distort_range, 0.0f, 90.0f, 0, DEGREES),
-				"How far either side of your real it may go. Less where cover is tight: it never leaves it."),
-				nullptr, &g_Vars.antiaim.distort_mode),
-			HiddenWhen(Info(MakeSlider("distortSpeed", "Sway speed", g_Vars.antiaim.distort_speed, 1.0f, 10.0f, 1),
-				"Sway only: 1 swings once every 2 seconds, 10 five times a second."), nullptr, &g_Vars.antiaim.distort_mode),
-		};
+		// not for the moving and air tabs: there the game shows the real, or there is no standing pose to move
+		static std::array<Control, 3> distortionGlobal = DistortionControls("distort", g_Vars.antiaim_stand);
+		static std::array<Control, 3> distortionFakeWalk = DistortionControls("antiAimFakeWalkDistort", g_Vars.antiaim_fakewalk);
+		static std::array<Control, 3> distortionCrouch = DistortionControls("antiAimCrouchDistort", g_Vars.antiaim_crouch);
 		static Control antiAimFakeWalk[] = {
 			MakeToggle("fakeWalk", "Fake-walk", g_Vars.misc.slow_walk),
 			MakeSlider("fakeWalkSpeed", "Fake-walk speed", g_Vars.misc.slow_walk_speed, 4, 14),
@@ -962,7 +972,7 @@ namespace menu
 		/* Left: the switches, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: protection,
 		   distortion, manual, fake-walk. */
 		constexpr int LEFT = 0, RIGHT = 1;
-		static Group antiAim[1 + AA_CONDITION_COUNT + 5];
+		static Group antiAim[1 + AA_CONDITION_COUNT + 7];
 		int groupCount = 0;
 		antiAim[groupCount++] = { "ANTI-AIM", antiAimMain, IM_ARRAYSIZE(antiAimMain), nullptr, 0, nullptr, 0, LEFT };
 		for (int condition = 0; condition < AA_CONDITION_COUNT; ++condition) {
@@ -971,7 +981,10 @@ namespace menu
 		}
 		antiAim[groupCount++] = { "FAKE LAG",   antiAimFakeLag,    IM_ARRAYSIZE(antiAimFakeLag),    nullptr, 0, nullptr, 0, LEFT };
 		antiAim[groupCount++] = { "PROTECTION", antiAimProtection, IM_ARRAYSIZE(antiAimProtection), nullptr, 0, nullptr, 0, RIGHT };
-		antiAim[groupCount++] = { "DISTORTION", antiAimDistortion, IM_ARRAYSIZE(antiAimDistortion), nullptr, 0, nullptr, 0, RIGHT };
+		// 0, 3 and 4: Global, Fake-walking and Crouching in AA_CONDITION_OPTIONS
+		antiAim[groupCount++] = { "DISTORTION", distortionGlobal.data(),   3, &aaCondition, 0, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "DISTORTION", distortionFakeWalk.data(), 3, &aaCondition, 3, nullptr, 0, RIGHT };
+		antiAim[groupCount++] = { "DISTORTION", distortionCrouch.data(),   3, &aaCondition, 4, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "MANUAL",     antiAimManual,     IM_ARRAYSIZE(antiAimManual),     nullptr, 0, nullptr, 0, RIGHT };
 		antiAim[groupCount++] = { "FAKE MOVES", antiAimFakeWalk,   IM_ARRAYSIZE(antiAimFakeWalk),   nullptr, 0, nullptr, 0, RIGHT };
 

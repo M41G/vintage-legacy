@@ -1636,6 +1636,8 @@ namespace menu::config
         bool           newRemoveSpreadSeen = false, newBodyAimWhenSeen = false; // the new rows: they win over the old ones
         bool           legacySkyboxColor = false, legacySkyboxSeen = false, newSkyboxColorSeen = false; // left World adjustment
         bool           legacyFastNades = false, legacyFastNadesSeen = false, newFastNadesSeen = false; // three rows made one
+        std::vector<std::pair<std::string, std::string>> sharedDistortion; // "Mode", "Range", "Speed" and their values, and
+        bool           newDistortionSeen = false;                          // whether the file has the other tabs' own ones
         const Control* colorControl = nullptr;
 
         /*
@@ -1775,6 +1777,9 @@ namespace menu::config
             if (section != Section::Keybinds)
             {
                 newSkyboxColorSeen  |= std::strcmp(key, "skyboxColorOn") == 0;
+                newDistortionSeen   |= std::strcmp(key, "antiAimFakeWalkDistortMode") == 0;
+                if (std::strcmp(key, "distortMode") == 0 || std::strcmp(key, "distortRange") == 0 || std::strcmp(key, "distortSpeed") == 0)
+                    sharedDistortion.emplace_back(key + std::strlen("distort"), value); // Global's now: read as usual below too
                 newFastNadesSeen    |= std::strcmp(key, "nadeFast") == 0;
                 if (std::strcmp(key, "nadeFastThrow") == 0 || std::strcmp(key, "nadeFastSwap") == 0
                     || std::strcmp(key, "nadeSkipDraw") == 0)
@@ -1948,6 +1953,12 @@ namespace menu::config
         if (legacyFastNadesSeen && !newFastNadesSeen)
             if (const Control* control = FindControl("nadeFast"))
                 ApplyValue(*control, legacyFastNades ? "true" : "false");
+        // Distortion was one card for every condition: each tab starts from it (2026-12-24)
+        if (!newDistortionSeen)
+            for (const auto& [name, value] : sharedDistortion)
+                for (const char* prefix : { "antiAimFakeWalkDistort", "antiAimCrouchDistort" })
+                    if (const Control* control = FindControl((prefix + name).c_str()))
+                        ApplyValue(*control, value.c_str());
         if (legacySkyboxSeen && !newSkyboxColorSeen)
             if (const Control* control = FindControl("skyboxColorOn"))
                 ApplyValue(*control, legacySkyboxColor ? "true" : "false");

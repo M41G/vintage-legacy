@@ -328,6 +328,7 @@ namespace Interfaces
 				m_movement_data->m_pCmd->buttons |= IN_DUCK;
 		}
 
+		const bool wasFakeWalking = g_Vars.globals.Fakewalking;
 		g_Vars.globals.Fakewalking = false;
 
 		// autostop reads this: on the landing command auto jump has already taken IN_JUMP away (it starts in the air)
@@ -425,13 +426,21 @@ namespace Interfaces
 					&& !g_Vars.globals.WasShootingInPeek
 					// not while the aimbot brakes for a shot (NoteStop): autostop stands aside for fake walk
 					&& (realtime >= g_Vars.globals.RageStopUntil || g_Vars.globals.RageStopUntil - realtime > 1.f)
-					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off
-					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f);
+					// the keys, not our speed: fake walk itself stops us every cycle, and on speed it switched itself off. Let go
+					// of, it still brings us to a stop: coasting on as a runner put the LBY on our head
+					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f
+						|| (wasFakeWalking && m_movement_data->m_pLocal->m_vecVelocity().Length2D() > 0.1f));
 				if (canAutoWalk && Interfaces::FakeLag::Get()->Exposed())
 					s_exposedUntil = realtime + 0.5f;
 				const bool autoFakeWalk = canAutoWalk && realtime < s_exposedUntil;
 
-				if (((g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled) || autoFakeWalk) && !nade::Busy()) {
+				// the key held while standing still is standing, and in the air a jump: it put the Fake-walking tab's anti-aim on
+				// a player who stood, and braked and choked over fake lag's own conditions in the air
+				const bool walking = (m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND)
+					&& (m_movement_data->m_pCmd->forwardmove != 0.f || m_movement_data->m_pCmd->sidemove != 0.f
+						|| m_movement_data->m_pLocal->m_vecVelocity().Length2D() > 0.1f);
+
+				if (((g_Vars.misc.slow_walk && g_Vars.misc.slow_walk_bind.enabled && walking) || autoFakeWalk) && !nade::Busy()) {
 
 					if (Weapon) {
 						if (weaponInfo.IsValid()) {

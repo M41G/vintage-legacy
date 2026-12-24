@@ -846,6 +846,9 @@ public:
 	config_option(int, base_yaw, 0);
 	config_option(int, jitter_mode, 0);
 	config_option(int, fake_yaw, 0);
+	config_option(float, distort_speed, 5.0f);
+	config_option(float, distort_range, 45.0f);
+	config_option(int, distort_mode, 0); // Off, Sway, Hop, Dodge (AntiAimMath.hpp: DistortYaw)
 	config_option(float, body_lean, 0.f);
 	config_option(float, inverted_body_lean, 0.f);
 
@@ -889,9 +892,6 @@ public:
 	config_keybind(mouse_override);
 	config_keybind(autodirection_override);
 
-	config_option(float, distort_speed, 5.0f);
-	config_option(float, distort_range, 45.0f);
-	config_option(int, distort_mode, 0); // Off, Sway, Hop, Dodge (AntiAimMath.hpp: DistortYaw)
 	config_option(bool, distort_manual_aa, false);
 	config_option(bool, distort_twist, false);
 	config_option(bool, distort_spin, false);

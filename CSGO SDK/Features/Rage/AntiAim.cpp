@@ -400,6 +400,12 @@ namespace Interfaces
 	}
 
 
+	// whose settings and base angles: a takeoff's first pose still counts as ground (it can write the LBY, so it needs the ground
+	// card's breaker), but a landing is ground at once: the last pose alone kept the air card for the whole first packet down
+	static bool InAir(C_CSPlayer* local) {
+		return !g_Vars.globals.m_bGround && !(local->m_fFlags() & FL_ONGROUND);
+	}
+
 	static constexpr float AIR_REAL_OFFSET = 45.f;        // real off straight back, toward one side, in the air
 	// one [lby] debug line, angles already relative to the real
 	static void LogLby(const char* format, ...) {
@@ -630,7 +636,11 @@ namespace Interfaces
 		// With freestanding hiding the head the turn only goes to a covered side, or not at all: every gap between
 		// key presses is a few such ticks, and the blind +90 swung the head out of cover on each of them
 		if (g_Vars.antiaim.last_move_decoy && onGround && move && !fakeWalking
-			&& g_Vars.globals.manual_aa == -1 && cmd->forwardmove == 0.f && cmd->sidemove == 0.f) {
+			// the keys, not the moves: Fast stop's braking writes those. (Auto peek walks back with no key held.) Not on a
+			// jump's own command: the 90 stayed in the LBY for the whole jump
+			&& g_Vars.globals.manual_aa == -1 && !g_Vars.globals.WasShootingInPeek
+			&& (LocalPlayer->m_fFlags() & FL_ONGROUND)
+			&& !(cmd->buttons & (IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT))) {
 			if (SafeYaw(flYaw + 90.f))
 				flYaw += 90.f;
 			else if (SafeYaw(flYaw - 90.f))
@@ -948,8 +958,8 @@ namespace Interfaces
 			// a flick not yet shown by the server is repeated as it was: a new delta or side each packet would hand the
 			// server whichever one it happened to be due on
 			const bool repeatFlick = m_flickPending;
-			if (repeatFlick) // (misdirection may have drawn a new real since: the flick's own yaw, which our LBY copy holds)
-				cmd->viewangles.y = misdirect ? g_Vars.globals.m_flBody : Math::AngleNormalize(flYaw + m_flickOffset);
+			if (repeatFlick) // (the real may have moved since: the flick's own yaw, which our LBY copy holds)
+				cmd->viewangles.y = g_Vars.globals.m_flBody;
 			else {
 				m_lastFlick = Interfaces::m_pGlobalVars->curtime;
 				cmd->viewangles.y = flYaw;
@@ -997,10 +1007,10 @@ namespace Interfaces
 		// the head in cover, not sideways to an enemy and 35+ from the LBY the server sent; never on flick or pre-flick
 		// ticks, which carry the LBY, not the head
 		if (!flickTick && !preFlickTick && (!*bSendPacket || !*bFinalPacket || fakeLagOff)) {
-			const int distortMode = g_Vars.antiaim.distort_mode;
+			const int distortMode = settings->distort_mode;
 			if (distortMode != DISTORT_OFF && !misdirect && firstCommand && onGround && !move && g_Vars.globals.manual_aa == -1) {
 				const float phase = distortMode == DISTORT_SWAY
-					? std::fmod(Interfaces::m_pGlobalVars->realtime * g_Vars.antiaim.distort_speed * 0.5f, 1.f)
+					? std::fmod(Interfaces::m_pGlobalVars->realtime * settings->distort_speed * 0.5f, 1.f)
 					: std::uniform_real_distribution<float>(0.f, 1.f)(generator);
 				const auto allowed = [&](float yaw) {
 					if (!SafeYaw(yaw))
@@ -1014,7 +1024,7 @@ namespace Interfaces
 					return !m_antiBrute || HeadSide(yaw, m_antiBruteShooterYaw) * m_antiBruteSide >= 0.f;
 				};
 				cmd->viewangles.y = DistortYaw(distortMode == DISTORT_DODGE ? DISTORT_HOP : distortMode, cmd->viewangles.y,
-					g_Vars.antiaim.distort_range, phase, allowed);
+					settings->distort_range, phase, allowed);
 			}
 		}
 
@@ -1093,7 +1103,7 @@ namespace Interfaces
 		const bool crouched = local->m_flDuckAmount() > 0.5f;
 		const bool fakeWalking = g_Vars.globals.Fakewalking; // the bind's or Fake-walk when seen
 		const bool moving = local->m_vecVelocity().Length2D() > 0.1f;
-		const char* condition = air ? (crouched ? "air crouch" : "in air") : fakeWalking ? "fake-walking"
+		const char* condition = InAir(local) ? (crouched ? "air crouch" : "in air") : fakeWalking ? "fake-walking"
 			: crouched ? "crouching" : moving ? "moving" : "standing";
 
 		AntiAimSnapshot& snap = m_snapshots[cmd->command_number % SNAPSHOTS];
@@ -1437,8 +1447,7 @@ namespace Interfaces
 	}
 
 	CVariables::ANTIAIM_STATE* C_AntiAimbot::ConditionSettings(C_CSPlayer* local) {
-		// the last pose's, as in Main: a standing jump's first pose can still write the LBY, so it needs the ground card's breaker
-		const bool air = !g_Vars.globals.m_bGround;
+		const bool air = InAir(local);
 		const bool crouched = local->m_flDuckAmount() > 0.5f;
 		const bool fakeWalking = g_Vars.globals.Fakewalking; // the bind's or Fake-walk when seen
 		const bool moving = local->m_vecVelocity().Length2D() > 0.1f;
@@ -1475,7 +1484,7 @@ namespace Interfaces
 		case 5: { // auto
 			// running, the server shows our real whatever the pitch, and half down only holds the head up higher
 			const auto local = C_CSPlayer::GetLocalPlayer();
-			if (g_Vars.globals.m_bGround && !g_Vars.globals.Fakewalking && local->m_vecVelocity().Length2D() > 0.1f)
+			if (!InAir(local) && !g_Vars.globals.Fakewalking && local->m_vecVelocity().Length2D() > 0.1f)
 				return DOWN_PITCH;
 			player_info_t info;
 			const PitchMemory& memory = m_pitch[m_target];
@@ -1496,7 +1505,7 @@ namespace Interfaces
 		float flRetValue = flViewAnlge + 180.f;
 		bool bUsingManualAA = g_Vars.globals.manual_aa != -1;
 
-		if (!g_Vars.globals.m_bGround) {
+		if (InAir(local)) {
 			// Back to the enemy, 45 to one side: the head stays on the far side of the body whichever way we
 			// strafe. It was movement +-135, which the WASD strafer turned with us: strafing sideways put the head
 			// sideways to the enemy, moving away from them put it toward them. 45 keeps it off "straight away from
@@ -1511,7 +1520,8 @@ namespace Interfaces
 			// misdirection draws its spots behind cover in the air too, so the cover has to be current
 			if (g_Vars.antiaim.misdirection && g_Vars.antiaim.freestand)
 				UpdateFreestand(local, flViewAnlge);
-			return flRetValue + m_airSide * AIR_REAL_OFFSET;
+			return flRetValue + m_airSide * AIR_REAL_OFFSET + settings->yaw_addition
+				+ RandomFloat(-settings->jitter_amount / 2, settings->jitter_amount / 2);
 		}
 		m_wasOnGround = true;
 
