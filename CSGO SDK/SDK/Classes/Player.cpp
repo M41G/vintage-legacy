@@ -173,7 +173,7 @@ Vector C_BasePlayer::GetViewHeight( ) {
 
 float C_BasePlayer::GetLayerSequenceCycleRate( C_AnimationLayer* pLayer, int iSequence ) {
 	using GetLayerSequenceCycleRateFn = float( __thiscall* )( void*, C_AnimationLayer*, int );
-	return Memory::VCall< GetLayerSequenceCycleRateFn >( this, 222 )( this, pLayer, iSequence );
+	return Memory::VCall< GetLayerSequenceCycleRateFn >( this, 217 )( this, pLayer, iSequence ); // 0x103a9460 in this build, not 222
 }
 
 C_AnimationLayer& C_BasePlayer::GetAnimLayer( int index ) {
@@ -269,6 +269,14 @@ float& C_CSPlayer::m_flSecondFlashAlpha( ) {
 
 float& C_CSPlayer::m_flVelocityModifier( ) {
 	return *( float* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_flVelocityModifier );
+}
+
+int& C_CSPlayer::m_iMoveState( ) {
+	return *( int* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_iMoveState );
+}
+
+bool& C_CSPlayer::m_bStrafing( ) {
+	return *( bool* )( ( uintptr_t )this + Engine::Displacement.DT_CSPlayer.m_bStrafing );
 }
 
 float& C_CSPlayer::m_flLowerBodyYawTarget( ) {

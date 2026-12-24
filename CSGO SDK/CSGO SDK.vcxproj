@@ -199,6 +199,7 @@
     <ClCompile Include="Libraries\minhook-master\src\trampoline.c" />
     <ClCompile Include="Features\Miscellaneous\Miscellaneous.cpp" />
     <ClCompile Include="Features\Miscellaneous\Movement.cpp" />
+    <ClCompile Include="Features\Miscellaneous\ServerPose.cpp" />
     <ClCompile Include="Hooking\Hooks\OverrideView.cpp" />
     <ClCompile Include="Hooking\Hooks\PacketStart.cpp" />
     <ClCompile Include="Hooking\Hooks\PaintTraverse.cpp" />

@@ -42,11 +42,11 @@ namespace
 			if (snap->sinceFlick >= 0.f)
 				snprintf(flick, sizeof(flick), "%.2f s ago", snap->sinceFlick);
 			snprintf(line, sizeof(line),
-				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, choked %d\n"
+				"[aa] hit by %s in %s for %d | about %.0f ms earlier you were %s (%s), speed %.0f, %s, duck %.2f, pitch %.0f, choked %d\n"
 				"   real %+.0f from view, fake %+.0f from real, LBY %+.0f from real (server's %+.0f), last flick %s, still for %.2f s, next LBY update in %.2f s | freestand cover %s | head spot: %s\n"
 				"   shooter %+.0f from your real (0 = your face toward them, 180 = your back), %+.0f from your fake, %+.0f from your LBY",
 				attackerName, hitgroup, damage, (Interfaces::m_pGlobalVars->realtime - snap->time) * 1000.f, snap->condition, snap->ownSettings ? "its own settings" : "the Global settings",
-				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->choked,
+				snap->speed, snap->onGround ? "on ground" : "in air", snap->duck, snap->pitch, snap->choked,
 				rel(snap->real, snap->view), rel(snap->fake, snap->real), rel(snap->lby, snap->real), rel(snap->serverLby, snap->real), flick, snap->stillFor, snap->untilUpdate,
 				snap->freestand ? "yes" : "no", snap->spot,
 				rel(toShooter.y, snap->real), rel(toShooter.y, snap->fake), rel(toShooter.y, snap->lby));
@@ -151,6 +151,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 	case hash_32_fnv1a_const("game_newmap"):
 	{
 		Engine::LagCompensation::Get()->ClearLagData();
+		Interfaces::AntiAimbot::Get()->OnNewMap();
 		g_Vars.globals.m_bNewMap = true;
 		g_Vars.globals.BobmActivityIndex = -1;
 		break; // fell through into bullet_impact with entity 0 (the world) as the shooter
@@ -267,7 +268,7 @@ void C_GameEvent::FireGameEvent(IGameEvent* pEvent) {
 					const char* weaponName = pEvent->GetString(XorStr("weapon"));
 					if (!strstr(weaponName, "grenade") && !strstr(weaponName, "inferno") && !strstr(weaponName, "molotov")
 						&& !strstr(weaponName, "flashbang") && !strstr(weaponName, "decoy"))
-						Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0);
+						Interfaces::AntiAimbot::Get()->OnHitTaken(pAttacker ? pAttacker->EntIndex() : 0, hitgroup == Hitgroup_Head);
 
 					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_antiaim)
 						LogHitTaken(local, pAttacker, attacker_info.szName, dmg_to_health, HitgroupToString(hitgroup).data());

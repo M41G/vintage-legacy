@@ -107,6 +107,22 @@ private:
 	IClientEntity* pEnt;
 };
 
+// what can stop `shooter`'s bullet on its way to an enemy: anything but the shooter and the enemies
+class CTraceFilterSkipEnemies : public ITraceFilter
+{
+public:
+	CTraceFilterSkipEnemies(C_CSPlayer* shooter) : m_shooter{ shooter } {}
+	bool ShouldHitEntity(IHandleEntity* pEntityHandle, int /*contentsMask*/);
+
+	virtual TraceType GetTraceType() const
+	{
+		return TraceType::TRACE_EVERYTHING;
+	}
+
+private:
+	C_CSPlayer* m_shooter;
+};
+
 class CTraceFilterSkipTwoEntities : public ITraceFilter
 {
 public:

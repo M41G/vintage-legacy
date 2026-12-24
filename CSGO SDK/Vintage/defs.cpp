@@ -52,7 +52,7 @@ namespace menu
 		const char* const AUTOSTOP_OPTIONS[]    = { "Between shots", "Full stop", "Duck", "Early" }; // bit order = AUTOSTOP_* in Movement.hpp
 		const char* const DEBUG_OUTPUT_OPTIONS[] = { "Console", "Log files" }; // bit order = misc.debug_output
 
-		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero" };
+		const char* const PITCH_OPTIONS[]       = { "Off", "Down", "Up", "Zero", "Half down", "Auto" };
 		const char* const AA_CONDITION_OPTIONS[] = { "Global", "Moving", "In air", "Fake-walking", "Crouching", "Air crouch" };
 		constexpr int AA_CONDITION_COUNT = IM_ARRAYSIZE(AA_CONDITION_OPTIONS);
 		const char* const FAKE_YAW_OPTIONS[]    = { "Off", "Opposite", "Opposite, wobbling", "Freestand (exposed)" };
@@ -104,9 +104,7 @@ namespace menu
 		const char* const PRIMARY_OPTIONS[]     = { "None", "SCAR-20 / G3SG1", "SSG-08", "AWP" };
 		const char* const SECONDARY_OPTIONS[]   = { "None", "Dualies", "Desert Eagle / R8 Revolver" };
 		const char* const UTILITY_OPTIONS[]     = { "Armor", "Flashbang", "HE grenade", "Molotov", "Smoke", "Decoy", "Taser", "Defuse kit" };
-		const char* const NADE_CLICK_OPTIONS[]  = { "Left click", "Both (half throw)", "Right click" };
-		const char* const NADE_RUN_OPTIONS[]    = { "Forward", "Back", "Left", "Right" };
-		const char* const NADE_STYLE_OPTIONS[]  = { "Stand", "Jump", "Run", "Run + jump" }; // bit 0 jump, bit 1 run (nade::Editor::style)
+		const char* const NADE_STYLE_OPTIONS[]  = { "Stand", "Jump", "Run", "Run + jump", "Recorded movement" }; // bit 0 jump, bit 1 run (nade::Editor::style)
 		const char* const INDICATOR_OPTIONS[]   = { "Exploits", "Damage override", "Prefer baim", "LBY", "LC", "Manual direction", "Bomb" };
 		const char* const MENU_SCALE_OPTIONS[]  = { "100%", "125%", "150%", "175%", "200%" };
 		const char* const EVENT_OPTIONS[]       = { "Bomb", "Damage dealt", "Damage taken", "Purchases", "Misses" };
@@ -146,6 +144,13 @@ namespace menu
 		Control EnabledWith(Control control, const bool* on)
 		{
 			control.disabledWhenOff = on;
+			return control;
+		}
+
+		// an angle slider drawn as a round dial: 0 at the top, positive to the right
+		Control Dial(Control control)
+		{
+			control.dial = true;
 			return control;
 		}
 
@@ -252,6 +257,8 @@ namespace menu
 		int menuScaleChoice = 2;
 		Group*   nadeLineupCard = nullptr; // its title and Delete's label follow the editor (SyncToCheat)
 		Control* nadeDeleteRow = nullptr;
+		Control* nadePartRow = nullptr; // the recorded run-up's: its label and range follow the lineup
+		Control* nadePartTicksRow = nullptr;
 
 		Control BindColor(const char* id, const char* label, FloatColor& target)
 		{
@@ -348,7 +355,10 @@ namespace menu
 			AntiAimCards cards{ { {
 				Info(MakeToggle(id("Override"), "Own settings", state.override_stand),
 					"Off: this condition uses Global's settings. On: it uses its own below, even when they are all Off."),
-				MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
+				Info(MakeDropdown(id("Pitch"), "Pitch", state.pitch, PITCH_OPTIONS),
+					"Half down (44) makes resolvers that test the pitch take you for a player without anti-aim: they shoot your fake. "
+					"Down (89) hides the head lowest. Auto uses Down while you run, where your real shows anyway, and Half down otherwise, "
+					"until an enemy keeps hitting your head on it: against them it switches to whichever gets you hit less."),
 				Info(MakeSlider(id("YawAddition"), "Yaw offset", state.yaw_addition, -180, 180, DEGREES),
 					"Turns your real from facing away from the enemy (0). Freestanding, when it finds cover, picks the angle "
 					"itself."),
@@ -370,7 +380,7 @@ namespace menu
 
 		/* ---- per-weapon rage settings: one card per group ---- */
 
-		constexpr int WEAPON_AIMBOT_COUNT = 12;
+		constexpr int WEAPON_AIMBOT_COUNT = 13;
 		constexpr int WEAPON_OTHER_COUNT  = 6;
 
 		/* One weapon type's settings, split into the AIMBOT and OTHER cards. Ids are unchanged, so old configs load. */
@@ -408,7 +418,9 @@ namespace menu
 				MakeToggle(id("PreferBody"), "Prefer body aim", rbot.prefer_body),
 				Info(BindFlags(id("BodyAimWhen"), "Body aim first when", { &rbot.body_aim_air, &rbot.body_aim_unsure,
 					&rbot.body_aim_missed }, BODY_AIM_OPTIONS),
-					"Shoots the body before the head on these targets, even when only a head shot would kill."),
+					"Shoots the body before the head on these targets, even when only a head shot would kill. In air, the scout also takes body shots of 60 damage or more, below your minimum damage."),
+				Info(MakeToggle(id("WaitForBody"), "Wait for a body kill", rbot.body_aim_if_lethal),
+					"Enemies below 75 hp: only their head shows and we guess where it is, but a body shot would kill. Holds up to 125 ms when their body is about to show, then shoots the head."),
 			} }, { {
 				MakeToggle(id("Autowall"), "Automatic penetration", rbot.autowall),
 				MakeToggle(id("AutoScope"), "Automatic scope", rbot.autoscope),
@@ -883,7 +895,8 @@ namespace menu
 			Info(MakeToggle("antiAimMisdirection", "Misdirection", g_Vars.antiaim.misdirection),
 				"Standing, fake-walking and in the air, your real head jumps to a new random spot every packet: usually out to "
 				"the left or right of the nearest enemy's line to you, sometimes in the middle. No one angle stays right for "
-				"a resolver. Your fake turns fully at random too, so it says nothing about where your real is.\n\n"
+				"a resolver. Your fake turns at random too, but never onto the enemy's line to your real head, so a shot at "
+				"it goes past.\n\n"
 				"With freestanding on, only spots behind cover are used. Manual directions win. Running on the ground, your "
 				"real stays as it was, and so it does with no enemy around.\n\n"
 				"While it moves your head it takes over from Never sideways, Distortion, Jitter, Yaw offset, the anti-brute and "
@@ -934,12 +947,16 @@ namespace menu
 			Info(MakeToggle("fakeLagEnabled", "Enabled", g_Vars.fakelag.enabled),
 				"With Double tap or Hide shots on, fake lag chokes 1 tick at most (fake-walk excepted): longer "
 				"chokes show to everyone as lag and use up the ticks the shift needs."),
-			BindFlags("fakeLagConditions", "Conditions", { &g_Vars.fakelag.when_moving, &g_Vars.fakelag.when_air,
+			Info(BindFlags("fakeLagConditions", "Conditions", { &g_Vars.fakelag.when_moving, &g_Vars.fakelag.when_air,
 				&g_Vars.fakelag.trigger_shooting, &g_Vars.fakelag.trigger_on_peek, &g_Vars.fakelag.lby_update,
 				&g_Vars.fakelag.break_lag_compensation }, LAG_WHEN_OPTIONS),
+				"On peek: just before an enemy could hit you round a corner it sends where you are, still hidden, then chokes as "
+				"long as the server allows, so your shot lands before they see you come out. Run out from at least 30 units "
+				"behind the corner; from closer, or with a scoped AWP, there isn't enough time. Not with a double tap charge held."),
 			MakeDropdown("fakeLagType", "Type", g_Vars.fakelag.choke_type, LAG_TYPE_OPTIONS),
 			MakeSlider("fakeLagLimit", "Limit", g_Vars.fakelag.choke, 2, 14, " t"),
-			MakeSlider("fakeLagAlternateLimit", "Alternate limit", g_Vars.fakelag.alternative_choke, 2, 14, " t"),
+			Info(MakeSlider("fakeLagAlternateLimit", "Alternate limit", g_Vars.fakelag.alternative_choke, 2, 14, " t"),
+				"The limit for On shot, LBY update and Break LC. On peek always uses the most the server allows."),
 			MakeSlider("fakeLagVariance", "Variance", g_Vars.fakelag.variance, 0.0f, 100.0f, 0, "%"),
 		};
 		/* Left: the switches, that condition's card and its jitter card (Jitter yaw only), fake lag. Right: protection,
@@ -1311,6 +1328,8 @@ namespace menu
 				nullptr, &esp.remove_scope_type),
 			HiddenWhen(BindColor("scopeLineInner", "Inner colour", esp.scope_line_inner), nullptr, &esp.remove_scope_type),
 			HiddenWhen(BindColor("scopeLineOuter", "Outer colour", esp.scope_line_outer), nullptr, &esp.remove_scope_type),
+			Info(MakeToggle("sameScopeSensitivity", "Same sensitivity in scope", esp.same_scope_sensitivity),
+				"Your mouse turns as far scoped as it does unscoped. Off: the game slows it down with the zoom."),
 			Info(MakeToggle("viewmodelInScope", "Viewmodel in scope", esp.viewmodel_in_scope),
 				"Keeps your gun on screen while a sniper is scoped, instead of the game hiding it."),
 			MakeToggle("removeSleeves", "Remove sleeves", esp.remove_sleeves),
@@ -1379,8 +1398,8 @@ namespace menu
 			MakeToggle("directionalStrafe", "Directional strafe", misc.autostrafer_wasd),
 			MakeToggle("autoPeek", "Auto peek", misc.autopeek),
 			Info(MakeToggle("retrackPeek", "Retrack peek", misc.retrack_peek),
-				"After an auto peek shot, keeps choking while you walk back, so the packet that finally goes out already has "
-				"you back at the peek spot: enemies never see you standing in the open after you shoot."),
+				"After an auto peek shot, chokes while you walk back, so enemies see you jump back instead of walking. The shot "
+				"itself always goes out at once."),
 			MakeToggle("autoPeekVisualise", "Auto peek visualise", misc.autopeek_visualise),
 			Inline(BindColor("autoPeekColor", "Auto peek colour", misc.autopeek_color)),
 			MakeToggle("instantStop", "Instant stop in air", misc.instant_stop),
@@ -1460,11 +1479,25 @@ namespace menu
 			Transient(MakeSlider("nadeYaw", "Yaw", nadeEditor.yaw, -180.0f, 180.0f, 2)),
 			// throw
 			Transient(MakeDropdown("nadeStyle", "Throw", nadeEditor.style, NADE_STYLE_OPTIONS)),
-			Transient(MakeDropdown("nadeClick", "Throw with", nadeEditor.click, NADE_CLICK_OPTIONS)),
+			Info(Transient(MakeSlider("nadeStrength", "Strength", nadeEditor.strength, 0.0f, 100.0f, 0, "%")),
+				"100% is a left click, 50% both buttons, 0% a right click. Anything between is reached by holding the buttons for "
+				"just long enough, so it comes out the same every time."),
+			Info(MakeAction("nadeSuperToss", "Super toss", nade::SuperToss),
+				"Sets up the longest throw the game allows: a run at full speed, 100% strength, and a jump timed so the nade leaves "
+				"with all of its lift. A recorded bunny hop run-up goes further still."),
 			ShownWith(Transient(MakeSlider("nadeRunTicks", "Run before throw", nadeEditor.runTicks, 1, 64, " ticks")), &nadeEditor.run),
-			ShownWith(Transient(MakeDropdown("nadeRunDir", "Run direction", nadeEditor.runDir, NADE_RUN_OPTIONS)), &nadeEditor.run),
-			ShownWith(Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, 0, 32, " ticks")), &nadeEditor.jump),
+			ShownWith(Dial(Transient(MakeSlider("nadeRunDir", "Run direction", nadeEditor.runYaw, -180.0f, 180.0f, 0, DEGREES))), &nadeEditor.run),
+			ShownWith(Info(Transient(MakeSlider("nadeJumpTicks", "Throw after jump", nadeEditor.jumpTicks, -7, 32, " ticks")),
+				"Below 0 the jump comes after letting go. The nade leaves 7 ticks after that, so -7 gives it the most lift."), &nadeEditor.jump),
 			Transient(MakeToggle("nadeDuck", "Crouch", nadeEditor.duck)),
+			// a recorded run-up, one part at a time
+			ShownWith(Info(Transient(MakeSlider("nadePart", "Part", nadeEditor.part, 1, 2)),
+				"Which stretch of the recorded movement the rows under it change. It is drawn in the theme colour in the game."), &nadeEditor.manyParts),
+			ShownWith(Info(Transient(MakeSlider("nadePartTicks", "Length", nadeEditor.partTicks, 1, 2, " ticks")),
+				"Longer or shorter: moves the jump, or the throw, at its end. A hop has none, it lasts until you land."), &nadeEditor.partHasLength),
+			ShownWith(Dial(Info(Transient(MakeSlider("nadePartTurn", "Turn", nadeEditor.partTurn, -180.0f, 180.0f, 0, DEGREES)),
+				"Turns the path from the start of this part on. Your aim at the throw stays: that is Pitch and Yaw.")), &nadeEditor.hasParts),
+			ShownWith(Transient(MakeToggle("nadePartDuck", "Crouch in this part", nadeEditor.partDuck)), &nadeEditor.hasParts),
 			// actions
 			HiddenWhen(MakeAction("nadeSave", "Save", nade::SaveNew), &nadeEditor.existing, nullptr),
 			ShownWith(MakeAction("nadeTest", "Test throw", nade::TestSelected), &nadeEditor.existing),
@@ -1473,6 +1506,12 @@ namespace menu
 			ShownWith(MakeAction("nadeDelete", "Delete", nade::DeleteSelected), &nadeEditor.existing),
 		};
 		nadeDeleteRow = &nadesEditor[IM_ARRAYSIZE(nadesEditor) - 1];
+		for (Control& row : nadesEditor) {
+			if (row.value == &nadeEditor.part)
+				nadePartRow = &row;
+			if (row.value == &nadeEditor.partTicks)
+				nadePartTicksRow = &row;
+		}
 		// the map's lineups are the list under these cards (DrawNadeList)
 		static Group nadesTab[] = {
 			{ "NADE HELPER", nadesHelper, IM_ARRAYSIZE(nadesHelper) },
@@ -1714,6 +1753,9 @@ namespace menu
 
 		nadeLineupCard->title = nade::GetEditor().existing ? "LINEUP" : "NEW LINEUP";
 		nadeDeleteRow->label = nade::DeleteArmed() ? "Click again to delete" : "Delete";
+		nadePartRow->label = nade::GetEditor().partName;
+		nadePartRow->maxValue = static_cast<float>(std::max(nade::GetEditor().parts, 2));
+		nadePartTicksRow->maxValue = static_cast<float>(nade::GetEditor().partMaxTicks);
 
 		if (liveSettings)
 			g_Vars.menu.ascent = ToFloatColor(ResolveColor(liveSettings->accentColor));

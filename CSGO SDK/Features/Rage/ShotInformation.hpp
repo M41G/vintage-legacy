@@ -1,5 +1,6 @@
 #pragma once
 #include "LagCompensation.hpp"
+#include "../Miscellaneous/ServerPoseMath.hpp"
 #include <vector>
 #include <deque>
 
@@ -32,6 +33,7 @@ namespace Engine
 		float cone = 0.f;          // inaccuracy + spread, radians
 		float inaccuracy = 0.f, spread = 0.f; // the cone's two parts, for the seed check
 		int seed = -1;             // our command's random seed & 255: the spread roll, if the server uses it
+		bool pellets = false;      // a shotgun: its impacts are different pellets'
 		bool retroMoved = false;   // retro-fire moved the shot to an older command (another seed and cone)
 		float speed = 0.f;
 		float accurateSpeed = 0.f;
@@ -39,9 +41,17 @@ namespace Engine
 		float lagCompMargin = 0.f; // seconds inside the server's backtrack limit (small = risky)
 		float latency = 0.f;       // our outgoing + incoming latency, seconds
 		float serverEvalTime = -1.f; // the moment the server will rewind this player to (LagCompMath ServerEvalTime)
+		bool ranThere = false;     // a snapshot acknowledged the shot's command
+		float serverSim = -1.f;    // their simulation time and origin on the server as it ran the shot (the snapshot that
+		float serverTime = 0.f;    // and the server's own time in that snapshot
+		Vector serverOrigin;       // acknowledged it); -1: not known
 		float updateMove = 0.f;    // units the target moved in its newest update (lag comp breaks past 64)
 		float eyeHeight = 0.f;     // eye above our origin when the shot was aimed
 		float packetPoseEyeHeight = 0.f; // the second model's eye for the same shot (see Movement.cpp), logged to compare
+		float legsEyeHeight = 0.f; // the eye our run of the server's legs has (ServerPose)
+		bool legsTrusted = false;  // ... and it was the one aimed from, after this many matching answers
+		int legsAgreed = 0;
+		ServerPoseMath::Legs legs; // what it animates
 		float headNow = 0.f, headPacket = 0.f; // head bone + 1.7 above our origin: this tick's pose, and the packet's first command's
 		float landCycle = 0.f, landWeight = 0.f; // our land animation layer (5) when aimed
 		int landAirTicks = 0; float landFallSpeed = 0.f; // the last landing: ticks in the air before it, fall speed at touchdown
@@ -51,6 +61,8 @@ namespace Engine
 		bool landFlag = false;     // our anim state's landing flag (0x109) when aimed: one of the two pull triggers
 		float animDuck = 0.f;      // our anim state's duck amount when aimed: the other (any value above 0 pulls)
 		bool fired = false;        // the server sent weapon_fire for it; still false at expiry = it never fired there
+		float firedTime = 0.f;     // when that came (realtime)
+		bool hitFirst = false;     // the server ran a hit on us before it, too late for our prediction to count it in
 		int tickbase = 0;          // our predicted tickbase on the shot command
 		float nextAttack = 0.f;    // the gun's next primary attack time as we saw it then
 		int dtCharged = 0;         // double tap ticks banked when we fired
@@ -73,9 +85,11 @@ namespace Engine
 		int scanPoints = 0;
 		int scanTargets = 0;
 		int waitTicks = 0;         // commands between a point first passing minimum damage and the shot
-		int waitGun = 0, waitSpeed = 0, waitHitchance = 0, waitEye = 0; // of those, ticks blocked by each reason
+		int waitGun = 0, waitSpeed = 0, waitHitchance = 0, waitEye = 0, waitBody = 0; // of those, ticks blocked by each reason
+		int health = 0;            // theirs at the shot
 		char stopNote[160] = "none";  // auto stop before this shot: kind, length, speeds
 		char wallNote[240] = "none";  // each wall our autowall went through for the aimed point
+		char peekNote[200] = "nothing sent yet"; // whether they could hit us at the last spot we sent (DescribePeek)
 	};
 
 	struct PlayerHurt_t {
@@ -109,5 +123,6 @@ namespace Engine
 		std::vector< WeaponFire_t > m_Weaponfire;
 
 		bool m_GetEvents = false;
+		float m_diedAt = 0.f; // our last death (realtime): a shot still on its way then never runs
 	};
 }

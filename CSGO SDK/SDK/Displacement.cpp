@@ -122,6 +122,7 @@ namespace Engine
 		Displacement.DT_CSPlayer.m_angEyeAngles = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_angEyeAngles[0]" ) );
 		Displacement.DT_CSPlayer.m_nSurvivalTeam = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_nSurvivalTeam" ) );
 		Displacement.DT_CSPlayer.m_bHasHelmet = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bHasHelmet" ) );
+		Displacement.DT_CSPlayer.m_bStrafing = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bStrafing" ) );
 		Displacement.DT_CSPlayer.m_bHasHeavyArmor = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bHasHeavyArmor" ) );
 		Displacement.DT_CSPlayer.m_ArmorValue = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_ArmorValue" ) );
 		Displacement.DT_CSPlayer.m_bScoped = pPropManager->GetOffset( XorStr( "DT_CSPlayer" ), XorStr( "m_bIsScoped" ) );
@@ -302,6 +303,7 @@ namespace Engine
 		Displacement.Function.m_LockStudioHdr = CallableFromRelative( Required( image_client, XorStr( "E8 ?? ?? ?? ?? 8D 47 FC" ) ) );
 		Displacement.Function.m_LineGoesThroughSmoke = Memory::Scan( image_client, XorStr( "55 8B EC 83 EC 08 8B 15 ?? ?? ?? ?? 0F 57 C0" ) );
 		Displacement.Function.m_RunSimulation = CallableFromRelative( Required( image_client, XorStr( "E8 ? ? ? ? A1 ? ? ? ? F3 0F 10 45 ? F3 0F 11 40" ) ) );
+		Displacement.Function.m_MouseSensitivityFactor = Memory::Scan( image_client, XorStr( "F3 0F 10 0D ?? ?? ?? ?? 0F 57 C0 3B CF 0F 4F F9" ) );
 		Displacement.Function.m_PredictionUpdate = Memory::Scan( image_client, XorStr( "55 8B EC 83 EC 08 53 56 8B F1 8B 0D ? ? ? ? 57 8B B9" ) );
 		Displacement.Function.m_TraceFilterSimple = Required( image_client, XorStr( "55 8B EC 83 E4 F0 83 EC 7C 56 52" ) ) + 0x3D; //xref : offset ??_7CTraceFilterSimple@@6B@ ; const CTraceFilterSimple::`vftable' 
 	}

@@ -60,8 +60,10 @@ namespace Engine {
 	// how they stand, and the yaws their anti-aim can be built around: what a pattern is learned and matched by
 	void CResolver::NoteStance(C_CSPlayer* player, C_AnimationRecord* record) {
 		const bool moving = record->m_vecAnimationVelocity.Length2D() > 0.1f && !record->m_bFakeFlicking && !record->m_bInPlace;
+		// a landing's first records count as the air: their LBY is the takeoff's, so it says nothing about how they run
+		const bool inAir = !(record->m_fFlags & FL_ONGROUND) || g_ResolverData[player->EntIndex()].m_bLanding;
 		record->m_Stance = record->m_bFakeWalking ? players::Stance::FakeWalking
-			: !(record->m_fFlags & FL_ONGROUND) ? players::Stance::InAir
+			: inAir ? players::Stance::InAir
 			: moving ? players::Stance::Moving // crouch-walking too: the walk resolver's, where the LBY is the real
 			: record->m_flDuckAmount > 0.5f ? players::Stance::Crouching : players::Stance::Standing;
 
@@ -72,7 +74,7 @@ namespace Engine {
 			from.known[int(reference)] = true;
 		};
 		// in the air only when it is a yaw they had there: the ground's says nothing about their head
-		if ((record->m_fFlags & FL_ONGROUND) || g_ResolverData[player->EntIndex()].m_AirLby.frozen)
+		if (!inAir || g_ResolverData[player->EntIndex()].m_AirLby.frozen)
 			note(players::Reference::Lby, record->m_flLowerBodyYawTarget);
 		note(players::Reference::SentYaw, record->m_flNetworkedEyeYaw);
 		if (auto local = C_CSPlayer::GetLocalPlayer()) {
@@ -108,12 +110,10 @@ namespace Engine {
 		record->m_iResolverStep = -1; // set by the rotating modes below
 		NoteStance(player, record);
 
-		// they fired on the newest command they sent: the angles we got are the shot's aim, with no anti-aim
-		// on that tick, so the networked yaw is the real one. A shot on an earlier, choked command doesn't
-		// count: the angles we receive then belong to the anti-aim tick after it
-		// And only unchoked: the server animates a packet on its first command, so on a choked packet the hitboxes carry
-		// that command's anti-aim yaw even when the last one was the shot
-		if (record->m_bIsShoting && record->m_iChokeTicks <= 1 && TIME_TO_TICKS(record->m_flShotTime) == TIME_TO_TICKS(record->m_flSimulationTime)) {
+		// they fired on their packet's first command: the server poses the whole packet from it, with no anti-aim on it, and
+		// sends that shot's angles, so the networked yaw is the real one. On a later command the hitboxes carry the first
+		// one's anti-aim yaw
+		if (ShotPosedYaw(record->m_iAfterShot, record->m_iChokeTicks)) {
 			record->m_iResolverMode = EResolverModes::RESOLVE_SHOT;
 			record->m_resolver_mode = XorStr("shot");
 			record->m_resolver_mode2 = XorStr("SHOT");
@@ -123,7 +123,11 @@ namespace Engine {
 
 		float speed = record->m_vecAnimationVelocity.Length();
 
-		if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace)
+		if (g_ResolverData[player->EntIndex()].m_bLanding) {
+			record->m_iResolverMode = EResolverModes::RESOLVE_AIR; // not the walk: their LBY isn't their real yet
+			StoreMove(player, record); // but they ran here: stopping next, they get the last-move guess
+		}
+		else if ((record->m_fFlags & FL_ONGROUND) && speed > 0.1f && !record->m_bFakeWalking && !record->m_bFakeFlicking && !record->m_bInPlace)
 			record->m_iResolverMode = EResolverModes::RESOLVE_WALK;
 		else if ((record->m_fFlags & FL_ONGROUND) && record->m_bFakeWalking)
 			record->m_iResolverMode = EResolverModes::RESOLVE_FAKEWALK;
@@ -533,8 +537,14 @@ namespace Engine {
 		const bool moving = IsMoving(record), onGround = record->m_fFlags & FL_ONGROUND;
 		// before ResolveYaw: it reads whether the LBY is their real
 		const bool seen = prev && !MissedPackets(record->m_flSimulationTime - prev->m_flSimulationTime, Interfaces::m_pGlobalVars->interval_per_tick);
-		data.m_AirLby.Update(seen, onGround, prev && record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget,
+		const bool changed = prev && record->m_flLowerBodyYawTarget != prev->m_flLowerBodyYawTarget;
+		const bool airLby = data.m_AirLby.frozen;
+		data.m_AirLby.Update(seen, onGround, changed,
 			record->m_vecAnimationVelocity.Length2D(), prev ? prev->m_vecAnimationVelocity.Length2D() : 0.f);
+		data.m_LbyWrite.Update(seen, onGround, record->m_iChokeTicks, changed);
+		data.m_bLanding = onGround && moving && !data.m_LbyWrite.written;
+		if (data.m_bLanding)
+			data.m_AirLby.frozen = airLby; // still the yaw they had in the air: one of the air guesses
 		record->m_LbyTiming = data.m_LbyTimer.Update(player->m_flAnimationTime(), onGround, moving, record->m_flLowerBodyYawTarget, seen,
 			// (the first record after dormancy has no velocity: a runner looks still there)
 			prev && !prev->m_bIsInvalid && (prev->m_fFlags & FL_ONGROUND) && !IsMoving(prev), prev ? prev->m_flLowerBodyYawTarget : 0.f);
@@ -623,7 +633,8 @@ namespace Engine {
 
 		const bool takeoffLby = prev && TakeoffLby(
 			!MissedPackets(record->m_flSimulationTime - prev->m_flSimulationTime, Interfaces::m_pGlobalVars->interval_per_tick),
-			record->m_fFlags & FL_ONGROUND, record->m_iChokeTicks, record->m_flLowerBodyYawTarget, prev->m_flLowerBodyYawTarget);
+			record->m_fFlags & FL_ONGROUND, record->m_iChokeTicks, record->m_flLowerBodyYawTarget, prev->m_flLowerBodyYawTarget,
+			g_ResolverData[player->EntIndex()].m_LbyWrite.written && IsMoving(prev) && IsMoving(record));
 		if (record->m_LbyTiming == LbyTiming::NoChange && !takeoffLby)
 			return;
 
@@ -696,7 +707,12 @@ namespace Engine {
 		}
 		record->m_angEyeAngles.y = std::remainder(slots[slot], 360.f);
 		record->m_iResolverStep = slot;
+		StoreMove(player, record);
+	}
 
+	// they ran on this record: what the standing guesses before it said is over, and the next ones start from here
+	void CResolver::StoreMove(C_CSPlayer* player, C_AnimationRecord* record)
+	{
 		// get lag data.
 		Encrypted_t<Engine::C_EntityLagData> pLagData = Engine::LagCompensation::Get()->GetLagData(player->EntIndex());
 		if (pLagData.IsValid()) {

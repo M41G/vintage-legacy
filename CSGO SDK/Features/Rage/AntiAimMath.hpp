@@ -101,6 +101,27 @@ inline bool FreestandYawSafe(const float* yaws, const bool* safe, int count, flo
 // Across a shooter's view, how far to the side our head sits (+ their right, units) with the real at `yaw`: a pitched
 // down model's head sits about HEAD_OUT out along its yaw. Facing them or away puts it in the middle
 constexpr float HEAD_OUT = 10.f;
+
+// the "Half down" pitch. Enemies who see a pitch past 45 take us for faking and resolve us; at 45 or less they take us for
+// a legit player and shoot the yaw we send, the fake (FamilyHook's test, 0x1007EB76, needs it on two packets in a row).
+// As close under 45 as rounds safely: the head still reaches most of the way out (14.8 units of 18.7 at 89, sniper, CT)
+constexpr float HALF_DOWN_PITCH = 44.f;
+constexpr float DOWN_PITCH = 89.f;
+
+// the "Auto" pitch, one enemy: their shots at our head while the server hid our real, per pitch. Half down until it gets us
+// headshot more than Down does; eight made-up shots a side make it start there and take more than one lucky hit to leave
+struct PitchMemory {
+	int userId = 0;
+	int hits[2] = {}, misses[2] = {}; // [0] half down, [1] down
+	void Add(float pitch, bool hit) {
+		const int side = std::fabs(pitch - DOWN_PITCH) < 1.f ? 1 : std::fabs(pitch - HALF_DOWN_PITCH) < 1.f ? 0 : -1;
+		if (side >= 0)
+			++(hit ? hits : misses)[side];
+	}
+	bool PrefersDown() const {
+		return (hits[0] + 2.f) / (hits[0] + misses[0] + 8.f) > (hits[1] + 2.8f) / (hits[1] + misses[1] + 8.f);
+	}
+};
 inline float HeadSide(float yaw, float shooterYaw) {
 	return HEAD_OUT * std::sin((yaw - shooterYaw) * 0.0174532925f);
 }
@@ -149,6 +170,18 @@ inline float FakeOffLine(float fakeYaw, float realYaw, float shooterYaw) {
 	if (std::fabs(HeadSide(fakeYaw, shooterYaw) - real) >= FAKE_HEAD_GAP)
 		return std::remainder(fakeYaw, 360.f);
 	return std::remainder(shooterYaw + (real >= 0.f ? -90.f : 90.f), 360.f);
+}
+
+// misdirection's fake: a random yaw from `draw`, taken again while its head sits on the shooter's line to the real one,
+// so an enemy who believes the fake shoots past the real. Not parked at 90 as FakeOffLine does: that gave the real's
+// side away. (Some fake always fits: a real in the middle leaves both far sides, one at a side everything past the middle)
+template <class Draw>
+inline float RandomFake(float realYaw, float shooterYaw, Draw draw) {
+	const float real = HeadSide(realYaw, shooterYaw);
+	float fake = draw();
+	for (int tries = 0; tries < 16 && std::fabs(HeadSide(fake, shooterYaw) - real) < FAKE_HEAD_GAP; ++tries)
+		fake = draw();
+	return fake;
 }
 
 // The two reals that put the head at `side`: one facing the shooter, one facing away

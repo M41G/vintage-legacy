@@ -431,25 +431,21 @@ bool Autowall::HandleBulletPenetration(Encrypted_t<C_FireBulletData> data) {
 			flDamageModifier = 0.16f;
 		}
 
+		// a teammate, on a server where bullets don't hurt teammates: the bullet stops in them unless the server says how far
+		// it goes through (server.dll 0x10423420). They counted as thin flesh, so we fired into their backs
+		else if (iEnterMaterial == CHAR_TEX_FLESH && g_Vars.ff_damage_reduction_bullets->GetFloat() == 0.f
+			&& data->m_Player->IsTeammate(ToCSPlayer((C_BasePlayer*)data->m_EnterTrace.hit_entity))) {
+			flPenetrationModifier = g_Vars.ff_damage_bullet_penetration->GetFloat();
+			if (flPenetrationModifier == 0.f)
+				return true;
+			flDamageModifier = 0.16f;
+		}
+
 		else {
 			flPenetrationModifier = (flEnterPenetrationModifier + flExitPenetrationModifier) * 0.5f;
 			flDamageModifier = 0.16f;
 		}
 
-
-		/*
-		// for some weird reason some community servers have ff_damage_reduction_bullets > 0 but ff_damage_bullet_penetration == 0
-		// so yeah, no shooting through teammates :)
-		else if( iEnterMaterial == CHAR_TEX_FLESH && ( data->m_Player->IsTeammate( ( C_CSPlayer* )( data->m_EnterTrace.hit_entity ) ) ) &&
-			g_Vars.ff_damage_reduction_bullets->GetFloat( ) >= 0.f ) {
-			//Look's like you aren't shooting through your teammate today
-			if( g_Vars.ff_damage_bullet_penetration->GetFloat( ) == 0.f )
-				return true;
-
-			//Let's shoot through teammates and get kicked for teamdmg! Whatever, atleast we did damage to the enemy. I call that a win.
-			flPenetrationModifier = g_Vars.ff_damage_bullet_penetration->GetFloat( );
-			flDamageModifier = 0.16f;
-		}*/
 
 		// if enter & exit point is wood we assume this is 
 		// a hollow crate and give a penetration bonus
@@ -654,20 +650,21 @@ float Autowall::FireBullets(Encrypted_t<C_FireBulletData> data) {
 	return -1.f;
 }
 
-float Autowall::DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, const Vector& start, const Vector& end) {
+float Autowall::DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, const Vector& start, const Vector& end, ITraceFilter* stoppers) {
 	CCSWeaponInfo* weaponData = weapon ? weapon->GetCSWeaponData().Xor() : nullptr;
 	if (!shooter || !weaponData || (end - start).Length() > weaponData->m_flWeaponRange)
 		return 0.f;
 
-	// only cover stops this bullet; players in the way are ignored
-	CTraceFilterWorldAndPropsOnly filter;
+	// unless told otherwise only cover stops this bullet; players in the way are ignored
+	CTraceFilterWorldAndPropsOnly coverOnly;
+	ITraceFilter* const filter = stoppers ? stoppers : &coverOnly;
 
 	C_FireBulletData data;
 	data.m_Player = shooter;
 	data.m_Weapon = weapon;
 	data.m_WeaponData = weaponData;
 	data.m_bPenetration = true;
-	data.m_Filter = &filter;
+	data.m_Filter = filter;
 	data.m_vecStart = start;
 	data.m_vecDirection = (end - start).Normalized();
 	data.m_flTraceLength = 0.f;
@@ -678,7 +675,7 @@ float Autowall::DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, co
 	float damage = 0.f;
 	while (data.m_flCurrentDamage > 5.f) {
 		const float remaining = (end - data.m_vecStart).Length();
-		TraceLine(data.m_vecStart, end, MASK_SHOT_PLAYER, &filter, &data.m_EnterTrace);
+		TraceLine(data.m_vecStart, end, MASK_SHOT_PLAYER, filter, &data.m_EnterTrace);
 
 		const float travelled = data.m_EnterTrace.fraction * remaining;
 		data.m_flTraceLength += travelled;

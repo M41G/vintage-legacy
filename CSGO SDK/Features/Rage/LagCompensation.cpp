@@ -243,6 +243,12 @@ namespace Engine
 		const float prevSimTime = hadPrev ? pThis->m_History.front().m_flSimulationTime : 0.f;
 		const bool prevInAir = hadPrev && !(pThis->m_History.front().m_iFlags & FL_ONGROUND);
 
+		const float prevEndVz = hadPrev && prevInAir ? pThis->m_History.front().m_flEndVz : NAN;
+		const bool prevDucked = hadPrev && (pThis->m_History.front().m_iFlags & FL_DUCKING);
+		const float prevHeight = hadPrev ? pThis->m_History.front().m_vecOrigin.z : 0.f;
+		const float prevTime = hadPrev ? pThis->m_History.front().m_flPrevSimulationTime : 0.f;
+		const int prevTicks = prevTime > 0.f && prevSimTime - prevTime < 0.5f ? TIME_TO_TICKS(prevSimTime - prevTime) : 0;
+
 		// add new record and get reference to newly added record.
 		auto record = Encrypted_t<C_LagRecord>(&pThis->m_History.emplace_front());
 		record->m_vecPrevVelocity = prevVelocity;
@@ -250,9 +256,15 @@ namespace Engine
 		record->m_bPrevInAir = prevInAir;
 
 		record->Setup(player);
+		record->m_iPrevTicks = prevTicks;
 		record->m_flRealTime = Interfaces::m_pEngine->GetLastTimeStamp();
 		record->m_flServerLatency = Engine::LagCompensation::Get()->m_flServerLatency;
 		record->m_flDuckAmount = anim_record->m_flDuckAmount;
+		const int packet = hadPrev ? TIME_TO_TICKS(simTime - prevSimTime) : 0;
+		if (packet > 0 && packet <= 32 && !(record->m_iFlags & FL_ONGROUND))
+			record->m_flEndVz = EndOfPacketVz(record->m_vecOrigin.z - prevHeight, packet, !prevInAir, prevEndVz,
+				int((record->m_iFlags & FL_DUCKING) != 0) - int(prevDucked),
+				g_Vars.sv_gravity->GetFloat(), Interfaces::m_pGlobalVars->interval_per_tick);
 		record->m_flEyeYaw = anim_record->m_angEyeAngles.yaw;
 		record->m_flNetworkedEyeYaw = anim_record->m_flNetworkedEyeYaw;
 		record->m_flMoveYaw = anim_record->m_flMoveYaw;
@@ -260,7 +272,7 @@ namespace Engine
 		record->m_Stance = anim_record->m_Stance;
 		record->m_References = anim_record->m_References;
 		record->m_flEyePitch = anim_record->m_angEyeAngles.pitch;
-		record->m_bIsShoting = anim_record->m_bIsShoting;
+		record->m_iAfterShot = anim_record->m_iAfterShot;
 		record->m_bIsValid = !anim_record->m_bIsInvalid;
 		record->m_bBonesCalculated = anim_data->m_bBonesCalculated;
 		record->m_flAnimationVelocity = player->m_PlayerAnimState()->m_velocity;

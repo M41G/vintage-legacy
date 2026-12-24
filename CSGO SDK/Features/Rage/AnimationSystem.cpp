@@ -476,8 +476,6 @@ namespace Engine
 		record->m_fFlags = player->m_fFlags();
 		record->m_flDuckAmount = player->m_flDuckAmount();
 
-		record->m_bIsShoting = false;
-		record->m_flShotTime = 0.0f;
 		record->m_bFakeWalking = false;
 
 		if (previous_record.IsValid()) {
@@ -494,7 +492,6 @@ namespace Engine
 		if (!previous_record.IsValid()) {
 			record->m_bIsInvalid = true;
 			record->m_vecVelocity.Init();
-			record->m_bIsShoting = false;
 			record->m_bTeleportDistance = false;
 
 			//auto animstate = player->m_PlayerAnimState( );
@@ -538,8 +535,17 @@ namespace Engine
 		}*/
 
 		if (weapon) {
-			record->m_flShotTime = weapon->m_fLastShotTime();
-			record->m_bIsShoting = record->m_flSimulationTime >= record->m_flShotTime && record->m_flShotTime > previous_record->m_flSimulationTime;
+			const float shotTime = weapon->m_fLastShotTime();
+			if (record->m_flSimulationTime >= shotTime && shotTime > previous_record->m_flSimulationTime)
+				record->m_iAfterShot = TIME_TO_TICKS(record->m_flSimulationTime) - TIME_TO_TICKS(shotTime);
+			// the pitch we got is the shot's, their head's is their anti-aim's: the last packet without a shot has it (logs:
+			// players who look straight down, level in these packets, hit 39% against 48%)
+			if (record->m_iAfterShot >= 0 && !ShotPosedPitch(record->m_iAfterShot))
+				for (size_t i = 1; i < pThis->m_AnimationRecord.size(); ++i)
+					if (pThis->m_AnimationRecord[i].m_iAfterShot < 0) {
+						record->m_angEyeAngles.x = pThis->m_AnimationRecord[i].m_angEyeAngles.x;
+						break;
+					}
 		}
 
 		record->m_bIsInvalid = false;
@@ -710,6 +716,7 @@ namespace Engine
 			// for the rest of the choke, and its counters and timers must not run once per choked tick
 			if (resolve && !player->IsTeammate(C_CSPlayer::GetLocalPlayer()) && !IsPlayerBot()) {
 
+				player->m_angEyeAngles().x = current->m_angEyeAngles.x; // not what they sent when a shot sat inside the packet
 				g_Resolver.DetectLbyBreaker(player, current.Xor(), previous.Xor());
 				g_Resolver.ResolveYaw(player, current.Xor());
 

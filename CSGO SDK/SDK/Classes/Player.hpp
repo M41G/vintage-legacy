@@ -92,6 +92,8 @@ public:
    float& m_flFlashDuration( );
    float& m_flSecondFlashAlpha( );
    float& m_flVelocityModifier( );
+   int& m_iMoveState( ); // 0 idle, 1 walk, 2 run: from the direction keys alone
+   bool& m_bStrafing( );
    float& m_flLowerBodyYawTarget( );
    float& m_flSpawnTime( );
    float& m_flHealthShotBoostExpirationTime( );

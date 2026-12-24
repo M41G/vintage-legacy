@@ -41,7 +41,6 @@ namespace Engine
 	class C_AnimationRecord {
 	public:
 		bool m_bIsInvalid;
-		bool m_bIsShoting;
 		bool m_bTeleportDistance;
 		bool m_bShiftingTickbase;
 		bool m_bResolved;
@@ -68,7 +67,7 @@ namespace Engine
 
 		float m_flChokeTime;
 		float m_flSimulationTime;
-		float m_flShotTime;
+		int m_iAfterShot = -1; // commands their packet ran after a shot in it (-1: none), see ShotPosedPitch
 		float m_flDuckAmount;
 		float m_flDelta;
 		float m_flLowerBodyYawTarget;

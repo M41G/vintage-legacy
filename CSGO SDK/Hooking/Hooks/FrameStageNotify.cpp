@@ -20,6 +20,7 @@ void RefreshPlacedPlayers(bool wanted); // ListLeavesInBox.cpp
 #include "../../Features/Visuals/ExtendedEsp.hpp"
 #include "../../Features/Miscellaneous/SkinChanger.hpp"
 #include "../../Features/Miscellaneous/Movement.hpp"
+#include "../../Features/Miscellaneous/ServerPose.hpp"
 #include "../../Utils/InputSys.hpp"
 #include "../../SDK/Classes/Exploits.hpp"
 #include "../../Features/Miscellaneous/Miscellaneous.hpp"
@@ -255,6 +256,10 @@ namespace Hooked
 		// last one's. The clears inside the lag compensation only run in game
 		if (!Interfaces::m_pEngine->IsInGame())
 			Engine::LagCompensation::Get()->ClearLagData();
+		if (stage == FRAME_NET_UPDATE_START)
+			ServerPose::OnSnapshotStart();
+		else if (stage == FRAME_NET_UPDATE_POSTDATAUPDATE_START)
+			ServerPose::OnSnapshotRead();
 		auto local = C_CSPlayer::GetLocalPlayer();
 		if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_END)
 			ISkinChanger::Get()->HoldView(stage == FRAME_RENDER_START);
@@ -624,8 +629,10 @@ namespace Hooked
 			else
 				g_Vars.globals.m_iServerType = -1; // no connected
 
-			if (!unloading)
-				players::Update(); // in menus too: a change made on the way out still gets saved
+			if (!unloading) { // in menus too: a change made on the way out still gets saved
+				players::Update();
+				nade::Flush();
+			}
 
 			Interfaces::Miscellaneous::Get()->Main();
 			// the last restores (world tint, sky, viewmodel FOV) ran just now: the DLL thread may take the hooks out
@@ -633,6 +640,7 @@ namespace Hooked
 				ISkinChanger::Get()->ReleaseGloves(); // on this thread: the unload thread would race the entity list
 				Interfaces::RestoreGameState(); // player hooks, glow, event listeners: the same race
 				players::Flush();
+				nade::Flush(true);
 				vintage::host::gameRestored = true;
 			}
 
@@ -668,17 +676,17 @@ namespace Hooked
 		if (g_Vars.globals.HackIsReady) {
 			if (stage == FRAME_NET_UPDATE_END && Interfaces::m_pEngine->IsConnected()) {
 
-				// the shot report's "origin:" line: where the server has us after a packet of ours, against our prediction.
-				// Before Start(): the report it prints can be for a shot this very snapshot answers
-				if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots) {
-					if (auto* us = C_CSPlayer::GetLocalPlayer())
-						for (SentPacket& packet : g_sentPackets)
-							if (!packet.answered && packet.command && packet.command == Interfaces::m_pClientState->m_nLastCommandAck()) {
-								packet.answered = true;
-								packet.error = us->m_vecOrigin() - packet.origin;
-								packet.modifier = us->m_flVelocityModifier();
-							}
-				}
+				// where the server has us after a packet of ours, against our prediction: the miss reasons and the shot
+				// report's "origin:" line. Before Start(): the shot it judges can be one this very snapshot answers
+				if (auto* us = C_CSPlayer::GetLocalPlayer())
+					for (SentPacket& packet : g_sentPackets)
+						if (!packet.answered && packet.command && packet.command == Interfaces::m_pClientState->m_nCommandAck()) {
+							packet.answered = true;
+							packet.answeredAt = Interfaces::m_pGlobalVars->realtime;
+							packet.error = us->m_vecOrigin() - packet.origin;
+							packet.modifier = us->m_flVelocityModifier();
+							ServerPose::OnAnswer(packet);
+						}
 				Engine::C_ShotInformation::Get()->Start();
 
 
@@ -705,7 +713,7 @@ namespace Hooked
 			// any shortfall is commands the server didn't run (CommandLimit.hpp). Not connected: back to the default
 			auto& probe = Engine::g_commandProbe;
 			auto* probeLocal = C_CSPlayer::GetLocalPlayer();
-			const int probeAck = Interfaces::m_pClientState->m_nLastCommandAck();
+			const int probeAck = Interfaces::m_pClientState->m_nCommandAck();
 			// judged only on the snapshot that acknowledges exactly its command: later commands (a double tap charge, a
 			// respawn's tickbase reset) muddy the count, and a stale probe after a level change never comes due (audit)
 			if (probe.pending && (probeAck > probe.command || probeAck < probe.command - 256))
@@ -728,7 +736,7 @@ namespace Hooked
 			// double tap check: once the server has processed a shift, the tickbase it networks
 			// for the next command must equal the one we pinned; any difference is a bad pin
 			auto local = C_CSPlayer::GetLocalPlayer();
-			const int acked = Interfaces::m_pClientState->m_nLastCommandAck();
+			const int acked = Interfaces::m_pClientState->m_nCommandAck();
 			if (g_DoubleTap.checkPending && local && acked >= g_DoubleTap.checkCommand - 1) {
 				g_DoubleTap.checkPending = false;
 

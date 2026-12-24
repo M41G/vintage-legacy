@@ -55,6 +55,8 @@ namespace Engine {
 		float m_flLbyChangeTime = 0.f; // simulation time their LBY last changed (or they last moved)
 		bool m_bLbyHeld = false;   // standing with no LBY update well past 1.1 s
 		AirLby m_AirLby;           // whether the LBY is a yaw they had in the air
+		LbyWrite m_LbyWrite;       // whether a mover's LBY on this record is its pose's
+		bool m_bLanding = false;   // just landed and running: the LBY is still the takeoff's
 		int m_iMoveStartSide = 0;  // side of their standing LBY their feet were on at their last move start (MoveStartSide)
 	};
 
@@ -62,6 +64,7 @@ namespace Engine {
 	private:
 		void ResolveAngles(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveWalk(C_CSPlayer* player, C_AnimationRecord* record);
+		void StoreMove(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveStand(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveAir(C_CSPlayer* player, C_AnimationRecord* record);
 		void ResolveFakewalk(C_CSPlayer* player, C_AnimationRecord* record);

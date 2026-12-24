@@ -18,4 +18,9 @@ namespace Interfaces
 		virtual ~FakeLag() {
 		}
 	};
+
+	inline int g_peekStartCommand = 0; // the last command an on-peek choke began on
+	// the shot log's "peek:" line, for a shot at `target` on `command`: could they hit us at the last spot we sent, and did an
+	// on-peek choke cover the way from there
+	void DescribePeek(C_CSPlayer* target, int command, char* note, size_t size);
 }

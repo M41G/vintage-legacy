@@ -49,8 +49,9 @@ namespace Interfaces
 		void Record(C_CSPlayer* local, Encrypted_t<CUserCmd> cmd, bool sent, bool realOnEveryTick);
 
 		void OnEnemyBullet(C_CSPlayer* shooter, const Vector& impact) override;
-		void OnHitTaken(int attacker) override;
+		void OnHitTaken(int attacker, bool head) override;
 		void OnRoundStart() override;
+		void OnNewMap() override { std::fill(std::begin(m_pitch), std::end(m_pitch), PitchMemory{}); }
 		float TargetYaw(C_CSPlayer* local, float fallback);
 
 		// hide in last miss, per enemy: an impact near our head waits as pending until no damage from them follows
@@ -76,6 +77,9 @@ namespace Interfaces
 		PendingMiss m_pending[65];
 		MissMemory  m_miss[65];
 		int   m_lastMiss = 0;
+		PitchMemory m_pitch[65]; // Auto pitch, kept over rounds until someone else takes the slot or the map changes
+		int   m_target = 0;      // the enemy TargetYaw last turned us against (0: none)
+		void  LearnPitch(int index, const AntiAimSnapshot& snap, bool hit);
 		float m_hurtAt[65] = {};   // when each enemy last hit us (realtime, like every time the miss tracking keeps)
 		int   m_flickSide = 1;                                       // which side the next LBY flick goes
 		float m_flickDelta = 60.f;                                   // the next flick's delta when it is random
@@ -96,6 +100,7 @@ namespace Interfaces
 		int m_ackBefore = 0; // the last command the server had run, as of the snapshot before this one
 		float m_packetReal = FLT_MAX; // the real on this packet's first command (after distortion), for the fake's line check
 		SpotDraw m_spot = { FLT_MAX, SPOT_NONE }; // misdirection's draw for this packet (FLT_MAX: none)
+		float m_takeoffYaw = FLT_MAX; // the takeoff yaw this packet started with, kept for its choked commands (FLT_MAX: none)
 		const char* m_liveSpot = "none"; // where the server has the head this packet, for the logs
 		bool  m_preFlicked = false; // the last packet was a pre-flick
 		float m_roundTripAverage = 0.f; bool m_pingSpike = false; // the ping guard on the flick
@@ -500,6 +505,7 @@ namespace Interfaces
 			// sets it. A packet the anti-aim stands aside for (shooting, E, a ladder) left the last packet's here (audit)
 			m_packetReal = Math::AngleNormalize(cmd->viewangles.y);
 			m_liveSpot = "none";
+			m_takeoffYaw = FLT_MAX;
 		}
 		if (YawDistance(g_Vars.globals.m_flServerLby, m_serverLbySeen) <= 0.5f)
 			m_ackBefore = Interfaces::m_pClientState->m_nLastCommandAck();
@@ -599,6 +605,8 @@ namespace Interfaces
 		// every resolver guess is measured from the shooter, so measure ours from them too
 		if (g_Vars.antiaim.at_targets)
 			m_view = TargetYaw(LocalPlayer, m_view);
+		else if (settings->pitch == 5)
+			TargetYaw(LocalPlayer, m_view); // for m_target
 
 		UpdateJitter();
 		cmd->viewangles.x = GetAntiAimX(settings, cmd->viewangles.x);
@@ -718,6 +726,10 @@ namespace Interfaces
 			flYaw = TakeoffYaw(enemyYaw, flYaw, RAD2DEG(std::atan2(velocity.y, velocity.x)),
 				std::uniform_real_distribution<float>(0.f, 1.f)(generator), [&](float yaw) { return SafeYaw(yaw); });
 		}
+		if (takeoff)
+			m_takeoffYaw = flYaw;
+		else if (misdirect && m_takeoffYaw != FLT_MAX)
+			flYaw = m_takeoffYaw; // the server poses the whole packet from it: the arrow and the LBY indicator showed an air yaw
 		const bool takeoffTurned = takeoff && YawDistance(flYaw, runYaw) > 0.01f; // no yaw fitted: the running yaw stays, and the logs say so
 
 		// https://github.com/VSES/SourceEngine2007/blob/master/se2007/engine/cl_main.cpp#L1877-L1881
@@ -768,14 +780,13 @@ namespace Interfaces
 			default:
 				break;
 			}
-			// misdirection: a random fake and nothing else, so it says nothing about the real. The line check below would
-			// park it at exactly 90 off their line on the side away from the real, and that gave the real's side away
+			const float packetReal = m_packetReal != FLT_MAX ? m_packetReal : flYaw;
+			// misdirection: a random fake, off the enemy's line to the real head and nothing more (AntiAimMath.hpp)
 			if (settings->fake_yaw != 0 && misdirect)
-				cmd->viewangles.y = std::uniform_real_distribution<float>(-180.f, 180.f)(generator);
+				cmd->viewangles.y = RandomFake(packetReal, enemyYaw, [&] { return std::uniform_real_distribution<float>(-180.f, 180.f)(generator); });
 			// the freestand fake is picked against freestand's real; hide-in-miss or jitter can move the real onto it
 			// (logs: fake 6 from the real, headshot). A fake inside 90 of the real fakes nothing: put it opposite
 			// (against the packet's real, the same one the line check below uses)
-			const float packetReal = m_packetReal != FLT_MAX ? m_packetReal : flYaw;
 			if (settings->fake_yaw != 0 && !misdirect && AngleDistance(cmd->viewangles.y, packetReal) < 90.f)
 				cmd->viewangles.y = Math::AngleNormalize(packetReal + 180.f);
 			// against an enemy who has shot at us the fake puts the head on the other side: a 180 fake of a real facing
@@ -789,7 +800,8 @@ namespace Interfaces
 			}
 			// and never on the enemy's line to the real head: with the real facing away, a fake 180 from it faced them, both
 			// heads sat on one line from their eye, and a shot at the fake went on into the real (AntiAimMath.hpp)
-			if (settings->fake_yaw != 0 && !misdirect && enemyYaw != FLT_MAX && g_Vars.globals.manual_aa == -1)
+			// a manual direction too: it picks the real, and manual back put the opposite fake right in front of it
+			if (settings->fake_yaw != 0 && !misdirect && enemyYaw != FLT_MAX)
 				cmd->viewangles.y = FakeOffLine(cmd->viewangles.y, packetReal, enemyYaw);
 		}
 
@@ -1103,6 +1115,8 @@ namespace Interfaces
 		snap.choked = Interfaces::m_pClientState->m_nChokedCommands();
 		snap.speed = local->m_vecVelocity().Length2D();
 		snap.duck = local->m_flDuckAmount();
+		snap.pitch = cmd->viewangles.x;
+		snap.realShown = m_firstCommands[(m_firstCommandNext + 63) % 64].moving || snap.choked == 0;
 		snap.spot = m_liveSpot;
 	}
 
@@ -1112,6 +1126,7 @@ namespace Interfaces
 	float C_AntiAimbot::TargetYaw(C_CSPlayer* local, float fallback) {
 		float best = FLT_MAX, bestSeen = FLT_MAX;
 		float yaw = fallback, seenYaw = fallback;
+		int nearest = 0, nearestSeen = 0;
 		const Vector ourEye = local->GetEyePosition();
 		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
 			auto player = C_CSPlayer::GetPlayerByIndex(i);
@@ -1121,7 +1136,7 @@ namespace Interfaces
 			const float distance = delta.Length();
 			const float toThem = RAD2DEG(std::atan2(delta.y, delta.x));
 			if (distance < best)
-				best = distance, yaw = toThem;
+				best = distance, yaw = toThem, nearest = i;
 			if (distance < bestSeen) {
 				CTraceFilterWorldOnly filter;
 				CGameTrace trace;
@@ -1129,9 +1144,10 @@ namespace Interfaces
 				ray.Init(player->GetEyePosition(), ourEye);
 				Interfaces::m_pEngineTrace->TraceRay(ray, MASK_SHOT_HULL, &filter, &trace);
 				if (trace.fraction > 0.97f)
-					bestSeen = distance, seenYaw = toThem;
+					bestSeen = distance, seenYaw = toThem, nearestSeen = i;
 			}
 		}
+		m_target = nearestSeen ? nearestSeen : nearest;
 		return bestSeen < FLT_MAX ? seenYaw : yaw;
 	}
 
@@ -1180,7 +1196,17 @@ namespace Interfaces
 		}
 	}
 
-	void C_AntiAimbot::OnHitTaken(int attacker) {
+	void C_AntiAimbot::LearnPitch(int index, const AntiAimSnapshot& snap, bool hit) {
+		player_info_t info;
+		// running or in the air says nothing about how they resolve a hidden real
+		if (snap.realShown || !snap.onGround || !Interfaces::m_pEngine->GetPlayerInfo(index, &info))
+			return;
+		if (m_pitch[index].userId != info.userId)
+			m_pitch[index] = PitchMemory{ info.userId };
+		m_pitch[index].Add(snap.pitch, hit);
+	}
+
+	void C_AntiAimbot::OnHitTaken(int attacker, bool head) {
 		if (attacker > 0 && attacker < 65) {
 			m_hurtAt[attacker] = Interfaces::m_pGlobalVars->realtime;
 			m_pending[attacker].active = false; // that bullet hit: not a miss
@@ -1193,6 +1219,8 @@ namespace Interfaces
 					m_miss[attacker].Add(HeadSide(snap.real, RAD2DEG(std::atan2(to.y, to.x))));
 					PickAgainst(m_miss[attacker], Interfaces::m_pGlobalVars->realtime);
 					m_lastMiss = attacker;
+					if (head)
+						LearnPitch(attacker, snap, true);
 				}
 			}
 		}
@@ -1275,6 +1303,8 @@ namespace Interfaces
 		// a shot beside where our head can be (body aim, a stale spot) says nothing about our head: not counted
 		const bool counted = std::fabs(side) <= HEAD_OUT * 1.5f;
 		if (counted) {
+			if (snap)
+				LearnPitch(index, *snap, false);
 			memory.Add(side);
 			PickAgainst(memory, now);
 		}
@@ -1429,11 +1459,23 @@ namespace Interfaces
 	float C_AntiAimbot::GetAntiAimX(Encrypted_t<CVariables::ANTIAIM_STATE> settings, float viewPitch) {
 		switch (settings->pitch) {
 		case 1: // down
-			return 89.f;
+			return DOWN_PITCH;
 		case 2: // up 
 			return -89.f;
 		case 3: // zero
 			return 0.f;
+		case 4: // half down
+			return HALF_DOWN_PITCH;
+		case 5: { // auto
+			// running, the server shows our real whatever the pitch, and half down only holds the head up higher
+			const auto local = C_CSPlayer::GetLocalPlayer();
+			if (g_Vars.globals.m_bGround && !g_Vars.globals.Fakewalking && local->m_vecVelocity().Length2D() > 0.1f)
+				return DOWN_PITCH;
+			player_info_t info;
+			const PitchMemory& memory = m_pitch[m_target];
+			return m_target && Interfaces::m_pEngine->GetPlayerInfo(m_target, &info) && memory.userId == info.userId && memory.PrefersDown()
+				? DOWN_PITCH : HALF_DOWN_PITCH;
+		}
 		default: // off: where we actually look
 			return viewPitch;
 		}

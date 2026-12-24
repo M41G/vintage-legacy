@@ -18,6 +18,15 @@ namespace Engine {
 			&& std::abs(std::remainder(eyeYaw - lby, 360.f)) > LBY_UPDATE_DELTA;
 	}
 
+	// An enemy's shot in a packet of `choke` commands, `after` of them later than the shot (-1: no shot in it). The server runs
+	// the packet in one tick and sends the shot's angles for the rest of it (sv_maxusrcmdprocessticks_holdaim, 1 by default),
+	// but takes the body's yaw from the first command and the head's pitch from the last one's own (server.dll 0x104330c0,
+	// 0x102f7890). So the angles we get are the real yaw only when the shot came first, the real pitch only when it came last
+	constexpr bool ShotPosedYaw(int after, int choke) { return after == (choke > 1 ? choke : 1) - 1; }
+	constexpr bool ShotPosedPitch(int after) { return after == 0; }
+	static_assert(ShotPosedYaw(0, 1) && ShotPosedPitch(0) && ShotPosedYaw(1, 2) && !ShotPosedPitch(1) && !ShotPosedYaw(0, 2)
+		&& !ShotPosedYaw(-1, 1) && !ShotPosedPitch(-1));
+
 	// Bullet-line elimination: world yaws at which a missed bullet would have gone through their head.
 	// A guess within RULED_OUT_RANGE of one of them is skipped.
 	constexpr int MAX_RULED_OUT = 24;
@@ -46,24 +55,24 @@ namespace Engine {
 		void Clear() { count = 0; }
 	};
 
-	// Picks guess number `misses` from a rotation, dropping any guess within 35 degrees of an earlier one
+	// Picks guess number `misses` from a rotation, dropping any guess within `merge` degrees of an earlier one
 	// so no shot repeats an angle, then moving on past any ruled-out guess (all ruled out: ignore the list).
 	// `ids` gives each raw guess a fixed slot id (what kind of guess it is); `index` gets the picked guess's id, for
 	// learning, and `learnedId` starts the rotation at that guess when it is in this record's list (else at the first).
 	// The deduped position was learned once: the list changes length between records (cover found or not, a last move
 	// or not), so a learned position pointed at a different guess on the next record. Result in [-180, 180].
 	inline float PickYaw(int misses, const float* raw, const int* ids, int rawCount, const RuledOutYaws* ruled = nullptr,
-		int* index = nullptr, int learnedId = -1) {
+		int* index = nullptr, int learnedId = -1, float merge = 35.f) {
 		float picked[16];
 		int pickedId[16];
 		int count = 0;
-		// where the learned guess sits: its own entry, or the earlier one it was within 35 degrees of and merged into
+		// where the learned guess sits: its own entry, or the earlier one it was within `merge` degrees of and merged into
 		// (dropped, it was lost and the rotation started at the first guess)
 		int base = -1;
 		for (int i = 0; i < rawCount && count < 16; ++i) {
 			int repeatOf = -1;
 			for (int j = 0; j < count && repeatOf < 0; ++j)
-				if (std::abs(std::remainder(raw[i] - picked[j], 360.f)) < 35.f)
+				if (std::abs(std::remainder(raw[i] - picked[j], 360.f)) < merge)
 					repeatOf = j;
 			if (repeatOf < 0) {
 				repeatOf = count;
@@ -74,7 +83,7 @@ namespace Engine {
 				base = repeatOf;
 		}
 		// the learned guess merged into another: a hit on that one is still the learned guess, so it is reported as
-		// such (reporting the other id made the learned slot drift to whatever sat within 35 degrees of it)
+		// such (reporting the other id made the learned slot drift to whatever sat within `merge` degrees of it)
 		const bool learnedMerged = base >= 0 && pickedId[base] != learnedId;
 		if (base < 0)
 			base = 0;
@@ -185,26 +194,30 @@ namespace Engine {
 		return PickYaw(misses, raw, ids, 9, ruled, index, learnedId);
 	}
 
-	// Air yaw: facing away from us, their LBY, behind their movement, then 50 degrees either side of away: three heads
-	// that far apart cover nearly every sideways head position.
+	// Air yaw: their LBY, facing away from us, behind their movement, then 50 degrees either side of away: three heads
+	// that far apart cover nearly every sideways head position. The LBY first: it is a yaw they really had this jump
+	// (simulated over full jumps: more head hits than away first on average, fewer against a decoy at takeoff)
 	// hasLby: the LBY is a yaw they had in the air (AirLby). Without that it is the ground's, and no guess here.
 	// hasMove: their sideways speed gives a real direction; without one (a jump on the spot) that guess is left out.
 	// The slot ids are by kind of guess, for learning, and 0 is the first: nothing learned yet reads as 0
-	constexpr int AIR_MOVE_GUESS = 1, AIR_LBY_GUESS = 4;
+	constexpr int AIR_LBY_GUESS = 0, AIR_MOVE_GUESS = 1, AIR_AWAY_GUESS = 4;
 	inline float AirYaw(int misses, float towardUsYaw, bool hasMove, float moveYaw, bool hasLby, float lby, int* index = nullptr, int learnedId = -1) {
 		constexpr float SIDE_STEP = 50.f;
+		// about a head's width: at 35 an LBY 30 degrees off away stood in for it, and away itself was never shot
+		constexpr float AIR_MERGE = 20.f;
 		const float away = towardUsYaw + 180.f;
-		float raw[5] = { away };
-		int ids[5] = { 0 };
-		int count = 1;
+		float raw[5];
+		int ids[5];
+		int count = 0;
 		const auto add = [&](int id, float yaw) { ids[count] = id; raw[count++] = yaw; };
 		if (hasLby)
 			add(AIR_LBY_GUESS, lby);
+		add(AIR_AWAY_GUESS, away);
 		if (hasMove)
 			add(AIR_MOVE_GUESS, moveYaw + 180.f);
 		add(2, away - SIDE_STEP);
 		add(3, away + SIDE_STEP);
-		return PickYaw(misses, raw, ids, count, nullptr, index, learnedId);
+		return PickYaw(misses, raw, ids, count, nullptr, index, learnedId, AIR_MERGE);
 	}
 
 	// The air guess for the next shot: the learned one, or after a miss (missedId, else -1) the one behind the guess that
@@ -213,8 +226,11 @@ namespace Engine {
 	inline float NextAirYaw(int missedId, int learnedId, float towardUsYaw, bool hasMove, float moveYaw, bool hasLby, float lby, int* index = nullptr) {
 		if (missedId < 0)
 			return AirYaw(0, towardUsYaw, hasMove, moveYaw, hasLby, lby, index, learnedId);
+		// not in this list: on to what comes after its place
+		if (missedId == AIR_LBY_GUESS && !hasLby)
+			return AirYaw(0, towardUsYaw, hasMove, moveYaw, false, lby, index);
 		if (missedId == AIR_MOVE_GUESS && !hasMove)
-			missedId = AIR_LBY_GUESS; // not in this list: on from the one before it (without an LBY, from the first)
+			missedId = AIR_AWAY_GUESS;
 		return AirYaw(1, towardUsYaw, hasMove, moveYaw, hasLby, lby, index, missedId);
 	}
 
@@ -226,9 +242,30 @@ namespace Engine {
 	// The server only writes an LBY as the yaw of the pose it is making. Its ground test is the PREVIOUS update's flag
 	// (server.dll 0x10437EF2, refreshed later at 0x10435532), so a jump's first pose in the air writes one too: a changed
 	// LBY on a record that ends in the air is the yaw of that record's pose
-	inline bool TakeoffLby(bool seen, bool onGround, int ticks, float lby, float previousLby) {
-		return seen && !onGround && ticks > 1 && lby != previousLby;
+	// `runner`: moving, with the pose before it on the ground (LbyWrite). Theirs was written also when it didn't change: a
+	// real held still
+	inline bool TakeoffLby(bool seen, bool onGround, int ticks, float lby, float previousLby, bool runner = false) {
+		return seen && !onGround && ticks > 1 && (lby != previousLby || runner);
 	}
+
+	// Whether the server wrote a mover's LBY on this record's pose, by the same test: the pose BEFORE it was on the ground.
+	// So a landing's first one or two records still carry the takeoff's LBY. A record's flag is its packet's last command's
+	// and the pose its first one's: with a choke, only a record that starts and ends on the ground surely posed there
+	// (a drop with one record in the air is no landing: its LBY is at most a packet old)
+	struct LbyWrite {
+		bool posedOnGround = true;  // the last record's pose
+		bool endedOnGround = true;  // the last record
+		bool written = true;        // a mover's LBY on this record is its pose's yaw
+		int airRecords = 0;         // of the last jump
+
+		void Update(bool seen, bool onGround, int ticks, bool lbyChanged) {
+			if (!onGround)
+				airRecords = !seen ? 2 : endedOnGround ? 1 : airRecords + 1;
+			written = !seen || posedOnGround || lbyChanged || (onGround && airRecords < 2);
+			posedOnGround = onGround && (!seen || ticks <= 1 || endedOnGround);
+			endedOnGround = onGround;
+		}
+	};
 
 	// That LBY is one pose's: a record moved `ticks` ahead is their next packet's pose once it is nearer to that one (the
 	// server blends the two: LagCompMath.hpp, ServerRecordIndex)

@@ -135,14 +135,19 @@ void ShownModel::MatchGloveSkin(const DrawModelState_t& state, ModelRenderInfo_t
 	const auto clientClass = entity ? entity->GetClientClass() : nullptr;
 	if (!clientClass)
 		return;
-	Drawn wearer = Drawn::Other;
+	C_BaseEntity* wearer = nullptr;
 	if (clientClass->m_ClassID == ClassId_t::CEconWearable)
-		wearer = WhoIs((C_BaseEntity*)entity->m_hOwnerEntity().Get());
+		wearer = (C_BaseEntity*)entity->m_hOwnerEntity().Get();
 	// a body wears the game's own copy of them: a CEconEntity with no owner, attached to it (client.dll 0x10362720)
 	else if (clientClass->m_ClassID == ClassId_t::CEconEntity && WhoIs((C_BaseEntity*)entity->moveparent().Get()) == Drawn::OurBody)
-		wearer = Drawn::OurBody;
-	const model_t* const model = ModelFor(wearer);
-	const ArmConfig* const arms = model ? ArmsOf(model) : nullptr;
+		wearer = (C_BaseEntity*)entity->moveparent().Get();
+	const model_t* const model = ModelFor(WhoIs(wearer));
+	const studiohdr_t* const shown = HeaderOf(model);
+	const CStudioHdr* const hdr = shown ? ((C_BaseAnimating*)wearer)->m_pStudioHdr() : nullptr;
+	// the pick can't be shown on every model (Replace): then the server's own is drawn, and its gloves stay as they are
+	if (!hdr || !hdr->_m_pStudioHdr || !MapFor(hdr->_m_pStudioHdr, shown))
+		return;
+	const ArmConfig* const arms = ArmsOf(model);
 	if (!arms)
 		return;
 	const int skin = std::atoi(arms->skin);

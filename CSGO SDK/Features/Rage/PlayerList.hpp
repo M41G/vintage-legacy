@@ -21,10 +21,12 @@ namespace players {
 		bool ownHitboxes = false; // the weapon's hitboxes replaced
 		int hitboxes = 0;         // HitboxBit; none set = nothing on them is shot
 		bool matchPattern = false; // the resolver starts from their pattern where it has one
+		bool matchBacktrack = false; // shoot them at the backtrack that hits them best, trying the others to find it
 		bool operator==(const Settings& o) const {
 			return friendly == o.friendly && forceSafe == o.forceSafe && priority == o.priority && ownDamage == o.ownDamage
 				&& minDamage == o.minDamage && ownHitchance == o.ownHitchance && hitchance == o.hitchance
-				&& ownHitboxes == o.ownHitboxes && hitboxes == o.hitboxes && matchPattern == o.matchPattern;
+				&& ownHitboxes == o.ownHitboxes && hitboxes == o.hitboxes && matchPattern == o.matchPattern
+				&& matchBacktrack == o.matchBacktrack;
 		}
 		bool operator!=(const Settings& o) const { return !(*this == o); }
 	};
@@ -50,6 +52,10 @@ namespace players {
 	// a judged shot: a hit on `hitgroup`, or a miss the resolver is to blame for (hitgroup -1)
 	// `proves`: the shot was a guessed yaw aimed at the head, so it says where the head was; else only the table counts it
 	void Learn(int entityIndex, Stance stance, const Angles& angles, int hitgroup, bool proves);
+	// a judged shot at a guessed yaw, `ticks` behind their newest record
+	void LearnBacktrack(int entityIndex, int ticks, bool hit);
+	// the backtrack range to shoot them at, of those they have a record in; -1: no preference
+	int BacktrackFor(int entityIndex, const bool (&has)[BACKTRACK_RANGES]);
 	// the yaw their pattern says for this stance; false: Match pattern off, or nothing proven yet
 	bool PatternYaw(int entityIndex, Stance stance, const References& now, float& yaw);
 	Match PatternMatch(int entityIndex, Stance stance); // what PatternYaw goes by, for the log

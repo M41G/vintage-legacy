@@ -58,7 +58,7 @@ namespace Autowall
 	bool HandleBulletPenetration(Encrypted_t<C_FireBulletData> data);
 	float FireBullets(Encrypted_t<C_FireBulletData> data);
 
-	// Damage `shooter`'s bullet still carries on reaching `end`, penetrating cover on the way;
-	// players never stop it. 0 when the cover stops it. For scoring hypothetical points (freestanding).
-	float DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, const Vector& start, const Vector& end);
+	// Damage `shooter`'s bullet still carries on reaching `end`, penetrating cover on the way; 0 when the cover stops it.
+	// `stoppers`: what else is in the way (none: players never stop it, for scoring hypothetical points as freestanding does).
+	float DamageToPoint(C_CSPlayer* shooter, C_WeaponCSBaseGun* weapon, const Vector& start, const Vector& end, ITraceFilter* stoppers = nullptr);
 }

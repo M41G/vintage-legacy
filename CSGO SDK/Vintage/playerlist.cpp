@@ -194,7 +194,10 @@ namespace menu::playerlist
 					std::snprintf(angle, sizeof(angle), "%s %+d\xC2\xB0   %d of %d", ReferenceName(match.reference),
 					              static_cast<int>(std::lround(match.offset)), match.agree, match.proofs);
 				else
-					std::snprintf(angle, sizeof(angle), "%s", match.proofs < players::MIN_PROOFS ? "not enough hits" : "no repeating angle");
+				{
+					const int needed = players::HitsNeeded(learned);
+					std::snprintf(angle, sizeof(angle), needed == 1 ? "%d more matching head hit" : "%d more head hits", needed);
+				}
 				Text(drawList, font, angleX, top + textDrop, match.found ? accent : TEXT_DIM, angle);
 			}
 			ImGui::Dummy(ImVec2(width, height * (players::STANCE_COUNT + 1)));
@@ -204,13 +207,66 @@ namespace menu::playerlist
 				        "Backwards: facing straight away from you\n"
 				        "Fake: the yaw they send\n"
 				        "Movement: the way they move\n"
-				        "\"4 of 5\": four of the last five head hits agree");
+				        "\"4 of 5\": four of the last five head hits agree\n"
+				        "\"2 more head hits\": what this stance still needs, if they agree\n"
+				        "\"1 more matching\": one more where we hit their head before\n"
+				        "It only goes down when we aimed at the head and had to guess the angle:\n"
+				        "not on bots, players with no fake, or an LBY flick");
+		}
+
+		// their best backtrack: our hits of our shots in each range, and the range that hits most
+		void DrawBacktrackTable()
+		{
+			const char* const RANGES[] = { "Newest", "1-4 ticks", "5-8 ticks", "9+ ticks" };
+			static_assert(IM_ARRAYSIZE(RANGES) == players::BACKTRACK_RANGES);
+
+			ImDrawList*  drawList = ImGui::GetWindowDrawList();
+			ImFont*      font     = Panel::GetFonts().monospace;
+			const ImVec2 origin   = ImGui::GetCursorScreenPos();
+			const float  width    = ImGui::CalcItemWidth();
+			const float  height   = Scaled(24.0f);
+			const float  gap      = Scaled(16.0f);
+			const float  textDrop = (height - font->FontSize) * 0.5f;
+			const float  edge     = Scaled(layout.groupPadding);
+			const float  top      = origin.y + height;
+			const int    best     = players::BestBacktrack(pattern.backtrack);
+
+			drawList->AddLine(ImVec2(origin.x - edge, std::floor(top)), ImVec2(origin.x + width + edge, std::floor(top)), ROW_RULE);
+			Text(drawList, font, origin.x, top + textDrop, TEXT_LABEL, "Backtrack");
+			float x = origin.x + TextSize(font, "Fake-walking").x;
+			for (int range = 0; range < players::BACKTRACK_RANGES; ++range)
+			{
+				const players::BacktrackShots& learned = pattern.backtrack.range[range];
+				char score[24];
+				std::snprintf(score, sizeof(score), "%d of %d", learned.Hits(), learned.shots);
+				x += gap + TextSize(font, RANGES[range]).x;
+				Text(drawList, font, x - TextSize(font, RANGES[range]).x, origin.y + textDrop, TEXT_DIM, RANGES[range]);
+				Text(drawList, font, x - TextSize(font, score).x, top + textDrop,
+				     range == best ? accent : learned.shots ? TEXT_TITLE : TEXT_FAINT, score);
+			}
+			x += gap * 1.5f;
+			Text(drawList, font, x, origin.y + textDrop, TEXT_DIM, "Best backtrack");
+			char result[24];
+			if (best < 0)
+				std::snprintf(result, sizeof(result), "%d more shots", players::BacktrackShotsNeeded(pattern.backtrack));
+			else
+				std::snprintf(result, sizeof(result), "%s", RANGES[best]);
+			Text(drawList, font, x, top + textDrop, best < 0 ? TEXT_DIM : accent, result);
+
+			ImGui::Dummy(ImVec2(width, height * 2.0f));
+			if (ImGui::IsItemHovered())
+				Tooltip("How often we hit them at each backtrack: how old the record we shot was.\n"
+				        "Only shots where we had to guess the angle count, and spread or a wall\n"
+				        "isn't held against it. The last 24 shots of each are kept.\n"
+				        "\"Best\" needs 5 shots in at least two of them to compare.");
 		}
 
 		void DrawPatternCard()
 		{
 			BeginCard("PATTERN");
 			DrawPatternTable();
+			ImGui::Dummy(ImVec2(0.0f, Scaled(layout.controlGap)));
+			DrawBacktrackTable();
 			ImGui::Dummy(ImVec2(0.0f, Scaled(layout.controlGap)));
 
 			// filled while it is on
@@ -233,6 +289,13 @@ namespace menu::playerlist
 					nextRefresh = 0.0;
 				}
 			}
+			if (editing.matchBacktrack ? AccentButton("Use their best backtrack: on") : Button("Use their best backtrack: off"))
+				editing.matchBacktrack = !editing.matchBacktrack;
+			if (ImGui::IsItemHovered())
+				Tooltip("Shoots them at the backtrack that hits them most, when it reaches your minimum\n"
+				        "damage. Until each one has 5 shots it tries the ones with the fewest first.\n"
+				        "Running, LBY flicks and their own shots show the real angle: those records\n"
+				        "still go first.");
 			EndCard();
 		}
 

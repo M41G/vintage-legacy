@@ -94,6 +94,17 @@ static void RemoveCrashHandlers( ) {
 	FreeLibraryAndExitThread( module, exitCode );
 }
 
+// The game can be closing while this runs (quit within seconds of its start): client.dll was unloaded under a signature
+// scan and the game crashed on its way out (2026-12-20 and 23). Nothing is left to start then, so this thread just ends
+static bool CreateInterfaces( void* reserved ) {
+	__try {
+		return Interfaces::Create( reserved );
+	}
+	__except( GetModuleHandleA( "server.dll" ) && GetModuleHandleA( "client.dll" ) ? EXCEPTION_CONTINUE_SEARCH : EXCEPTION_EXECUTE_HANDLER ) {
+		ExitThread( EXIT_FAILURE );
+	}
+}
+
 DWORD WINAPI Entry( DllArguments* pArgs ) {
 	// VINTAGE_INSECURE_GUARD (see Utils/InsecureGuard.hpp and CLAUDE.md): insecure, HvH servers only
 	if( !LaunchedInsecure( ) ) {
@@ -127,7 +138,7 @@ DWORD WINAPI Entry( DllArguments* pArgs ) {
 
 	// Create fails only before its first change to the game, so there is nothing to unhook: free the DLL, or it
 	// stayed loaded without a menu and the launcher refused every retry as "already loaded"
-	if( !Interfaces::Create( pArgs->lpReserved ) ) {
+	if( !CreateInterfaces( pArgs->lpReserved ) ) {
 		MessageBoxA( nullptr, "Vintage couldn't start: the game hasn't finished loading, or isn't build 1.36.2.9.\n"
 			"Inject again from the main menu.", "Vintage", MB_ICONERROR );
 		FreeSelf( pArgs, EXIT_FAILURE );

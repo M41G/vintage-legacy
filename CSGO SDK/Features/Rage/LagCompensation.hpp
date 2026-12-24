@@ -47,7 +47,6 @@ namespace Engine
 		float m_flEyePitch;
 		float m_flAnimationVelocity;
 
-		bool m_bIsShoting;
 		bool m_bIsValid;
 		bool m_bBonesCalculated;
 		bool m_bResolved;
@@ -61,6 +60,7 @@ namespace Engine
 		int m_iResolverMode;
 		bool m_bEarlyLby = false;
 		int m_iChokeTicks = 0;          // from the alive-loop layer (AnimationSystem)
+		int m_iAfterShot = -1;          // commands their packet ran after a shot in it (-1: none), for the shot log
 		float m_flLowerBodyYaw = 0.f;
 		float m_flNetworkedEyeYaw = 0.f; // what they sent; m_flEyeYaw is our resolved guess
 		float m_flMoveYaw = 0.f;         // direction their origin moved (air / fake-walk guesses hang off it)
@@ -83,6 +83,12 @@ namespace Engine
 		Vector m_vecPrevVelocity{};
 		float m_flPrevSimulationTime = 0.f;
 		bool m_bPrevInAir = false;
+		int m_iPrevTicks = 0;             // how many ticks that one's own packet carried (0: not known)
+		float m_flEndVz = NAN;            // in the air: vertical speed where their packet ended (EndOfPacketVz); NAN: not known
+		// for the shot log, lag breakers only
+		float m_flShotElapsed = 0.f;      // server time we counted from their packet running to our shot running
+		bool m_bReplayed = false;         // the record before, moved on as a shot's would be: how far off it came out
+		Vector m_vecReplayOff{};
 
 		float GetAbsYaw();
 		matrix3x4_t* GetBoneMatrix();

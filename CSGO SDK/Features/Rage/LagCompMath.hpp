@@ -31,6 +31,16 @@ namespace Engine {
 		return count - 1;
 	}
 
+	// How many of our records (newest first) reached the server only after our shot ran there: none of those is the one it
+	// used. `newestThere` is their simulation time in the snapshot that acknowledged the shot. The shot's events come up to
+	// 300 ms after it, and by then a lag breaker's next packet stood for the one the server had
+	inline int RecordsAfterShot(const float* simTimes, int count, float newestThere, float interval) {
+		int after = 0;
+		while (after < count && simTimes[after] > newestThere + interval * 0.5f)
+			++after;
+		return after;
+	}
+
 	inline float ServerEvalTime(float arrival, float serverOutLatency, float lerp, float simTime, float maxUnlag) {
 		const float correct = std::clamp(serverOutLatency + lerp, 0.f, maxUnlag);
 		if (std::abs(correct - (arrival - simTime)) > 0.2f)
@@ -51,6 +61,11 @@ namespace Engine {
 		return updateRate > 0.f ? std::max(interp, ratio / updateRate) : interp;
 	}
 
+	// When the server ran a player's packet, by its own clock. Their simulation time may run 0 to 4 ticks ahead of it
+	// (sv_clockcorrection_msecs 30, 1.36.2.9 server.dll 0x102e8a80), and the snapshot that brought the record can be late
+	// (lost ones), but neither can be earlier than the run: the earlier of the two is the closer
+	inline float RanOnServer(float simTime, float seenAt) { return std::min(simTime, seenAt); }
+
 	// A lag-compensation breaker isn't rewound: the server checks our shot against where their newest packet put them
 	// when the shot runs there, and every packet they send before then moves them on. elapsed is that server time,
 	// from the snapshot that brought their newest record to our shot running (the snapshot's age plus our round trip);
@@ -63,7 +78,7 @@ namespace Engine {
 	// The same, or -1 when our shot reaches the server within `margin` of one of their packets: which comes first is a
 	// coin flip there (their choke varies a tick or two, our ping jitters), and a shot on the wrong side of it aimed a
 	// whole packet off (logs: "aimed at their newest packet; the server had them 81 units from there"). elapsed runs
-	// from the server running their newest packet (its simulation time) to our shot running there
+	// from the server running their newest packet (RanOnServer) to our shot running there
 	inline int PacketsBeforeShotSafe(float elapsed, int cycleTicks, float interval, float margin) {
 		const float cycle = std::max(cycleTicks, 1) * interval;
 		// a quarter of the cycle at most: under 5 ticks no point is two ticks clear of both packets (audit)
@@ -77,11 +92,16 @@ namespace Engine {
 		return packets;
 	}
 
-	// An air strafer's velocity turns a little every tick. Its turn per tick, from the direction they were going at two
-	// records `ticks` apart; capped, as one odd record shouldn't send the prediction round in circles
+	// a double tap teleport runs a packet's worth of commands while their clock moves a tick or two: 70 units read as 4480
+	// u/s, and predicting from that aimed a whole packet off
+	inline bool RanMoreThanItShows(float speed, float endVz) { return speed > 1000.f || std::fabs(endVz) > 1500.f; } // (NAN: false)
+
+	// An air strafer's velocity turns a little every tick. Its turn per tick, from their direction in two records: each is
+	// its packet's average, about the packet's middle, so they lie half of both packets apart (a 14 then a 4 tick packet
+	// read 6.75 for a real 3). Capped, as one odd record shouldn't send the prediction round in circles
 	constexpr float MAX_STRAFE_TURN = 15.f;
-	inline float StrafeTurnPerTick(float yawNow, float yawBefore, int ticks) {
-		return std::clamp(std::remainder(yawNow - yawBefore, 360.f) / std::max(ticks, 1), -MAX_STRAFE_TURN, MAX_STRAFE_TURN);
+	inline float StrafeTurnPerTick(float yawNow, float yawBefore, int ticksNow, int ticksBefore) {
+		return std::clamp(std::remainder(yawNow - yawBefore, 360.f) / std::max((ticksNow + ticksBefore) * 0.5f, 1.f), -MAX_STRAFE_TURN, MAX_STRAFE_TURN);
 	}
 	inline void TurnVelocity(float& vx, float& vy, float degrees) {
 		const float r = degrees * 0.0174532925f, c = std::cos(r), s = std::sin(r);
@@ -93,18 +113,68 @@ namespace Engine {
 	// the game's jump: sqrt(2 * sv_gravity 800 * 57 units)
 	constexpr float JUMP_IMPULSE = 301.993377f;
 
-	// A record's vertical speed in the air is their average over the whole choke (origin moved / choke time) less one
-	// tick of gravity (AnimationSystem). Falling, the speed at the end of the choke is lower still: half the choke's
-	// gravity under the average. Predicting from the average put a 14-tick hopper ~16 units too high
-	inline float EndOfChokeVz(float recordVz, int chokeTicks, float gravity, float dt) {
-		return recordVz - gravity * dt * std::max(chokeTicks * 0.5f - 1.f, 0.f);
-	}
-
 	// one tick of free fall as the game moves a player: half the gravity before the move, half after
 	inline void FallTick(float& z, float& vz, float gravity, float dt) {
 		vz -= gravity * 0.5f * dt;
 		z += vz * dt;
 		vz -= gravity * 0.5f * dt;
+	}
+	inline float FallRise(float vz, int ticks, float gravity, float dt) {
+		const float time = ticks * dt;
+		return vz * time - gravity * time * time * 0.5f;
+	}
+
+	// the speed a jump's free fall starts from: a standing one is added to that tick's first half of gravity, a crouched one
+	// replaces it (1.36.2.9 server.dll 0x103fb89c, 0x103fb8a2)
+	inline float JumpSpeed(bool crouched, float gravity, float dt) {
+		return crouched ? JUMP_IMPULSE : JUMP_IMPULSE - gravity * dt * 0.5f;
+	}
+
+	constexpr float DUCK_LIFT = 9.f;
+
+	// Vertical speed at the end of a packet that ends in the air and rose `rise` over its `ticks`; `before` is that speed one
+	// packet earlier (0 on the ground, NAN not known). In the air all along, free fall ends half the packet's gravity under
+	// the average. With a jump inside the packet the average says nothing (tens of units off a packet later):
+	// - from the ground, the height alone gives a jump's speed, when it fits one a whole number of ticks old. A slope, a step
+	//   or a tired jump doesn't
+	// - from the air, they rose more than a fall allows: landed and jumped again (a bunny hop). The tick they landed on that
+	//   comes closest, the ground met somewhere inside it
+	// `duck`: +1 they ducked inside the packet, -1 stood up, 0 neither. In the air that lifts or drops their origin with no
+	// speed behind it (it read as a hop): then the fall from `before` is the answer, whatever the lift. shortcut: with a jump
+	// in the same packet the lift is taken as 9, half the hulls' difference; not found in the 1.36.2.9 server.dll
+	inline float EndOfPacketVz(float rise, int ticks, bool fromGround, float before, int duck, float gravity, float dt) {
+		const float fall = rise / (ticks * dt) - gravity * dt * ticks * 0.5f;
+		if (fromGround) {
+			float best = 0.03f, vz = fall;
+			for (int i = 0; i < (duck ? 4 : 2); ++i) {
+				const float up = i < 2 ? rise : rise - DUCK_LIFT * duck; // (ducked on the ground, or in the air after it)
+				const float jump = JumpSpeed(i % 2 != 0, gravity, dt), left = jump * jump - 2.f * gravity * up;
+				if (up <= 0.f || left <= 0.f)
+					continue;
+				const float airTicks = (jump - std::sqrt(left)) / (gravity * dt), off = std::fabs(airTicks - std::round(airTicks));
+				if (off < best && std::lround(airTicks) <= ticks)
+					best = off, vz = std::sqrt(left);
+			}
+			return vz;
+		}
+		if (std::isnan(before))
+			return fall;
+		const float extra = rise - FallRise(before, ticks, gravity, dt);
+		if (duck != 0 && extra * duck > -5.f && extra * duck < 20.f)
+			return before - gravity * dt * ticks;
+		if (extra - DUCK_LIFT * duck < 5.f)
+			return fall;
+		const float jump = JumpSpeed(false, gravity, dt);
+		float best = 5.f, vz = fall;
+		for (int landed = 1; landed < ticks; ++landed) {
+			if (before - gravity * dt * landed > 140.f)
+				continue; // rising faster than this the game finds no ground under them
+			const float floor = (FallRise(before, landed - 1, gravity, dt) + FallRise(before, landed, gravity, dt)) * 0.5f;
+			const float off = std::fabs(floor + FallRise(jump, ticks - landed, gravity, dt) + DUCK_LIFT * duck - rise);
+			if (off < best)
+				best = off, vz = jump - gravity * dt * (ticks - landed);
+		}
+		return vz;
 	}
 
 	// Breaking lag compensation: the server stops rewinding a player whose packet moved them more than 64 units (3D,

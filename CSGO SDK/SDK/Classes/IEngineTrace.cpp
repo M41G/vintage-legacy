@@ -2,9 +2,17 @@
 #include "entity.hpp"
 #include "../displacement.hpp"
 #include "../../source.hpp"
+#include "Player.hpp"
 
 bool CTraceFilterPlayersOnlySkipOne::ShouldHitEntity( IHandleEntity* pEntityHandle, int ) {
    return pEntityHandle != pEnt && ( ( IClientEntity* ) pEntityHandle )->GetClientClass( )->m_ClassID == CCSPlayer;
+}
+
+bool CTraceFilterSkipEnemies::ShouldHitEntity( IHandleEntity* pEntityHandle, int ) {
+   if ( pEntityHandle == ( IHandleEntity* ) m_shooter )
+	  return false;
+   ClientClass* pEntCC = ( ( IClientEntity* ) pEntityHandle )->GetClientClass( );
+   return !pEntCC || pEntCC->m_ClassID != CCSPlayer || m_shooter->IsTeammate( ( C_CSPlayer* ) pEntityHandle );
 }
 
 bool CTraceFilter::ShouldHitEntity( IHandleEntity* pEntityHandle, int ) {

@@ -20,6 +20,7 @@
 #include "Features/Visuals/CChams.hpp"
 
 #include "Features/Game/Prediction.hpp"
+#include "Features/Miscellaneous/ServerPose.hpp"
 
 #include <fstream>
 
@@ -395,6 +396,13 @@ void __fastcall hkUpdateClientSideAnimation( C_CSPlayer* player, void* edx ) {
 
 	if( g_Vars.globals.m_bUpdatingAnimations )
 		oUpdateClientSideAnimation( player );
+}
+
+typedef void( __thiscall* fnSetUpMovement )( CCSGOPlayerAnimState* state );
+fnSetUpMovement oSetUpMovement;
+void __fastcall hkSetUpMovement( CCSGOPlayerAnimState* state, void* edx ) {
+	ServerPose::OnSetUpMovement( state );
+	oSetUpMovement( state );
 }
 
 typedef void( __thiscall* fnVertexBufferLock )( void* ecx, int max_vertex_count, bool append, void* unk );
@@ -878,6 +886,10 @@ namespace Interfaces
 		static auto update_client_side_animation = Memory::Scan( XorStr( "client.dll" ), XorStr( "55 8B EC 51 56 8B F1 80 BE ? ? ? ? ? 74 36" ) );
 		oUpdateClientSideAnimation = Hooked::HooksManager.CreateHook<decltype( oUpdateClientSideAnimation ) >( &hkUpdateClientSideAnimation, ( void* )update_client_side_animation );
 
+		// the anim state's movement half (0x103b5d30), called once per update with the state alone
+		auto set_up_movement = Memory::Scan( XorStr( "client.dll" ), XorStr( "55 8B EC 83 E4 F8 81 EC 88 00 00 00 56 57 8B 3D ?? ?? ?? ?? 8B F1 8B CF" ) );
+		oSetUpMovement = Hooked::HooksManager.CreateHook<decltype( oSetUpMovement ) >( &hkSetUpMovement, ( void* )set_up_movement );
+
 		Hooked::HooksManager.Enable( );
 		return true;
 	}
@@ -917,6 +929,7 @@ namespace Interfaces
 
 		GameEvent::Get( )->Shutdown( );
 		GlowOutline::Get( )->Shutdown( );
+		Hooked::ScopeSensitivity( false );
 	}
 
 	void Destroy( ) {

@@ -60,7 +60,8 @@ namespace Interfaces {
 		if (zeusBotData->m_pLocalPlayer->m_flNextAttack() > Interfaces::m_pGlobalVars->curtime || zeusBotData->m_pLocalWeapon->m_flNextPrimaryAttack() > Interfaces::m_pGlobalVars->curtime)
 			return;
 
-		if (zeusBotData->m_pLocalWeapon->m_iItemDefinitionIndex() != WEAPON_ZEUS)
+		if (zeusBotData->m_pLocalWeapon->m_iItemDefinitionIndex() != WEAPON_ZEUS
+			|| zeusBotData->m_pLocalWeapon->m_iClip1() < 1) // the server takes the empty one away half a second after the shot
 			return;
 
 		zeusBotData->m_vecEyePos = zeusBotData->m_pLocalPlayer->GetEyePosition();
@@ -155,6 +156,7 @@ namespace Interfaces {
 				const float flDamage = Autowall::FireBullets(&fireData);
 				if (flDamage >= 105.f && bIsAccurate) {
 					Engine::C_ShotInformation::Get()->CreateSnapshot(pPlayer, zeusBotData->m_vecEyePos, vecHitboxPos, record, record->m_iResolverMode, Hitgroup_Stomach, HITBOX_STOMACH, int(flDamage));
+					Engine::C_ShotInformation::Get()->m_Shapshots.back().command = zeusBotData->m_pCmd->command_number; // finds its answer
 					if (g_Vars.esp.esp_enable && g_Vars.esp.hitmatrix)
 						IChams::Get()->AddHitmatrix(pPlayer, record->GetBoneMatrix());
 					IEsp::Get()->AddSkeletonMatrix(pPlayer, record->GetBoneMatrix());

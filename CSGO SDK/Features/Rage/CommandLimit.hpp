@@ -31,7 +31,21 @@ namespace Engine {
 			}
 		}
 		constexpr void Spend(int commands) { credit = std::max(0, credit - commands); }
+		// whether one more choked command stays clear of a repeat
+		constexpr bool RoomToChoke(int limit) const { return credit < limit - 1; }
 	};
+	static_assert([] { // choking while there is room: a whole choke normally, none repeated with a charge's credit still there
+		CommandCredit charged, normal;
+		charged.credit = 14;
+		int chargedChoke = 0, normalChoke = 0;
+		for (; chargedChoke < 14 && charged.RoomToChoke(16); ++chargedChoke)
+			charged.Tick(0, 16);
+		charged.Tick(chargedChoke + 1, 16);
+		for (; normalChoke < 14 && normal.RoomToChoke(16); ++normalChoke)
+			normal.Tick(0, 16);
+		normal.Tick(normalChoke + 1, 16);
+		return chargedChoke == 1 && charged.repeats == 0 && normalChoke == 14 && normal.repeats == 0;
+	}());
 	static_assert([] { // a 14 tick charge, the shot, then 14 choked: 12 repeats; sending every tick saves nothing up
 		CommandCredit charged, normal;
 		for (int i = 0; i < 14; ++i)

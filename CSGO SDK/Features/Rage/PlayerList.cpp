@@ -13,8 +13,8 @@
 namespace players {
 	namespace {
 		constexpr uint64_t SESSION_ONLY = 1ull << 63; // an id made from a name: no Steam ID has the top bit
-		constexpr size_t MAX_SAVED = 500;
 		constexpr float REFRESH_SECONDS = 0.5f, SAVE_DELAY_SECONDS = 3.f;
+		constexpr float PATTERN_SAVE_SECONDS = 15.f; // writing hundreds of players takes milliseconds: not after every hit. Quitting mid-match loses this much
 		constexpr int MAX_DAMAGE = 130;    // the weapon slider's range: 100+ = HP + the rest
 		constexpr int MAX_COUNT = 1000000; // a loaded hit or miss count
 		constexpr int ALL_HITBOXES = HitHead | HitChest | HitStomach | HitPelvis | HitArms | HitLegs | HitFeet;
@@ -24,6 +24,7 @@ namespace players {
 			Settings settings;
 			Pattern pattern;
 			long long lastSeen = 0; // unix time
+			std::string json;       // as last saved, empty once anything here changed: a save rebuilds only those
 		};
 		// who is in each entity slot, read on the game thread for the menu's
 		struct Slot {
@@ -36,7 +37,7 @@ namespace players {
 		Slot slots[65];
 		bool loaded = false, dirty = false;
 		bool keepFile = false; // there is a file we couldn't read or set aside: never written over
-		float changedAt = 0.f, nextRefresh = 0.f; // realtime
+		float saveAt = 0.f, nextRefresh = 0.f; // realtime
 
 		void Print(const std::string& text) {
 			Interfaces::m_pCvar->ConsoleColorPrintf(Color(77, 145, 255), "[Vintage] ");
@@ -51,11 +52,13 @@ namespace players {
 
 		std::wstring File() { return Folder() + L"\\players.json"; }
 
-		void Changed(uint64_t id) {
+		void Changed(uint64_t id, float delay = SAVE_DELAY_SECONDS) {
 			if (id & SESSION_ONLY)
 				return;
-			if (!dirty) // from the first unsaved change: hits in a row kept putting the save off
-				changedAt = Interfaces::m_pGlobalVars->realtime;
+			known[id].json.clear();
+			// a later change never puts the save off: hits in a row kept doing that
+			const float at = Interfaces::m_pGlobalVars->realtime + delay;
+			saveAt = dirty ? (std::min)(saveAt, at) : at;
 			dirty = true;
 		}
 
@@ -75,11 +78,16 @@ namespace players {
 			settings.hitboxes &= ALL_HITBOXES;
 		}
 
+		// anything switched on. Not the numbers of overrides that are off: the menu fills those in
+		bool IsSetUp(const Settings& s) {
+			return s.friendly || s.forceSafe || s.priority || s.ownDamage || s.ownHitchance || s.ownHitboxes || s.matchPattern || s.matchBacktrack;
+		}
+
 		bool HasPattern(const Pattern& pattern) {
 			for (const StancePattern& stance : pattern.stance)
 				if (stance.sampleCount || stance.misses || std::any_of(std::begin(stance.hits), std::end(stance.hits), [](int n) { return n != 0; }))
 					return true;
-			return false;
+			return std::any_of(std::begin(pattern.backtrack.range), std::end(pattern.backtrack.range), [](const BacktrackShots& range) { return range.shots != 0; });
 		}
 
 		// text is checked before it is written, and every value's type before it is read: json throws on either
@@ -95,8 +103,12 @@ namespace players {
 				{ "ownDamage", s.ownDamage }, { "minDamage", s.minDamage },
 				{ "ownHitchance", s.ownHitchance }, { "hitchance", s.hitchance },
 				{ "ownHitboxes", s.ownHitboxes }, { "hitboxes", s.hitboxes },
-				{ "matchPattern", s.matchPattern },
+				{ "matchPattern", s.matchPattern }, { "matchBacktrack", s.matchBacktrack },
 			};
+			// each range: its shots, then their results as bits
+			nlohmann::json& backtrack = out["backtrack"] = nlohmann::json::array();
+			for (const BacktrackShots& range : player.pattern.backtrack.range)
+				backtrack.push_back(nlohmann::json::array({ range.shots, range.results }));
 			nlohmann::json& stances = out["pattern"] = nlohmann::json::object();
 			for (int i = 0; i < STANCE_COUNT; ++i) {
 				const StancePattern& stance = player.pattern.stance[i];
@@ -147,6 +159,15 @@ namespace players {
 			s.ownHitboxes = ReadBool(Field(in, "ownHitboxes"));
 			s.hitboxes = ReadInt(Field(in, "hitboxes"), 0, ALL_HITBOXES);
 			s.matchPattern = ReadBool(Field(in, "matchPattern"));
+			s.matchBacktrack = ReadBool(Field(in, "matchBacktrack"));
+			const nlohmann::json& backtrack = Field(in, "backtrack");
+			for (size_t k = 0; backtrack.is_array() && k < backtrack.size() && k < size_t(BACKTRACK_RANGES); ++k) {
+				if (!backtrack[k].is_array() || backtrack[k].size() != 2)
+					continue;
+				BacktrackShots& range = player.pattern.backtrack.range[k];
+				range.shots = ReadInt(backtrack[k][0], 0, BacktrackShots::MAX_SHOTS);
+				range.results = uint32_t(ReadInt(backtrack[k][1], 0, (1 << BacktrackShots::MAX_SHOTS) - 1)) & ((1u << range.shots) - 1); // never more hits than shots
+			}
 			for (int i = 0; i < STANCE_COUNT; ++i) {
 				const nlohmann::json& saved = Field(Field(in, "pattern"), StanceName(Stance(i)));
 				StancePattern& stance = player.pattern.stance[i];
@@ -186,8 +207,14 @@ namespace players {
 			const nlohmann::json all = nade::ParseJson(text.str());
 			if (!all.is_object()) {
 				keepFile = !MoveFileExW(file.c_str(), (file + L".broken").c_str(), MOVEFILE_REPLACE_EXISTING);
-				return Print(keepFile ? "couldn't read vintage\\players.json: the player list isn't saved this session"
+				Print(keepFile ? "couldn't read vintage\\players.json: the player list isn't saved this session"
 					: "couldn't read vintage\\players.json; kept it as players.json.broken");
+				// a power cut can leave the last save full of zeros: go back to the one before it
+				if (!keepFile && MoveFileExW((file + L".bak").c_str(), file.c_str(), 0)) {
+					Print("went back to the player list's save before that one");
+					Load();
+				}
+				return;
 			}
 			for (auto it = all.begin(); it != all.end(); ++it) {
 				const std::string& key = it.key();
@@ -196,28 +223,25 @@ namespace players {
 				const uint64_t id = std::strtoull(key.c_str(), nullptr, 10);
 				if (!id || id & SESSION_ONLY)
 					continue;
-				if (it.value().is_object())
-					known[id] = FromJson(it.value());
+				if (it.value().is_object()) {
+					Player& player = known[id] = FromJson(it.value());
+					player.json = ToJson(player).dump(); // now, not on the first save in the middle of a fight
+				}
 			}
 		}
 
 		// what players.json should hold now
 		std::string FileText() {
-			std::vector<std::pair<uint64_t, const Player*>> saved;
-			for (const auto& [id, player] : known)
-				if (!(id & SESSION_ONLY) && (player.settings != Settings() || HasPattern(player.pattern)))
-					saved.emplace_back(id, &player);
-			// players set up by hand first: strangers with only a learned pattern must not push them out of the file
-			std::sort(saved.begin(), saved.end(), [](const auto& a, const auto& b) {
-				const bool aSet = a.second->settings != Settings(), bSet = b.second->settings != Settings();
-				return aSet != bSet ? aSet : a.second->lastSeen > b.second->lastSeen;
-			});
-			if (saved.size() > MAX_SAVED)
-				saved.resize(MAX_SAVED);
-			nlohmann::json all = nlohmann::json::object();
-			for (const auto& [id, player] : saved)
-				all[std::to_string(id)] = ToJson(*player);
-			return all.dump();
+			// everyone, for good: a pattern goes only when it is cleared in the menu
+			std::string text = "{";
+			for (auto& [id, player] : known) {
+				if (id & SESSION_ONLY || !(IsSetUp(player.settings) || HasPattern(player.pattern)))
+					continue;
+				if (player.json.empty())
+					player.json = ToJson(player).dump();
+				text += (text.size() > 1 ? ",\"" : "\"") + std::to_string(id) + "\":" + player.json;
+			}
+			return text + "}";
 		}
 
 		// game thread. Written with the lock let go, so the menu never waits for the disk
@@ -233,13 +257,18 @@ namespace players {
 				text = FileText();
 			}
 			CreateDirectoryW(Folder().c_str(), nullptr);
-			// a temp file swapped in, so a crash mid-write can't leave half a file
+			// a temp file swapped in, so a crash mid-write can't leave half a file; the save before it stays as .bak
 			const std::wstring file = File(), temp = file + L".tmp";
 			std::ofstream out(temp);
 			out << text;
 			out.close(); // a full disk only shows when the data is flushed
-			if (out.fail() || !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING))
-				Print("couldn't write vintage\\players.json: the player list's last changes aren't saved");
+			if (out.fail() || (!ReplaceFileW(file.c_str(), temp.c_str(), (file + L".bak").c_str(), 0, nullptr, nullptr)
+				&& !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING))) { // (the first save: nothing to replace)
+				Print("couldn't write vintage\\players.json: the player list's last changes aren't saved yet, trying again soon");
+				std::lock_guard<std::mutex> guard(lock);
+				dirty = true;
+				saveAt = Interfaces::m_pGlobalVars->realtime + PATTERN_SAVE_SECONDS;
+			}
 		}
 
 		void Refresh() {
@@ -263,6 +292,7 @@ namespace players {
 				Player& player = known[slot.id];
 				player.name = name;
 				player.lastSeen = std::time(nullptr);
+				player.json.clear();
 			}
 		}
 
@@ -355,13 +385,15 @@ namespace players {
 			}
 			if (!Interfaces::m_pEngine->IsInGame()) {
 				std::fill(std::begin(slots), std::end(slots), Slot());
+				if (nextRefresh != 0.f)
+					saveAt = 0.f; // just left: save now
 				nextRefresh = 0.f; // the next map's players at once
 			}
 			else if (now >= nextRefresh) {
 				nextRefresh = now + REFRESH_SECONDS;
 				Refresh();
 			}
-			save = dirty && (!Interfaces::m_pEngine->IsInGame() || now - changedAt >= SAVE_DELAY_SECONDS);
+			save = dirty && now >= saveAt;
 		}
 		if (save)
 			Save();
@@ -379,7 +411,22 @@ namespace players {
 		if (!player)
 			return;
 		AddShot(player->pattern.stance[int(stance)], angles, hitgroup, proves);
-		Changed(slots[entityIndex].id);
+		Changed(slots[entityIndex].id, PATTERN_SAVE_SECONDS);
+	}
+
+	void LearnBacktrack(int entityIndex, int ticks, bool hit) {
+		std::lock_guard<std::mutex> guard(lock);
+		Player* const player = At(entityIndex);
+		if (!player)
+			return;
+		AddBacktrackShot(player->pattern.backtrack, ticks, hit);
+		Changed(slots[entityIndex].id, PATTERN_SAVE_SECONDS);
+	}
+
+	int BacktrackFor(int entityIndex, const bool (&has)[BACKTRACK_RANGES]) {
+		std::lock_guard<std::mutex> guard(lock);
+		const Player* const player = At(entityIndex);
+		return player && player->settings.matchBacktrack ? BacktrackToUse(player->pattern.backtrack, has) : -1;
 	}
 
 	Match PatternMatch(int entityIndex, Stance stance) {

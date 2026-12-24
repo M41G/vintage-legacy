@@ -521,6 +521,7 @@ public:
 		// a second model of the same eye, logged beside it (not used to aim yet): the pull worked out from the pose of
 		// the packet's first command, the one the server animates. Height above our origin
 		float m_flPacketPoseEyeHeight = 0.f;
+		float m_flLegsEyeHeight = 0.f;    // the eye as our own run of the server's legs has it (ServerPose), the same height
 		float m_flHeadHeightNow = 0.f;    // head bone + 1.7 above our origin, this tick's pose
 		float m_flHeadHeightPacket = 0.f; // the same at the first command of the packet the server holds
 		bool m_bJumpHeld = false; // jump held with auto bunny hop, before auto jump strips it on the landing command
@@ -779,7 +780,7 @@ public:
 	config_option(bool, early_stop, false);
 
 	config_option(bool, ignorelimbs_ifwalking, false);
-	config_option(bool, body_aim_if_lethal, false);
+	config_option(bool, body_aim_if_lethal, true); // a head shot waits a moment for a body that kills (BodyWait.hpp)
 	config_option(bool, between_shots, false);
 
 	config_option(bool, min_damage_override, false); // old menu only: the Damage override key alone switches it now
@@ -1233,6 +1234,7 @@ public:
 	config_option(int, remove_scope_type, 0);
 	config_option(bool, remove_scope_zoom, false);
 	config_option(bool, remove_scope_blur, false);
+	config_option(bool, same_scope_sensitivity, true); // the mouse turns as far scoped as unscoped
 	config_option(bool, viewmodel_in_scope, false); // keep the gun on screen while a sniper is scoped
 	// scope effect "Gradient lines": four lines from the centre
 	config_option(int, scope_line_length, 60);

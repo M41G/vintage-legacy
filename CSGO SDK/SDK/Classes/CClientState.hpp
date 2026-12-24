@@ -28,7 +28,8 @@ public:
 	int& m_nDeltaTick( );
 	int& m_nLastOutgoingCommand( );
 	int& m_nChokedCommands( );
-	int& m_nLastCommandAck( );
+	int& m_nLastCommandAck( ); // the last fully read packet's: inside the net update stages, the one before
+	int m_nCommandAck( );      // the packet being read, for those stages
 	int& m_nMaxClients( );
 	bool& m_bIsHLTV( );
 	CEventInfo* m_pEvents( );

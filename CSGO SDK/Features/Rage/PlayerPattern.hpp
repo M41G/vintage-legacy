@@ -3,6 +3,7 @@
 // A head hit proves where their head was. Anti-aim is built around something (their LBY, us, the yaw they send, the way
 // they move), so each proof is kept as its offset from all four, and the one that repeats is the one they use.
 // Body hits are counted for the table only: a body box crosses most yaws, so a hit there proves nothing about the head.
+#include "PlayerBacktrack.hpp"
 #include <cmath>
 
 namespace players {
@@ -41,6 +42,7 @@ namespace players {
 
 	struct Pattern {
 		StancePattern stance[STANCE_COUNT];
+		Backtrack backtrack;
 	};
 
 	// what a stance's samples add up to
@@ -172,6 +174,25 @@ namespace players {
 		}
 		best.match.proofs = proofs;
 		return best.match;
+	}
+
+	// how many more head hits a stance needs before it has an angle, at best: 0 when it has one, 1 when a hit at an angle
+	// that hit before would do, else MIN_PROOFS at a new one
+	inline int HitsNeeded(const StancePattern& pattern) {
+		if (FindMatch(pattern).found)
+			return 0;
+		bool hits[StancePattern::MAX_SAMPLES] = {};
+		for (int i = 0; i < pattern.sampleCount; ++i)
+			hits[i] = pattern.samples[i].hit;
+		for (int i = 0; i < pattern.sampleCount; ++i)
+			for (int r = 0; r < REFERENCE_COUNT; ++r) {
+				if (!hits[i] || !pattern.samples[i].known[r])
+					continue;
+				const Match match = JudgeHabit(pattern, i, r, hits).match;
+				if (match.agree + 1 >= MIN_PROOFS && match.agree + 1 > match.against)
+					return 1;
+			}
+		return MIN_PROOFS;
 	}
 
 	// the yaw a match says for these references; false when nothing is proven or its reference isn't known now

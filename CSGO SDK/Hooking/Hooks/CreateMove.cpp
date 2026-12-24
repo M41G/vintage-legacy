@@ -5,6 +5,7 @@
 #include "../../SDK/Classes/weapon.hpp"
 #include "../../Features/Game/Prediction.hpp"
 #include "../../Features/Miscellaneous/Movement.hpp"
+#include "../../Features/Miscellaneous/ServerPose.hpp"
 #include <intrin.h>
 #include "../../Features/Rage/Ragebot.hpp"
 #include "../../Features/Miscellaneous/Miscellaneous.hpp"
@@ -261,6 +262,8 @@ namespace Hooked
 
 		local->m_iEFlags() &= ~(EFL_DIRTY_ABSTRANSFORM | EFL_DIRTY_ABSVELOCITY);
 
+		ServerPose::Update(local, *cmd); // before ours, which starts from what the last snapshot left
+
 		state->m_flFeetYawRate = 0.f;
 
 		local->UpdateClientSideAnimationEx();
@@ -511,8 +514,9 @@ namespace Hooked
 				lastNadeOut = Interfaces::m_pGlobalVars->realtime;
 			const bool nadeHold = g_Vars.misc.nade_fast && (grenade || nade::Busy()
 				|| (!still && Interfaces::m_pGlobalVars->realtime - lastNadeOut < 1.f));
-			const bool switchedOff = (keyOff && !nadeHold) || fakeWalking
-				|| weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER;
+			// never during the auto throw: the extras run with no input and no attack, so a pulled pin would let go
+			const bool switchedOff = !nade::Busy() && ((keyOff && !nadeHold) || fakeWalking
+				|| weapon->m_iItemDefinitionIndex() == WEAPON_REVOLVER);
 			if (g_DoubleTap.charged > 0 && switchedOff) {
 				DoubleTapLog("off with %d charged (bind/fake-walk/weapon %d): handing the ticks back on cmd %d", g_DoubleTap.charged,
 					weapon->m_iItemDefinitionIndex(), _cmd->command_number);
@@ -617,7 +621,8 @@ namespace Hooked
 		// jumps again in one tick (VeryElusive's real-command shift). Not a jump in mid-air: it can't fire higher up
 		// waits for the charge's acks: before them our prediction has run the dropped commands the server held us
 		// through (after a peak hover, up to ~19 units below where it has us), so the landing math would be short
-		if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && g_DoubleTap.charged > 0 && g_DoubleTap.shiftAmount == 0
+		// not during the auto throw, nor while Record throws watches: its extras would add their own movement to a run-up
+		if (g_Vars.misc.air_jump && g_Vars.misc.air_jump_bind.enabled && !nade::Busy() && !(grenade && g_Vars.misc.nade_record) && g_DoubleTap.charged > 0 && g_DoubleTap.shiftAmount == 0
 			&& !(pLocal->m_fFlags() & FL_ONGROUND) && pLocal->m_MoveType() == MOVETYPE_WALK
 			&& Interfaces::m_pClientState->m_nLastCommandAck() >= g_DoubleTap.lastChargeCommand) {
 			auto collidable = pLocal->GetCollideable();
@@ -878,19 +883,25 @@ namespace Hooked
 			if (hidingShot || holdClickHere)
 				*bSendPacket = false;
 
-			// retrack peek (FamilyHook): after an auto peek shot, keep choking while auto peek walks us back, so the packet
-			// that finally goes out already has us at the peek spot. 14 choked + the send stays inside the server's 16.
-			// Not with double tap: it times its own packets, and right after its shift a choke moves us (JustReleased)
+			// retrack peek (after FamilyHook's): after an auto peek shot, choke while auto peek walks us back. Not the command after
+			// the shot, which carries it: holding that one too brought our shot to the server up to 14 commands late, and we are
+			// never back in cover within one packet anyway (logs: hit before our shot arrived in 27% of the held ones, 10% of
+			// the others). 14 choked + the send stays inside the server's 16.
+			// Not with double tap: it times its own packets, and after its shift a choke moves us (JustReleased), for as long as
+			// the server still has the charge's credit (a walk back over 16 commands overshot the spot)
 			const bool retracking = g_Vars.misc.retrack_peek && g_Vars.misc.autopeek && g_Vars.misc.autopeek_bind.enabled
 				&& g_Vars.globals.WasShootingInPeek && !AutoPeekPos.IsZero() && g_DoubleTap.charged == 0
+				&& cmd->command_number != g_chokedShotCommand + 1
 				&& g_DoubleTap.shiftAmount == 0 && !g_DoubleTap.JustReleased(cmd->command_number)
+				&& g_DoubleTap.server.RoomToChoke(Engine::g_serverCommandLimit)
 				&& Interfaces::m_pClientState->m_nChokedCommands() < Engine::MaxChoke();
 			if (retracking)
 				*bSendPacket = false;
 
 			// a shot left choked: Movement sends the next command (g_chokedShotCommand)
 			// (hide shots' test: bCanShoot is read after prediction fired the gun, so it missed every manual shot)
-			g_chokedShotCommand = (g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress)) && !*bSendPacket ? cmd->command_number : 0;
+			const bool fired = g_Vars.globals.m_bAimbotShot || (g_Vars.globals.WasShooting && freshPress);
+			g_chokedShotCommand = fired && !*bSendPacket ? cmd->command_number : 0;
 
 			// a charged shot goes out now: choked commands ahead of it would eat into the shift
 			if (g_DoubleTap.shiftAmount > 0)
@@ -903,6 +914,7 @@ namespace Hooked
 					TICKS_TO_TIME(pLocal->m_nTickBase()), weapon->m_flNextPrimaryAttack(), int(bCanShoot), int(bInAttack),
 					int(*bSendPacket), g_DoubleTap.charged);
 
+			ServerPose::OnCommand(pLocal, fired);
 			UpdateInformation(cmd.Xor());
 
 			g_Vars.globals.m_bOldShot = g_Vars.globals.m_bAimbotShot;
@@ -952,6 +964,8 @@ namespace Hooked
 				state = 0; // went out (or never came back: don't hold our angles)
 		}
 
+		nade::Sent(cmd.Xor()); // before the keys are rewritten: a recorded run-up goes through here again when it is played
+
 		// The direction keys the server sees. Movement itself runs on forwardmove/sidemove; the keys only feed the server's
 		// leg animation (server.dll 1.36.2.9, strafe check at 0x10435190: at 73% of walk top speed or more, a held key that
 		// points against the velocity sets m_bStrafing, which swaps the run cycle for the strafe-change pose).
@@ -959,12 +973,7 @@ namespace Hooked
 		// legs slide. The toggle used to leave the real keys in instead (its inverting code was commented out): no slide
 		if (pLocal->m_MoveType() != MOVETYPE_LADDER && pLocal->m_MoveType() != MOVETYPE_NOCLIP && pLocal->m_MoveType() != MOVETYPE_FLY) {
 			cmd->buttons &= ~(IN_FORWARD | IN_BACK | IN_MOVERIGHT | IN_MOVELEFT);
-			if (g_Vars.misc.slide_walk && (pLocal->m_fFlags() & FL_ONGROUND)) {
-				if (cmd->forwardmove != 0.f)
-					cmd->buttons |= cmd->forwardmove > 0.f ? IN_BACK : IN_FORWARD;
-				if (cmd->sidemove != 0.f)
-					cmd->buttons |= cmd->sidemove > 0.f ? IN_MOVELEFT : IN_MOVERIGHT;
-			}
+			cmd->buttons |= ServerPose::DirectionKeys(pLocal, *cmd.Xor());
 		}
 
 		if (g_Vars.antiaim.enabled && g_Vars.antiaim.manual && g_Vars.antiaim.mouse_override.enabled) {
@@ -978,7 +987,7 @@ namespace Hooked
 			g_Vars.globals.WasShootingInChokeCycle = false;
 			const float now = Interfaces::m_pGlobalVars->realtime;
 			g_sentPackets[g_sentPacketNext++ % 64] = { cmd->command_number, now, carried, now - g_lastSendTime, g_DoubleTap.server,
-				pLocal->m_vecOrigin(), pLocal->m_vecVelocity() };
+				pLocal->m_vecOrigin(), pLocal->m_vecVelocity(), ServerPose::Current(), pLocal->m_nTickBase() };
 			g_lastSendTime = now;
 			g_DoubleTap.server.repeats = 0;
 			g_DoubleTap.server.forward = cmd->forwardmove;

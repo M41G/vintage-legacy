@@ -6,6 +6,7 @@
 #include "Resolver.hpp"
 #include "PlayerList.hpp"
 #include "LagCompMath.hpp"
+#include "MissMath.hpp"
 #include <optional>
 #include "TickbaseShift.hpp"
 #include "../../SDK/Classes/weapon.hpp"
@@ -34,6 +35,90 @@ namespace Engine
 		if (shot.resolve_record.m_bEarlyLby && shot.ResolverType == EResolverModes::RESOLVE_LAST_LBY)
 			return "early";
 		return shot.ResolverType == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(shot.ResolverType) ? "guess" : "sent angles";
+	}
+
+	// whom a shot was at, for the log; they may have left since
+	std::string ShotName(const ShotSnapshot& shot) {
+		player_info_t info{ };
+		return Interfaces::m_pEngine->GetPlayerInfo(shot.playerIdx, &info) ? LogName(info.szName) : "a player who left";
+	}
+
+	void SayMiss(const ShotSnapshot& shot, const std::string& reason) {
+		if (g_Vars.esp.event_resolver)
+			ILoggerEvent::Get()->PushEvent(LOG_BAD "Missed " LOG_NAME + ShotName(shot) + LOG_TEXT " due to " LOG_WARN + reason);
+	}
+
+	// a shot nobody can judge gets its line too: it used to vanish without a word
+	void SayNoResult(const ShotSnapshot& shot, const char* why) {
+		if (g_Vars.esp.event_resolver)
+			ILoggerEvent::Get()->PushEvent(LOG_TEXT "No result for the shot at " LOG_NAME + ShotName(shot) + LOG_TEXT ": " LOG_WARN + why);
+		if (!g_Vars.misc.resolver_debug || !g_Vars.misc.debug_shots)
+			return;
+		const std::string line = "[shot] " + ShotName(shot) + ": NO RESULT, " + why;
+		PrintDebugLine(line.c_str(), Color(160, 200, 255));
+		ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line.c_str());
+	}
+
+	// the packet that carried a shot (the first sent at or after its command), and the first one the server acknowledged
+	// from it on: a snapshot can be lost, or cover two packets
+	struct ShotPackets {
+		const SentPacket* carrier = nullptr;
+		const SentPacket* answer = nullptr;
+	};
+	ShotPackets FindPackets(const ShotSnapshot& shot) {
+		ShotPackets found;
+		for (const SentPacket& packet : g_sentPackets)
+			if (shot.command && packet.command >= shot.command && (!found.carrier || packet.command < found.carrier->command))
+				found.carrier = &packet;
+		for (const SentPacket& packet : g_sentPackets)
+			if (found.carrier && packet.answered && packet.command >= found.carrier->command && packet.command - found.carrier->command <= 3 * 16
+				&& (!found.answer || packet.command < found.answer->command))
+				found.answer = &packet;
+		return found;
+	}
+
+	// how high the server fired from: the bullet's own line, followed back to where we stood. Two impacts far enough apart
+	// give that line exactly, spread and all; with one it isn't known
+	std::optional<float> ServerEyeZ(const ShotSnapshot& shot, const std::vector<Vector>& impacts) {
+		if (shot.pellets || impacts.size() < 2)
+			return { };
+		const Vector& first = impacts.front();
+		const Vector span = impacts.back() - first;
+		if (span.Length2D() <= 64.f)
+			return { };
+		const float along = ((shot.eye_pos.x - first.x) * span.x + (shot.eye_pos.y - first.y) * span.y) / (span.Length2D() * span.Length2D());
+		return first.z + span.z * along;
+	}
+
+	// how far the bullet passed the aim point, as seen along the aim, units
+	struct BulletMiss { float right, up; };
+	BulletMiss MissAtTarget(const ShotSnapshot& shot, const Vector& impact) {
+		const Vector toAim = shot.AimPoint - shot.eye_pos;
+		const Vector aim = toAim.Normalized();
+		const Vector landed = (impact - shot.eye_pos).Normalized() * toAim.Length();
+		const FlatSplit flat = SplitFlat(landed.x, landed.y, aim.x, aim.y);
+		return { flat.right, landed.z * aim.Length2D() - flat.along * aim.z };
+	}
+
+	// what our side did wrong, for the screen and for the shot log
+	struct FaultText { std::string screen, log; };
+	FaultText DescribeFault(OurFault fault, const ShotFacts& facts, float unitsOff) {
+		const bool moved = MovedFrom(facts);
+		const std::string away = std::to_string(int(std::hypot(facts.movedFlat, facts.movedUp) + 0.5f)) + " units";
+		const bool eyeMeasured = fault == OurFault::EyeHeight && facts.eyeOff != 0.f; // else how far the bullet passed the aim
+		const std::string off = std::to_string(int((eyeMeasured ? std::fabs(facts.eyeOff) : unitsOff) + 0.5f)) + " units";
+		constexpr const char* KEPT = " (resolver guess kept, not counted)";
+		switch (fault) {
+		case OurFault::HitFirst:
+			return { std::string("being hit first " LOG_MUTED) + (moved ? "(it pushed us " + away + ")" : "(it threw off the aim)"),
+				"MISS, hit first: a hit on us ran on the server before the shot, " + (moved ? "the server had us " + away + " away" : "the bullet went " + off + " off the aim") + KEPT };
+		case OurFault::Position:
+			return { "our position " LOG_MUTED "(the server had us " + away + " away)", "MISS, our position: the server had us " + away + " away" + KEPT };
+		case OurFault::EyeHeight:
+			return { "our eye height " LOG_MUTED "(landing or ducking, " + off + " off)", "MISS, eye height: landing or ducking, " + off + " off" + KEPT };
+		default:
+			return { "our aim " LOG_MUTED "(" + off + " off)", "MISS, outside the spread cone: the bullet went " + off + " off the aim" + KEPT };
+		}
 	}
 
 	bool CanHitPlayer(C_LagRecord* pRecord, int iSide, const Vector& vecEyePos, const Vector& vecEnd, int iHitboxIndex) {
@@ -98,6 +183,17 @@ namespace Engine
 		const bool guessed = record.m_iResolverMode == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(record.m_iResolverMode);
 		players::Learn(playerIndex, record.m_Stance, { record.m_flEyeYaw, record.m_References }, hitgroup,
 			guessed && aimedHitbox == HITBOX_HEAD && sameRecord);
+	}
+
+	// ... and for their best backtrack. Not where the yaw was seen (running, an LBY flick, their own shot): the ragebot keeps
+	// that record whatever this says. Nor at a predicted position, which is no backtrack, nor aimed at the legs: they barely
+	// move with the yaw, so those misses aren't the resolver's and the hits alone would only push a range up
+	void LearnBacktrack(const ShotSnapshot& shot, bool hit) {
+		const auto& record = shot.resolve_record;
+		const bool guessed = record.m_iResolverMode == EResolverModes::RESOLVE_PATTERN || CResolver::IsGuess(record.m_iResolverMode);
+		const bool legShot = shot.Hitbox >= HITBOX_RIGHT_THIGH && shot.Hitbox <= HITBOX_LEFT_FOOT;
+		if (guessed && !record.m_bResolved && !record.m_bExtrapolated && !legShot)
+			players::LearnBacktrack(shot.playerIdx, shot.backtrackTicks, hit);
 	}
 
 	// the resolver log's line for a shot at a matched pattern, before that shot itself is learned
@@ -179,6 +275,20 @@ namespace Engine
 			return;
 		}
 
+		// the first snapshot after the server ran a shot shows the target where it was checked. Before the events: they can
+		// come with this very snapshot
+		for (ShotSnapshot& shot : m_Shapshots) {
+			if (shot.ranThere || !shot.command || Interfaces::m_pClientState->m_nCommandAck() < shot.command)
+				continue;
+			shot.ranThere = true;
+			C_CSPlayer* const target = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
+			if (target && target == shot.player && !target->IsDormant()) {
+				shot.serverSim = target->m_flSimulationTime();
+				shot.serverTime = Interfaces::m_pEngine->GetLastTimeStamp();
+				shot.serverOrigin = target->m_vecOrigin();
+			}
+		}
+
 		ProcessEvents();
 
 		auto latency = netchannel->GetAvgLatency(FLOW_OUTGOING) * 1000.f;
@@ -203,7 +313,10 @@ namespace Engine
 			if (std::fabsf(it->time - Interfaces::m_pGlobalVars->realtime) >= (it->fired ? 2.5f : unfiredLimit)) {
 				// logged as fired, but the server never sent weapon_fire: it didn't run the attack (its tickbase or
 				// gun timing disagreed with our prediction, or it dropped the command)
-				if (!it->fired) {
+				// (a death later than the answer was due, a round trip and 16 choked ticks, isn't why)
+				if (!it->fired && this->m_diedAt >= it->time && this->m_diedAt - it->time < unfiredLimit - 0.35f)
+					SayNoResult(*it, "you died first");
+				else if (!it->fired) {
 					player_info_t info;
 					const bool known = Interfaces::m_pEngine->GetPlayerInfo(it->playerIdx, &info);
 					// the packet that carried it and how many commands that was: a server drops the commands past its limit
@@ -223,6 +336,9 @@ namespace Engine
 					snprintf(line, sizeof(line), LOG_WARN "Shot at " LOG_NAME "%s" LOG_WARN " never fired on the server\n" LOG_MUTED "our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d, %s",
 						known ? LogName(info.szName).c_str() : "?", it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged, packetNote);
 					ILoggerEvent::Get()->PushEvent(line);
+					if (g_Vars.misc.resolver_debug && g_Vars.misc.debug_shots)
+						ILogSystem::Get()->Log(XorStr(".resolver"), "[shot] %s: NO RESULT, never fired on the server: our tickbase %d (%.3f s), gun ready at %.3f s, choked %d, double tap charge %d, %s",
+							ShotName(*it).c_str(), it->tickbase, TICKS_TO_TIME(it->tickbase), it->nextAttack, it->chokedAtShot, it->dtCharged, packetNote);
 				}
 				it = this->m_Shapshots.erase(it);
 			}
@@ -316,36 +432,35 @@ namespace Engine
 				}
 				it->snapshot = snapshot;
 
-				auto player = snapshot->player;
-				if (!player) {
-					this->m_Shapshots.erase(it->snapshot);
+				// it can't be judged: say why and forget it (one that hurt someone has its "Hit" line already)
+				auto Drop = [&](const char* why) {
+					if (it->damage.empty())
+						SayNoResult(*snapshot, why);
+					this->m_Shapshots.erase(snapshot);
 					it = this->m_Weaponfire.erase(it);
-					continue;
-				}
+				};
 
-				if (player != C_CSPlayer::GetPlayerByIndex(it->snapshot->playerIdx)) {
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
+				auto player = snapshot->player;
+				if (!player || player != C_CSPlayer::GetPlayerByIndex(snapshot->playerIdx)) {
+					Drop("they left the server");
 					continue;
 				}
 
 				auto anim_data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);
-				if (!anim_data) {
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
-					continue;
-				}
-
-				if (it->impacts.empty()) {
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
-					continue;
-				}
-
 				auto& lag_data = Engine::LagCompensation::Get()->GetLagData(player->m_entIndex);
-				if (!lag_data.IsValid()) { // cleared on a new map, or a player lag compensation never tracked
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
+				if (!anim_data || !lag_data.IsValid()) { // cleared on a new map, or a player lag compensation never tracked
+					Drop("they weren't being tracked");
+					continue;
+				}
+
+				// the impacts can come in the next update, after the weapon_fire
+				if (it->impacts.empty()) {
+					if (Interfaces::m_pGlobalVars->realtime - snapshot->firedTime < 0.25f) {
+						this->m_GetEvents = true;
+						++it;
+					}
+					else
+						Drop("it hit nothing within its range"); // the server sends no impact then
 					continue;
 				}
 
@@ -359,8 +474,7 @@ namespace Engine
 				// reached the shot log, the session totals or the hit learning
 				const bool targetDead = player->IsDead();
 				if (targetDead && !did_hit) {
-					this->m_Shapshots.erase(it->snapshot);
-					it = this->m_Weaponfire.erase(it);
+					Drop("they died before it could be judged");
 					continue;
 				}
 
@@ -373,6 +487,7 @@ namespace Engine
 				// timing put the server on another moment, and only a miss on THAT record says the yaw guess was wrong
 				// (FamilyHook's miss check: an aimed-record miss alone was blamed on the resolver and ruled out yaws)
 				std::optional<C_LagRecord> serverRecord;
+				bool serverRecordGone = false; // the server had one we no longer keep
 				if (it->snapshot->serverEvalTime >= 0.f && !lag_data->m_History.empty()) {
 					constexpr int MAX_HISTORY = 64;
 					float simTimes[MAX_HISTORY];
@@ -382,9 +497,13 @@ namespace Engine
 						simTimes[i] = lag_data->m_History[i].m_flSimulationTime;
 						brokeFromOlder[i] = lag_data->m_History[i].m_bTeleportDistance;
 					}
-					const int index = ServerRecordIndex(simTimes, brokeFromOlder, count, it->snapshot->serverEvalTime);
+					const int after = it->snapshot->serverSim < 0.f ? 0
+						: RecordsAfterShot(simTimes, count, it->snapshot->serverSim, Interfaces::m_pGlobalVars->interval_per_tick);
+					// (all of them newer: a lag breaker in the air, whose older records are dropped. Then its origin decides, below)
+					const int index = after == count ? 0 : after + ServerRecordIndex(simTimes + after, brokeFromOlder + after, count - after, it->snapshot->serverEvalTime);
+					serverRecordGone = after == count;
 					const auto& picked = lag_data->m_History[index];
-					if (std::fabs(picked.m_flSimulationTime - it->snapshot->resolve_record.m_flSimulationTime) > Interfaces::m_pGlobalVars->interval_per_tick * 0.5f)
+					if (after < count && std::fabs(picked.m_flSimulationTime - it->snapshot->resolve_record.m_flSimulationTime) > Interfaces::m_pGlobalVars->interval_per_tick * 0.5f)
 						serverRecord = picked;
 				}
 				if (!targetDead) {
@@ -398,6 +517,7 @@ namespace Engine
 
 				g_Vars.globals.m_iFiredShots++;
 				LogPatternShot(*it->snapshot);
+				const auto [carrier, answer] = FindPackets(*it->snapshot);
 
 				// one line per shot for tuning the resolver: console + log.resolver in the game folder
 				auto LogShotDebug = [&](const std::string& outcome) {
@@ -442,11 +562,11 @@ namespace Engine
 					}
 
 					char backtrackNote[192];
-					// a lag breaker: where we aimed them against where the server had them. The answer arrives with the snapshot of
-					// the tick our shot ran on, so their origin now is the one it checked: prediction off by much is a miss of its
-					// own, apart from the resolver
+					// a lag breaker: where we aimed them against where the server had them as it ran the shot. Off by much is a
+					// miss of its own, apart from the resolver
 					C_CSPlayer* const target = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
-					const float predictionOff = target && !target->IsDormant() ? (target->m_vecOrigin() - record.m_vecOrigin).Length() : -1.f;
+					const float predictionOff = shot.serverSim >= 0.f ? (shot.serverOrigin - record.m_vecOrigin).Length()
+						: target && !target->IsDormant() ? (target->m_vecOrigin() - record.m_vecOrigin).Length() : -1.f;
 					if (record.m_iPredictedTicks > 0)
 						snprintf(backtrackNote, sizeof(backtrackNote), "lag breaker: aimed %d ticks ahead, where their next packet puts them; "
 							"the server had them %.0f units from there", record.m_iPredictedTicks, predictionOff);
@@ -462,28 +582,31 @@ namespace Engine
 					C_CSPlayer* const logged = C_CSPlayer::GetPlayerByIndex(shot.playerIdx);
 					const float entityLby = logged ? logged->m_flLowerBodyYawTarget() : 0.f;
 
-					// the packet that carried the shot: the first sent at or after its command. Splits "server answered" into
-					// our side (choked) and the network and server
-					char sentNote[48] = "packet not found";
-					const SentPacket* carrier = nullptr;
-					for (const SentPacket& packet : g_sentPackets)
-						if (shot.command && packet.command >= shot.command && (!carrier || packet.command < carrier->command))
-							carrier = &packet;
-					if (carrier)
+					// splits "server answered" into our side (choked), the trip, and the wait for the events: those are reliable
+					// data, and the next part of them only comes once we acknowledge the last, which our choking delays
+					char sentNote[96] = "packet not found";
+					if (carrier && answer)
+						snprintf(sentNote, sizeof(sentNote), "packet left %.0f ms after the shot, acknowledged %.0f ms after it",
+							(carrier->time - shot.time) * 1000.f, (answer->answeredAt - shot.time) * 1000.f);
+					else if (carrier)
 						snprintf(sentNote, sizeof(sentNote), "packet left %.0f ms after the shot", (carrier->time - shot.time) * 1000.f);
+
+					char theirShot[64] = "";
+					if (record.m_iAfterShot >= 0)
+						snprintf(theirShot, sizeof(theirShot), ", they shot %d commands before its end", record.m_iAfterShot);
 
 					char line[1600];
 					snprintf(line, sizeof(line),
-						"[shot] %s%s: %s (aimed %s, expected %d)\n"
+						"[shot] %s%s: %s (aimed %s, expected %d, %d hp)\n"
 						"   you: speed %.0f of %.0f accurate, %s, eye height %.1f (unpulled %.1f, choked %d, landing flag %d, anim duck %.3f), on ground %d ticks, gun mode %d, penalty %.4f, hit chance %.0f%%, cone %.2f deg, bullet %.2f deg / %.1f units off aim, stopped at %.0f of %.0f units: %s\n"
-						"   target: resolver %s (%s), choke %d, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
+						"   target: resolver %s (%s), choke %d%s, backtrack %d ticks, %s, %s, duck %.2f | pitch %.1f, sent yaw %.1f, our guess %.1f, lby %.1f (entity field %.1f), body %.1f, last update moved %.0f units, LBY breaker %s (%d balance adjusts%s) | misses lby %d last-move %d freestand %d brute %d air %d walk %d fakewalk %d | double tap %s\n"
 						"   backtrack: %s, latency %.0f ms, lerp %.0f ms | session hits per resolver: %s\n"
-						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height | %s, server answered %.0f ms after the shot",
+						"   timing: hitscan %.2f ms on the shot tick (%d points, %d targets) | shootable %d ticks (%.0f ms) before firing: %d gun not ready, %d slowing down, %d hit chance, %d eye height, %d for the body | %s, server answered %.0f ms after the shot",
 						known ? info.szName : "?", known && info.fakeplayer ? " (bot)" : "", outcome.c_str(),
-						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage,
+						TranslateHitbox(shot.Hitbox).c_str(), shot.m_nSelectedDamage, shot.health,
 						shot.speed, shot.accurateSpeed, shot.scoped ? "scoped" : "unscoped", shot.eyeHeight, shot.viewHeight, shot.chokedAtShot, int(shot.landFlag), shot.animDuck, shot.groundTicks, shot.weaponMode, shot.penalty,
 						shot.hitchance, coneDeg, offDeg, offUnits, (last_impact - shot.eye_pos).Length(), toAim.Length(), verdict,
-						ResolverModeName(shot.ResolverType), ShotRule(shot), record.m_iChokeTicks, shot.backtrackTicks,
+						ResolverModeName(shot.ResolverType), ShotRule(shot), record.m_iChokeTicks, theirShot, shot.backtrackTicks,
 						speed < 1.f ? "standing" : speed < 100.f ? "walking" : "running",
 						(record.m_iFlags & FL_ONGROUND) ? "on ground" : "in air", record.m_flDuckAmount,
 						record.m_flEyePitch, record.m_flNetworkedEyeYaw, record.m_flEyeYaw, record.m_flLowerBodyYaw,
@@ -498,16 +621,43 @@ namespace Engine
 						session.empty() ? "none yet" : session.c_str(),
 						shot.scanMs, shot.scanPoints, shot.scanTargets,
 						shot.waitTicks, shot.waitTicks * Interfaces::m_pGlobalVars->interval_per_tick * 1000.f,
-						shot.waitGun, shot.waitSpeed, shot.waitHitchance, shot.waitEye, sentNote,
+						shot.waitGun, shot.waitSpeed, shot.waitHitchance, shot.waitEye, shot.waitBody, sentNote,
 						(Interfaces::m_pGlobalVars->realtime - shot.time) * 1000.f);
 
 					PrintDebugLine(line, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 
-					char extra[480];
-					snprintf(extra, sizeof(extra), "   autostop: %s\n   walls: %s", shot.stopNote, shot.wallNote);
+					char extra[680];
+					snprintf(extra, sizeof(extra), "   autostop: %s\n   walls: %s\n   peek: %s", shot.stopNote, shot.wallNote, shot.peekNote);
 					PrintDebugLine(extra, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", extra);
+
+					// a lag breaker's timing: the server time from their packet to our shot, as counted and as it was (up to the
+					// snapshot that acknowledged it), what their own clock would have said, and how our prediction does on them
+					if (record.m_bTeleportDistance) {
+						const float tick = Interfaces::m_pGlobalVars->interval_per_tick;
+						const float ran = RanOnServer(record.m_flSimulationTime, record.m_flRealTime);
+						char was[128] = "not known", replay[96] = "not tested";
+						if (shot.serverSim >= 0.f) {
+							const Vector error = shot.serverOrigin - record.m_vecOrigin;
+							const FlatSplit off = SplitFlat(error.x, error.y, record.m_vecVelocity.x, record.m_vecVelocity.y);
+							snprintf(was, sizeof(was), "%.1f, their packet there %d ticks newer, along %+.0f right %+.0f up %+.0f",
+								(shot.serverTime - ran) / tick, int(std::lround((shot.serverSim - record.m_flSimulationTime) / tick)) - record.m_iPredictedTicks,
+								off.along, off.right, error.z);
+						}
+						if (record.m_bReplayed) {
+							const Vector& error = record.m_vecReplayOff;
+							const FlatSplit off = SplitFlat(error.x, error.y, record.m_vecVelocity.x, record.m_vecVelocity.y);
+							snprintf(replay, sizeof(replay), "along %+.0f right %+.0f up %+.0f", off.along, off.right, error.z);
+						}
+						char breaker[420];
+						snprintf(breaker, sizeof(breaker), "   breaker: packets of %d ticks (before: %d), their clock %+.1f ticks from the snapshot | ticks from "
+							"their packet to our shot: counted %.1f, by their clock %.1f, was %s | their last packet predicted: %s",
+							record.m_iLaggedTicks, record.m_iPrevTicks, (record.m_flSimulationTime - record.m_flRealTime) / tick, record.m_flShotElapsed / tick,
+							(record.m_flShotElapsed + ran - record.m_flSimulationTime) / tick, was, replay);
+						PrintDebugLine(breaker, Color(160, 200, 255));
+						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", breaker);
+					}
 
 					// every impact the server sent for this shot, in order: distance from our eye and degrees off the aim
 					// line. The verdict uses only the last; a bullet far off the aim at short range (logs: 21.9 deg, 51
@@ -531,12 +681,6 @@ namespace Engine
 					// Neither: commands lost, likelier with incoming loss (the client can't measure its own). About 0 with the bullet sideways: the angle, not the position
 					// (none of these count against the resolver: a bullet outside the cone never does, below)
 					{
-						// the first acknowledged packet from the carrier on: a snapshot can be lost, or cover two packets
-						const SentPacket* answer = nullptr;
-						for (const SentPacket& packet : g_sentPackets)
-							if (carrier && packet.answered && packet.command >= carrier->command && packet.command - carrier->command <= 3 * 16
-								&& (!answer || packet.command < answer->command))
-								answer = &packet;
 						char position[224] = "not measured (no snapshot answered its packet)";
 						if (answer) {
 							const FlatSplit off = SplitFlat(answer->error.x, answer->error.y, answer->velocity.x, answer->velocity.y);
@@ -553,14 +697,11 @@ namespace Engine
 						for (const HitOnUs& hit : g_hitsOnUs)
 							if (hit.time > shot.time - 1.f && hit.time <= Interfaces::m_pGlobalVars->realtime)
 								written += snprintf(hits + written, sizeof(hits) - written, " %+.0f ms (%d dmg)", (hit.time - shot.time) * 1000.f, hit.damage);
-						// the shot's own miss at the target's distance, as seen along the aim
-						const Vector landed = hitDir * toAim.Length();
-						const FlatSplit miss = SplitFlat(landed.x, landed.y, aimDir.x, aimDir.y);
-						const float missUp = landed.z * aimDir.Length2D() - miss.along * aimDir.z;
+						const BulletMiss miss = MissAtTarget(shot, last_impact);
 						const auto* channel = Interfaces::m_pEngine->GetNetChannelInfo();
 						char originLine[768];
 						snprintf(originLine, sizeof(originLine), "   origin: %s | %s | incoming loss %.0f%% | hits on us:%s | bullet %+.1f right %+.1f up of the aim",
-							position, packetNote, channel ? channel->GetAvgLoss(FLOW_INCOMING) * 100.f : 0.f, hits, miss.right, missUp);
+							position, packetNote, channel ? channel->GetAvgLoss(FLOW_INCOMING) * 100.f : 0.f, hits, miss.right, miss.up);
 						PrintDebugLine(originLine, Color(160, 200, 255));
 						ILogSystem::Get()->Log(XorStr(".resolver"), "%s", originLine);
 					}
@@ -575,9 +716,8 @@ namespace Engine
 						const Vector span = last - first;
 						float measuredZ = 0.f, uncertainty = 0.f;
 						const char* method = "";
-						if (it->impacts.size() >= 2 && span.Length2D() > 64.f) {
-							const float along = ((shot.eye_pos.x - first.x) * span.x + (shot.eye_pos.y - first.y) * span.y) / (span.Length2D() * span.Length2D());
-							measuredZ = first.z + span.z * along;
+						if (const auto exact = ServerEyeZ(shot, it->impacts)) {
+							measuredZ = *exact;
 							uncertainty = 0.5f;
 							method = "two impacts";
 						}
@@ -589,13 +729,16 @@ namespace Engine
 						}
 						if (method[0]) {
 							const float originZ = shot.eye_pos.z - shot.eyeHeight;
-							char eyeLine[768]; // the line runs to ~450 characters
+							char eyeLine[768]; // the line runs to ~590 characters
 							snprintf(eyeLine, sizeof(eyeLine),
 								"   eye: server fired from %.1f +-%.1f (%s) | aimed from %.1f (off by %+.1f) | packet-pose model %.1f (off by %+.1f) | unpulled %.1f"
+								" | our legs %.1f (off by %+.1f), %s after %d matches: land cycle %.2f weight %.2f, run %.2f, strafe %.2f"
 								" | on ground %d ticks, choked %d, landing flag %d, land layer cycle %.2f weight %.2f, head now %.1f, head at packet start %.1f"
 								" | last jump %d ticks in the air, landed at %.0f u/s",
 								measuredZ - originZ, uncertainty, method, shot.eyeHeight, shot.eyeHeight - (measuredZ - originZ),
 								shot.packetPoseEyeHeight, shot.packetPoseEyeHeight - (measuredZ - originZ), shot.viewHeight,
+								shot.legsEyeHeight, shot.legsEyeHeight - (measuredZ - originZ), shot.legsTrusted ? "used" : "not used", shot.legsAgreed,
+								shot.legs.landCycle, shot.legs.landWeight, shot.legs.runWeight, shot.legs.strafeWeight,
 								shot.groundTicks, shot.chokedAtShot, int(shot.landFlag), shot.landCycle, shot.landWeight, shot.headNow, shot.headPacket,
 								shot.landAirTicks, shot.landFallSpeed);
 							PrintDebugLine(eyeLine, Color(160, 200, 255));
@@ -657,25 +800,6 @@ namespace Engine
 					const bool lagMiss = otherRecord && td->is_resolver_issue && !trace_data[1].is_resolver_issue;
 					C_LagRecord* judgedRecord = otherRecord ? &*serverRecord : &it->snapshot->resolve_record;
 
-					auto AddMissLog = [&](std::string reason) -> void {
-						std::stringstream msg;
-						player_info_t info;
-						if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && !resolverIssue) {
-
-							msg << XorStr(LOG_BAD "Missed " LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT " due to " LOG_WARN) << reason.data();
-
-							ILoggerEvent::Get()->PushEvent(msg.str());
-
-						}
-						else if (Interfaces::m_pEngine->GetPlayerInfo(it->snapshot->playerIdx, &info) && resolverIssue)
-						{
-							msg << XorStr(LOG_BAD "Missed " LOG_NAME) << LogName(info.szName) << XorStr(LOG_TEXT " due to " LOG_WARN "resolver " LOG_MUTED "(")
-								<< ResolverModeName(it->snapshot->ResolverType) << XorStr(")");
-
-							ILoggerEvent::Get()->PushEvent(msg.str());
-						}
-					};
-
 					// legs barely move when the body turns, so a leg-aimed miss says little about the yaw guess
 					const bool legShot = it->snapshot->Hitbox >= HITBOX_RIGHT_THIGH && it->snapshot->Hitbox <= HITBOX_LEFT_FOOT;
 
@@ -687,39 +811,68 @@ namespace Engine
 					const float offMiss = RAD2DEG(acosf(std::clamp(toAimMiss.Normalized().Dot((last_impact - it->snapshot->eye_pos).Normalized()), -1.f, 1.f)));
 					// and far off at the target, not only in angle: point blank a 2-unit miss is 3 degrees, far outside a
 					// 0.2-degree cone, though an eye that close to right changes nothing (logs: 38 units, 2 units off)
-					constexpr float OFF_AIM_UNITS = 2.5f;
 					const float offMissUnits = (last_impact - it->snapshot->eye_pos).Normalized().Cross(toAimMiss).Length();
-					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f && offMissUnits > OFF_AIM_UNITS;
+					const bool offAim = reachedTarget && offMiss > RAD2DEG(atanf(it->snapshot->cone)) * 1.1f && offMissUnits > MISS_UNITS;
+
+					// our side first: with us, our eye or our aim off, the bullet's line says nothing about their yaw
+					ShotFacts facts;
+					facts.offAim = offAim;
+					const BulletMiss bulletMiss = MissAtTarget(*it->snapshot, last_impact);
+					facts.offRight = bulletMiss.right;
+					facts.offUp = bulletMiss.up;
+					const Vector bullet = last_impact - it->snapshot->eye_pos;
+					// (nor on a double tap: its extra commands ran after the shot and carried us on)
+					if (answer && !it->snapshot->dtCharged && LeftAimLine(toAimMiss.Normalized().Cross(bullet).Length(), it->snapshot->cone, bullet.Length())) {
+						facts.movedFlat = answer->error.Length2D();
+						facts.movedUp = answer->error.z;
+					}
+					facts.hitFirst = it->snapshot->hitFirst;
+					facts.eyeMoving = it->snapshot->landFlag || it->snapshot->animDuck > 0.f || it->snapshot->groundTicks == 0;
+					if (const auto serverEye = ServerEyeZ(*it->snapshot, it->impacts))
+						facts.eyeOff = it->snapshot->eye_pos.z - *serverEye;
+					const OurFault fault = JudgeOurSide(facts);
 
 					// we shot a guessed position (a lag breaker's next packet, or extrapolated past the limit) and the server
 					// had them well away from it: the guess was the position's, not the yaw's
 					const auto& aimedRecord = it->snapshot->resolve_record;
 					C_CSPlayer* const liveTarget = C_CSPlayer::GetPlayerByIndex(it->snapshot->playerIdx);
-					const bool predictionMiss = (aimedRecord.m_iPredictedTicks > 0 || aimedRecord.m_bExtrapolated)
-						&& liveTarget && !liveTarget->IsDormant() && (liveTarget->m_vecOrigin() - aimedRecord.m_vecOrigin).Length() > 8.f;
+					// (a lag breaker aimed at where it stood counts too: another packet of theirs got there before our shot)
+					const bool positionGuess = aimedRecord.m_iPredictedTicks > 0 || aimedRecord.m_bExtrapolated
+						|| (aimedRecord.m_bTeleportDistance && it->snapshot->serverSim >= 0.f);
+					const float positionOff = it->snapshot->serverSim >= 0.f ? (it->snapshot->serverOrigin - aimedRecord.m_vecOrigin).Length()
+						: liveTarget && !liveTarget->IsDormant() ? (liveTarget->m_vecOrigin() - aimedRecord.m_vecOrigin).Length() : 0.f;
+					// (64: past that the server doesn't rewind them, so it checked the shot there. Less can be an ordinary backtrack
+					// whose records a later break dropped)
+					const bool predictionMiss = positionOff > (positionGuess ? 8.f : 64.f) && (positionGuess || serverRecordGone);
 
-					if (predictionMiss && (resolverIssue || lagMiss)) {
-						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "prediction" LOG_MUTED " (they weren't where we predicted)"));
+					if (fault != OurFault::None) {
+						const FaultText text = DescribeFault(fault, facts, offMissUnits);
+						SayMiss(*it->snapshot, text.screen);
+						LogShotDebug(text.log);
+					}
+					else if (predictionMiss && (resolverIssue || lagMiss)) {
+						SayMiss(*it->snapshot, "prediction " LOG_MUTED "(they weren't where we predicted)");
 						LogShotDebug(XorStr("MISS, prediction: we aimed where we predicted them and the server had them elsewhere (resolver guess kept, not counted)"));
 					}
 					else if (lagMiss) {
-						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "lag" LOG_MUTED " (the server used another record)"));
+						SayMiss(*it->snapshot, "lag " LOG_MUTED "(the server used another record)");
+						LearnBacktrack(*it->snapshot, false);
 						LogShotDebug(XorStr("MISS, lag: the bullet crossed the record we aimed at, not the one the server rewound to (resolver guess kept, not counted)"));
 					}
-					else if (resolverIssue && offAim) {
-						if (g_Vars.esp.event_resolver)
-							ILoggerEvent::Get()->PushEvent(XorStr(LOG_BAD "Missed" LOG_TEXT " due to " LOG_WARN "our eye position"));
-						LogShotDebug(XorStr("MISS, outside the spread cone: our eye or aim was off (resolver guess kept, not counted)"));
-					}
 					else if (resolverIssue && legShot) {
-						if (g_Vars.esp.event_resolver)
-							AddMissLog(XorStr("resolver (leg shot, guess kept)"));
+						SayMiss(*it->snapshot, "resolver " LOG_MUTED "(leg shot, guess kept)");
 						LogShotDebug(XorStr("MISS on a leg shot (resolver guess kept, not counted)"));
 					}
 					else if (resolverIssue) {
 
+						// a missed takeoff LBY is the air's LBY guess too: unnoted, their next record in the air got it again
+						const bool takeoffLby = it->snapshot->ResolverType == EResolverModes::RESOLVE_LBY_UPDATE
+							&& it->snapshot->resolve_record.m_Stance == players::Stance::InAir;
+						if (takeoffLby) {
+							if (lag_data->m_iMissedShotsAir == 0)
+								lag_data->m_iMissedAirGuess = AIR_LBY_GUESS;
+							++lag_data->m_iMissedShotsAir;
+						}
 						if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LBY_UPDATE)
 							++lag_data->m_iMissedShotsLBY;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_LAST_LBY && it->snapshot->resolve_record.m_bEarlyLby) {
@@ -734,10 +887,15 @@ namespace Engine
 							++lag_data->m_iMissedShotsFreestand;
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_BRUTEFORCE)
 							++lag_data->m_iMissedShotsBrute;
-						// (not a takeoff's LBY aimed at their next packet, step -1: no guess of the rotation, so counted below)
-						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR && it->snapshot->resolve_record.m_iResolverStep >= 0) {
+						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_AIR) {
+							// step -1: a takeoff's LBY aimed at their next packet. It stands for the LBY guess only when that was the one
+							// due; else the rotation stays where it is (at -1 the learned guess is still next)
+							const int step = it->snapshot->resolve_record.m_iResolverStep;
+							if (step >= 0)
+								lag_data->m_iMissedAirGuess = step;
+							else if (lag_data->m_iMissedShotsAir == 0)
+								lag_data->m_iMissedAirGuess = lag_data->m_iLearnedStep[RESOLVE_AIR] == AIR_LBY_GUESS ? AIR_LBY_GUESS : -1;
 							++lag_data->m_iMissedShotsAir;
-							lag_data->m_iMissedAirGuess = it->snapshot->resolve_record.m_iResolverStep;
 						}
 						else if (it->snapshot->ResolverType == EResolverModes::RESOLVE_WALK) {
 							// the walk resolver skips slots that repeat an earlier one: count on from the slot actually shot,
@@ -754,11 +912,10 @@ namespace Engine
 						else
 							++lag_data->m_iMissedShots;
 
-						if (g_Vars.esp.event_resolver) {
-							AddMissLog(XorStr("resolver"));
-						}
+						SayMiss(*it->snapshot, std::string("resolver " LOG_MUTED "(") + ResolverModeName(it->snapshot->ResolverType) + ")");
 						LogShotDebug(XorStr("MISS, resolver"));
 						LearnPattern(it->snapshot->playerIdx, *judgedRecord, -1, it->snapshot->Hitbox);
+						LearnBacktrack(*it->snapshot, false);
 
 						// the bullet line proves every yaw that would have put the aimed hitbox on it wrong
 						RuledOutYaws* ruled = RuledOutFor(lag_data.Xor(), it->snapshot->ResolverType, it->snapshot->resolve_record.m_Stance);
@@ -773,15 +930,11 @@ namespace Engine
 						}
 					}
 					else if (aimpoint_distance > impact_distance) { // occulusion issue
-						if (g_Vars.esp.event_resolver) {
-							AddMissLog(XorStr("occlusion"));
-						}
+						SayMiss(*it->snapshot, "occlusion " LOG_MUTED "(a wall stopped it)");
 						LogShotDebug(XorStr("MISS, blocked by a wall"));
 					}
 					else { // spread issue
-						if (g_Vars.esp.event_resolver) {
-							AddMissLog(XorStr("spread"));
-						}
+						SayMiss(*it->snapshot, "spread");
 						LogShotDebug(XorStr("MISS, spread"));
 					}
 				}
@@ -830,6 +983,7 @@ namespace Engine
 					const bool sameRecord = !serverRecord || (serverRecord->m_Stance == rec.m_Stance
 						&& std::fabs(Math::AngleNormalize(serverRecord->m_flEyeYaw - rec.m_flEyeYaw)) < players::MATCH_RANGE * 0.5f);
 					LearnPattern(shot.playerIdx, rec, std::max(group, 0), shot.Hitbox, sameRecord);
+					LearnBacktrack(shot, true);
 					if (confirms && mode == EResolverModes::RESOLVE_PATTERN) {
 						lag_data->m_iMissedShots = 0; // where a pattern's misses count
 						// and the mode that shot this same angle before it became the pattern's (ResolveYaw keepsMode): its miss
@@ -839,6 +993,10 @@ namespace Engine
 						else if (rec.m_Stance == players::Stance::Standing || rec.m_Stance == players::Stance::Crouching)
 							lag_data->m_iMissedShotsLastmove = 0;
 					}
+					// a takeoff LBY that missed counted as the air's LBY guess: one that hits takes that back
+					if (confirms && mode == EResolverModes::RESOLVE_LBY_UPDATE && rec.m_Stance == players::Stance::InAir
+						&& lag_data->m_iMissedAirGuess == AIR_LBY_GUESS)
+						lag_data->m_iMissedShotsAir = 0;
 					const int missesBefore = misses ? *misses : 0;
 					const bool learned = confirms && misses && rec.m_iResolverStep >= 0;
 					if (learned) {
@@ -887,6 +1045,8 @@ namespace Engine
 				Engine::g_ResolverData[i].m_LbyTimer = {};
 			}
 			g_Vars.globals.m_iFiredShots = 0;
+			for (const ShotSnapshot& shot : this->m_Shapshots)
+				SayNoResult(shot, "the round restarted");
 			this->m_Shapshots.clear();
 			return;
 		}
@@ -900,23 +1060,11 @@ namespace Engine
 			return;
 		}
 
+		// dead or between weapons too: a shot the server ran before that still gets its answer. Any event in there used to
+		// wipe every shot under way, and those misses never showed a reason
 		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
-		if (!local || local->IsDead()) {
-			this->m_Shapshots.clear();
+		if (!local)
 			return;
-		}
-
-		C_WeaponCSBaseGun* weapon = (C_WeaponCSBaseGun*)(local->m_hActiveWeapon().Get());
-		if (!weapon) {
-			this->m_Shapshots.clear();
-			return;
-		}
-
-		auto weapon_data = weapon->GetCSWeaponData();
-		if (!weapon_data.IsValid()) {
-			this->m_Shapshots.clear();
-			return;
-		}
 
 		ExpireSnapshots();
 
@@ -930,8 +1078,8 @@ namespace Engine
 
 			// TODO: check if need backtrack
 			auto target = C_CSPlayer::GetPlayerByIndex(Interfaces::m_pEngine->GetPlayerForUserID(gameEvent->GetInt(XorStr("userid"))));
-			if (!target || target == local || local->IsTeammate(target) || target->IsDormant())
-				return;
+			if (!target || target == local || local->IsTeammate(target))
+				return; // dormant counts: they can step out of sight while the shot is under way
 
 			// our grenade, fire or knife landing in the same update isn't this bullet: it turned misses into hits
 			const char* weaponName = gameEvent->GetString(XorStr("weapon"));
@@ -969,10 +1117,16 @@ namespace Engine
 				// up to three packets' worth past it: the shot can sit 15 commands from the end of a choked packet, and the
 				// server's answer can ack the packet after that too. 16 rejected heavily choked shots that did fire, so their
 				// hits logged and then "never fired" (logs: "carried 15 commands, the shot 13 from its end")
-				if (candidate->fired || acked - candidate->outSequence > 3 * 16)
+				// one the server hasn't got to yet isn't it either: that is a manual shot's answer
+				if (candidate->fired || candidate->command > Interfaces::m_pClientState->m_nCommandAck() || acked - candidate->outSequence > 3 * 16)
 					continue;
 				snapshot = candidate;
 				snapshot->fired = true;
+				snapshot->firedTime = Interfaces::m_pGlobalVars->realtime;
+				// events come in the order the server ran them: a hit known by now went before this shot, one that comes after
+				// it can't have moved it. One read before the shot's frame was already in its prediction
+				for (const HitOnUs& hit : g_hitsOnUs)
+					snapshot->hitFirst |= hit.time >= snapshot->time;
 				auto& fire = this->m_Weaponfire.emplace_back();
 				fire.snapshotId = snapshot->id;
 				matched = true;
@@ -986,8 +1140,8 @@ namespace Engine
 		}
 		case hash_32_fnv1a_const("player_death"):
 		{
-
-
+			if (Interfaces::m_pEngine->GetPlayerForUserID(gameEvent->GetInt(XorStr("userid"))) == local->EntIndex())
+				this->m_diedAt = Interfaces::m_pGlobalVars->realtime;
 			break;
 		}
 		}
@@ -1005,6 +1159,7 @@ namespace Engine
 		snapshot.resolve_record = *record;
 		snapshot.eye_pos = shootPosition;
 		snapshot.time = Interfaces::m_pGlobalVars->realtime;
+		snapshot.health = player->m_iHealth();
 		snapshot.correctSequence = false;
 		snapshot.correctEyePos = false;
 		snapshot.Hitbox = hitbox;
@@ -1027,12 +1182,15 @@ namespace Engine
 				g_Vars.globals.m_lerp, record->m_flSimulationTime, g_Vars.sv_maxunlag->GetFloat());
 		}
 
-		// timing for the "never fired" line; the ragebot overwrites these with its own, the Zeus bot left them 0
+		// for the "never fired" line and the miss reasons; the ragebot overwrites these with its own, the Zeus bot left them 0
 		if (auto* local = C_CSPlayer::GetLocalPlayer()) {
 			snapshot.tickbase = local->m_nTickBase();
-			if (auto* gun = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get())
+			if (auto* gun = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get()) {
 				snapshot.nextAttack = gun->m_flNextPrimaryAttack();
+				snapshot.cone = gun->GetInaccuracy() + gun->GetSpread();
+			}
 			snapshot.dtCharged = g_DoubleTap.charged;
+			snapshot.groundTicks = g_Vars.globals.m_iGroundTicks;
 		}
 
 		auto data = AnimationSystem::Get()->GetAnimationData(player->m_entIndex);

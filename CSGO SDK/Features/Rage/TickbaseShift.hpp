@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandLimit.hpp"
+#include "../Miscellaneous/ServerPoseMath.hpp"
 #include "../../SDK/sdk.hpp"
 
 struct TickbaseShift_t {
@@ -106,8 +107,10 @@ struct DoubleTap_t {
 	// choke now and the server runs our last command again every tick, and the shot leaves 27 to 35 units from where we
 	// aimed (logs 2026-12-20, three second shots with retrack peek). So nothing chokes on purpose in here
 	// (after traceShotCommand too: a reconnect starts the command numbers over, and an old window must not hold for minutes)
-	// shortcut: the credit can stay full past the window, a later first long choke still repeats commands; gate on
-	// `server.credit` if the shot report's "origin:" line shows repeats there
+	// shortcut: the credit stays full past the window. The peek chokes ask it (CommandCredit::RoomToChoke); fake lag's
+	// first long choke with double tap switched off doesn't, and still repeats once: only that choke empties it. With Hide
+	// shots on no long choke comes: double tap switched off after a shot, before it recharged, leaves every on-peek choke at
+	// 1 command until the next life or a handed-back charge
 	bool JustReleased(int command) const { return command > traceShotCommand && command <= traceUntilCommand; }
 
 	Engine::CommandCredit server; // what the server can still run of ours, for the shot report; a new life starts it over
@@ -129,7 +132,10 @@ struct SentPacket {
 	float sinceLast = 0.f; // seconds after the packet before it
 	Engine::CommandCredit server; // the server's estimated credit as it went out, and the movement it held until then
 	Vector origin, velocity;
+	ServerPoseMath::Legs legs; // as our own run had them (ServerPose), held against the server's in that snapshot
+	int tickbase = 0; // our predicted one, on its last command
 	bool answered = false; // a snapshot acknowledged exactly this command (FrameStageNotify)
+	float answeredAt = 0.f; // realtime
 	Vector error;          // the server's origin in it minus ours
 	float modifier = 1.f;  // and its velocity modifier: under 1, a hit is slowing us
 };

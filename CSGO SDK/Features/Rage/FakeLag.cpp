@@ -1,6 +1,7 @@
 #include "FakeLag.hpp"
 #include "CommandLimit.hpp"
 #include "LagCompMath.hpp"
+#include "PeekMath.hpp"
 #include "../../SDK/CVariables.hpp"
 
 #include "../../SDK/Classes/Player.hpp"
@@ -58,11 +59,6 @@ namespace Interfaces
 		virtual bool IsPeeking(Encrypted_t<CUserCmd> cmd);
 		virtual bool Exposed();
 		virtual void EndCycle();
-
-	private:
-		// can the nearest threat hit our head or chest where we stand (*now) and 2 ticks ahead (*ahead); false: no threat
-		bool Exposure(bool* now, bool* ahead);
-		bool ExposureUncached(bool* now, bool* ahead);
 
 	private:
 		__forceinline bool AlternativeChoke(bool* bSendPacket);
@@ -154,7 +150,8 @@ namespace Interfaces
 
 		// latched from the landing tick until the landing choke sends: worked out fresh each tick it lasted one tick,
 		// and normal choking took over before the alternative choke applied
-		if (!g_Vars.fakelag.trigger_land)
+		// (not during an on-peek choke: it runs to the most the server allows, the landing one only to the Alternate limit)
+		if (!g_Vars.fakelag.trigger_land || g_Vars.globals.PeekChoking)
 			fakelagData->m_bLanding = false;
 		else if (!(Engine::Prediction::Instance().GetFlags() & FL_ONGROUND) && LocalPlayer->m_fFlags() & FL_ONGROUND)
 			fakelagData->m_bLanding = true;
@@ -240,10 +237,10 @@ namespace Interfaces
 		fakelagData->m_iMaxChoke = Math::Clamp(fakelagData->m_iMaxChoke, 0, std::min<int>(g_Vars.fakelag.iLagLimit, Engine::MaxChoke()));
 
 		auto fakelag_amount = fakelagData->m_iMaxChoke;
-		// not on a break-lag-comp cycle: its length is already random, and variance or the choke type could cut it below
-		// the commands it needs to break. Rolled once a cycle: this runs every command, and a fresh roll each tick sent the
-		// packet on the first low one (chokes bunched at 7-9 of 14 with 50% variance)
-		if (!fakelagData->m_bBreaking) {
+		// not on a peek: cut short, it shows us before our shot. Nor on a break-lag-comp cycle: its length is already random, and
+		// variance or the choke type could cut it below the commands it needs to break. Rolled once a cycle: this runs every
+		// command, and a fresh roll each tick sent the packet on the first low one (chokes bunched at 7-9 of 14 with 50% variance)
+		if (!fakelagData->m_bBreaking && !g_Vars.globals.PeekChoking) {
 			if (fakelagData->m_iRolledChoke < 0 || Interfaces::m_pClientState->m_nChokedCommands() == 0) {
 				fakelag_amount = apply_variance(variance, fakelag_amount);
 				fakelag_amount = apply_choketype(fakelag_amount);
@@ -393,55 +390,76 @@ namespace Interfaces
 	}
 
 	bool C_FakeLag::IsPeeking(Encrypted_t<CUserCmd> cmd) {
-		// FamilyHook's peek: hidden now and hit there. It looked 14 ticks ahead (~55 units), so the choke it set off
-		// could run out before we were really exposed
-		bool now = false, ahead = false;
-		return Exposure(&now, &ahead) && !now && ahead;
+		// hidden now and within an enemy's reach 2 commands from now, by the side of us that comes out first. It tested our
+		// middle, with FireBullets, which only counts a bullet that hits our body where it is now: it fired with a shoulder and
+		// a leg already out, or not at all, so the last spot they had of us was one they could hit (logs: a median 9 units
+		// before our own first shot)
+		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+		const Vector velocity = local->m_vecVelocity();
+		const float speed = velocity.Length();
+		if (speed < 1.f)
+			return false;
+		const Vector step = velocity * (std::max(30.f, speed) / speed * Interfaces::m_pGlobalVars->interval_per_tick * 2.f);
+		const Vector eye = local->GetEyePosition();
+		const Vector chest = local->m_vecOrigin() + Vector(0.f, 0.f, (eye.z - local->m_vecOrigin().z) * 0.75f);
+		CTraceFilterSkipEnemies cover(local); // doors and other entities stop their bullet too, not only the map
+
+		for (int i = 1; i <= Interfaces::m_pGlobalVars->maxClients; ++i) {
+			auto player = C_CSPlayer::GetPlayerByIndex(i);
+			// not a dormant one: from a spot it may have left, it would spend the choke before the real peek
+			if (!player || player->IsDead() || player->IsDormant() || player->IsTeammate(local))
+				continue;
+			auto weapon = reinterpret_cast<C_WeaponCSBaseGun*>(player->m_hActiveWeapon().Get());
+			const Vector from = player->GetEyePosition();
+			const Engine::FlatOffset side = Engine::LeadingSide(eye.x - from.x, eye.y - from.y, velocity.x, velocity.y);
+			const auto reached = [&](const Vector& offset) {
+				return Autowall::DamageToPoint(player, weapon, from, eye + offset, &cover) > 0.f
+					|| Autowall::DamageToPoint(player, weapon, from, chest + offset, &cover) > 0.f;
+			};
+			const Vector now(side.x, side.y, 0.f);
+			if (reached(now + step) && !reached(now))
+				return true;
+		}
+		return false;
+	}
+
+	void DescribePeek(C_CSPlayer* target, int command, char* note, size_t size) {
+		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+		const SentPacket& last = g_sentPackets[(g_sentPacketNext + 63) % 64];
+		if (!local || !target || !last.command)
+			return;
+		auto weapon = reinterpret_cast<C_WeaponCSBaseGun*>(target->m_hActiveWeapon().Get());
+		const Vector from = target->GetEyePosition();
+		const Vector back = last.origin - local->m_vecOrigin();
+		const Vector eye = local->GetEyePosition() + back;
+		const Vector chest = last.origin + Vector(0.f, 0.f, (eye.z - last.origin.z) * 0.75f);
+		const Engine::FlatOffset side = Engine::LeadingSide(eye.x - from.x, eye.y - from.y, 0.f, 0.f);
+		CTraceFilterSkipEnemies cover(local);
+		float damage = 0.f;
+		for (const float way : { 1.f, -1.f }) // either side of us may be the one that is out
+			for (const Vector& at : { eye, chest })
+				damage = std::max(damage, Autowall::DamageToPoint(target, weapon, from, at + Vector(side.x * way, side.y * way, 0.f), &cover));
+
+		char reach[48] = "hidden from them";
+		if (damage > 0.f)
+			snprintf(reach, sizeof(reach), "in their reach (%.0f damage gets there)", damage);
+		char start[64] = "no on-peek choke before it";
+		if (const int ago = command - g_peekStartCommand; ago >= 0 && ago <= 64)
+			snprintf(start, sizeof(start), "on-peek choke began %d commands before it%s", ago, last.command <= g_peekStartCommand ? "" : ", over by then");
+		snprintf(note, size, "our last sent spot was %s, %d commands and %.0f units before the shot | %s",
+			reach, command - last.command, back.Length(), start);
 	}
 
 	bool C_FakeLag::Exposed() {
-		// not by a dormant player: the threat picker falls back to one at its last known spot (right for choking before a
-		// peek), and fake-walk when seen slowed us for an enemy we can't see from where it may no longer be
+		// not by a dormant player: the threat picker falls back to one at its last known spot, and fake-walk when seen slowed
+		// us for an enemy we can't see from where it may no longer be
+		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
+		if (!local || local->IsDead())
+			return false;
 		const int threat = FindPeekTarget(true);
 		auto* player = threat ? C_CSPlayer::GetPlayerByIndex(threat) : nullptr;
 		if (!player || player->IsDormant())
 			return false;
-		bool now = false, ahead = false;
-		return Exposure(&now, &ahead) && (now || ahead);
-	}
-
-	bool C_FakeLag::Exposure(bool* exposedNow, bool* exposedAhead) {
-		// once a tick: peek detection and fake-walk-when-seen both ask, each up to four penetrating traces
-		static int cachedTick = -1;
-		static bool cachedResult = false, cachedNow = false, cachedAhead = false;
-		const int tick = Interfaces::m_pGlobalVars->tickcount;
-		if (tick != cachedTick) {
-			cachedTick = tick;
-			cachedNow = cachedAhead = false;
-			cachedResult = ExposureUncached(&cachedNow, &cachedAhead);
-		}
-		*exposedNow = cachedNow;
-		*exposedAhead = cachedAhead;
-		return cachedResult;
-	}
-
-	bool C_FakeLag::ExposureUncached(bool* exposedNow, bool* exposedAhead) {
-		C_CSPlayer* local = C_CSPlayer::GetLocalPlayer();
-		if (!local || local->IsDead())
-			return false;
-
-		auto pWeapon = reinterpret_cast<C_WeaponCSBaseGun*>(local->m_hActiveWeapon().Get());
-		if (!pWeapon)
-			return false;
-
-		auto target = FindPeekTarget(true);
-		if (!target)
-			return false;
-
-		auto player = C_CSPlayer::GetPlayerByIndex(target);
-		if (!player)
-			return false;
-
 		auto enemy_weapon = reinterpret_cast<C_WeaponCSBaseGun*>(player->m_hActiveWeapon().Get());
 		if (!enemy_weapon)
 			return false;
@@ -467,17 +485,15 @@ namespace Interfaces
 		};
 		const Vector eye = local->GetEyePosition();
 		const Vector chest = local->m_vecOrigin() + Vector(0.f, 0.f, (eye.z - local->m_vecOrigin().z) * 0.75f);
-		*exposedNow = hits(eye) || hits(chest);
-		if (*exposedNow)
+		if (hits(eye) || hits(chest))
 			return true;
 
 		const Vector velocity = local->m_vecVelocity();
 		const float speed = velocity.Length2D();
 		if (speed < 1.f)
-			return true;
+			return false;
 		const Vector step = Vector(velocity.x / speed, velocity.y / speed, 0.f) * (std::max(30.f, speed) * Interfaces::m_pGlobalVars->interval_per_tick * 2.f);
-		*exposedAhead = hits(eye + step) || hits(chest + step);
-		return true;
+		return hits(eye + step) || hits(chest + step);
 	}
 
 	bool C_FakeLag::AlternativeChoke(bool* bSendPacket) {
@@ -554,6 +570,7 @@ namespace Interfaces
 		// hides the peek, starting fresh instead of from the middle of another cycle
 		if (g_Vars.fakelag.trigger_on_peek && !g_Vars.globals.PeekChoking && IsPeeking(cmd)) {
 			fakelagData->m_bAlternative = g_Vars.globals.PeekChoking = true;
+			g_peekStartCommand = cmd->command_number;
 			fakelagData->m_bBreaking = false; // a peek over a Break LC cycle kept the break's random length
 			fakelagData->m_iBreakChoke = -1;
 			if (Interfaces::m_pClientState->m_nChokedCommands() > 0) {
@@ -596,7 +613,8 @@ namespace Interfaces
 		}
 
 		if (fakelagData->m_bAlternative) {
-			fakelagData->m_iMaxChoke = (int)g_Vars.fakelag.alternative_choke;
+			// a peek takes all the server allows: from a run, the shot needs 9 to 14 of them
+			fakelagData->m_iMaxChoke = g_Vars.globals.PeekChoking ? Engine::MaxChoke() : (int)g_Vars.fakelag.alternative_choke;
 			// a breaking cycle: at least the commands that get 64 units out (gravity counted in a jump), then a random length up
 			// to the most, so every packet breaks but its length can't be read off the last one (a lag-breaker shot times
 			// our packets from the previous cycle). Out of reach: the most there is

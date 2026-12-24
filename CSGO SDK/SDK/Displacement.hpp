@@ -128,6 +128,7 @@ struct DllInitializeData {
 	  DWORD32 m_angEyeAngles;
 	  DWORD32 m_nSurvivalTeam;
 	  DWORD32 m_bHasHelmet;
+	  DWORD32 m_bStrafing;
 	  DWORD32 m_bHasHeavyArmor;
 	  DWORD32 m_ArmorValue;
 	  DWORD32 m_bScoped;
@@ -361,6 +362,7 @@ struct DllInitializeData {
 	  DWORD32 m_LineGoesThroughSmoke;
 	  DWORD32 m_RunSimulation;
 	  DWORD32 m_PredictionUpdate;
+	  DWORD32 m_MouseSensitivityFactor; // in CHud's per-frame update, where it loads the factor
 	  DWORD32 m_TraceFilterSimple;
    } Function;
 };

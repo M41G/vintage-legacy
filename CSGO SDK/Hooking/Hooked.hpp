@@ -59,6 +59,7 @@ namespace Hooked
 	using OverrideViewFn = void(__thiscall*)(void*, CViewSetup*);
 	inline OverrideViewFn oOverrideView;
 	void __fastcall OverrideView(void* ECX, int EDX, CViewSetup* vsView);
+	void ScopeSensitivity(bool same); // false: the game's own, slowed by the zoom
 
 	using ShouldDrawViewModelFn = bool(__thiscall*)(void*);
 	inline ShouldDrawViewModelFn oShouldDrawViewModel;

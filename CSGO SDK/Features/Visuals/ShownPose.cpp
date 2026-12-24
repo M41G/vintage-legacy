@@ -3,8 +3,7 @@
 #include "LooksMath.hpp"
 #include "../../SDK/Displacement.hpp"
 #include "../../SDK/CVariables.hpp"
-#include <cstring>
-#include <vector>
+#include "../../Utils/Kept.hpp"
 
 namespace {
 	// client.dll 1.36.2.9
@@ -13,19 +12,6 @@ namespace {
 	// the two leg snapshots a weapon change blends from: both bone functions update them (0x10373e80, 0x10375060)
 	constexpr int SNAPSHOTS = 0x39F0, SNAPSHOTS_SIZE = 2 * 0x3450;
 	constexpr int STATE_SNAPSHOT_WEAPON = 0x5C; // the anim state's weapon they were last taken for (0x103b4600)
-
-	// puts a piece of memory back as it was at the end of the scope
-	class Kept {
-	public:
-		Kept(void* at, size_t size) : m_at(at), m_saved(static_cast<uint8_t*>(at), static_cast<uint8_t*>(at) + size) {}
-		~Kept() { std::memcpy(m_at, m_saved.data(), m_saved.size()); }
-		Kept(const Kept&) = delete;
-		Kept& operator=(const Kept&) = delete;
-
-	private:
-		void* m_at;
-		std::vector<uint8_t> m_saved;
-	};
 
 	// the pose to show, and whose it is
 	alignas(16) Vector s_positions[MAXSTUDIOBONES];
