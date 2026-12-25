@@ -195,6 +195,7 @@ private:
 	void EraseOverrideIfExistsByIndex(const int definition_index);
 	void ApplyConfigOnAttributableItem(C_BaseAttributableItem* item, CVariables::skin_changer_data* config, const unsigned xuid_low);
 	void GloveChanger(C_CSPlayer* local);
+	void MatchKnifeWorldModels(C_CSPlayer* local);
 	void RefreshSkin(C_BaseAttributableItem* weapon);
 	static void SequenceProxyFn(CRecvProxyData* proxy_data_const, void* entity, void* output);
 	void DoSequenceRemapping(CRecvProxyData* data, C_BaseViewModel* entity);
@@ -471,10 +472,28 @@ void CSkinChanger::PostDataUpdateStart(C_CSPlayer* local) {
 		const auto override_info = k_weapon_info.at(idx);
 		const auto override_model_index = Interfaces::m_pModelInfo->GetModelIndex(override_info.model);
 		view_model->m_nModelIndex() = override_model_index;
+	}
+}
 
-		const auto world_model = view_model_weapon->m_hWeaponWorldModel().Get();
-		if (world_model)
-			world_model->m_nModelIndex() = override_model_index + 1;
+// The third-person model of each knife we gave another definition. The game copies a weapon's skin onto its world model
+// at every update until both have as many materials, and a skin made for our knife never fits the server's model: it
+// failed each time ("Failed to set custom material for 'knife_m9_bay' ... w_knife_default_t.mdl"). So whether the knife
+// is in hand or not, and by SetModelIndex, which changes the model at once (writing the index waited for an update)
+void CSkinChanger::MatchKnifeWorldModels(C_CSPlayer* local) {
+	for (int i = 0; i < 48; ++i) {
+		const auto weapon = (C_BaseAttributableItem*)local->m_hMyWeapons()[i].Get();
+		if (!weapon || weapon->m_Item().m_iItemIDHigh() != -1 || !is_knife(weapon->m_Item().m_iItemDefinitionIndex()))
+			continue;
+		const auto info = k_weapon_info.find(weapon->m_Item().m_iItemDefinitionIndex());
+		const auto world = weapon->m_hWeaponWorldModel().Get();
+		if (!world || info == k_weapon_info.end() || !info->second.model)
+			continue;
+		std::string name = info->second.model;
+		if (const auto prefix = name.rfind("/v_"); prefix != std::string::npos)
+			name[prefix + 1] = 'w';
+		const int index = Interfaces::m_pModelInfo->GetModelIndex(name.c_str());
+		if (index != -1 && world->GetModel() != Interfaces::m_pModelInfo->GetModel(index))
+			world->SetModelIndex(index);
 	}
 }
 
@@ -838,6 +857,8 @@ void CSkinChanger::OnNetUpdateEnd() {
 	// material lists aren't where we think, so changes fall back to the full update
 	const bool layoutKnown = Engine::Displacement.DT_BaseAttributableItem.m_iItemDefinitionIndex
 		- Engine::Displacement.DT_BaseAttributableItem.m_Item == 0x1D8;
+	if (local && global.m_active && global.m_knife_idx)
+		MatchKnifeWorldModels(local); // before the game copies skins onto world models (render start)
 	if (!local || needFullUpdate) {
 		freshWeapons.clear();
 		statTrakWeapon = CBaseHandle{};
