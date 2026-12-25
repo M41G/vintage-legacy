@@ -51,8 +51,9 @@
       const menu = await window.VintageMenu({ canvas, onMessage, onAbort: giveUp });
       menu.ready.catch(giveUp); // without its models it would say "Loading..." for ever
       if (!menu.started) throw new Error('no WebGL2');
-      menu.setPage(copy.dataset.page);
-      while (menu.getPage() !== copy.dataset.page) await frame();
+      const page = copy.dataset.page; // the copy can still be clicked meanwhile
+      menu.setPage(page);
+      while (menu.getPage() !== page) await frame();
       await frame();
       if (failed) return;
       canvas.tabIndex = 0;

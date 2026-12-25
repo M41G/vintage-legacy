@@ -115,14 +115,14 @@
       if (event.key.length === 1 && (!command || event.getModifierState('AltGraph'))) call('vintage_text', null, ['string'], [event.key]);
       // the browser keeps its shortcuts, Tab and the keys that scroll, unless the menu is waiting for a key
       const needs = call('vintage_keys', 'number');
-      if (command ? event.code === 'KeyF' || (event.code === 'KeyA' && needs === 2) : needs === 2 || (needs && !/^(Tab|F\d+)$/.test(event.code))) event.preventDefault();
+      if (command ? event.code === 'KeyF' || (event.code === 'KeyA' && needs === 2) : needs && !/^F\d+$/.test(event.code) && (needs === 2 || event.code !== 'Tab')) event.preventDefault();
     };
     canvas.addEventListener('keydown', key(true));
     canvas.addEventListener('keyup', key(false));
     canvas.addEventListener('focus', () => call('vintage_focus', null, ['number'], [true]));
     canvas.addEventListener('blur', () => call('vintage_focus', null, ['number'], [false]));
     document.addEventListener('paste', event => {
-      if (document.activeElement === canvas) call('vintage_paste', null, ['string'], [event.clipboardData.getData('text')]);
+      if (document.activeElement === canvas) call('vintage_paste', null, ['string'], [event.clipboardData.getData('text').slice(0, 65536)]);
     });
   };
 
