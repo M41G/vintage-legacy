@@ -720,6 +720,8 @@ namespace menu
 				int order[espflags::COUNT];
 				for (int flag = 0; flag < espflags::COUNT; ++flag) {
 					texts[flag] = espflags::Text(flag, g_Vars.globals.esp_flag_names[flag], SAMPLES[flag]);
+					if (flag == espflags::HITCHANCE)
+						texts[flag] += espflags::Damage(42);
 					order[flag] = flag;
 				}
 				std::stable_sort(order, order + espflags::COUNT, [&](int a, int b) { return texts[a].size() < texts[b].size(); });

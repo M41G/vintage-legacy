@@ -30,4 +30,7 @@ namespace espflags
 		default:        return value;
 		}
 	}
+
+	// after the hit chance: the damage the ragebot predicts for that shot
+	inline std::string Damage(int damage) { return " " + std::to_string(damage) + " DMG"; }
 }

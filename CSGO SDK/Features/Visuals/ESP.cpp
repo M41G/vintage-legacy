@@ -1686,7 +1686,8 @@ void CEsp::DrawInfo(C_CSPlayer* player, BBox_t bbox, player_info_t player_info) 
 		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_lethal), flagText(espflags::LETHAL));
 	if (isRageTarget && g_Vars.esp.draw_hitchance)
 		g_Vars.globals.m_vecTextInfo[player->EntIndex()].emplace_back(flagColor(esp.flag_color_hitchance),
-			flagText(espflags::HITCHANCE, std::to_string(int(g_Vars.globals.m_flRageTargetHitchance))));
+			flagText(espflags::HITCHANCE, std::to_string(int(g_Vars.globals.m_flRageTargetHitchance)))
+				+ espflags::Damage(int(g_Vars.globals.m_flRageTargetDamage)));
 
 	auto local = C_CSPlayer::GetLocalPlayer();
 	if (!local->IsDead() && anim_data && lag_data.IsValid() && g_Vars.esp.draw_resolver) {

@@ -188,6 +188,7 @@ namespace Interfaces
 		bool is_should_headaim = false;
 		bool safe = false; // still hits on the models at their LBY and sent yaw too (where real, LBY and fake overlap)
 		bool coneBlocked = false; // the hit chance would do, but walls or a teammate beside the line stop too much of the cone
+		float wallNeed = 0.0f; // through a wall: the damage a ray of the cone must still do to count as a hit (0: any)
 
 		C_AimTarget* target = nullptr;
 		Engine::C_LagRecord* record = nullptr;
@@ -1071,9 +1072,12 @@ namespace Interfaces
 		if (hc >= flChance && rayCount > 0) {
 			CTraceFilterSkipEnemies inTheWay(m_rage_data->m_pLocal);
 			int stopped = 0;
-			for (int i = 0; i < rayCount; ++i)
-				if (Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, vecStart, rayEnds[i], &inTheWay) <= 0.f)
+			for (int i = 0; i < rayCount; ++i) {
+				const float carried = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, vecStart, rayEnds[i], &inTheWay);
+				if (carried <= 0.f || (pPoint->wallNeed > 0.f && Autowall::ScaleDamage(pPoint->target->player, carried,
+					m_rage_data->m_pWeaponInfo->m_flArmorRatio, pPoint->hitgroup) < pPoint->wallNeed))
 					++stopped;
+			}
 			hc *= 1.f - static_cast<float>(stopped) / static_cast<float>(rayCount);
 			pPoint->coneBlocked = hc < flChance;
 		}
@@ -2184,9 +2188,9 @@ namespace Interfaces
 
 		// wall shots: the bullet isn't the centre ray. Across the spread cone a wall can be thicker at an edge or a
 		// corner can block it outright (logs: 112 predicted, 62 dealt; shots stopped at the wall). The centre ray
-		// decides whether the point is worth stopping for; the worst of four rays at 70% of the cone, taken after
-		// braking with the spread we'll fire with, decides whether to fire (before braking, the running cone is
-		// ten times wider and no wall shot ever looked worth a stop)
+		// decides whether the point is worth stopping for; the hit chance then counts only the rays that still do enough
+		// (wallNeed). The worst of four rays at 70% of the cone used to decide: one thick edge held a shot most of the
+		// cone made (logs: 33 on the worst ray, 42 on the centre and dealt; 600 wall hits dealt 1.0x the centre)
 		m_rage_data->m_flSpreadDamage = m_rage_data->m_flScanDamage = -1.f;
 		float damage = bestPoint ? bestPoint->damage : 0.f;
 		bool throughWall = false;
@@ -2212,6 +2216,7 @@ namespace Interfaces
 				m_rage_data->m_flCentreDamage = toBody(centre);
 				damage = std::min(damage, m_rage_data->m_flCentreDamage);
 				bestPoint->damage = damage;
+				bestPoint->wallNeed = WallNeed(damage, mindmg, float(hp));
 				// the wall left too little: this hitbox sits out, so the next tick picks another point
 				if (damage < mindmg && damage < hp) {
 					s_failedHitbox[bestPoint->target->player->EntIndex()] = bestPoint->hitboxIndex;
@@ -2219,24 +2224,28 @@ namespace Interfaces
 				}
 			}
 		}
-		// the worst of four rays at 70% of the cone (the current one by default), from the eye as it is now
+		// the worst (or, with `skipWorst`, the second worst) of the centre and four rays at 70% of the cone (the current
+		// one by default), from the eye as it is now
 		// `centreKnown`: the centre ray's damage when it was just traced from this same eye, to skip tracing it again
-		const auto worstRay = [&](float cone = -1.f, float centreKnown = -1.f) {
+		const auto worstRay = [&](float cone = -1.f, float centreKnown = -1.f, bool skipWorst = false) {
 			const Vector eye = m_rage_data->m_vecEyePos;
-			float worst = centreKnown >= 0.f ? centreKnown
-				: Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position);
+			std::array<float, 5> rays;
+			rays.fill(centreKnown >= 0.f ? centreKnown
+				: Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position));
 			const Vector toPoint = bestPoint->position - eye;
 			const float distance = toPoint.Length();
 			if (distance < 1.f)
-				return worst;
+				return rays[0];
 			const Vector forward = toPoint / distance;
 			Vector right = forward.Cross(Vector(0.f, 0.f, 1.f));
 			right = right.Length() < 0.01f ? Vector(1.f, 0.f, 0.f) : right.Normalized();
 			const Vector up = right.Cross(forward);
 			const float offset = distance * std::tan(0.7f * (cone >= 0.f ? cone : m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread));
+			int ray = 1;
 			for (const Vector& side : { right, right * -1.f, up, up * -1.f })
-				worst = std::min(worst, Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position + side * offset));
-			return worst;
+				rays[ray++] = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, eye, bestPoint->position + side * offset);
+			std::sort(rays.begin(), rays.end());
+			return rays[skipWorst ? 1 : 0];
 		};
 
 		bool result = false;
@@ -2299,8 +2308,8 @@ namespace Interfaces
 							m_rage_data->m_pLocal->m_vecOrigin().Distance(bestPoint->target->player->m_vecOrigin()));
 					const float settled = crouched ? (scoped ? info->m_flInaccuracyCrouchAlt : info->m_flInaccuracyCrouch)
 						: (scoped ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand);
-					const float settledDamage = toBody(worstRay(settled + m_rage_data->m_flSpread, centre));
-					wallBlocksSpread = settledDamage < mindmg && settledDamage < hp && !(damage >= hp && settledDamage >= hp * 0.6f);
+					// one bad edge out of four still leaves most of the cone, which is what the hit chance asks for
+					wallBlocksSpread = toBody(worstRay(settled + m_rage_data->m_flSpread, centre, true)) < bestPoint->wallNeed;
 					if (wallBlocksSpread)
 						wallLost = lostMoving = true;
 				}
@@ -2333,23 +2342,21 @@ namespace Interfaces
 			const bool braking = tooFast && m_rage_data->m_iStopLast == command;
 
 			bool accurate = IsPointAccurate(bestPoint, m_rage_data->m_vecEyePos);
-			// wall shot, spread now settled: the worst ray is the prediction (logs dealt 67/63/70 where it said
-			// 72/67/71 and the centre said 133/83/100). Under min damage, hold fire: the cone keeps shrinking
-			if (accurate && throughWall) {
-				const float spreadDamage = toBody(worstRay());
-				m_rage_data->m_flSpreadDamage = spreadDamage;
-				// a kill through the wall on the centre ray still goes when the worst ray does 60% of their health: most
-				// of the cone kills, and waiting gives them the shot
-				const bool likelyKill = bestPoint->damage >= hp && spreadDamage >= hp * 0.6f;
-				if (spreadDamage < mindmg && spreadDamage < hp && !likelyKill) {
+			// wall shot: too little of the cone still does enough damage, so hold fire: the cone keeps shrinking
+			if (throughWall) {
+				bool wallTakesCone = !accurate && bestPoint->coneBlocked;
+				if (accurate) {
+					m_rage_data->m_flSpreadDamage = toBody(worstRay());
+					// hit chance off (it leaves 0 here): nothing judged the cone, so the worst ray does
+					wallTakesCone = bestPoint->hitchance <= 0.f && m_rage_data->m_flSpreadDamage < bestPoint->wallNeed;
+				}
+				if (wallTakesCone) {
 					accurate = false;
 					wallLost |= !braking;
 					// (in the air nothing brakes us and no turns are taken: the same point came up every tick)
 					if (!tooFast || !(m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND))
 						s_failedHitbox[targetIndex] = bestPoint->hitboxIndex, s_failedUntil[targetIndex] = command + 16;
 				}
-				else
-					bestPoint->damage = spreadDamage;
 			}
 
 			// first tick a peek makes them shootable, still moving: the line may only just clear the corner we're peeking,

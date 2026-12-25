@@ -3,6 +3,12 @@
 #include <cstdint>
 #include <iterator>
 
+// The damage a ray through a wall must still do for the hit chance to count it: the minimum, or a kill if that takes less.
+// When the centre ray kills, 60% of their health will do: most of the cone kills, and waiting gives them the shot
+inline float WallNeed(float centre, float minDamage, float health) {
+	return std::min(minDamage, centre >= health ? health * 0.6f : health);
+}
+
 // The points of everyone in view take turns while a corner blocks the cone: each gets one command, then they start over.
 // With only the blocked hitbox sitting out, two blocked ones swapped for good and a clear third was never tried. One round
 // for everyone: with a round each, two enemies at a corner reset each other's
