@@ -805,6 +805,10 @@ namespace menu
 			MakeToggle("rageSilentAim", "Silent aim", g_Vars.rage.silent_aim),
 			Info(MakeToggle("removeSpread", "Remove spread", g_Vars.rage.remove_spread),
 				"Aims each shot against the spread the game will roll for it. One switch for every weapon."),
+			Info(MakeToggle("noSpreadFix", "No spread fix", g_Vars.rage.no_spread_fix),
+				"The closest to no spread on a normal server. Ignores your hit chance: any shot is taken, however unlikely, unless a "
+				"clearly better one is moments away. In the air, Auto stop slows you to accurate speed for the top of the jump, "
+				"mostly with the scout. On servers with spread off it never slows you."),
 		};
 		static Control rageTargeting[] = {
 			Info(MakeToggle("rageDamageOverrideKey", "Damage override", g_Vars.rage.key_dmg_override.enabled),

@@ -1,5 +1,6 @@
 #pragma once
 #include "../../SDK/sdk.hpp"
+#include "../Rage/SpreadPlan.hpp"
 
 class CCSGOPlayerAnimState;
 
@@ -18,6 +19,9 @@ public:
 extern void RotateMovement(Encrypted_t<CUserCmd> cmd, QAngle wish_angle, QAngle old_angles);
 extern void SimulateMovement(C_SimulationData& data);
 extern void ExtrapolatePlayer(C_SimulationData& data, int ticks, const Vector& wishvel, float wishspeed, float maxSpeed);
+
+// the gun's spread numbers for our stance; `scoped`, `onGround`: as it will be when we fire
+extern SpreadGun GunSpread(C_CSPlayer* local, C_WeaponCSBaseGun* weapon, bool scoped, bool onGround);
 
 class C_AnimationLayer;
 namespace Interfaces
@@ -44,6 +48,8 @@ namespace Interfaces
 		virtual void InstantStop(CUserCmd* cmd = nullptr, const QAngle* frame = nullptr) = 0;
 		virtual bool AdjustVelocity() = 0;
 		virtual void RageStop(int modes) = 0;
+		// in the air: slows to accurate speed in time for the jump's best shot at something this far away; false: didn't
+		virtual bool AirStop(float targetDistance, bool scoped, float neededHitchance) = 0;
 	protected:
 		Movement() { };
 		virtual ~Movement() { };

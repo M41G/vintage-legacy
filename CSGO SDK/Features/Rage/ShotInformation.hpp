@@ -33,6 +33,7 @@ namespace Engine
 
 		// our side of the shot, for telling real spread from aim that never applied
 		float hitchance = 0.f;
+		float pointScale = -1.f;   // the multipoint scale of the edge we aimed at, 0-1, after the spread cap (thigh and foot points ignore it); -1: the centre
 		float cone = 0.f;          // inaccuracy + spread, radians
 		float inaccuracy = 0.f, spread = 0.f; // the cone's two parts, for the seed check
 		int seed = -1;             // our command's random seed & 255: the spread roll, if the server uses it

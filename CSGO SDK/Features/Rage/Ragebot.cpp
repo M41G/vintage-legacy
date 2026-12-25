@@ -180,7 +180,7 @@ namespace Interfaces
 		int hitgroup = 0;
 
 		bool center = false;
-		bool penetrated = false;
+		bool penetrated = false; // the scan's shot went through a wall
 		bool isLethal = false;
 		bool isHead = false;
 		bool isBody = false;
@@ -298,6 +298,7 @@ namespace Interfaces
 		int m_iReadyCommand = 0;   // first command a target point passed minimum damage, 0 = none yet
 		int m_iWaitGun = 0, m_iWaitSpeed = 0, m_iWaitHitchance = 0, m_iWaitEye = 0;
 		int m_iWaitBody = 0; // ... and head shots held for the body
+		bool m_bHeldForBetter = false; // No spread fix waits for a better shot: not a failed one
 		bool m_bHeldForEye = false; // IsPointAccurate held the shot for our eye height (landing pull), not for spread
 		// the auto stop in progress, for the log: the command it began, the last command it braked, the command we
 		// first got under accurate speed (0 = not yet), the speed it started from, and whether early stop began it
@@ -457,6 +458,7 @@ namespace Interfaces
 		__forceinline bool SetupTargets();
 		bool BodyShowsSoon(const C_AimTarget& target, const std::vector<C_AimPoint>& points);
 		void NoteStop(bool early);
+		bool BetterShotComing(float chance, bool scoped, float distance);
 		float WallCheckedDamage(C_AimPoint* point, const Vector& eye);
 
 		__forceinline void SelectBestTarget();
@@ -521,20 +523,25 @@ namespace Interfaces
 		return item == WEAPON_AWP || item == WEAPON_SSG08 || item == WEAPON_SCAR20 || item == WEAPON_G3SG1
 			|| item == WEAPON_AUG || item == WEAPON_SG553;
 	}
+	// No spread fix: what a spot must offer to be worth stopping for. The shot itself takes any chance (IsPointAccurate)
+	constexpr float AUTOMATIC_HITCHANCE = 40.f;
+	constexpr float AIR_STOP_HITCHANCE = 15.f; // and for giving up our speed in the air
 	// the hit chance a shot needs: the player list's own for that target, scoped or not, else the unscoped one on a
 	// scoped gun fired without the scope, when it is set
 	static float SettingHitchance(const CVariables::RAGE* rbot, C_WeaponCSBaseGun* weapon, bool scoped, const players::Settings& own) {
 		if (own.ownHitchance)
 			return float(own.hitchance);
+		if (g_Vars.rage.no_spread_fix)
+			return AUTOMATIC_HITCHANCE;
 		return !scoped && rbot->hitchance_noscope > 0.f && weapon && HasScope(weapon->m_iItemDefinitionIndex())
 			? rbot->hitchance_noscope : rbot->hitchance;
 	}
 	// may auto scope scope here: its own conditions per weapon
-	static bool AutoScopeHere(const CVariables::RAGE* rbot, bool onGround, bool crouched, bool moving) {
+	static bool AutoScopeHere(const CVariables::RAGE* rbot, C_WeaponCSBaseGun* weapon, bool onGround, bool crouched, bool moving) {
 		if (!rbot->autoscope)
 			return false;
-		if (!onGround)
-			return rbot->autoscope_air;
+		if (!onGround) // the scout's shot at the top of a jump needs the scope: 0.5 degrees against 2.2
+			return rbot->autoscope_air || (g_Vars.rage.no_spread_fix && weapon->m_iItemDefinitionIndex() == WEAPON_SSG08);
 		return crouched ? rbot->autoscope_crouch : moving ? rbot->autoscope_move : rbot->autoscope_stand;
 	}
 	// RunInternal leaves an auto sniper unscoped within 60 ft: whole feet rounded to 5, so up to 62.x ft (~756 units)
@@ -551,7 +558,7 @@ namespace Interfaces
 	// (duck amount over half), so every guess about the scope agrees with the scope itself
 	static bool WillAutoScope(const CVariables::RAGE* rbot, C_WeaponCSBaseGun* weapon, int weaponType, bool onGround,
 		float duckAmount, bool moving, float distance) {
-		if (!weapon || weaponType != WEAPONTYPE_SNIPER_RIFLE || !AutoScopeHere(rbot, onGround, duckAmount > 0.5f, moving))
+		if (!weapon || weaponType != WEAPONTYPE_SNIPER_RIFLE || !AutoScopeHere(rbot, weapon, onGround, duckAmount > 0.5f, moving))
 			return false;
 		const int item = weapon->m_iItemDefinitionIndex();
 		return !((item == WEAPON_SCAR20 || item == WEAPON_G3SG1) && distance <= AUTO_SNIPER_NO_SCOPE_RANGE);
@@ -790,7 +797,7 @@ namespace Interfaces
 			// scope then toggles it back off on the server while we still predict a scoped shot
 			// (logged: scoped, cone 0.19 deg, bullets 0.8-1.26 deg off, the unscoped cone)
 			!m_rage_data->m_pLocal->m_bResumeZoom() &&
-			AutoScopeHere(m_rage_data->rbot, m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND, m_rage_data->m_pLocal->m_flDuckAmount() > 0.5f,
+			AutoScopeHere(m_rage_data->rbot, m_rage_data->m_pWeapon, m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND, m_rage_data->m_pLocal->m_flDuckAmount() > 0.5f,
 				m_rage_data->m_pLocal->m_vecVelocity().Length2D() > 5.f) &&
 			!m_rage_data->m_bNoNeededScope &&
 			// not on a tick the hitscan already fired: clearing the attack then left a logged shot with no bullet (a
@@ -994,12 +1001,12 @@ namespace Interfaces
 
 		const auto maxTraces = 256; // the server draws its seed from all 256 entries
 		auto hits = 0;
-		// every 4th seed's ray, where it reaches the target: enough to judge the walls beside the line (against all 256 the
+		// every 4th ray that hits, where it reaches the target: enough to judge the walls beside the line (against all 256 the
 		// blocked share is 1.6% off on average, 9% at worst)
 		constexpr int WALL_TRACE_STRIDE = 4;
 		const float distance = (pPoint->position - vecStart).Length();
-		std::array<Vector, maxTraces / WALL_TRACE_STRIDE> rayEnds;
-		int rayCount = 0;
+		constexpr int FEW_HITS = 16; // so few that a sample could miss the one that gets through: all of them are traced
+		std::array<Vector, maxTraces> rayEnds;
 		for (int i = 0; i < maxTraces; ++i) {
 			float flRand1 = g_Vars.globals.SpreadRandom[i].flRand1;
 			float flRandPi1 = g_Vars.globals.SpreadRandom[i].flRandPi1;
@@ -1047,9 +1054,7 @@ namespace Interfaces
 
 			auto bHit = ClipRayToHitbox(ray, pHitbox, pMatrix[pHitbox->bone], trace) >= 0;
 			if (bHit) {
-				hits++;
-				if (i % WALL_TRACE_STRIDE == 0)
-					rayEnds[rayCount++] = vecStart + direction * distance;
+				rayEnds[hits++] = vecStart + direction * distance;
 			}
 
 			// abort if we can no longer reach hitchance.
@@ -1069,16 +1074,22 @@ namespace Interfaces
 
 		// a wall beside the line stops a ray too, and so does a teammate: by the hitbox alone a shot just past a corner read
 		// 100% with half its cone in the corner (logs: bullets 0.1 to 0.5 degrees off a clear line stopped hundreds of units short)
-		if (hc >= flChance && rayCount > 0) {
+		if (hc >= flChance && hits > 0) {
 			CTraceFilterSkipEnemies inTheWay(m_rage_data->m_pLocal);
-			int stopped = 0;
-			for (int i = 0; i < rayCount; ++i) {
-				const float carried = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, vecStart, rayEnds[i], &inTheWay);
-				if (carried <= 0.f || (pPoint->wallNeed > 0.f && Autowall::ScaleDamage(pPoint->target->player, carried,
-					m_rage_data->m_pWeaponInfo->m_flArmorRatio, pPoint->hitgroup) < pPoint->wallNeed))
-					++stopped;
-			}
-			hc *= 1.f - static_cast<float>(stopped) / static_cast<float>(rayCount);
+			const int stride = hits < FEW_HITS ? 1 : WALL_TRACE_STRIDE;
+			int stopped = 0, traced = 0;
+			const auto isStopped = [&](const Vector& end) {
+				const float carried = Autowall::DamageToPoint(m_rage_data->m_pLocal, m_rage_data->m_pWeapon, vecStart, end, &inTheWay);
+				return carried <= 0.f || (pPoint->wallNeed > 0.f && Autowall::ScaleDamage(pPoint->target->player, carried,
+					m_rage_data->m_pWeaponInfo->m_flArmorRatio, pPoint->hitgroup) < pPoint->wallNeed);
+			};
+			for (int i = 0; i < hits; i += stride, ++traced)
+				stopped += isStopped(rayEnds[i]);
+			// all of the sample stopped: one of the others may still get through
+			for (int i = 0; i < hits && stopped == traced; ++i)
+				if (i % stride)
+					stopped += isStopped(rayEnds[i]), ++traced;
+			hc *= 1.f - static_cast<float>(stopped) / static_cast<float>(traced);
 			pPoint->coneBlocked = hc < flChance;
 		}
 
@@ -1096,7 +1107,7 @@ namespace Interfaces
 	constexpr float EYE_PULL_TOLERANCE = 1.5f;
 
 	bool C_Ragebot::IsPointAccurate(C_AimPoint* point, const Vector& start) {
-		m_rage_data->m_bHeldForEye = false;
+		m_rage_data->m_bHeldForEye = m_rage_data->m_bHeldForBetter = false;
 		if (!m_rage_data->m_pLocal->CanShoot())
 			return false; // the settle mark is Run's, every command
 
@@ -1122,7 +1133,8 @@ namespace Interfaces
 		const float settingHitchance = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scopedOrScoping, point->target->own);
 		const bool hitchanceOn = settingHitchance > 0.0f && m_rage_data->m_flSpread != 0.0f && m_rage_data->m_flInaccuracy != 0.0f;
 		const float accurateSpeed = 0.34f * (m_rage_data->m_pLocal->m_bIsScoped() ? weaponInfo->m_flMaxSpeed2 : weaponInfo->m_flMaxSpeed);
-		if (!hitchanceOn && m_rage_data->m_pLocal->m_vecVelocity().Length2D() >= accurateSpeed)
+		// (a server with spread off shoots straight at any speed)
+		if (!hitchanceOn && m_rage_data->m_flInaccuracy != 0.0f && m_rage_data->m_pLocal->m_vecVelocity().Length2D() >= accurateSpeed)
 			return false;
 
 		// mid-crouch (either way) the server's eye height and ours drift apart by up to ~18 units, which
@@ -1282,8 +1294,14 @@ namespace Interfaces
 		const bool standing = (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) && m_rage_data->m_pLocal->m_vecVelocity().Length2D() <= settleSpeed;
 		// command numbers start over on a new connection: an older mark must not count as recent. Not with hit chance off
 		const bool settling = command >= s_gunNotReadyCommand && command - s_gunNotReadyCommand <= SETTLE_TICKS;
-		if (boltSniper && standing && !followUp && settling && settingHitchance > 0.0f)
+		const bool automatic = g_Vars.rage.no_spread_fix && !point->target->own.ownHitchance;
+		if (boltSniper && standing && !followUp && settling && settingHitchance > 0.0f && !automatic)
 			hitchance = (std::max)(hitchance, SETTLED_HITCHANCE);
+		// No spread fix takes its chances (the user: "it should still try and shoot at 0% hitchance"): only a better shot
+		// coming holds it, or a wall that stops all of the cone
+		constexpr float ANY_CHANCE = 0.0001f; // not 0, which skips the trace and its wall check
+		if (automatic)
+			hitchance = ANY_CHANCE;
 
 		// we can hitchance them & check if accry boost is valid.
 		if (hitchance > 0.0f && ShouldHitchance()) {
@@ -1294,12 +1312,17 @@ namespace Interfaces
 			constexpr float LANDING_EYE_ERROR = 2.5f;
 			const bool landingEye = g_Vars.globals.m_iLandingEyeCommand == command;
 			const Vector band(0.f, 0.f, LANDING_EYE_ERROR);
-			const bool centre = Hitchance(point, start, hitchance * 0.01f);
+			const bool centre = Hitchance(point, start, hitchance * 0.01f) || (automatic && !point->coneBlocked);
 			const float centreChance = point->hitchance; // the band's traces overwrite it; logs and the shot report show this one
-			const bool bandHolds = !landingEye || !centre
+			const bool bandHolds = !landingEye || !centre || automatic
 				|| (Hitchance(point, start + band, hitchance * 0.01f) && Hitchance(point, start - band, hitchance * 0.01f));
 			point->hitchance = centreChance;
-			if (!centre || !bandHolds) {
+			// a click of our own isn't held for a better moment, only until auto scope has the scope open (it opens on a failed
+			// hit chance). A scope that shut for the bolt comes back by itself
+			const bool scopeBack = local->m_bIsScoped() || local->m_bResumeZoom();
+			m_rage_data->m_bHeldForBetter = automatic && !followUp && centre && (g_Vars.rage.auto_fire
+				? BetterShotComing((std::max)(centreChance, 1.f), scopedOrScoping || scopeBack, targetDistance) : scopedOrScoping && !scopeBack);
+			if (!centre || !bandHolds || m_rage_data->m_bHeldForBetter) {
 				m_rage_data->m_bFailedHitchance = true;
 				return false;
 			}
@@ -1307,6 +1330,53 @@ namespace Interfaces
 
 		m_rage_data->m_bFailedHitchance = false;
 		return true;
+	}
+
+	// No spread fix: will the spread narrow enough, soon enough, to be worth holding this shot for
+	bool C_Ragebot::BetterShotComing(float chance, bool scoped, float distance) {
+		// a hold that outlasts every wait it can plan for isn't coming true (auto stop can't run, a scope that won't open)
+		constexpr int LONGEST_HOLD = 48;
+		static int heldSince = 0, heldLast = 0;
+		const int command = m_rage_data->m_pCmd->command_number;
+		if (command < heldLast || command - heldLast > 2)
+			heldSince = command;
+		if (command - heldSince > LONGEST_HOLD) {
+			heldLast = command;
+			return false;
+		}
+
+		C_CSPlayer* local = m_rage_data->m_pLocal;
+		if (local->m_MoveType() != MOVETYPE_WALK)
+			return false; // a ladder has its own spread, and nothing falls
+		static ConVar* sv_friction = Interfaces::m_pCvar->FindVar(XorStr("sv_friction"));
+		static ConVar* sv_stopspeed = Interfaces::m_pCvar->FindVar(XorStr("sv_stopspeed"));
+		SpreadForecast forecast;
+		forecast.air = GunSpread(local, m_rage_data->m_pWeapon, scoped, false);
+		forecast.ground = GunSpread(local, m_rage_data->m_pWeapon, scoped, true);
+		forecast.now = { local->m_vecVelocity().Length2D(), local->m_vecVelocity().z, Engine::Prediction::Instance()->GetAccuracyPenalty() };
+		forecast.onGround = local->m_fFlags() & FL_ONGROUND;
+		if (!forecast.onGround) {
+			constexpr float FURTHER_THAN_WE_WAIT = 2048.f; // the longest wait falls about 1000 units
+			const Vector feet = local->m_vecOrigin();
+			CTraceFilterWorldAndPropsOnly filter;
+			CGameTrace trace;
+			Ray_t ray;
+			ray.Init(feet, feet - Vector(0.f, 0.f, FURTHER_THAN_WE_WAIT), local->GetCollideable()->OBBMins(), local->GetCollideable()->OBBMaxs());
+			Interfaces::m_pEngineTrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &trace);
+			forecast.height = trace.fraction * FURTHER_THAN_WE_WAIT;
+		}
+		forecast.hopping = g_Vars.globals.m_bJumpHeld;
+		forecast.stops = m_rage_data->rbot->autostop_check && !g_Vars.globals.Fakewalking;
+		forecast.distance = distance;
+		forecast.neededHitchance = AIR_STOP_HITCHANCE;
+		forecast.friction = sv_friction->GetFloat();
+		forecast.stopSpeed = sv_stopspeed->GetFloat();
+		forecast.accelerate = g_Vars.sv_accelerate->GetFloat();
+		const bool wait = WorthWaiting(chance, m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread,
+			m_rage_data->m_pWeaponInfo->m_flCycleTime / forecast.ground.interval, [&] { return forecast.Next(); });
+		if (wait)
+			heldLast = command;
+		return wait;
 	}
 
 	void C_Ragebot::Multipoint(C_CSPlayer* player, Engine::C_LagRecord* record, int side, std::vector<std::pair<Vector, bool>>& points, mstudiobbox_t* hitbox, mstudiohitboxset_t* hitboxSet, float& pointScale, int hitboxIndex) {
@@ -1830,6 +1900,7 @@ namespace Interfaces
 			: m_rage_data->m_pWeaponInfo->m_flMaxSpeed);
 		const bool stillFast = m_rage_data->m_bEarlyStop || m_rage_data->m_pLocal->m_vecVelocity().Length2D() > accurateSpeed;
 		const bool earlyStopOn = m_rage_data->rbot->autostop_check && !g_Vars.globals.m_bJumpHeld
+			&& !(g_Vars.rage.no_spread_fix && m_rage_data->m_flInaccuracy == 0.0f) // spread off: nothing to slow down for
 			&& (m_rage_data->rbot->autostop_modes & Interfaces::AUTOSTOP_EARLY) && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND);
 		const int sinceSighting = m_rage_data->m_iEarlyLast && command >= m_rage_data->m_iEarlyLast ? command - m_rage_data->m_iEarlyLast : INT_MAX;
 		if (sinceSighting <= 6 && stillFast && earlyStopOn) {
@@ -2031,6 +2102,25 @@ namespace Interfaces
 		const auto canTry = [&](const C_AimPoint& p) {
 			return p.damage >= 1.f && (!forceSafe || p.safe) && !FailedLately(p.target->player->EntIndex(), p.hitboxIndex, scanCommand);
 		};
+		// worth shooting at all
+		const auto usable = [&](const C_AimPoint& point) {
+			const int health = point.target->player->m_iHealth();
+			return point.damage >= health || point.damage >= MinDamage(health, point);
+		};
+		// a centre goes before edges, which a resolver a little off misses: an edge takes the shot only when
+		// it kills, or can shoot, and the centre can't, when only the centre is behind a wall, or for clearly more damage.
+		// (The last point used to win on equal damage, and the edges come last)
+		const auto worth = [&](const C_AimPoint& point) { return point.damage >= point.target->player->m_iHealth() ? 2 : usable(point) ? 1 : 0; };
+		const auto betterSpot = [&](const C_AimPoint& p, const C_AimPoint& best) {
+			if (const int gain = worth(p) - worth(best))
+				return gain > 0;
+			if (p.penetrated != best.penetrated)
+				return !p.penetrated;
+			if (p.center == best.center)
+				return p.hitboxIndex == best.hitboxIndex ? int(p.damage) >= int(best.damage) : p.damage > best.damage;
+			return worth(p) == 2 ? p.center
+				: BetterAirBody(p.damage, p.center, best.damage, best.center);
+		};
 		const auto hadTurn = [&](const C_AimPoint& p) { return HadItsTurn(p.target->player->EntIndex(), p, scanCommand); };
 		const bool takingTurns = std::any_of(listed.begin(), listed.end(), hadTurn)
 			&& std::any_of(listed.begin(), listed.end(), [&](const C_AimPoint& p) { return canTry(p) && !hadTurn(p); });
@@ -2041,6 +2131,15 @@ namespace Interfaces
 			// if we got no bestPoint yet, we should always take the first point
 			if (!bestPoint) {
 				bestPoint = &p;
+				continue;
+			}
+
+			// two points of one hitbox: the better spot, before any rule about head or body, which skipped some of them (a clear
+			// head edge that kills behind a centre in a wall that doesn't)
+			if (p.hitboxIndex == bestPoint->hitboxIndex) {
+				const bool bySafety = p.safe != bestPoint->safe && (preferSafe || (p.isLethal && bestPoint->isLethal));
+				if (bySafety ? p.safe : betterSpot(p, *bestPoint))
+					bestPoint = &p;
 				continue;
 			}
 
@@ -2071,16 +2170,26 @@ namespace Interfaces
 				}
 			}
 
-			if (p.target == bestPoint->target && p.target->airBody && p.isBody && bestPoint->isBody && !p.isLethal && !bestPoint->isLethal) {
-				if (BetterAirBody(p.damage, p.center, bestPoint->damage, bestPoint->center))
-					bestPoint = &p;
-				continue;
-			}
-
 			// get vars.
 			int iHealth = p.target->player->m_iHealth();
 			float flMaxBodyDamage = Autowall::ScaleDamage(p.target->player, m_rage_data->m_pWeaponInfo->m_iWeaponDamage, m_rage_data->m_pWeaponInfo->m_flArmorRatio, Hitgroup_Stomach);
 			float flMaxHeadDamage = Autowall::ScaleDamage(p.target->player, m_rage_data->m_pWeaponInfo->m_iWeaponDamage, m_rage_data->m_pWeaponInfo->m_flArmorRatio, Hitgroup_Head);
+
+			// two body points on someone no body shot can kill from full damage (or a jumper): the one that does clearly more. The
+			// first listed stayed, a pelvis through a crate over a clear stomach
+			const bool bothBody = p.isBody && bestPoint->isBody && !p.isLethal && !bestPoint->isLethal;
+			// ... one of them behind a wall: the clear one, whichever is steadier, unless the wall shot does clearly more
+			if (bothBody && p.penetrated != bestPoint->penetrated && usable(p) && usable(*bestPoint)) {
+				constexpr float WORTH_A_WALL = 1.25f;
+				if (p.penetrated ? p.damage > bestPoint->damage * WORTH_A_WALL : p.damage * WORTH_A_WALL >= bestPoint->damage)
+					bestPoint = &p;
+				continue;
+			}
+			if (bothBody && (p.target->airBody || int(flMaxBodyDamage) < iHealth)) {
+				if (BetterAirBody(p.damage, p.center, bestPoint->damage, bestPoint->center))
+					bestPoint = &p;
+				continue;
+			}
 
 			if (p.isLethal) {
 				// don't shoot at head if we can shoot body and kill enemy
@@ -2088,12 +2197,17 @@ namespace Interfaces
 					continue; // go to next point
 				}
 
+				// a leg or arm that kills isn't a better shot than a head that does, unless the head is to be left alone or behind a wall
+				if (bestPoint->isHead && worth(*bestPoint) == 2 && !bodyKills(p) && (bestPoint->safe || !p.safe)
+					&& !p.target->bodyFirst && !p.target->preferBody && (!bestPoint->penetrated || p.penetrated))
+					continue;
+
 				// a lethal shot that hits whichever way the resolver guessed beats a bigger one that might not; then the
 				// steadiest
 				const bool safer = p.safe && !bestPoint->safe;
 				const bool sameSafety = p.safe == bestPoint->safe;
 				const int steady = steadiness(p), bestSteady = steadiness(*bestPoint);
-				const bool better = steady != bestSteady ? steady > bestSteady : p.damage > bestPoint->damage;
+				const bool better = steady != bestSteady ? steady > bestSteady : betterSpot(p, *bestPoint);
 				if (!bestPoint->isLethal || safer || (sameSafety && better))
 					bestPoint = &p;
 
@@ -2117,37 +2231,31 @@ namespace Interfaces
 					// ... among points that can shoot: a 4-damage pelvis through a wall replaced a head at 95, and the shot
 					// that could have gone out was held (audit)
 					const int steady = steadiness(p), bestSteady = steadiness(*bestPoint);
-					const bool better = (!bestPoint->center && p.target->hasCenter) || (!p.target->hasCenter && (int)p.damage >= (int)bestPoint->damage);
-					// each point against its own target's health: the list mixes players (audit)
-					const auto usable = [&](const C_AimPoint& point) {
-						const int health = point.target->player->m_iHealth();
-						return point.damage >= health || point.damage >= MinDamage(health, point);
-					};
 					if (!usable(p) && usable(*bestPoint))
 						continue;
-					if (!bestPoint->isBody || !usable(*bestPoint) || steady > bestSteady || (steady == bestSteady && better))
+					if (!bestPoint->isBody || !usable(*bestPoint) || steady > bestSteady || (steady == bestSteady && betterSpot(p, *bestPoint)))
 						bestPoint = &p;
-
-					// basically, if this is lethal, we take it.
-					if (bestPoint->damage >= iHealth) {
-						break;
-					}
 				}
 				// if damage to the head is higher than hp, prioritize head or safe points
 				else if (int(flMaxHeadDamage) >= iHealth) {
-					// don't shoot at body if we can shoot head and kill enemy
-					if (!p.isHead) {
-						continue; // go to next point
+					// don't shoot at body if we can shoot head and kill enemy. A head that doesn't kill (through a wall) has to be the
+					// better shot of the two
+					if (p.isHead != bestPoint->isHead) {
+						const C_AimPoint& head = p.isHead ? p : *bestPoint;
+						const C_AimPoint& other = p.isHead ? *bestPoint : p;
+						const bool torso = other.isBody || other.hitboxIndex == HITBOX_UPPER_CHEST;
+						// (prefer head is on for everyone who moves: not enough for a head behind a wall over a clear body)
+						const bool wantHead = p.target->preferHead && (!head.penetrated || other.penetrated);
+						const bool takeHead = worth(head) == 2 || !torso || (!p.target->preferBody && (wantHead || !betterSpot(other, head)));
+						if (takeHead == p.isHead)
+							bestPoint = &p;
+						continue;
 					}
+					if (!p.isHead)
+						continue;
 
-					// possibly good head point?
-					if ((!bestPoint->center && p.target->hasCenter) || (!p.target->hasCenter && (int)p.damage >= (int)bestPoint->damage))
-						bestPoint = &p;
-
-					// basically, if this is lethal, we take it.
-					if (bestPoint->damage >= iHealth) {
-						break;
-					}
+					// (no stopping here at the first one that kills: a body point the rules above prefer may still come)
+					bestPoint = &p;
 				}
 
 			}
@@ -2167,16 +2275,6 @@ namespace Interfaces
 					}
 				}
 			}
-
-
-			if (bestPoint->hitboxIndex == p.hitboxIndex) {
-				if (p.hitchance >= bestPoint->hitchance) {
-					if (int(floor(p.damage)) >= int(floor(bestPoint->damage))) {
-						bestPoint = &p;
-					}
-				}
-			}
-
 		}
 
 
@@ -2284,7 +2382,17 @@ namespace Interfaces
 				&& g_Vars.rage.auto_fire && !(g_DoubleTap.followUp && g_DoubleTap.JustReleased(command))
 				&& std::none_of(m_rage_data->m_aim_data.begin(), m_rage_data->m_aim_data.end(), [](const auto& other) { return other.hasLethal; });
 
-			if (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) {
+			const bool spreadOff = g_Vars.rage.no_spread_fix && m_rage_data->m_flInaccuracy == 0.0f; // nothing to slow down for
+			if (g_Vars.rage.no_spread_fix && !spreadOff && !(m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND) && m_rage_data->rbot->autostop_check) {
+				const float distance = m_rage_data->m_pLocal->m_vecOrigin().Distance(bestPoint->target->player->m_vecOrigin());
+				// (a scope that shut for the bolt comes back by itself)
+				const bool scoped = m_rage_data->m_pLocal->m_bIsScoped() || m_rage_data->m_pLocal->m_bResumeZoom() || WillAutoScope(m_rage_data->rbot,
+					m_rage_data->m_pWeapon, m_rage_data->m_pWeaponInfo->m_iWeaponType, false, m_rage_data->m_pLocal->m_flDuckAmount(), true, distance);
+				if (Interfaces::Movement::Get()->AirStop(distance, scoped,
+					bestPoint->target->own.ownHitchance ? float(bestPoint->target->own.hitchance) : AIR_STOP_HITCHANCE))
+					NoteStop(false);
+			}
+			if (!spreadOff && (m_rage_data->m_pLocal->m_fFlags() & FL_ONGROUND)) {
 				// held on our eye height (the landing pose) rather than spread: standing still doesn't settle the pose any
 				// sooner, so keep moving until it clears and brake then (logs: 70 ticks stood in the open waiting on "eye")
 				const bool waitingOnEye = m_rage_data->m_bHeldForEye && m_rage_data->m_iWaitEye >= 2;
@@ -2350,8 +2458,10 @@ namespace Interfaces
 				if (accurate || wallTakesCone) // a held shot too: the "holding a kill" line prints it
 					m_rage_data->m_flSpreadDamage = toBody(worstRay());
 				if (accurate) {
-					// hit chance off (it leaves 0 here): nothing judged the cone, so the worst ray does
-					wallTakesCone = bestPoint->hitchance <= 0.f && m_rage_data->m_flSpreadDamage < bestPoint->wallNeed;
+					// hit chance off (it leaves 0 here): nothing judged the cone, so the worst ray does. (No spread fix takes a shot at 0
+					// on purpose, and has judged it)
+					const bool judged = g_Vars.rage.no_spread_fix && !bestPoint->target->own.ownHitchance && m_rage_data->m_flInaccuracy != 0.f;
+					wallTakesCone = !judged && bestPoint->hitchance <= 0.f && m_rage_data->m_flSpreadDamage < bestPoint->wallNeed;
 				}
 				if (wallTakesCone) {
 					accurate = false;
@@ -2394,7 +2504,7 @@ namespace Interfaces
 				// their turn, when we or they may have cleared it. A hold that says nothing about the point (still braking,
 				// mid-crouch, the gun, a landing hold gone with the send it forced) leaves it its turn
 				const bool landingSend = Interfaces::m_pClientState->m_nChokedCommands() > 0 && *m_rage_data->m_pSendPacket;
-				const bool judged = wallLost || (m_rage_data->m_bFailedHitchance && !braking)
+				const bool judged = wallLost || (m_rage_data->m_bFailedHitchance && !m_rage_data->m_bHeldForBetter && !braking)
 					|| (m_rage_data->m_bHeldForEye && !landingSend);
 				if (bestPoint->coneBlocked || takingTurns || lostMoving || (wallLost && oneOut) || (roundOn && (wallLost || !judged)))
 					takeTurn(wallLost, judged);
@@ -2410,7 +2520,7 @@ namespace Interfaces
 					++m_rage_data->m_iWaitEye;
 				else
 					++m_rage_data->m_iWaitHitchance;
-				if (bestPoint->target->own.priority && (m_rage_data->m_bFailedHitchance || wallLost) && m_rage_data->m_pLocal->CanShoot())
+				if (bestPoint->target->own.priority && ((m_rage_data->m_bFailedHitchance && !m_rage_data->m_bHeldForBetter) || wallLost) && m_rage_data->m_pLocal->CanShoot())
 					NotePriorityFail(targetIndex, command);
 
 				// a kill held for a third of a second: say why, once
@@ -2558,6 +2668,7 @@ namespace Interfaces
 						{
 							auto& shot = Engine::C_ShotInformation::Get()->m_Shapshots.back();
 							shot.hitchance = bestPoint->hitchance;
+							shot.pointScale = bestPoint->center ? -1.f : bestPoint->pointscale;
 							shot.cone = m_rage_data->m_flInaccuracy + m_rage_data->m_flSpread;
 							shot.inaccuracy = m_rage_data->m_flInaccuracy;
 							shot.spread = m_rage_data->m_flSpread;
@@ -2754,8 +2865,9 @@ namespace Interfaces
 		fireData.m_WeaponData = this->m_rage_data->m_pWeaponInfo.Xor();
 		fireData.m_Weapon = this->m_rage_data->m_pWeapon;
 
+		const int wallsLeft = fireData.m_iPenetrationCount;
 		pPoint->damage = Autowall::FireBullets(&fireData);
-		pPoint->penetrated = pPoint->damage > 1.0f;
+		pPoint->penetrated = fireData.m_iPenetrationCount != wallsLeft;
 
 
 

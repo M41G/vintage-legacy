@@ -719,6 +719,12 @@ namespace Engine
 					PrintDebugLine(line, Color(160, 200, 255));
 					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", line);
 
+					char aimPoint[64] = "   aim point: centre";
+					if (shot.pointScale >= 0.f)
+						snprintf(aimPoint, sizeof(aimPoint), "   aim point: edge, scale %.0f%%", shot.pointScale * 100.f);
+					PrintDebugLine(aimPoint, Color(160, 200, 255));
+					ILogSystem::Get()->Log(XorStr(".resolver"), "%s", aimPoint);
+
 					char extra[680];
 					snprintf(extra, sizeof(extra), "   autostop: %s\n   walls: %s\n   peek: %s", shot.stopNote, shot.wallNote, shot.peekNote);
 					PrintDebugLine(extra, Color(160, 200, 255));

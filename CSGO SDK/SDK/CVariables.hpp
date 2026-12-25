@@ -722,6 +722,8 @@ public:
 	config_option(bool, hide_shots, false);
 	// one switch for every weapon: it was per weapon, but whether it helps depends on the game, not the gun
 	config_option(bool, remove_spread, false);
+	// automatic hit chance, and an air stop that times the brake to the jump's best shot (SpreadPlan.hpp)
+	config_option(bool, no_spread_fix, false);
 
 	config_keybind(key_dmg_override);
 	config_keybind(key_dt);

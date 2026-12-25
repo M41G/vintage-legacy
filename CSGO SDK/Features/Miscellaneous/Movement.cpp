@@ -190,6 +190,47 @@ void RotateMovement(Encrypted_t<CUserCmd> cmd, QAngle wish_angle, QAngle old_ang
 	}
 }
 
+SpreadGun GunSpread(C_CSPlayer* local, C_WeaponCSBaseGun* weapon, bool scoped, bool onGround) {
+	static ConVar* airScale = Interfaces::m_pCvar->FindVar(XorStr("weapon_air_spread_scale"));
+	static ConVar* jumpImpulse = Interfaces::m_pCvar->FindVar(XorStr("sv_jump_impulse"));
+	static ConVar* gravity = Interfaces::m_pCvar->FindVar(XorStr("sv_gravity"));
+	auto info = weapon->GetCSWeaponData();
+	const bool alt = scoped || weapon->m_weaponMode() != 0; // the second set of numbers: a scope, burst fire, a silencer
+	const bool crouched = local->m_fFlags() & FL_DUCKING;
+	// not our header's names for these two: its fields are 4 bytes off from here on (client.dll 0x105141b0 reads them)
+	const auto field = [&](int offset) { return reinterpret_cast<const void*>(uintptr_t(info.Xor()) + offset); };
+	const auto number = [&](int offset) { return *static_cast<const float*>(field(offset)); };
+	const auto bullets = [&](int offset) { return float(*static_cast<const int*>(field(offset))); };
+	constexpr int RECOVERY_CROUCH = 0x1A4, RECOVERY_STAND = 0x1A8, FINAL = 8; // the late-spray value sits 8 bytes on
+	constexpr int SPRAY_START = 0x1B4, SPRAY_END = 0x1B8;
+
+	SpreadGun gun;
+	gun.spread = alt ? info->m_flSpreadAlt : info->m_flSpread;
+	gun.settled = onGround && crouched ? (alt ? info->m_flInaccuracyCrouchAlt : info->m_flInaccuracyCrouch)
+		: (alt ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand);
+	gun.move = alt ? info->m_flInaccuracyMoveAlt : info->m_flInaccuracyMove;
+	gun.maxSpeed = alt ? info->m_flMaxSpeed2 : info->m_flMaxSpeed;
+	gun.jumpInitial = info->m_flInaccuracyJumpInitial;
+	gun.landing = alt ? info->m_flInaccuracyLandAlt : info->m_flInaccuracyLand;
+	if (airScale)
+		gun.airScale = airScale->GetFloat();
+	if (jumpImpulse)
+		gun.jumpImpulse = jumpImpulse->GetFloat();
+	if (gravity)
+		gun.gravity = gravity->GetFloat();
+	if (!onGround)
+		gun.settled += (alt ? info->m_flInaccuracyJumpAlt : info->m_flInaccuracyJump) * gun.airScale;
+	gun.recovery = number(onGround && !crouched ? RECOVERY_STAND : RECOVERY_CROUCH) * (onGround ? 1.f : 4.f);
+	if (const float late = number((crouched ? RECOVERY_CROUCH : RECOVERY_STAND) + FINAL); onGround && late != -1.f) {
+		const float start = bullets(SPRAY_START), length = bullets(SPRAY_END) - start, fired = std::floor(weapon->m_flRecoilIndex());
+		gun.recovery += (late - gun.recovery) * (length > 0.f ? std::clamp((fired - start) / length, 0.f, 1.f) : fired >= start ? 1.f : 0.f);
+	}
+	gun.recovery = std::max(gun.recovery, 0.001f);
+	gun.airAccelerate = g_Vars.sv_airaccelerate->GetFloat();
+	gun.interval = Interfaces::m_pGlobalVars->interval_per_tick;
+	return gun;
+}
+
 namespace Interfaces
 {
 	struct MovementData {
@@ -261,6 +302,7 @@ namespace Interfaces
 
 		virtual void AutoStop(int ticks = 1);
 		virtual void RageStop(int modes);
+		virtual bool AirStop(float targetDistance, bool scoped, float neededHitchance);
 		virtual bool GetStopState();
 		virtual bool CreateMoveRecursion();
 
@@ -791,6 +833,37 @@ namespace Interfaces
 			m_movement_data->m_pCmd->buttons |= IN_DUCK;
 	}
 
+	bool C_Movement::AirStop(float targetDistance, bool scoped, float neededHitchance) {
+		C_CSPlayer* local = m_movement_data->m_pLocal;
+		auto weapon = (C_WeaponCSBaseGun*)local->m_hActiveWeapon().Get();
+		if (!weapon || (local->m_fFlags() & FL_ONGROUND) || local->m_MoveType() != MOVETYPE_WALK || nade::Busy()
+			|| !weapon->GetCSWeaponData().IsValid() || (weapon->m_iClip1() < 1 && !local->IsReloading()))
+			return false;
+		// auto peek is walking us back between shots, as in RageStop
+		if (g_Vars.globals.WasShootingInPeek && !local->CanShoot())
+			return false;
+
+		const SpreadGun gun = GunSpread(local, weapon, scoped, false);
+		const Vector start = g_Vars.globals.m_vecUnpredictedVel, end = local->m_vecVelocity();
+		const float penaltyBefore = *(float*)(uintptr_t(weapon) + Engine::Displacement.DT_WeaponCSBase.m_fAccuracyPenalty);
+		const float penaltyAfter = Engine::Prediction::Instance()->GetAccuracyPenalty();
+		const float readyIn = local->CanShoot() ? 0.f : std::max(local->m_flNextAttack(), weapon->m_flNextPrimaryAttack())
+			- TICKS_TO_TIME(local->m_nTickBase() - g_DoubleTap.charged);
+		if (!ShouldAirBrake(gun, { start.Length2D(), start.z, penaltyBefore }, { end.Length2D(), end.z, penaltyAfter },
+			(int)std::ceil(readyIn / gun.interval), targetDistance, neededHitchance))
+			return false;
+
+		// just enough push to end the tick at accurate speed: we keep drifting, and the shot is as good as standing still
+		const float control = AirAccel(gun.airAccelerate, 1.f, SpeedWhenJudged(start.z, gun.gravity, gun.interval), gun.interval); // u/s per u/s of wish
+		CUserCmd* cmd = m_movement_data->m_pCmd.Xor();
+		cmd->forwardmove = std::clamp((start.Length2D() - gun.AccurateSpeed()) / control, 0.f, gun.maxSpeed);
+		cmd->sidemove = 0.f;
+		QAngle againstVelocity = m_movement_data->m_angMovementAngle;
+		againstVelocity.yaw = std::remainderf(ToDegrees(std::atan2(start.y, start.x)) + 180.f, 360.f);
+		RotateMovement(cmd, againstVelocity, cmd->viewangles);
+		return true;
+	}
+
 	void C_Movement::InstantStop(CUserCmd* cmd, const QAngle* frame) {
 		Brake(cmd ? cmd : m_movement_data->m_pCmd.Xor(), 0.f, nullptr, frame);
 	}
@@ -899,7 +972,11 @@ namespace Interfaces
 		static bool flip = false;
 		if (speed > AIR_WISH_SPEED) {
 			const float velocityYaw = ToDegrees(std::atan2(velocity.y, velocity.x));
-			m_movement_data->m_angMovementAngle.yaw = StrafeWishYaw(velocityYaw, speed, m_movement_data->m_angMovementAngle.yaw, flip);
+			static ConVar* sv_gravity = Interfaces::m_pCvar->FindVar(XorStr("sv_gravity"));
+			const float interval = Interfaces::m_pGlobalVars->interval_per_tick;
+			m_movement_data->m_angMovementAngle.yaw = StrafeWishYaw(velocityYaw, speed, m_movement_data->m_angMovementAngle.yaw,
+				AirAccel(g_Vars.sv_airaccelerate->GetFloat(), std::min(m_movement_data->m_pLocal->GetMaxSpeed(), 450.f),
+					m_movement_data->m_pLocal->m_fFlags() & FL_ONGROUND ? 0.f : SpeedWhenJudged(velocity.z, sv_gravity->GetFloat(), interval), interval), flip);
 		}
 		m_movement_data->m_pCmd->forwardmove = 450.f;
 		m_movement_data->m_pCmd->sidemove = 0.f;

@@ -3,17 +3,26 @@
 #include <initializer_list>
 
 // CS:GO air movement adds at most AIR_WISH_SPEED u/s along the wish direction (sv_air_max_wishspeed).
-// A wish direction perpendicular to the velocity gains the most speed and turns the velocity by
-// atan(30 / speed) per tick, so that is the strafe: toward the target side while off course, and
-// alternating sides (a tight zig-zag that keeps gaining speed) once on course.
-// shortcut: assumes air acceleration can add the full 30 u/s each tick (true for anything with
-// max speed >= 160 at sv_airaccelerate 12 and 64 tick); heavy guns get slightly less than ideal.
+// When a tick can add all of it, a wish direction perpendicular to the velocity gains the most speed. With less (slow
+// guns, and near the top of a jump) pointing it a little forward gains more. So that is the strafe: toward the target
+// side while off course, and alternating sides (a tight zig-zag that keeps gaining speed) once on course.
 constexpr float AIR_WISH_SPEED = 30.f;
 
-inline float StrafeWishYaw(float velocityYaw, float speed, float targetYaw, bool& flip) {
+// the most speed one air tick can add. While rising at 140 u/s or less the game cuts it to a quarter (server.dll 0x1027331b).
+// It decides that at the end of the tick before, with half that tick's gravity still to come: hand it SpeedWhenJudged
+inline float SpeedWhenJudged(float verticalSpeed, float gravity, float interval) { return verticalSpeed + gravity * interval * 0.5f; }
+inline float AirAccel(float airAccelerate, float maxSpeed, float verticalSpeed, float interval) {
+	return airAccelerate * maxSpeed * interval * (verticalSpeed > 0.f && verticalSpeed <= 140.f ? 0.25f : 1.f);
+}
+
+inline float StrafeWishYaw(float velocityYaw, float speed, float targetYaw, float airAccel, bool& flip) {
 	constexpr float RAD_TO_DEG = 57.2957795f;
-	const float turnPerTick = std::atan2(AIR_WISH_SPEED, speed) * RAD_TO_DEG;
 	const float offCourse = std::remainder(targetYaw - velocityYaw, 360.f);
+	const float added = std::fmin(airAccel, AIR_WISH_SPEED);
+	// speed along the wish that leaves room for all of it; none when turning back, where it would only push the old way
+	const float forward = std::fabs(offCourse) < 90.f ? std::fmin((AIR_WISH_SPEED - added) / speed, 1.f) : 0.f;
+	const float sideways = std::sqrt(1.f - forward * forward);
+	const float turnPerTick = std::atan2(added * sideways, speed + added * forward) * RAD_TO_DEG;
 
 	float side;
 	if (std::fabs(offCourse) > turnPerTick) {
@@ -23,7 +32,7 @@ inline float StrafeWishYaw(float velocityYaw, float speed, float targetYaw, bool
 		flip = !flip;
 		side = flip ? 1.f : -1.f;
 	}
-	return velocityYaw + side * 90.f;
+	return velocityYaw + side * std::atan2(sideways, forward) * RAD_TO_DEG;
 }
 
 // CS:GO's ground acceleration: each tick adds min(accelerate * interval * maxSpeed * surfaceFriction,
