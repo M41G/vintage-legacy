@@ -2308,8 +2308,10 @@ namespace Interfaces
 							m_rage_data->m_pLocal->m_vecOrigin().Distance(bestPoint->target->player->m_vecOrigin()));
 					const float settled = crouched ? (scoped ? info->m_flInaccuracyCrouchAlt : info->m_flInaccuracyCrouch)
 						: (scoped ? info->m_flInaccuracyStandAlt : info->m_flInaccuracyStand);
-					// one bad edge out of four still leaves most of the cone, which is what the hit chance asks for
-					wallBlocksSpread = toBody(worstRay(settled + m_rage_data->m_flSpread, centre, true)) < bestPoint->wallNeed;
+					// one bad edge out of four still leaves most of the cone, which is what the hit chance asks for; with hit
+					// chance off the worst ray decides below, so it does here too, or we would brake for a shot that is held
+					const bool judged = SettingHitchance(m_rage_data->rbot, m_rage_data->m_pWeapon, scoped, bestPoint->target->own) > 0.f;
+					wallBlocksSpread = toBody(worstRay(settled + m_rage_data->m_flSpread, centre, judged)) < bestPoint->wallNeed;
 					if (wallBlocksSpread)
 						wallLost = lostMoving = true;
 				}
@@ -2345,8 +2347,9 @@ namespace Interfaces
 			// wall shot: too little of the cone still does enough damage, so hold fire: the cone keeps shrinking
 			if (throughWall) {
 				bool wallTakesCone = !accurate && bestPoint->coneBlocked;
-				if (accurate) {
+				if (accurate || wallTakesCone) // a held shot too: the "holding a kill" line prints it
 					m_rage_data->m_flSpreadDamage = toBody(worstRay());
+				if (accurate) {
 					// hit chance off (it leaves 0 here): nothing judged the cone, so the worst ray does
 					wallTakesCone = bestPoint->hitchance <= 0.f && m_rage_data->m_flSpreadDamage < bestPoint->wallNeed;
 				}
