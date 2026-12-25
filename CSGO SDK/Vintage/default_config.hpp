@@ -136,7 +136,7 @@ settings {
         rageDefaultHitboxes  = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         rageDefaultMultipoints = [Chest, Stomach]     # Multipoints
         rageDefaultHeadScale = 50                   # Head scale (0 = auto) = 50%
-        rageDefaultBodyScale = 60                   # Body scale (0 = auto) = 60%
+        rageDefaultBodyScale = 55                   # Body scale (0 = auto) = 55%
         rageDefaultHitChance = 50                   # Hit chance = 50%
         rageDefaultHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         rageDefaultMinDamage = 20                   # Minimum damage (100+ = HP+) = 20 hp
@@ -151,7 +151,7 @@ settings {
         ragePistolsHitboxes  = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         ragePistolsMultipoints = [Chest, Stomach]     # Multipoints
         ragePistolsHeadScale = 45                   # Head scale (0 = auto) = 45%
-        ragePistolsBodyScale = 57                   # Body scale (0 = auto) = 57%
+        ragePistolsBodyScale = 50                   # Body scale (0 = auto) = 50%
         ragePistolsHitChance = 50                   # Hit chance = 50%
         ragePistolsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         ragePistolsMinDamage = 15                    # Minimum damage (100+ = HP+) = 15 hp
@@ -165,8 +165,8 @@ settings {
         rageHeavyPistolsTarget = 0                    # Target selection = Highest damage
         rageHeavyPistolsHitboxes = [Chest, Stomach, Pelvis]  # Hitboxes
         rageHeavyPistolsMultipoints = [Chest, Stomach]     # Multipoints
-        rageHeavyPistolsHeadScale = 55                   # Head scale (0 = auto) = 55%
-        rageHeavyPistolsBodyScale = 65                   # Body scale (0 = auto) = 65%
+        rageHeavyPistolsHeadScale = 50                   # Head scale (0 = auto) = 50%
+        rageHeavyPistolsBodyScale = 55                   # Body scale (0 = auto) = 55%
         rageHeavyPistolsHitChance = 60                   # Hit chance = 60%
         rageHeavyPistolsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         rageHeavyPistolsMinDamage = 30                   # Minimum damage (100+ = HP+) = 30 hp
@@ -180,7 +180,7 @@ settings {
         rageRiflesTarget     = 0                    # Target selection = Highest damage
         rageRiflesHitboxes   = [Head, Chest, Stomach, Pelvis, Legs]  # Hitboxes
         rageRiflesMultipoints = [Head, Chest, Stomach]  # Multipoints
-        rageRiflesHeadScale  = 60                   # Head scale (0 = auto) = 60%
+        rageRiflesHeadScale  = 50                   # Head scale (0 = auto) = 50%
         rageRiflesBodyScale  = 50                   # Body scale (0 = auto) = 50%
         rageRiflesHitChance  = 65                   # Hit chance = 65%
         rageRiflesHitChanceNoScope = 0                    # Unscoped hit chance = 0%
@@ -196,7 +196,7 @@ settings {
         rageAwpHitboxes      = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         rageAwpMultipoints   = [Chest, Stomach]     # Multipoints
         rageAwpHeadScale     = 50                   # Head scale (0 = auto) = 50%
-        rageAwpBodyScale     = 70                   # Body scale (0 = auto) = 70%
+        rageAwpBodyScale     = 60                   # Body scale (0 = auto) = 60%
         rageAwpHitChance     = 75                   # Hit chance = 75%
         rageAwpHitChanceNoScope = 40                   # Unscoped hit chance = 40%
         rageAwpMinDamage     = 100                  # Minimum damage (100+ = HP+) = 100 hp
@@ -210,9 +210,9 @@ settings {
 )VCFG",
 R"VCFG(        rageScoutTarget      = 1                    # Target selection = Nearest to crosshair
         rageScoutHitboxes    = [Head, Chest, Stomach, Pelvis, Arms, Legs, Feet]  # Hitboxes
-        rageScoutMultipoints = [Head, Chest, Stomach, Legs, Feet]  # Multipoints
-        rageScoutHeadScale   = 65                   # Head scale (0 = auto) = 65%
-        rageScoutBodyScale   = 60                   # Body scale (0 = auto) = 60%
+        rageScoutMultipoints = [Head, Chest, Stomach]  # Multipoints
+        rageScoutHeadScale   = 50                   # Head scale (0 = auto) = 50%
+        rageScoutBodyScale   = 50                   # Body scale (0 = auto) = 50%
         rageScoutHitChance   = 65                   # Hit chance = 65%
         rageScoutHitChanceNoScope = 40                   # Unscoped hit chance = 40%
         rageScoutMinDamage   = 101                  # Minimum damage (100+ = HP+) = 101 hp
@@ -226,8 +226,8 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         rageAutoSnipersTarget = 0                    # Target selection = Highest damage
         rageAutoSnipersHitboxes = [Head, Chest, Stomach, Pelvis, Legs]  # Hitboxes
         rageAutoSnipersMultipoints = [Head, Chest, Stomach]  # Multipoints
-        rageAutoSnipersHeadScale = 65                   # Head scale (0 = auto) = 65%
-        rageAutoSnipersBodyScale = 65                   # Body scale (0 = auto) = 65%
+        rageAutoSnipersHeadScale = 50                   # Head scale (0 = auto) = 50%
+        rageAutoSnipersBodyScale = 60                   # Body scale (0 = auto) = 60%
         rageAutoSnipersHitChance = 62                   # Hit chance = 62%
         rageAutoSnipersHitChanceNoScope = 40                   # Unscoped hit chance = 40%
         rageAutoSnipersMinDamage = 25                   # Minimum damage (100+ = HP+) = 25 hp
@@ -242,7 +242,7 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         rageSmgsHitboxes     = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         rageSmgsMultipoints  = [Chest, Stomach]     # Multipoints
         rageSmgsHeadScale    = 50                   # Head scale (0 = auto) = 50%
-        rageSmgsBodyScale    = 60                   # Body scale (0 = auto) = 60%
+        rageSmgsBodyScale    = 55                   # Body scale (0 = auto) = 55%
         rageSmgsHitChance    = 45                   # Hit chance = 45%
         rageSmgsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         rageSmgsMinDamage    = 14                   # Minimum damage (100+ = HP+) = 14 hp
@@ -257,7 +257,7 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         rageHeavysHitboxes   = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         rageHeavysMultipoints = [Chest, Stomach]     # Multipoints
         rageHeavysHeadScale  = 50                   # Head scale (0 = auto) = 50%
-        rageHeavysBodyScale  = 60                   # Body scale (0 = auto) = 60%
+        rageHeavysBodyScale  = 55                   # Body scale (0 = auto) = 55%
         rageHeavysHitChance  = 35                   # Hit chance = 35%
         rageHeavysHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         rageHeavysMinDamage  = 15                   # Minimum damage (100+ = HP+) = 15 hp
@@ -272,7 +272,7 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         rageShotgunsHitboxes = [Head, Chest, Stomach, Pelvis]  # Hitboxes
         rageShotgunsMultipoints = [Chest, Stomach]     # Multipoints
         rageShotgunsHeadScale = 50                   # Head scale (0 = auto) = 50%
-        rageShotgunsBodyScale = 60                   # Body scale (0 = auto) = 60%
+        rageShotgunsBodyScale = 55                   # Body scale (0 = auto) = 55%
         rageShotgunsHitChance = 30                   # Hit chance = 30%
         rageShotgunsHitChanceNoScope = 0                    # Unscoped hit chance = 0%
         rageShotgunsMinDamage = 25                   # Minimum damage (100+ = HP+) = 25 hp
@@ -419,9 +419,9 @@ R"VCFG(        rageScoutTarget      = 1                    # Target selection = 
         espScale             = 150                  # Text scale = 150%
         espBox               = false                # Box
         espBoxColor          = {                    # Box colour
+          mode                 = Solid                # how the stops combine
 )VCFG",
-R"VCFG(          mode                 = Solid                # how the stops combine
-          primary              = #FFFFFFFF
+R"VCFG(          primary              = #FFFFFFFF
         }
         espName              = true                 # Name
         espNameColor         = {                    # Name colour
@@ -642,10 +642,10 @@ R"VCFG(          mode                 = Solid                # how the stops com
         ghostOutline         = false                # Inner glow
         ghostOutlineColor    = {                    # Inner glow
           mode                 = Solid                # how the stops combine
-)VCFG",
-R"VCFG(          primary              = #FFFFFFFF
+          primary              = #FFFFFFFF
         }
-        ghostOutlineStrength = 47                   # Glow strength = 47
+)VCFG",
+R"VCFG(        ghostOutlineStrength = 47                   # Glow strength = 47
         ghostGlowFill        = 0                    # Glow fill = 0
         ghostOutlineWireframe = false                # Glow wireframe
       }
